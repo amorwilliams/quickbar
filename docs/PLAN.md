@@ -114,7 +114,7 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 | M2 | 工具注册机制（读清单文件）+ Splash 工具接入 | 第一个真功能跑通 |
 | M3 | 收藏 + 常用度排序 + 搜索 | ✅ 自组织核心（面板星标/搜索 + CLI pin/move/stats） |
 | M4 | 打磨：工具图标、开机自启、打包配置 | ✅ macOS 日常可用；Windows/Linux **实测仍待办**（shell/PATH/自启已集中封装） |
-| M4.1 | 托盘 daemon + 本地 HTTP API + 薄壳 CLI | ✅ 面板与 CLI 共用状态；单实例；CLI 可自动拉起托盘 |
+| M4.1 | 托盘 daemon + Unix socket IPC + 薄壳 CLI | ✅ 面板与 CLI 共用状态；单实例；CLI 可自动拉起托盘（原 HTTP 已改为 socket） |
 
 ## 7. AI-native = 方便 AI 操控（主人 2026-12-16 澄清，范围待确认）
 
@@ -128,11 +128,11 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 3. **状态可查询**：工具运行状态、面板配置都能被查询
    （`quickbar status` / `quickbar list`），AI 可据此回答「Splash 在跑吗」。
 4. **接口形态**：
-   - ① **CLI**：薄壳客户端（`src-tauri/cli`），只读 `runtime.json` 并 HTTP 调托盘 daemon
-   - ② **本地 HTTP API**：✅ 托盘应用在 `127.0.0.1:<动态端口>` 提供 `/v1/*`（token 鉴权；`runtime.json` 含 pid/port/token，权限 0600）
+   - ① **CLI**：薄壳客户端（`src-tauri/cli`），只读 `runtime.json`，经 Unix socket 调托盘 daemon（零 HTTP 依赖）
+   - ② **Unix socket IPC**：✅ 数据目录下 `quickbar.sock`（权限 0600）；换行 JSON `method`/`params`；`runtime.json` 含 pid/socket/started_at（0600）。Windows named pipe 以后再说
    - ③ **MCP server**：以后
 
-设计原则：**没有「只有 GUI 能做」的功能**——面板 invoke 与 HTTP API 共用 `Daemon` 状态机。
+设计原则：**没有「只有 GUI 能做」的功能**——面板 invoke 与 socket IPC 共用 `Daemon` 状态机。
 CLI 未发现 daemon 时会尝试拉起 `quickbar-app` / `Quickbar.app`，超时则报错。
 
 ## 8. 已定决策（2026-12-16）
@@ -143,9 +143,9 @@ CLI 未发现 daemon 时会尝试拉起 `quickbar-app` / `Quickbar.app`，超时
 - 项目名：quickbar
 - 工具清单：YAML（`icon` 字段 → 面板 data URL / 首字母回退）
 - 复杂工具：分层插件方案，第一版只做声明式，协议留口子
-- AI 操控接口：✅ 本地 HTTP API + 薄壳 CLI（MCP 以后）
+- AI 操控接口：✅ Unix socket IPC + 薄壳 CLI（不需要 curl/HTTP；MCP 以后）
 - 打包：`npm run build` → `Quickbar.app`；跨平台实测待办
-- 架构：托盘常驻为 daemon；`runtime.json` 指向 loopback API；重复启动若 API 可达则退出
+- 架构：托盘常驻为 daemon；`runtime.json` 指向 Unix socket；重复启动若 socket 可达则退出
 
 ## 9. 待讨论的点（已全部定稿，保留存档）
 

@@ -1,52 +1,17 @@
-//! Daemon runtime file: pid, port, token (mode 0600).
+//! Daemon runtime file: pid, socket path, started_at (mode 0600).
 use crate::core::paths::{resolve_data_dir, runtime_path};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeInfo {
     pub pid: u32,
-    pub port: u16,
-    pub host: String,
-    pub token: String,
+    pub socket: String,
     pub started_at: u64,
-}
-
-impl RuntimeInfo {
-    pub fn base_url(&self) -> String {
-        format!("http://{}:{}", self.host, self.port)
-    }
-}
-
-pub fn generate_token() -> String {
-    let mut buf = [0u8; 16];
-    fill_random(&mut buf);
-    buf.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn fill_random(buf: &mut [u8]) {
-    #[cfg(unix)]
-    {
-        if let Ok(mut f) = fs::File::open("/dev/urandom") {
-            use std::io::Read;
-            if f.read_exact(buf).is_ok() {
-                return;
-            }
-        }
-    }
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let mut n = t ^ (pid << 32) ^ (pid << 64);
-    for b in buf.iter_mut() {
-        n = n.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
-        *b = (n >> 56) as u8;
-    }
 }
 
 pub fn write_runtime(info: &RuntimeInfo) -> Result<PathBuf, String> {
@@ -73,9 +38,9 @@ pub fn write_runtime(info: &RuntimeInfo) -> Result<PathBuf, String> {
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
     eprintln!(
-        "quickbar: wrote runtime {} (port {})",
+        "quickbar: wrote runtime {} (socket {})",
         path.display(),
-        info.port
+        info.socket
     );
     Ok(path)
 }
@@ -90,7 +55,12 @@ pub fn clear_runtime() {
     let _ = fs::remove_file(&path);
 }
 
-/// Remove runtime.json only if it was written by this process.
+pub fn clear_socket_file(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+/// Remove runtime.json only if written by this process.
+/// Socket unlink is owned by `IpcServer` Drop (must wake `accept` before unlink).
 pub fn clear_runtime_if_ours() {
     if let Some(info) = read_runtime() {
         if info.pid == std::process::id() {
@@ -121,27 +91,47 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// True when runtime file points at a live process that answers /health with our token.
+/// True when runtime points at a live process that answers `ping` on the Unix socket.
 pub fn daemon_reachable(timeout_ms: u64) -> Option<RuntimeInfo> {
     let info = read_runtime()?;
     if !pid_alive(info.pid) {
         return None;
     }
-    let url = format!("{}/health", info.base_url());
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_millis(timeout_ms))
-        .build();
-    let ok = agent
-        .get(&url)
-        .set("X-Quickbar-Token", &info.token)
-        .call()
-        .ok()
-        .map(|r| r.status() == 200)
-        .unwrap_or(false);
-    if ok {
+    let sock = PathBuf::from(&info.socket);
+    if !sock.exists() {
+        return None;
+    }
+    if ping_socket(&sock, Duration::from_millis(timeout_ms.max(50))).is_ok() {
         Some(info)
     } else {
         None
+    }
+}
+
+pub fn ping_socket(path: &Path, timeout: Duration) -> Result<(), String> {
+    let stream = UnixStream::connect(path).map_err(|e| format!("connect {}: {e}", path.display()))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    let mut stream = stream;
+    stream
+        .write_all(b"{\"method\":\"ping\",\"params\":{}}\n")
+        .map_err(|e| e.to_string())?;
+    stream.flush().map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(&stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("read ping: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(line.trim()).map_err(|e| format!("bad ping JSON: {e}"))?;
+    if v.get("ok") == Some(&serde_json::Value::Bool(true)) {
+        Ok(())
+    } else {
+        Err(format!("ping failed: {line}"))
     }
 }
 
@@ -155,15 +145,13 @@ mod rt_tests {
         std::env::set_var("QUICKBAR_DATA", &dir);
         let info = RuntimeInfo {
             pid: 1,
-            port: 9,
-            host: "127.0.0.1".into(),
-            token: "abc".into(),
+            socket: dir.join("quickbar.sock").to_string_lossy().into(),
             started_at: 0,
         };
         let p = write_runtime(&info).unwrap();
         assert!(p.exists(), "missing {}", p.display());
         let got = read_runtime().unwrap();
-        assert_eq!(got.token, "abc");
+        assert_eq!(got.socket, info.socket);
         clear_runtime();
         let _ = std::fs::remove_dir_all(dir);
     }

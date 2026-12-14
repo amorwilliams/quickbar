@@ -1,10 +1,10 @@
-//! Thin Quickbar CLI — talks to the tray daemon over local HTTP.
+//! Thin Quickbar CLI — talks to the tray daemon over a Unix domain socket.
 mod client;
 mod paths;
 
 use clap::{Parser, Subcommand};
 use client::{ensure_daemon, ApiClient, ApiError};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
@@ -17,7 +17,7 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
-    /// Override data directory (QUICKBAR_DATA / runtime.json location)
+    /// Override data directory (QUICKBAR_DATA / runtime.json / socket)
     #[arg(long, global = true)]
     data_dir: Option<String>,
 
@@ -57,7 +57,7 @@ enum Commands {
         /// status | on | off
         action: String,
     },
-    /// Show daemon runtime.json / connectivity
+    /// Show daemon socket path / pid
     Daemon,
 }
 
@@ -72,10 +72,7 @@ fn main() -> ExitCode {
         let dir = paths::resolve_data_dir();
         let prefs = dir.join("preferences.json");
         if cli.json {
-            println!(
-                "{}",
-                serde_json::json!({ "data_dir": dir, "prefs": prefs })
-            );
+            println!("{}", json!({ "data_dir": dir, "prefs": prefs }));
         } else {
             println!("data_dir  {}", dir.display());
             println!("prefs     {}", prefs.display());
@@ -103,7 +100,7 @@ fn main() -> ExitCode {
 fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
     match &cli.command {
         Commands::List => {
-            let v = client.get("/v1/tools")?;
+            let v = client.call("list_tools", json!({}))?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -111,11 +108,11 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             }
         }
         Commands::Status { tool } => {
-            let path = match tool {
-                Some(id) => format!("/v1/status/{id}"),
-                None => "/v1/status".into(),
+            let params = match tool {
+                Some(id) => json!({ "tool": id }),
+                None => json!({}),
             };
-            let v = client.get(&path)?;
+            let v = client.call("status", params)?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -123,7 +120,7 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             }
         }
         Commands::Models { tool } => {
-            let v = client.get(&format!("/v1/models/{tool}"))?;
+            let v = client.call("models", json!({ "tool": tool }))?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -135,12 +132,12 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             action,
             model,
         } => {
-            let body = serde_json::json!({
+            let params = json!({
                 "tool": tool,
                 "action": action,
                 "model": model,
             });
-            let v = client.post("/v1/run", &body)?;
+            let v = client.call("run", params)?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -152,7 +149,7 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             }
         }
         Commands::Pin { tool } => {
-            let v = client.post(&format!("/v1/pin/{tool}"), &serde_json::json!({}))?;
+            let v = client.call("pin", json!({ "tool": tool }))?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -161,7 +158,7 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             }
         }
         Commands::Unpin { tool } => {
-            let v = client.post(&format!("/v1/unpin/{tool}"), &serde_json::json!({}))?;
+            let v = client.call("unpin", json!({ "tool": tool }))?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -170,8 +167,10 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             }
         }
         Commands::Move { tool, direction } => {
-            let body = serde_json::json!({ "direction": direction });
-            let v = client.post(&format!("/v1/move/{tool}"), &body)?;
+            let v = client.call(
+                "move",
+                json!({ "tool": tool, "direction": direction }),
+            )?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {
@@ -181,14 +180,14 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
         }
         Commands::Stats { clear } => {
             if *clear {
-                let v = client.post("/v1/stats/clear", &serde_json::json!({}))?;
+                let v = client.call("stats_clear", json!({}))?;
                 if cli.json {
                     println!("{}", pretty(&v));
                 } else {
                     println!("usage stats cleared");
                 }
             } else {
-                let v = client.get("/v1/stats")?;
+                let v = client.call("stats", json!({}))?;
                 if cli.json {
                     println!("{}", pretty(&v));
                 } else {
@@ -198,12 +197,12 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
         }
         Commands::Autostart { action } => {
             let st = match action.as_str() {
-                "status" => client.get("/v1/autostart")?,
+                "status" => client.call("autostart_get", json!({}))?,
                 "on" | "enable" => {
-                    client.post("/v1/autostart", &serde_json::json!({ "enabled": true }))?
+                    client.call("autostart_set", json!({ "enabled": true }))?
                 }
                 "off" | "disable" => {
-                    client.post("/v1/autostart", &serde_json::json!({ "enabled": false }))?
+                    client.call("autostart_set", json!({ "enabled": false }))?
                 }
                 other => {
                     return Err(ApiError::Message(format!(
@@ -230,10 +229,8 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(info).unwrap());
             } else {
-                println!("host  {}", info.host);
-                println!("port  {}", info.port);
-                println!("pid   {}", info.pid);
-                println!("token {}", &info.token[..8.min(info.token.len())]);
+                println!("socket  {}", info.socket);
+                println!("pid     {}", info.pid);
             }
         }
         Commands::Prefs => unreachable!(),
@@ -344,7 +341,7 @@ fn print_stats(v: &Value) {
 
 fn emit_err(cli: &Cli, msg: &str) {
     if cli.json {
-        eprintln!("{}", serde_json::json!({ "ok": false, "error": msg }));
+        eprintln!("{}", json!({ "ok": false, "error": msg }));
     } else {
         eprintln!("error: {msg}");
     }

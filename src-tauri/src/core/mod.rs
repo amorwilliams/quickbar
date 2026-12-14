@@ -1,8 +1,8 @@
 pub mod actions;
 pub mod autostart;
 pub mod daemon;
-pub mod http_api;
 pub mod icons;
+pub mod ipc;
 pub mod paths;
 pub mod platform;
 pub mod prefs;
@@ -18,7 +18,7 @@ pub use autostart::{
 };
 pub use daemon::{ActionView, Daemon, PrefsInfo, ToolView};
 pub use icons::tool_icon_data_url;
-pub use paths::{prefs_path, resolve_data_dir, resolve_tools_dir, runtime_path};
+pub use paths::{prefs_path, resolve_data_dir, resolve_tools_dir, runtime_path, socket_path};
 pub use prefs::{record_usage, sort_tools, Prefs, PrefsError, ToolScore};
 pub use registry::{load_tools, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{

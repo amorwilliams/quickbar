@@ -33,7 +33,6 @@ open = "5"
 parking_lot = "0.12"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 auto-launch = "0.5"
-tiny_http = "0.12"
 
 [profile.release]
 panic = "abort"

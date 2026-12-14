@@ -1,4 +1,4 @@
-//! Shared daemon state used by the tray panel and the local HTTP API.
+//! Shared daemon state used by the tray panel and the Unix socket IPC.
 use crate::core::actions::{ActionResult, ActionRunner};
 use crate::core::autostart::{
     disable as autostart_disable, enable as autostart_enable, status_report as autostart_status,
@@ -95,8 +95,10 @@ impl Daemon {
 
     pub fn list_tools(&self) -> Vec<ToolView> {
         let prefs = Prefs::load();
-        let reg = self.registry.read();
-        let mut tools = reg.tools.clone();
+        let mut tools = {
+            let reg = self.registry.read();
+            reg.tools.clone()
+        };
         let statuses: Vec<ToolRuntimeStatus> = tools.iter().map(probe_tool_status).collect();
         sort_tools(&mut tools, &prefs, &statuses);
         tools

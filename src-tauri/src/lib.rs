@@ -1,9 +1,8 @@
 pub mod core;
 
 use core::{
-    clear_runtime, clear_runtime_if_ours, daemon_reachable, http_api, read_runtime,
-    resolve_tools_dir, runtime, ActionResult, AutostartStatus, Daemon, ToolRuntimeStatus,
-    ToolScore, ToolView,
+    clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, resolve_tools_dir,
+    runtime, ActionResult, AutostartStatus, Daemon, ToolRuntimeStatus, ToolScore, ToolView,
 };
 
 use std::path::PathBuf;
@@ -231,17 +230,18 @@ fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, daemon: Arc<Daemon>) 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Single instance: if a live daemon already serves the API, exit quietly.
+    // Single instance: if a live daemon already answers on the Unix socket, exit quietly.
     if let Some(info) = daemon_reachable(400) {
         eprintln!(
-            "quickbar: already running (pid {} port {}); exiting",
-            info.pid, info.port
+            "quickbar: already running (pid {} socket {}); exiting",
+            info.pid, info.socket
         );
         return;
     }
-    // Drop stale runtime from a dead process (never delete another live pid's file).
+    // Drop stale runtime / socket from a dead process (never delete another live pid's file).
     if let Some(info) = read_runtime() {
         if !runtime::pid_alive(info.pid) {
+            runtime::clear_socket_file(std::path::Path::new(&info.socket));
             clear_runtime();
         }
     }
@@ -282,13 +282,13 @@ pub fn run() {
                 let _ = app_handle.emit("tools-changed", ());
             }));
 
-            let api = http_api::start(daemon_for_setup.clone()).map_err(|e| {
-                eprintln!("quickbar: API start failed: {e}");
+            let api = ipc::start(daemon_for_setup.clone()).map_err(|e| {
+                eprintln!("quickbar: IPC start failed: {e}");
                 e
             })?;
             eprintln!(
-                "quickbar: local API http://127.0.0.1:{}/  (token in runtime.json)",
-                api.info.port
+                "quickbar: Unix socket IPC {}  (runtime.json)",
+                api.info.socket
             );
             app.manage(api);
 

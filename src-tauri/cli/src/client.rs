@@ -1,7 +1,9 @@
 use crate::paths::{resolve_data_dir, runtime_path};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -10,17 +12,9 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeInfo {
     pub pid: u32,
-    pub port: u16,
-    pub host: String,
-    pub token: String,
+    pub socket: String,
     #[serde(default)]
     pub started_at: u64,
-}
-
-impl RuntimeInfo {
-    pub fn base_url(&self) -> String {
-        format!("http://{}:{}", self.host, self.port)
-    }
 }
 
 #[derive(Debug)]
@@ -40,7 +34,6 @@ impl std::error::Error for ApiError {}
 
 pub struct ApiClient {
     info: RuntimeInfo,
-    agent: ureq::Agent,
 }
 
 impl ApiClient {
@@ -48,61 +41,63 @@ impl ApiClient {
         &self.info
     }
 
-    pub fn get(&self, path: &str) -> Result<Value, ApiError> {
-        self.request("GET", path, None)
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+        // Splash start/switch can take minutes.
+        self.call_with_timeout(method, params, Duration::from_secs(300))
     }
 
-    pub fn post(&self, path: &str, body: &Value) -> Result<Value, ApiError> {
-        self.request("POST", path, Some(body))
-    }
+    fn call_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ApiError> {
+        let path = PathBuf::from(&self.info.socket);
+        let stream = UnixStream::connect(&path).map_err(|e| {
+            ApiError::Message(format!("connect {}: {e}", path.display()))
+        })?;
+        stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|e| ApiError::Message(e.to_string()))?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .map_err(|e| ApiError::Message(e.to_string()))?;
 
-    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
-        let url = format!("{}{path}", self.info.base_url());
-        let mut req = match method {
-            "GET" => self.agent.get(&url),
-            "POST" => self.agent.post(&url),
-            _ => return Err(ApiError::Message(format!("unsupported method {method}"))),
-        };
-        req = req.set("X-Quickbar-Token", &self.info.token);
-        let result = if let Some(b) = body {
-            req.send_json(b.clone())
-        } else {
-            req.call()
-        };
-        match result {
-            Ok(resp) => {
-                let text = resp.into_string().map_err(|e| ApiError::Message(e.to_string()))?;
-                if text.trim().is_empty() {
-                    return Ok(Value::Null);
-                }
-                let v: Value = serde_json::from_str(&text)
-                    .map_err(|e| ApiError::Message(format!("bad JSON from daemon: {e}")))?;
-                if let Some(err) = v.get("error").and_then(|e| e.as_str()) {
-                    if v.get("ok") == Some(&Value::Bool(false)) {
-                        return Err(ApiError::Message(err.into()));
-                    }
-                }
-                Ok(v)
-            }
-            Err(ureq::Error::Status(code, resp)) => {
-                let text = resp.into_string().unwrap_or_default();
-                let msg = serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("error")
-                            .and_then(|e| e.as_str())
-                            .map(|s| s.to_string())
-                    })
-                    .unwrap_or(text);
-                Err(ApiError::Message(format!("HTTP {code}: {msg}")))
-            }
-            Err(e) => Err(ApiError::Message(format!("request failed: {e}"))),
+        let req = json!({ "method": method, "params": params });
+        let mut buf = serde_json::to_vec(&req).map_err(|e| ApiError::Message(e.to_string()))?;
+        buf.push(b'\n');
+
+        let mut stream = stream;
+        stream
+            .write_all(&buf)
+            .map_err(|e| ApiError::Message(format!("write: {e}")))?;
+        stream
+            .flush()
+            .map_err(|e| ApiError::Message(format!("flush: {e}")))?;
+
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| ApiError::Message(format!("read: {e}")))?;
+        if line.trim().is_empty() {
+            return Err(ApiError::Message("empty response from daemon".into()));
         }
+        let v: Value = serde_json::from_str(line.trim())
+            .map_err(|e| ApiError::Message(format!("bad JSON from daemon: {e}")))?;
+        if v.get("ok") == Some(&Value::Bool(false)) {
+            let err = v
+                .get("error")
+                .and_then(|e| e.as_str())
+                .unwrap_or("unknown error");
+            return Err(ApiError::Message(err.into()));
+        }
+        Ok(v.get("result").cloned().unwrap_or(Value::Null))
     }
 }
 
 pub fn ensure_daemon(allow_spawn: bool) -> Result<ApiClient, ApiError> {
-    if let Some(client) = try_connect(400) {
+    if let Some(client) = try_connect(Duration::from_millis(400)) {
         return Ok(client);
     }
     if !allow_spawn {
@@ -115,42 +110,32 @@ pub fn ensure_daemon(allow_spawn: bool) -> Result<ApiClient, ApiError> {
     spawn_daemon(&app)?;
     let deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < deadline {
-        if let Some(client) = try_connect(300) {
+        if let Some(client) = try_connect(Duration::from_millis(300)) {
             return Ok(client);
         }
         thread::sleep(Duration::from_millis(200));
     }
     Err(ApiError::Message(format!(
-        "started {} but daemon API did not become ready within 8s (expected {}). Is the tray app stuck?",
+        "started {} but daemon IPC did not become ready within 8s (expected {}). Is the tray app stuck?",
         app.display(),
         runtime_path().display()
     )))
 }
 
-fn try_connect(timeout_ms: u64) -> Option<ApiClient> {
+fn try_connect(timeout: Duration) -> Option<ApiClient> {
     let info = read_runtime()?;
     if !pid_alive(info.pid) {
         return None;
     }
-    let probe = ureq::AgentBuilder::new()
-        .timeout(Duration::from_millis(timeout_ms.max(2000)))
-        .build();
-    let url = format!("{}/health", info.base_url());
-    let ok = probe
-        .get(&url)
-        .set("X-Quickbar-Token", &info.token)
-        .call()
-        .ok()
-        .map(|r| r.status() == 200)
-        .unwrap_or(false);
-    if !ok {
+    let sock = Path::new(&info.socket);
+    if !sock.exists() {
         return None;
     }
-    // Splash start/switch can take minutes; keep client requests open long enough.
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(300))
-        .build();
-    Some(ApiClient { info, agent })
+    let client = ApiClient { info };
+    match client.call_with_timeout("ping", json!({}), timeout.max(Duration::from_millis(200))) {
+        Ok(_) => Some(client),
+        Err(_) => None,
+    }
 }
 
 fn read_runtime() -> Option<RuntimeInfo> {
@@ -199,7 +184,6 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
                 return Ok(cand);
             }
         }
-        // Inside .app/Contents/MacOS — prefer the bundle for `open -g`
         if dir.ends_with("Contents/MacOS") {
             if let Some(bundle) = dir.parent().and_then(|p| p.parent()) {
                 if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
@@ -207,7 +191,6 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
                 }
             }
         }
-        // Dev: sibling release/debug
         for rel in [
             "../release/quickbar-app",
             "../debug/quickbar-app",
@@ -232,34 +215,46 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
 }
 
 fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
-    // Ensure data dir exists so runtime.json can appear.
     let _ = fs::create_dir_all(resolve_data_dir());
 
-    #[cfg(target_os = "macos")]
-    {
-        if app.extension().and_then(|e| e.to_str()) == Some("app") {
+    // Prefer the Mach-O inside the .app so QUICKBAR_* env is inherited.
+    // `open -g` drops the parent environment and can stall on volume access.
+    let exe = if app.extension().and_then(|e| e.to_str()) == Some("app") {
+        let macos = app.join("Contents/MacOS");
+        ["quickbar-app", "Quickbar"]
+            .iter()
+            .map(|n| macos.join(n))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| app.to_path_buf())
+    } else {
+        app.to_path_buf()
+    };
+
+    if exe.extension().and_then(|e| e.to_str()) == Some("app") {
+        #[cfg(target_os = "macos")]
+        {
             let status = Command::new("open")
                 .args(["-g", "-a"])
-                .arg(app)
+                .arg(&exe)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-                .map_err(|e| ApiError::Message(format!("open {}: {e}", app.display())))?;
+                .map_err(|e| ApiError::Message(format!("open {}: {e}", exe.display())))?;
             if !status.success() {
                 return Err(ApiError::Message(format!(
                     "open -g failed for {}",
-                    app.display()
+                    exe.display()
                 )));
             }
             return Ok(());
         }
     }
 
-    Command::new(app)
+    Command::new(&exe)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| ApiError::Message(format!("spawn {}: {e}", app.display())))?;
+        .map_err(|e| ApiError::Message(format!("spawn {}: {e}", exe.display())))?;
     Ok(())
 }
