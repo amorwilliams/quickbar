@@ -27,7 +27,33 @@ function listen(event, handler) {
 function statusClass(kind) {
   if (kind === "running") return "running";
   if (kind === "stopped") return "stopped";
+  if (kind === "pending") return "pending";
   return "unknown";
+}
+
+/**
+ * Status shown while an action is in flight.
+ * Prefer loading-map key over stale probe results from refresh.
+ */
+function progressStatus(tool, loadingKey) {
+  if (!loadingKey) return null;
+  if (loadingKey === "stop") {
+    return { kind: "pending", text: "停止中…", title: "正在停止 Splash" };
+  }
+  if (loadingKey === "start" || loadingKey.startsWith("start:")) {
+    const wasRunning = tool.status?.kind === "running";
+    const target = loadingKey.startsWith("start:")
+      ? loadingKey.slice("start:".length)
+      : "";
+    const text = wasRunning ? "切换中…" : "启动中…";
+    const title = target
+      ? `${text} → ${target}`
+      : wasRunning
+        ? "正在切换模型"
+        : "正在启动 Splash";
+    return { kind: "pending", text, title };
+  }
+  return { kind: "pending", text: "执行中…", title: "动作执行中" };
 }
 
 /** Compact one-line status: model slug or short label. */
@@ -65,10 +91,14 @@ function renderTools(tools) {
     .map((tool) => {
       const busy = tool.busy || loading.has(tool.id);
       const activeKey = loading.get(tool.id);
-      const statusText = shortStatus(tool);
-      const statusTitle = tool.status?.detail
-        ? `${tool.status.label || ""} · ${tool.status.detail}`
-        : tool.status?.label || statusText;
+      const progress = progressStatus(tool, activeKey);
+      const statusText = progress ? progress.text : shortStatus(tool);
+      const statusTitle = progress
+        ? progress.title
+        : tool.status?.detail
+          ? `${tool.status.label || ""} · ${tool.status.detail}`
+          : tool.status?.label || statusText;
+      const dotKind = progress ? progress.kind : tool.status?.kind;
       const errText = errors.get(tool.id) || "";
 
       const modelBtns = (tool.models || [])
@@ -113,8 +143,10 @@ function renderTools(tools) {
             <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
               tool.name
             )}</div>
-            <div class="status" title="${escapeAttr(statusTitle)}">
-              <span class="dot ${statusClass(tool.status?.kind)}"></span>
+            <div class="status${progress ? " pending" : ""}" title="${escapeAttr(
+              statusTitle
+            )}">
+              <span class="dot ${statusClass(dotKind)}"></span>
               <span class="status-text">${escapeHtml(statusText)}</span>
             </div>
           </div>
@@ -229,9 +261,10 @@ async function boot() {
   await listen("tools-changed", () => {
     refresh();
   });
-  // Skip polling while an action is in flight to avoid races; resume after.
+  // Poll keeps running during actions; renderTools prefers loading-map
+  // progress copy so stale "运行中" probe results cannot overwrite it.
   setInterval(() => {
-    if (loading.size === 0) refresh();
+    refresh();
   }, 4000);
 }
 
