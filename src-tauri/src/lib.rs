@@ -1,13 +1,11 @@
 pub mod core;
 
 use core::{
-    autostart_disable, autostart_enable, autostart_status, probe_tool_status, record_usage,
-    resolve_tools_dir, sort_tools, tool_icon_data_url, ActionRunner, AutostartStatus, Prefs, Tool,
-    ToolRegistry, ToolRuntimeStatus, ToolScore,
+    clear_runtime, clear_runtime_if_ours, daemon_reachable, http_api, read_runtime,
+    resolve_tools_dir, runtime, ActionResult, AutostartStatus, Daemon, ToolRuntimeStatus,
+    ToolScore, ToolView,
 };
 
-use parking_lot::RwLock;
-use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,41 +16,10 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
 };
 
-pub use core::{load_tools, run_action, ActionResult};
+pub use core::{load_tools, run_action};
 
 struct AppState {
-    registry: RwLock<ToolRegistry>,
-    runner: ActionRunner,
-    tools_dir: PathBuf,
-}
-
-#[derive(Clone, Serialize)]
-struct ToolView {
-    id: String,
-    name: String,
-    icon: Option<String>,
-    /// `data:` URL for panel `<img>` (resolved from tools/ icon file).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    icon_url: Option<String>,
-    #[serde(rename = "type")]
-    tool_type: String,
-    actions: Vec<ActionView>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    models: Vec<core::ModelListing>,
-    status: ToolRuntimeStatus,
-    busy: bool,
-    pinned: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pin_index: Option<usize>,
-    usage_score: f64,
-}
-
-#[derive(Clone, Serialize)]
-struct ActionView {
-    id: String,
-    label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
+    daemon: Arc<Daemon>,
 }
 
 /// Run blocking work off the UI/main thread so the panel stays responsive.
@@ -66,30 +33,10 @@ where
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
-fn build_tool_views(state: &AppState) -> Vec<ToolView> {
-    let prefs = Prefs::load();
-    let reg = state.registry.read();
-    let mut tools = reg.tools.clone();
-    let tools_dir = state.tools_dir.clone();
-    let statuses: Vec<ToolRuntimeStatus> = tools.iter().map(probe_tool_status).collect();
-    sort_tools(&mut tools, &prefs, &statuses);
-    tools
-        .iter()
-        .map(|t| {
-            let status = statuses
-                .iter()
-                .find(|s| s.tool_id == t.id)
-                .cloned()
-                .unwrap_or_else(|| probe_tool_status(t));
-            tool_view(t, state.runner.is_busy(&t.id), &prefs, status, &tools_dir)
-        })
-        .collect()
-}
-
 #[tauri::command]
 async fn list_tools(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolView>, String> {
-    let state = state.inner().clone();
-    blocking(move || Ok(build_tool_views(&state))).await
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.list_tools())).await
 }
 
 #[tauri::command]
@@ -97,22 +44,8 @@ async fn get_tool_status(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,
 ) -> Result<Vec<ToolRuntimeStatus>, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let reg = state.registry.read();
-        let tools: Vec<Tool> = match tool_id {
-            Some(id) => {
-                let t = reg
-                    .get(&id)
-                    .ok_or_else(|| format!("tool not found: {id}"))?;
-                vec![t.clone()]
-            }
-            None => reg.tools.clone(),
-        };
-        drop(reg);
-        Ok(tools.iter().map(probe_tool_status).collect())
-    })
-    .await
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.tool_status(tool_id.as_deref())).await
 }
 
 #[tauri::command]
@@ -122,23 +55,8 @@ async fn run_tool_action(
     action_id: String,
     model: Option<String>,
 ) -> Result<ActionResult, String> {
-    let state = state.inner().clone();
-    // Splash start/switch can block for minutes — must not run on the UI thread.
-    blocking(move || {
-        let tool = {
-            let reg = state.registry.read();
-            reg.get(&tool_id)
-                .cloned()
-                .ok_or_else(|| format!("tool not found: {tool_id}"))?
-        };
-        // Every click counts toward usage (success or failure).
-        record_usage(&tool_id, &action_id);
-        state
-            .runner
-            .run(&tool, &action_id, model.as_deref())
-            .map_err(|e| e.to_string())
-    })
-    .await
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.run(&tool_id, &action_id, model.as_deref())).await
 }
 
 #[tauri::command]
@@ -146,17 +64,8 @@ async fn pin_tool(
     state: State<'_, Arc<AppState>>,
     tool_id: String,
 ) -> Result<Vec<ToolView>, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let mut prefs = Prefs::load();
-        if state.registry.read().get(&tool_id).is_none() {
-            return Err(format!("tool not found: {tool_id}"));
-        }
-        prefs.pin(&tool_id);
-        prefs.save().map_err(|e| e.to_string())?;
-        Ok(build_tool_views(&state))
-    })
-    .await
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.pin(&tool_id)).await
 }
 
 #[tauri::command]
@@ -164,14 +73,8 @@ async fn unpin_tool(
     state: State<'_, Arc<AppState>>,
     tool_id: String,
 ) -> Result<Vec<ToolView>, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let mut prefs = Prefs::load();
-        prefs.unpin(&tool_id);
-        prefs.save().map_err(|e| e.to_string())?;
-        Ok(build_tool_views(&state))
-    })
-    .await
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.unpin(&tool_id)).await
 }
 
 #[tauri::command]
@@ -180,45 +83,20 @@ async fn move_pinned_tool(
     tool_id: String,
     direction: String,
 ) -> Result<Vec<ToolView>, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let delta = match direction.as_str() {
-            "up" => -1,
-            "down" => 1,
-            other => return Err(format!("direction must be up|down, got {other}")),
-        };
-        let mut prefs = Prefs::load();
-        prefs.move_pin(&tool_id, delta).map_err(|e| e.to_string())?;
-        prefs.save().map_err(|e| e.to_string())?;
-        Ok(build_tool_views(&state))
-    })
-    .await
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.move_pin(&tool_id, &direction)).await
 }
 
 #[tauri::command]
-async fn usage_stats() -> Result<Vec<ToolScore>, String> {
-    blocking(move || {
-        let prefs = Prefs::load();
-        // Include every tool id that appears in pins or usage.
-        let mut ids: Vec<String> = prefs.pinned.clone();
-        for e in &prefs.usage {
-            if !ids.iter().any(|id| id == &e.tool) {
-                ids.push(e.tool.clone());
-            }
-        }
-        Ok(prefs.scores_summary(&ids))
-    })
-    .await
+async fn usage_stats(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolScore>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.stats())).await
 }
 
 #[tauri::command]
-async fn clear_usage_stats() -> Result<(), String> {
-    blocking(move || {
-        let mut prefs = Prefs::load();
-        prefs.clear_usage();
-        prefs.save().map_err(|e| e.to_string())
-    })
-    .await
+async fn clear_usage_stats(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.clear_stats()).await
 }
 
 #[tauri::command]
@@ -230,21 +108,18 @@ async fn hide_panel(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn get_autostart() -> Result<AutostartStatus, String> {
-    blocking(move || autostart_status().map_err(|e| e.to_string())).await
+async fn get_autostart(state: State<'_, Arc<AppState>>) -> Result<AutostartStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.get_autostart()).await
 }
 
 #[tauri::command]
-async fn set_autostart(enabled: bool) -> Result<AutostartStatus, String> {
-    blocking(move || {
-        if enabled {
-            autostart_enable().map_err(|e| e.to_string())?;
-        } else {
-            autostart_disable().map_err(|e| e.to_string())?;
-        }
-        autostart_status().map_err(|e| e.to_string())
-    })
-    .await
+async fn set_autostart(
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<AutostartStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.set_autostart(enabled)).await
 }
 
 #[tauri::command]
@@ -252,99 +127,17 @@ async fn list_splash_models(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,
 ) -> Result<Vec<core::ModelListing>, String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let id = tool_id.unwrap_or_else(|| "splash".into());
-        let reg = state.registry.read();
-        let tool = reg
-            .get(&id)
-            .ok_or_else(|| format!("tool not found: {id}"))?
-            .clone();
-        drop(reg);
-        if !core::splash::is_splash_tool(&tool) {
-            return Err(format!("tool `{id}` is not splash"));
-        }
-        core::splash::list_models(&tool).map_err(|e| e.to_string())
-    })
-    .await
+    let daemon = state.daemon.clone();
+    let id = tool_id.unwrap_or_else(|| "splash".into());
+    blocking(move || daemon.list_models(&id)).await
 }
 
 #[tauri::command]
 async fn reload_tools(
-    app: AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<ToolView>, String> {
-    let state = state.inner().clone();
-    let views = blocking(move || {
-        reload_registry(&state)?;
-        Ok(build_tool_views(&state))
-    })
-    .await?;
-    let _ = app.emit("tools-changed", ());
-    Ok(views)
-}
-
-fn tool_view(
-    tool: &Tool,
-    busy: bool,
-    prefs: &Prefs,
-    status: ToolRuntimeStatus,
-    tools_dir: &std::path::Path,
-) -> ToolView {
-    let mut actions: Vec<ActionView> = tool
-        .actions
-        .iter()
-        .map(|a| ActionView {
-            id: a.id.clone(),
-            label: a.label.clone(),
-            model: a.model.clone(),
-        })
-        .collect();
-
-    let models = if core::splash::is_splash_tool(tool) {
-        core::splash::list_models(tool).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    if core::splash::is_splash_tool(tool) {
-        // Ensure stop is present; start is done via model buttons.
-        if !actions.iter().any(|a| a.id == "stop") {
-            actions.push(ActionView {
-                id: "stop".into(),
-                label: "停止".into(),
-                model: None,
-            });
-        }
-    }
-
-    ToolView {
-        id: tool.id.clone(),
-        name: tool.name.clone(),
-        icon: tool.icon.clone(),
-        icon_url: tool_icon_data_url(tool, tools_dir),
-        tool_type: match tool.tool_type {
-            core::ToolType::Command => "command",
-            core::ToolType::App => "app",
-            core::ToolType::Url => "url",
-            core::ToolType::Builtin => "builtin",
-            core::ToolType::Unknown => "unknown",
-        }
-        .into(),
-        actions,
-        models,
-        status,
-        busy,
-        pinned: prefs.is_pinned(&tool.id),
-        pin_index: prefs.pin_index(&tool.id),
-        usage_score: prefs.score_for(&tool.id),
-    }
-}
-
-fn reload_registry(state: &AppState) -> Result<(), String> {
-    let reg = load_tools(&state.tools_dir).map_err(|e| e.to_string())?;
-    *state.registry.write() = reg;
-    Ok(())
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.reload()).await
 }
 
 fn toggle_panel(app: &AppHandle) {
@@ -364,7 +157,6 @@ fn toggle_panel(app: &AppHandle) {
 }
 
 fn position_panel_near_tray(app: &AppHandle, panel: &WebviewWindow) {
-    // Prefer tray icon position when available; otherwise top-right of primary display.
     let tray = app.tray_by_id("main");
     let size = panel.outer_size().ok();
     let scale = panel.scale_factor().unwrap_or(1.0);
@@ -392,7 +184,7 @@ fn position_panel_near_tray(app: &AppHandle, panel: &WebviewWindow) {
     }
 }
 
-fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, state: Arc<AppState>) {
+fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, daemon: Arc<Daemon>) {
     std::thread::spawn(move || {
         use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -423,10 +215,9 @@ fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, state: Arc<AppState>)
                         continue;
                     }
                     last = Instant::now();
-                    // debounce burst
                     std::thread::sleep(Duration::from_millis(150));
                     while rx.try_recv().is_ok() {}
-                    if let Err(e) = reload_registry(&state) {
+                    if let Err(e) = daemon.reload_registry() {
                         eprintln!("quickbar: reload after watch failed: {e}");
                         continue;
                     }
@@ -440,24 +231,28 @@ fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, state: Arc<AppState>)
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let tools_dir = resolve_tools_dir();
-    let registry = load_tools(&tools_dir).unwrap_or_else(|e| {
+    // Single instance: if a live daemon already serves the API, exit quietly.
+    if let Some(info) = daemon_reachable(400) {
         eprintln!(
-            "quickbar: failed to load tools from {}: {e}",
-            tools_dir.display()
+            "quickbar: already running (pid {} port {}); exiting",
+            info.pid, info.port
         );
-        ToolRegistry {
-            tools: vec![],
-            tools_dir: tools_dir.clone(),
+        return;
+    }
+    // Drop stale runtime from a dead process (never delete another live pid's file).
+    if let Some(info) = read_runtime() {
+        if !runtime::pid_alive(info.pid) {
+            clear_runtime();
         }
-    });
+    }
 
+    let tools_dir = resolve_tools_dir();
+    let daemon = Arc::new(Daemon::new(tools_dir.clone()));
     let state = Arc::new(AppState {
-        registry: RwLock::new(registry),
-        runner: ActionRunner::new(),
-        tools_dir: tools_dir.clone(),
+        daemon: daemon.clone(),
     });
 
+    let daemon_for_setup = daemon.clone();
     let state_for_setup = state.clone();
 
     let app = tauri::Builder::default()
@@ -482,12 +277,25 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            let app_handle = app.handle().clone();
+            daemon_for_setup.set_notify(Arc::new(move || {
+                let _ = app_handle.emit("tools-changed", ());
+            }));
+
+            let api = http_api::start(daemon_for_setup.clone()).map_err(|e| {
+                eprintln!("quickbar: API start failed: {e}");
+                e
+            })?;
+            eprintln!(
+                "quickbar: local API http://127.0.0.1:{}/  (token in runtime.json)",
+                api.info.port
+            );
+            app.manage(api);
+
             let quit = MenuItem::with_id(app, "quit", "退出 Quickbar", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&reload, &quit])?;
 
-            // macOS menu-bar template: 18×18 pt PNG (see scripts/gen_icons.py).
-            // Oversized canvases (e.g. 44×44) render too tall and sit high in the bar.
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
                 .expect("tray icon");
@@ -499,19 +307,14 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => {
+                        clear_runtime_if_ours();
                         app.exit(0);
                     }
                     "reload" => {
                         if let Some(state) = app.try_state::<Arc<AppState>>() {
-                            let state = state.inner().clone();
-                            let app = app.clone();
+                            let daemon = state.daemon.clone();
                             tauri::async_runtime::spawn(async move {
-                                match blocking(move || reload_registry(&state)).await {
-                                    Ok(()) => {
-                                        let _ = app.emit("tools-changed", ());
-                                    }
-                                    Err(e) => eprintln!("quickbar: reload failed: {e}"),
-                                }
+                                let _ = blocking(move || daemon.reload()).await;
                             });
                         }
                     }
@@ -529,7 +332,6 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Hide panel when it loses focus.
             if let Some(panel) = app.get_webview_window("panel") {
                 let panel_for_event = panel.clone();
                 panel.on_window_event(move |event| {
@@ -541,8 +343,8 @@ pub fn run() {
 
             start_tools_watcher(
                 app.handle().clone(),
-                state_for_setup.tools_dir.clone(),
-                state_for_setup.clone(),
+                state_for_setup.daemon.tools_dir.clone(),
+                state_for_setup.daemon.clone(),
             );
 
             Ok(())
@@ -551,11 +353,14 @@ pub fn run() {
         .expect("error while building quickbar");
 
     app.run(|_app_handle, event| {
+        if let RunEvent::Exit = event {
+            clear_runtime_if_ours();
+        }
         if let RunEvent::ExitRequested { api, code, .. } = event {
-            // Keep running as tray app when the panel hides/closes.
-            // Explicit quit (menu → app.exit) passes Some(code).
             if code.is_none() {
                 api.prevent_exit();
+            } else {
+                clear_runtime_if_ours();
             }
         }
     });

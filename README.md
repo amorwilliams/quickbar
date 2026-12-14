@@ -1,94 +1,90 @@
 # Quickbar
 
-个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。macOS 菜单栏面板、YAML 工具注册、内置 Splash、自组织（收藏 / 常用度 / 搜索）、开机自启开关、CLI。
+个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。**托盘应用是 daemon**，本地 HTTP API 持有全部状态；`quickbar` CLI 是薄壳客户端（类比 Orca CLI → Orca app）。
 
-> 第一优先平台：**macOS**。Windows/Linux 代码已尽量集中封装（shell / PATH / 打开应用 / 自启），**跨平台实测仍为待办**（见 `docs/PLAN.md` M4）。
+> 第一优先：**macOS**。Windows/Linux 封装已集中，实测待办。
+
+## 架构
+
+```
+quickbar (CLI)  --HTTP-->  127.0.0.1:<port>  <-- 面板 Tauri invoke
+                              │
+                         quickbar-app
+                         (Daemon + API)
+```
+
+- 启动托盘时监听 `127.0.0.1:0`，写入  
+  `~/Library/Application Support/com.quickbar.app/runtime.json`  
+  （`pid` / `port` / `token`，文件模式 `0600`）。退出时仅清理**本进程**写的 runtime。
+- 鉴权：请求头 `X-Quickbar-Token: <token>` 或 `Authorization: Bearer <token>`（`/health` 可不带）。
+- 已有可达 daemon 时再开托盘会直接退出（单实例）。
+- CLI 若发现 daemon 未运行：尝试启动同目录 `quickbar-app` 或 `Quickbar.app`（`open -g`），等待 runtime（约 8s）；`--no-spawn` 可禁止拉起。
+
+环境变量：`QUICKBAR_DATA`（数据目录）、`QUICKBAR_TOOLS`（工具 YAML）、`QUICKBAR_APP`（自启/拉起目标）。
 
 ## 开发运行
 
 ```bash
-# 依赖（首次）
 npm install
 
-# 托盘应用（开发）
+# 托盘 daemon
 npm run dev
 # 或
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app
 
-# CLI
+# CLI（workspace 成员 src-tauri/cli）
 npm run cli -- list
-# 或
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- list
+cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 ```
 
-环境变量：
-
-| 变量 | 作用 |
-|---|---|
-| `QUICKBAR_TOOLS` | 工具 YAML 目录（也可用 `--tools-dir`） |
-| `QUICKBAR_DATA` | 偏好 / 统计数据目录（也可用 `--data-dir`） |
-| `QUICKBAR_APP` | 自启注册的 app/二进制路径（CLI `autostart` 用） |
-
-默认偏好路径：`~/Library/Application Support/com.quickbar.app/preferences.json`。
-
-## 打包（macOS .app）
-
-图标已齐：`src-tauri/icons/`（含 `icon.icns` / `icon.ico` / 各尺寸 PNG / 托盘 template）。Bundle `identifier`：`com.quickbar.desktop`（偏好目录仍用 `com.quickbar.app`，可用 `QUICKBAR_DATA` 覆盖）。
+## 打包
 
 ```bash
-# 推荐：产出 bundle（.app）
 npm run build
-# 等价
-cargo tauri build --manifest-path src-tauri/Cargo.toml
-
-# 仅 release 二进制（无 .app 包装）
-cargo build --manifest-path src-tauri/Cargo.toml --release
+# → src-tauri/target/release/bundle/macos/Quickbar.app
+# CLI：src-tauri/target/release/quickbar（可拷到 PATH）
 ```
 
-产物位置（典型）：
+Bundle id：`com.quickbar.desktop`。偏好目录名仍为 `com.quickbar.app`。
 
-- `.app`：`src-tauri/target/release/bundle/macos/Quickbar.app`
-- 托盘进程：`…/Quickbar.app/Contents/MacOS/quickbar-app`（或同目录下的 `quickbar-app`）
-- CLI：`src-tauri/target/release/quickbar`（可自行拷到 `PATH`，例如 `~/.local/bin`）
+## HTTP API（摘要）
 
-`bundle.resources` 会把仓库 `tools/` 打进包内，供发布后的工具清单使用。
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 探活 |
+| GET | `/v1/tools` | 排序后的工具列表（含状态/模型/busy/pin） |
+| GET | `/v1/status` / `/v1/status/:id` | 运行时状态 |
+| GET | `/v1/models` / `/v1/models/:id` | Splash 模型 |
+| POST | `/v1/run` | `{"tool","action","model?"}` |
+| POST | `/v1/pin/:id` / `/v1/unpin/:id` | 收藏 |
+| POST | `/v1/move/:id` | `{"direction":"up\|down"}` |
+| GET/POST | `/v1/stats` / `/v1/stats/clear` | 常用度 |
+| GET | `/v1/prefs` | 数据路径 |
+| GET/POST | `/v1/autostart` | 开机自启 |
+| POST | `/v1/reload` | 重载 YAML |
 
-## CLI（AI-native）
+示例：
+
+```bash
+TOKEN=$(jq -r .token "$HOME/Library/Application Support/com.quickbar.app/runtime.json")
+PORT=$(jq -r .port "$HOME/Library/Application Support/com.quickbar.app/runtime.json")
+curl -s -H "X-Quickbar-Token: $TOKEN" "http://127.0.0.1:$PORT/v1/tools" | jq .
+```
+
+## CLI
 
 | 命令 | 作用 |
 |---|---|
-| `list` | 列出工具（收藏 / 常用度 / 状态排序） |
-| `status [tool]` | 运行时状态 |
-| `models [tool]` | Splash 模型列表 |
-| `run <tool> <action> [model]` | 执行动作并记入常用度 |
-| `pin` / `unpin` / `move <tool> up\|down` | 收藏与顺序 |
-| `stats` / `stats --clear` | 使用统计 |
-| `prefs` | 数据目录路径 |
-| `autostart status\|on\|off` | 开机自启查询/开关（**默认关**；勿长期保持 on） |
+| `list` / `status` / `models` / `run` | 查询与执行 |
+| `pin` / `unpin` / `move` | 收藏顺序 |
+| `stats` / `stats --clear` | 常用度 |
+| `prefs` | 数据目录（不需 daemon） |
+| `autostart status\|on\|off` | 开机自启（默认关） |
+| `daemon` | 打印当前连接的 host/port/pid |
 
-全局：`--json`、`--tools-dir`、`--data-dir`。
+全局：`--json`、`--data-dir`、`--no-spawn`。
 
-## 自组织（M3）
+## 自组织 / Splash / 测试工具
 
-1. **收藏**：置顶；面板星标 + ↑↓；CLI `pin` / `move`。
-2. **常用度**：每次点击 / `run` 记 `{ts,tool,action}`；未收藏按 `0.5^(age_hours/72)` 排序。
-3. **状态**：分数接近时，已停止/未知优先于运行中。
-4. **搜索**：模糊过滤；回车执行默认动作；Esc 清空 / 再 Esc 收面板。
-
-## 开机自启（M4）
-
-- 实现：`auto-launch`（macOS LaunchAgent）。
-- 面板标题栏 ⏻ 按钮，或 `quickbar autostart on|off|status`。
-- **默认关闭**。测试开关后请 `autostart off` 恢复。
-
-## 工具图标（M4）
-
-YAML `icon: foo.svg`（相对 `tools/`）。面板以 `data:` URL 安全内嵌显示；缺失则显示名称首字母。示例：`tools/splash.yaml` → `splash.svg`。
-
-## Splash
-
-`tools/splash.yaml` 配置 `port` / `binary` / `models_root` / `draft_root`，运行时扫模型目录。不调用 `pi-splash`，不启动 `pi`。日志：`/tmp/splash-<slug>.log`。
-
-## 测试工具
-
-`tools/test.yaml`：`notify`、`calculator`，用于多工具与热重载验证。
+见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作）。  
+Splash：`tools/splash.yaml` + 动态扫模型。测试工具：`tools/test.yaml`。

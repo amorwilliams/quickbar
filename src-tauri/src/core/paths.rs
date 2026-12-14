@@ -32,6 +32,10 @@ pub fn prefs_path() -> PathBuf {
     resolve_data_dir().join("preferences.json")
 }
 
+pub fn runtime_path() -> PathBuf {
+    resolve_data_dir().join("runtime.json")
+}
+
 /// Resolve the tools directory.
 /// Priority: QUICKBAR_TOOLS env → cwd/tools → next to executable → cargo manifest ../tools → resource dir.
 pub fn resolve_tools_dir() -> PathBuf {

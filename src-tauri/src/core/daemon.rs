@@ -1,0 +1,318 @@
+//! Shared daemon state used by the tray panel and the local HTTP API.
+use crate::core::actions::{ActionResult, ActionRunner};
+use crate::core::autostart::{
+    disable as autostart_disable, enable as autostart_enable, status_report as autostart_status,
+    AutostartStatus,
+};
+use crate::core::icons::tool_icon_data_url;
+use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
+use crate::core::registry::{load_tools, Tool, ToolRegistry, ToolType};
+use crate::core::splash::{self, ModelListing};
+use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
+use parking_lot::RwLock;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub type NotifyFn = Arc<dyn Fn() + Send + Sync>;
+
+pub struct Daemon {
+    pub registry: RwLock<ToolRegistry>,
+    pub runner: ActionRunner,
+    pub tools_dir: PathBuf,
+    notify: RwLock<Option<NotifyFn>>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ToolView {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    #[serde(rename = "type")]
+    pub tool_type: String,
+    pub actions: Vec<ActionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelListing>,
+    pub status: ToolRuntimeStatus,
+    pub busy: bool,
+    pub pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_index: Option<usize>,
+    pub usage_score: f64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ActionView {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PrefsInfo {
+    pub data_dir: String,
+    pub prefs: String,
+}
+
+impl Daemon {
+    pub fn new(tools_dir: PathBuf) -> Self {
+        let registry = load_tools(&tools_dir).unwrap_or_else(|e| {
+            eprintln!(
+                "quickbar: failed to load tools from {}: {e}",
+                tools_dir.display()
+            );
+            ToolRegistry {
+                tools: vec![],
+                tools_dir: tools_dir.clone(),
+            }
+        });
+        Self {
+            registry: RwLock::new(registry),
+            runner: ActionRunner::new(),
+            tools_dir,
+            notify: RwLock::new(None),
+        }
+    }
+
+    pub fn set_notify(&self, f: NotifyFn) {
+        *self.notify.write() = Some(f);
+    }
+
+    pub fn bump(&self) {
+        if let Some(f) = self.notify.read().as_ref() {
+            f();
+        }
+    }
+
+    pub fn reload_registry(&self) -> Result<(), String> {
+        let reg = load_tools(&self.tools_dir).map_err(|e| e.to_string())?;
+        *self.registry.write() = reg;
+        Ok(())
+    }
+
+    pub fn list_tools(&self) -> Vec<ToolView> {
+        let prefs = Prefs::load();
+        let reg = self.registry.read();
+        let mut tools = reg.tools.clone();
+        let statuses: Vec<ToolRuntimeStatus> = tools.iter().map(probe_tool_status).collect();
+        sort_tools(&mut tools, &prefs, &statuses);
+        tools
+            .iter()
+            .map(|t| {
+                let status = statuses
+                    .iter()
+                    .find(|s| s.tool_id == t.id)
+                    .cloned()
+                    .unwrap_or_else(|| probe_tool_status(t));
+                tool_view(t, self.runner.is_busy(&t.id), &prefs, status, &self.tools_dir)
+            })
+            .collect()
+    }
+
+    pub fn tool_status(&self, tool_id: Option<&str>) -> Result<Vec<ToolRuntimeStatus>, String> {
+        let reg = self.registry.read();
+        let tools: Vec<Tool> = match tool_id {
+            Some(id) => {
+                let t = reg
+                    .get(id)
+                    .ok_or_else(|| format!("tool not found: {id}"))?;
+                vec![t.clone()]
+            }
+            None => reg.tools.clone(),
+        };
+        Ok(tools.iter().map(probe_tool_status).collect())
+    }
+
+    pub fn list_models(&self, tool_id: &str) -> Result<Vec<ModelListing>, String> {
+        let reg = self.registry.read();
+        let tool = reg
+            .get(tool_id)
+            .ok_or_else(|| format!("tool not found: {tool_id}"))?
+            .clone();
+        drop(reg);
+        if !splash::is_splash_tool(&tool) {
+            return Err(format!("tool `{tool_id}` is not splash"));
+        }
+        splash::list_models(&tool).map_err(|e| e.to_string())
+    }
+
+    pub fn run(
+        &self,
+        tool_id: &str,
+        action_id: &str,
+        model: Option<&str>,
+    ) -> Result<ActionResult, String> {
+        let tool = {
+            let reg = self.registry.read();
+            reg.get(tool_id)
+                .cloned()
+                .ok_or_else(|| format!("tool not found: {tool_id}"))?
+        };
+        record_usage(tool_id, action_id);
+        let result = self
+            .runner
+            .run(&tool, action_id, model)
+            .map_err(|e| e.to_string())?;
+        self.bump();
+        Ok(result)
+    }
+
+    pub fn pin(&self, tool_id: &str) -> Result<Vec<ToolView>, String> {
+        let mut prefs = Prefs::load();
+        if self.registry.read().get(tool_id).is_none() {
+            return Err(format!("tool not found: {tool_id}"));
+        }
+        prefs.pin(tool_id);
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        Ok(self.list_tools())
+    }
+
+    pub fn unpin(&self, tool_id: &str) -> Result<Vec<ToolView>, String> {
+        let mut prefs = Prefs::load();
+        prefs.unpin(tool_id);
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        Ok(self.list_tools())
+    }
+
+    pub fn move_pin(&self, tool_id: &str, direction: &str) -> Result<Vec<ToolView>, String> {
+        let delta = match direction {
+            "up" => -1,
+            "down" => 1,
+            other => return Err(format!("direction must be up|down, got {other}")),
+        };
+        let mut prefs = Prefs::load();
+        prefs.move_pin(tool_id, delta).map_err(|e| e.to_string())?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        Ok(self.list_tools())
+    }
+
+    pub fn stats(&self) -> Vec<ToolScore> {
+        let prefs = Prefs::load();
+        let mut ids: Vec<String> = self
+            .registry
+            .read()
+            .tools
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        for id in &prefs.pinned {
+            if !ids.iter().any(|x| x == id) {
+                ids.push(id.clone());
+            }
+        }
+        for e in &prefs.usage {
+            if !ids.iter().any(|id| id == &e.tool) {
+                ids.push(e.tool.clone());
+            }
+        }
+        prefs.scores_summary(&ids)
+    }
+
+    pub fn clear_stats(&self) -> Result<(), String> {
+        let mut prefs = Prefs::load();
+        prefs.clear_usage();
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        Ok(())
+    }
+
+    pub fn prefs_info(&self) -> PrefsInfo {
+        PrefsInfo {
+            data_dir: crate::core::paths::resolve_data_dir()
+                .to_string_lossy()
+                .into(),
+            prefs: Prefs::path().to_string_lossy().into(),
+        }
+    }
+
+    pub fn get_autostart(&self) -> Result<AutostartStatus, String> {
+        autostart_status().map_err(|e| e.to_string())
+    }
+
+    pub fn set_autostart(&self, enabled: bool) -> Result<AutostartStatus, String> {
+        if enabled {
+            autostart_enable().map_err(|e| e.to_string())?;
+        } else {
+            autostart_disable().map_err(|e| e.to_string())?;
+        }
+        autostart_status().map_err(|e| e.to_string())
+    }
+
+    pub fn reload(&self) -> Result<Vec<ToolView>, String> {
+        self.reload_registry()?;
+        self.bump();
+        Ok(self.list_tools())
+    }
+}
+
+fn tool_view(
+    tool: &Tool,
+    busy: bool,
+    prefs: &Prefs,
+    status: ToolRuntimeStatus,
+    tools_dir: &std::path::Path,
+) -> ToolView {
+    let mut actions: Vec<ActionView> = tool
+        .actions
+        .iter()
+        .map(|a| ActionView {
+            id: a.id.clone(),
+            label: a.label.clone(),
+            model: a.model.clone(),
+        })
+        .collect();
+
+    let models = if splash::is_splash_tool(tool) {
+        splash::list_models(tool).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    if splash::is_splash_tool(tool) {
+        if !actions.iter().any(|a| a.id == "start") {
+            actions.insert(
+                0,
+                ActionView {
+                    id: "start".into(),
+                    label: "启动/切换模型".into(),
+                    model: None,
+                },
+            );
+        }
+        if !actions.iter().any(|a| a.id == "stop") {
+            actions.push(ActionView {
+                id: "stop".into(),
+                label: "停止".into(),
+                model: None,
+            });
+        }
+    }
+
+    ToolView {
+        id: tool.id.clone(),
+        name: tool.name.clone(),
+        icon: tool.icon.clone(),
+        icon_url: tool_icon_data_url(tool, tools_dir),
+        tool_type: match tool.tool_type {
+            ToolType::Command => "command",
+            ToolType::App => "app",
+            ToolType::Url => "url",
+            ToolType::Builtin => "builtin",
+            ToolType::Unknown => "unknown",
+        }
+        .into(),
+        actions,
+        models,
+        status,
+        busy,
+        pinned: prefs.is_pinned(&tool.id),
+        pin_index: prefs.pin_index(&tool.id),
+        usage_score: prefs.score_for(&tool.id),
+    }
+}
