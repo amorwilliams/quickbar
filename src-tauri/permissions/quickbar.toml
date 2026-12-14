@@ -1,0 +1,19 @@
+[[permission]]
+identifier = "allow-list-tools"
+description = "Allows listing registered tools"
+commands.allow = ["list_tools"]
+
+[[permission]]
+identifier = "allow-get-tool-status"
+description = "Allows reading tool runtime status"
+commands.allow = ["get_tool_status"]
+
+[[permission]]
+identifier = "allow-run-tool-action"
+description = "Allows running a tool action"
+commands.allow = ["run_tool_action"]
+
+[[permission]]
+identifier = "allow-reload-tools"
+description = "Allows reloading tool manifests from disk"
+commands.allow = ["reload_tools"]

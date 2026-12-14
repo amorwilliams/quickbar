@@ -1,0 +1,15 @@
+{
+  "name": "quickbar",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Personal tool tray panel (Tauri 2)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "cli": "cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar --"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

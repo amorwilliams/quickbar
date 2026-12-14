@@ -1,0 +1,19 @@
+id: splash
+name: Splash 本地 AI
+icon: splash.svg
+type: command
+actions:
+  # Note: bare `pi-splash run <model>` ends in `exec pi` (TUI). Tray/CLI start
+  # actions use scripts/splash-serve.sh which mirrors pi-splash's serve start.
+  - id: start
+    label: 启动 Qwen4
+    command: bash "$QUICKBAR_ROOT/scripts/splash-serve.sh" qwen4
+  - id: start-qwen38
+    label: 启动 Qwen3.8
+    command: bash "$QUICKBAR_ROOT/scripts/splash-serve.sh" qwen38
+  - id: stop
+    label: 停止
+    command: pi-splash stop
+status:
+  type: port
+  check: "http://127.0.0.1:11435"
