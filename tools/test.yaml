@@ -1,0 +1,11 @@
+id: test
+name: 测试工具
+type: command
+actions:
+  - id: notify
+    label: 发送通知
+    command: >-
+      osascript -e 'display notification "Quickbar 测试工具运行成功" with title "Quickbar"'
+  - id: calculator
+    label: 打开计算器
+    command: open -a Calculator
