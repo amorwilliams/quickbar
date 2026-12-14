@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use quickbar_lib::core::{
-    load_tools, probe_tool_status, resolve_tools_dir, run_action_with_model, splash,
+    load_tools, probe_tool_status, record_usage, resolve_data_dir, resolve_tools_dir, sort_tools,
+    Prefs, run_action_with_model, splash,
 };
 use serde::Serialize;
 use std::process::ExitCode;
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 #[command(
     name = "quickbar",
     version,
-    about = "Quickbar CLI — list / status / run / models"
+    about = "Quickbar CLI — list / status / run / models / pin / stats"
 )]
 struct Cli {
     /// Emit JSON instead of human-readable text
@@ -20,13 +21,17 @@ struct Cli {
     #[arg(long, global = true)]
     tools_dir: Option<String>,
 
+    /// Override prefs/data directory (also reads QUICKBAR_DATA)
+    #[arg(long, global = true)]
+    data_dir: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// List registered tools and their actions (includes runtime status)
+    /// List registered tools (sorted: pinned → usage → status)
     List,
     /// Show runtime status for one tool or all tools
     Status {
@@ -39,23 +44,79 @@ enum Commands {
         #[arg(default_value = "splash")]
         tool: String,
     },
-    /// Trigger a tool action
+    /// Trigger a tool action (records usage)
     Run {
         /// Tool id
         tool: String,
         /// Action id (`start` / `stop` for splash)
         action: String,
         /// Model id/label/api-id for `splash start` (optional).
-        /// If omitted and Splash is already running, prints current status;
-        /// if stopped, starts the first discovered model.
         model: Option<String>,
     },
+    /// Pin a tool to the top (manual order among pins)
+    Pin {
+        tool: String,
+    },
+    /// Remove a tool from the pinned list
+    Unpin {
+        tool: String,
+    },
+    /// Move a pinned tool up or down
+    Move {
+        tool: String,
+        /// `up` or `down`
+        direction: String,
+    },
+    /// Show usage scores / pin state (or clear with --clear)
+    Stats {
+        /// Clear all usage events (pins kept)
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Print preferences file path and data directory
+    Prefs,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Some(dir) = &cli.tools_dir {
         std::env::set_var("QUICKBAR_TOOLS", dir);
+    }
+    if let Some(dir) = &cli.data_dir {
+        std::env::set_var("QUICKBAR_DATA", dir);
+    }
+
+    // Prefs-only commands do not need a tools dir.
+    match &cli.command {
+        Commands::Prefs => {
+            let dir = resolve_data_dir();
+            let path = Prefs::path();
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "data_dir": dir, "prefs": path })
+                );
+            } else {
+                println!("data_dir  {}", dir.display());
+                println!("prefs     {}", path.display());
+            }
+            return ExitCode::SUCCESS;
+        }
+        Commands::Stats { clear } if *clear => {
+            let mut prefs = Prefs::load();
+            prefs.clear_usage();
+            if let Err(e) = prefs.save() {
+                emit_err(&cli, &e.to_string());
+                return ExitCode::from(3);
+            }
+            if cli.json {
+                println!("{}", serde_json::json!({ "ok": true, "cleared": true }));
+            } else {
+                println!("usage stats cleared ({})", Prefs::path().display());
+            }
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
     }
 
     let tools_dir = resolve_tools_dir();
@@ -85,12 +146,18 @@ fn main() -> ExitCode {
                 tool_type: String,
                 #[serde(skip_serializing_if = "Option::is_none")]
                 plugin: Option<&'a str>,
+                pinned: bool,
+                usage_score: f64,
                 actions: Vec<ActionOut<'a>>,
                 status: quickbar_lib::core::ToolRuntimeStatus,
             }
 
-            let out: Vec<ToolOut> = registry
-                .tools
+            let prefs = Prefs::load();
+            let mut tools = registry.tools.clone();
+            let statuses: Vec<_> = tools.iter().map(probe_tool_status).collect();
+            sort_tools(&mut tools, &prefs, &statuses);
+
+            let out: Vec<ToolOut> = tools
                 .iter()
                 .map(|t| {
                     let mut actions: Vec<ActionOut> = t
@@ -110,6 +177,11 @@ fn main() -> ExitCode {
                             },
                         );
                     }
+                    let status = statuses
+                        .iter()
+                        .find(|s| s.tool_id == t.id)
+                        .cloned()
+                        .unwrap_or_else(|| probe_tool_status(t));
                     ToolOut {
                         id: &t.id,
                         name: &t.name,
@@ -121,8 +193,10 @@ fn main() -> ExitCode {
                             quickbar_lib::core::ToolType::Unknown => "unknown".into(),
                         },
                         plugin: t.plugin.as_deref(),
+                        pinned: prefs.is_pinned(&t.id),
+                        usage_score: prefs.score_for(&t.id),
                         actions,
-                        status: probe_tool_status(t),
+                        status,
                     }
                 })
                 .collect();
@@ -140,8 +214,14 @@ fn main() -> ExitCode {
                         .as_ref()
                         .map(|d| format!(" · {d}"))
                         .unwrap_or_default();
+                    let pin = if t.pinned { "★" } else { " " };
+                    let score = if t.usage_score.abs() < 1e-9 {
+                        0.0
+                    } else {
+                        t.usage_score
+                    };
                     println!(
-                        "{}  {}  [{}]  {}{}",
+                        "{pin} {}  {}  [{}]  score={score:.2}  {}{}",
                         t.id, t.name, t.tool_type, st.label, detail
                     );
                     for a in &t.actions {
@@ -237,6 +317,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
+            record_usage(tool, action);
             match run_action_with_model(t, action, model.as_deref()) {
                 Ok(result) => {
                     if cli.json {
@@ -252,6 +333,116 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Commands::Pin { tool } => {
+            if registry.get(tool).is_none() {
+                emit_err(&cli, &format!("tool not found: {tool}"));
+                return ExitCode::from(2);
+            }
+            let mut prefs = Prefs::load();
+            let added = prefs.pin(tool);
+            if let Err(e) = prefs.save() {
+                emit_err(&cli, &e.to_string());
+                return ExitCode::from(3);
+            }
+            if cli.json {
+                println!("{}", serde_json::json!({ "ok": true, "pinned": tool, "added": added }));
+            } else if added {
+                println!("pinned {tool}");
+            } else {
+                println!("{tool} already pinned");
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Unpin { tool } => {
+            let mut prefs = Prefs::load();
+            let removed = prefs.unpin(tool);
+            if let Err(e) = prefs.save() {
+                emit_err(&cli, &e.to_string());
+                return ExitCode::from(3);
+            }
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "unpinned": tool, "removed": removed })
+                );
+            } else if removed {
+                println!("unpinned {tool}");
+            } else {
+                println!("{tool} was not pinned");
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Move { tool, direction } => {
+            let delta = match direction.as_str() {
+                "up" => -1,
+                "down" => 1,
+                other => {
+                    emit_err(&cli, &format!("direction must be up|down, got {other}"));
+                    return ExitCode::from(2);
+                }
+            };
+            let mut prefs = Prefs::load();
+            if let Err(e) = prefs.move_pin(tool, delta) {
+                emit_err(&cli, &e.to_string());
+                return ExitCode::from(2);
+            }
+            if let Err(e) = prefs.save() {
+                emit_err(&cli, &e.to_string());
+                return ExitCode::from(3);
+            }
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "tool": tool, "direction": direction, "pinned": prefs.pinned })
+                );
+            } else {
+                println!("moved {tool} {direction}: {}", prefs.pinned.join(", "));
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Stats { clear: false } => {
+            let prefs = Prefs::load();
+            let mut ids: Vec<String> = registry.tools.iter().map(|t| t.id.clone()).collect();
+            for e in &prefs.usage {
+                if !ids.iter().any(|id| id == &e.tool) {
+                    ids.push(e.tool.clone());
+                }
+            }
+            for id in &prefs.pinned {
+                if !ids.iter().any(|x| x == id) {
+                    ids.push(id.clone());
+                }
+            }
+            let summary = prefs.scores_summary(&ids);
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "prefs": Prefs::path(),
+                        "pinned": prefs.pinned,
+                        "events": prefs.usage.len(),
+                        "tools": summary,
+                    })
+                );
+            } else {
+                println!("prefs  {}", Prefs::path().display());
+                println!("events {}", prefs.usage.len());
+                if prefs.pinned.is_empty() {
+                    println!("pinned (none)");
+                } else {
+                    println!("pinned {}", prefs.pinned.join(", "));
+                }
+                for s in &summary {
+                    let pin = if s.pinned { "★" } else { " " };
+                    println!(
+                        "{pin} {:<16} score={:.3}  events={}",
+                        s.tool_id, s.score, s.events
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Stats { clear: true } | Commands::Prefs => unreachable!(),
     }
 }
 

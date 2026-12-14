@@ -1,6 +1,7 @@
 const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
 const footerNote = document.getElementById("footer-note");
+const searchInput = document.getElementById("search-input");
 
 /** @type {Map<string, string>} toolId -> loading key */
 const loading = new Map();
@@ -8,7 +9,9 @@ const loading = new Map();
 const errors = new Map();
 
 let refreshInFlight = null;
+/** @type {any[]} */
 let lastTools = [];
+let searchQuery = "";
 
 function invoke(cmd, args = {}) {
   const api = window.__TAURI__;
@@ -80,6 +83,44 @@ function shortModelLabel(label) {
   return s.length > 12 ? `${s.slice(0, 11)}…` : s;
 }
 
+function toolMatches(tool, q) {
+  if (!q) return true;
+  const hay = [
+    tool.id,
+    tool.name,
+    ...(tool.actions || []).map((a) => a.label),
+    ...(tool.actions || []).map((a) => a.id),
+    ...(tool.models || []).map((m) => m.label),
+    ...(tool.models || []).map((m) => m.id),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(q);
+}
+
+/**
+ * Default action for Enter on a filtered tool:
+ * - Splash / tools with models: start the first model (prefer inactive if one is active).
+ * - Else first non-stop action, else first action.
+ */
+function defaultAction(tool) {
+  const models = tool.models || [];
+  if (models.length) {
+    const inactive = models.find((m) => !m.active);
+    const pick = inactive || models[0];
+    return { actionId: "start", model: pick.id };
+  }
+  const actions = tool.actions || [];
+  const prefer = actions.find((a) => a.id !== "stop") || actions[0];
+  if (!prefer) return null;
+  return { actionId: prefer.id, model: prefer.model || undefined };
+}
+
+function visibleTools() {
+  const q = searchQuery.trim().toLowerCase();
+  return lastTools.filter((t) => toolMatches(t, q));
+}
+
 function renderTools(tools) {
   lastTools = tools;
   if (!tools || tools.length === 0) {
@@ -87,8 +128,16 @@ function renderTools(tools) {
     return;
   }
 
+  const q = searchQuery.trim().toLowerCase();
+  const matched = tools.filter((t) => toolMatches(t, q));
+  if (q && matched.length === 0) {
+    listEl.innerHTML = `<p class="empty">无匹配「${escapeHtml(searchQuery.trim())}」</p>`;
+    return;
+  }
+
   listEl.innerHTML = tools
     .map((tool) => {
+      const hide = q && !toolMatches(tool, q);
       const busy = tool.busy || loading.has(tool.id);
       const activeKey = loading.get(tool.id);
       const progress = progressStatus(tool, activeKey);
@@ -100,6 +149,17 @@ function renderTools(tools) {
           : tool.status?.label || statusText;
       const dotKind = progress ? progress.kind : tool.status?.kind;
       const errText = errors.get(tool.id) || "";
+      const pinned = !!tool.pinned;
+      const pinControls = pinned
+        ? `<span class="pin-controls">
+            <button type="button" class="pin-move" data-move="up" data-tool="${escapeAttr(
+              tool.id
+            )}" title="上移">↑</button>
+            <button type="button" class="pin-move" data-move="down" data-tool="${escapeAttr(
+              tool.id
+            )}" title="下移">↓</button>
+          </span>`
+        : "";
 
       const modelBtns = (tool.models || [])
         .map((m) => {
@@ -138,8 +198,14 @@ function renderTools(tools) {
         .join("");
 
       return `
-        <section class="tool" data-tool-id="${escapeAttr(tool.id)}">
+        <section class="tool${hide ? " hidden-by-search" : ""}" data-tool-id="${escapeAttr(
+          tool.id
+        )}">
           <div class="tool-row">
+            <button type="button" class="pin-btn${pinned ? " pinned" : ""}" data-tool="${escapeAttr(
+              tool.id
+            )}" title="${pinned ? "取消收藏" : "收藏"}">${pinned ? "★" : "☆"}</button>
+            ${pinControls}
             <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
               tool.name
             )}</div>
@@ -160,6 +226,12 @@ function renderTools(tools) {
     btn.addEventListener("click", () =>
       onAction(btn.dataset.tool, btn.dataset.action, btn.dataset.model)
     );
+  });
+  listEl.querySelectorAll(".pin-btn").forEach((btn) => {
+    btn.addEventListener("click", () => onTogglePin(btn.dataset.tool));
+  });
+  listEl.querySelectorAll(".pin-move").forEach((btn) => {
+    btn.addEventListener("click", () => onMovePin(btn.dataset.tool, btn.dataset.move));
   });
 }
 
@@ -186,11 +258,15 @@ async function refresh() {
       }
       renderTools(tools);
       const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
+      const pinnedN = tools.filter((t) => t.pinned).length;
       const busyN = loading.size;
+      const filterNote = searchQuery.trim()
+        ? ` · 过滤 ${visibleTools().length}/${tools.length}`
+        : "";
       footerNote.textContent =
         busyN > 0
-          ? `${tools.length} 工具 · ${modelCount} 模型 · 执行中…`
-          : `${tools.length} 工具 · ${modelCount} 模型`;
+          ? `${tools.length} 工具 · ${pinnedN} 收藏 · 执行中…${filterNote}`
+          : `${tools.length} 工具 · ${pinnedN} 收藏 · ${modelCount} 模型${filterNote}`;
     } catch (err) {
       // Keep last render if a refresh fails mid-action.
       if (!lastTools.length) {
@@ -231,6 +307,69 @@ async function onAction(toolId, actionId, model) {
   }
 }
 
+async function onTogglePin(toolId) {
+  const tool = lastTools.find((t) => t.id === toolId);
+  try {
+    const tools = tool?.pinned
+      ? await invoke("unpin_tool", { toolId })
+      : await invoke("pin_tool", { toolId });
+    for (const t of tools) {
+      if (loading.has(t.id)) t.busy = true;
+    }
+    renderTools(tools);
+  } catch (err) {
+    errors.set(toolId, String(err));
+    renderTools(lastTools);
+  }
+}
+
+async function onMovePin(toolId, direction) {
+  try {
+    const tools = await invoke("move_pinned_tool", { toolId, direction });
+    for (const t of tools) {
+      if (loading.has(t.id)) t.busy = true;
+    }
+    renderTools(tools);
+  } catch (err) {
+    errors.set(toolId, String(err));
+    renderTools(lastTools);
+  }
+}
+
+function focusSearch() {
+  if (!searchInput) return;
+  searchInput.focus();
+  searchInput.select();
+}
+
+if (searchInput) {
+  searchInput.addEventListener("input", () => {
+    searchQuery = searchInput.value;
+    renderTools(lastTools);
+  });
+  searchInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      if (searchInput.value) {
+        searchInput.value = "";
+        searchQuery = "";
+        renderTools(lastTools);
+      } else if (typeof window.__TAURI__?.core?.invoke === "function") {
+        invoke("hide_panel").catch(() => {});
+      }
+      return;
+    }
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      const first = visibleTools()[0];
+      if (!first) return;
+      const def = defaultAction(first);
+      if (!def) return;
+      onAction(first.id, def.actionId, def.model);
+    }
+  });
+}
+
 reloadBtn.addEventListener("click", async () => {
   try {
     await invoke("reload_tools");
@@ -261,6 +400,10 @@ async function boot() {
   await listen("tools-changed", () => {
     refresh();
   });
+  await listen("panel-shown", () => {
+    refresh();
+    focusSearch();
+  });
   // Poll keeps running during actions; renderTools prefers loading-map
   // progress copy so stale "运行中" probe results cannot overwrite it.
   setInterval(() => {
@@ -269,3 +412,18 @@ async function boot() {
 }
 
 boot();
+
+// Expose helpers for headless preview checks.
+window.__QUICKBAR_UI__ = {
+  toolMatches,
+  defaultAction,
+  visibleTools,
+  get lastTools() {
+    return lastTools;
+  },
+  setSearch(q) {
+    searchQuery = q;
+    if (searchInput) searchInput.value = q;
+    renderTools(lastTools);
+  },
+};

@@ -1,0 +1,392 @@
+//! Local preferences: pinned order + usage events for self-organizing sort.
+//!
+//! File: `<data_dir>/preferences.json` (see [`crate::core::paths::resolve_data_dir`]).
+//! Override data dir with `QUICKBAR_DATA`.
+//!
+//! ## Usage score (unpinned tools)
+//! Each recorded click adds `0.5.powf(age_hours / HALF_LIFE_HOURS)` with
+//! `HALF_LIFE_HOURS = 72`. Older clicks decay; recent ones dominate.
+//! Events older than 90 days are dropped on save (cap 5000 retained).
+//!
+//! ## Sort order
+//! 1. Pinned tools in stored order (manual up/down).
+//! 2. Unpinned by usage score (desc).
+//! 3. Tie-break among similar scores: **stopped/unknown** (status-probed)
+//!    before **running**, then tools without status — so a stopped Splash
+//!    surfaces as a reminder when scores are close; within the same status
+//!    band, higher score still wins. Final tie-break: tool id.
+
+use crate::core::paths::{prefs_path, resolve_data_dir};
+use crate::core::registry::Tool;
+use crate::core::status::{StatusKind, ToolRuntimeStatus};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const PREFS_VERSION: u32 = 1;
+const HALF_LIFE_HOURS: f64 = 72.0;
+const MAX_EVENTS: usize = 5000;
+const MAX_AGE_SECS: u64 = 90 * 24 * 3600;
+/// Status tie-break only applies when scores differ by less than this.
+const SCORE_EPS: f64 = 0.05;
+
+static IO_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Prefs {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    /// Pinned tool ids, front-to-back display order.
+    #[serde(default)]
+    pub pinned: Vec<String>,
+    #[serde(default)]
+    pub usage: Vec<UsageEvent>,
+}
+
+fn default_version() -> u32 {
+    PREFS_VERSION
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UsageEvent {
+    /// Unix seconds.
+    pub ts: u64,
+    pub tool: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolScore {
+    pub tool_id: String,
+    pub pinned: bool,
+    pub pin_index: Option<usize>,
+    pub score: f64,
+    pub events: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrefsError {
+    #[error("{0}")]
+    Message(String),
+}
+
+impl Prefs {
+    pub fn load() -> Self {
+        let _guard = IO_LOCK.lock();
+        load_unlocked()
+    }
+
+    pub fn save(&self) -> Result<(), PrefsError> {
+        let _guard = IO_LOCK.lock();
+        save_unlocked(self)
+    }
+
+    pub fn data_dir() -> PathBuf {
+        resolve_data_dir()
+    }
+
+    pub fn path() -> PathBuf {
+        prefs_path()
+    }
+
+    pub fn pin(&mut self, tool_id: &str) -> bool {
+        if self.pinned.iter().any(|id| id == tool_id) {
+            return false;
+        }
+        self.pinned.push(tool_id.to_string());
+        true
+    }
+
+    pub fn unpin(&mut self, tool_id: &str) -> bool {
+        let before = self.pinned.len();
+        self.pinned.retain(|id| id != tool_id);
+        self.pinned.len() != before
+    }
+
+    /// Move a pinned tool up (`-1`) or down (`+1`) in the pinned list.
+    pub fn move_pin(&mut self, tool_id: &str, delta: i32) -> Result<(), PrefsError> {
+        let Some(idx) = self.pinned.iter().position(|id| id == tool_id) else {
+            return Err(PrefsError::Message(format!(
+                "tool `{tool_id}` is not pinned"
+            )));
+        };
+        let target = idx as i32 + delta;
+        if target < 0 || target as usize >= self.pinned.len() {
+            return Ok(()); // already at edge
+        }
+        self.pinned.swap(idx, target as usize);
+        Ok(())
+    }
+
+    pub fn record(&mut self, tool_id: &str, action_id: &str) {
+        let ts = now_secs();
+        self.usage.push(UsageEvent {
+            ts,
+            tool: tool_id.to_string(),
+            action: action_id.to_string(),
+        });
+        self.trim_usage();
+    }
+
+    pub fn clear_usage(&mut self) {
+        self.usage.clear();
+    }
+
+    pub fn trim_usage(&mut self) {
+        let cutoff = now_secs().saturating_sub(MAX_AGE_SECS);
+        self.usage.retain(|e| e.ts >= cutoff);
+        if self.usage.len() > MAX_EVENTS {
+            let skip = self.usage.len() - MAX_EVENTS;
+            self.usage.drain(0..skip);
+        }
+    }
+
+    pub fn score_for(&self, tool_id: &str) -> f64 {
+        let now = now_secs();
+        self.usage
+            .iter()
+            .filter(|e| e.tool == tool_id)
+            .map(|e| {
+                let age_h = now.saturating_sub(e.ts) as f64 / 3600.0;
+                0.5_f64.powf(age_h / HALF_LIFE_HOURS)
+            })
+            .sum()
+    }
+
+    pub fn event_count(&self, tool_id: &str) -> usize {
+        self.usage.iter().filter(|e| e.tool == tool_id).count()
+    }
+
+    pub fn is_pinned(&self, tool_id: &str) -> bool {
+        self.pinned.iter().any(|id| id == tool_id)
+    }
+
+    pub fn pin_index(&self, tool_id: &str) -> Option<usize> {
+        self.pinned.iter().position(|id| id == tool_id)
+    }
+
+    pub fn scores_summary(&self, tool_ids: &[String]) -> Vec<ToolScore> {
+        let mut out: Vec<ToolScore> = tool_ids
+            .iter()
+            .map(|id| ToolScore {
+                tool_id: id.clone(),
+                pinned: self.is_pinned(id),
+                pin_index: self.pin_index(id),
+                score: self.score_for(id),
+                events: self.event_count(id),
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| match (a.pin_index, b.pin_index) {
+                    (Some(i), Some(j)) => i.cmp(&j),
+                    _ => b
+                        .score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| a.tool_id.cmp(&b.tool_id)),
+                })
+        });
+        out
+    }
+}
+
+fn load_unlocked() -> Prefs {
+    let path = prefs_path();
+    match fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str::<Prefs>(&raw) {
+            Ok(mut prefs) => {
+                prefs.version = PREFS_VERSION;
+                prefs.trim_usage();
+                // Drop pin entries that look empty.
+                prefs.pinned.retain(|id| !id.trim().is_empty());
+                prefs
+            }
+            Err(e) => {
+                eprintln!(
+                    "quickbar: preferences corrupt ({}), using defaults: {}",
+                    path.display(),
+                    e
+                );
+                Prefs {
+                    version: PREFS_VERSION,
+                    ..Default::default()
+                }
+            }
+        },
+        Err(_) => Prefs {
+            version: PREFS_VERSION,
+            ..Default::default()
+        },
+    }
+}
+
+fn save_unlocked(prefs: &Prefs) -> Result<(), PrefsError> {
+    let dir = resolve_data_dir();
+    fs::create_dir_all(&dir).map_err(|e| {
+        PrefsError::Message(format!("create data dir {}: {e}", dir.display()))
+    })?;
+    let path = prefs_path();
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(prefs)
+        .map_err(|e| PrefsError::Message(format!("serialize prefs: {e}")))?;
+    {
+        let mut f = fs::File::create(&tmp)
+            .map_err(|e| PrefsError::Message(format!("write {}: {e}", tmp.display())))?;
+        f.write_all(json.as_bytes())
+            .map_err(|e| PrefsError::Message(format!("write {}: {e}", tmp.display())))?;
+        f.write_all(b"\n")
+            .map_err(|e| PrefsError::Message(format!("write {}: {e}", tmp.display())))?;
+    }
+    fs::rename(&tmp, &path)
+        .map_err(|e| PrefsError::Message(format!("rename prefs: {e}")))?;
+    Ok(())
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Status attention rank for tie-break (higher = earlier in list).
+/// Stopped/unknown status-probed tools remind the user; running next; no-status last.
+fn status_attention(status: &ToolRuntimeStatus, has_status_spec: bool) -> u8 {
+    if !has_status_spec && matches!(status.kind, StatusKind::Unknown) {
+        return 0;
+    }
+    match status.kind {
+        StatusKind::Stopped => 3,
+        StatusKind::Unknown => 2,
+        StatusKind::Running => 1,
+    }
+}
+
+/// Sort tools in place: pinned order, then usage + status tie-break.
+pub fn sort_tools(tools: &mut [Tool], prefs: &Prefs, statuses: &[ToolRuntimeStatus]) {
+    let status_map: std::collections::HashMap<&str, &ToolRuntimeStatus> = statuses
+        .iter()
+        .map(|s| (s.tool_id.as_str(), s))
+        .collect();
+
+    tools.sort_by(|a, b| {
+        let a_pin = prefs.pin_index(&a.id);
+        let b_pin = prefs.pin_index(&b.id);
+        match (a_pin, b_pin) {
+            (Some(i), Some(j)) => i.cmp(&j),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => {
+                let sa = prefs.score_for(&a.id);
+                let sb = prefs.score_for(&b.id);
+                let score_ord = sb
+                    .partial_cmp(&sa)
+                    .unwrap_or(std::cmp::Ordering::Equal);
+                if score_ord != std::cmp::Ordering::Equal && (sa - sb).abs() >= SCORE_EPS {
+                    return score_ord;
+                }
+                // Close scores: status attention, then score, then id.
+                let sta = status_map.get(a.id.as_str());
+                let stb = status_map.get(b.id.as_str());
+                let has_a = a.status.is_some() || crate::core::splash::is_splash_tool(a);
+                let has_b = b.status.is_some() || crate::core::splash::is_splash_tool(b);
+                let att_a = sta.map(|s| status_attention(s, has_a)).unwrap_or(0);
+                let att_b = stb.map(|s| status_attention(s, has_b)).unwrap_or(0);
+                att_b
+                    .cmp(&att_a)
+                    .then_with(|| score_ord)
+                    .then_with(|| a.id.cmp(&b.id))
+            }
+        }
+    });
+}
+
+/// Record usage and persist. Best-effort: logs on failure.
+pub fn record_usage(tool_id: &str, action_id: &str) {
+    let mut prefs = Prefs::load();
+    prefs.record(tool_id, action_id);
+    if let Err(e) = prefs.save() {
+        eprintln!("quickbar: failed to save usage: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::registry::{Tool, ToolType};
+    use crate::core::status::{StatusKind, ToolRuntimeStatus};
+
+    fn tool(id: &str) -> Tool {
+        Tool {
+            id: id.into(),
+            name: id.into(),
+            icon: None,
+            tool_type: ToolType::Command,
+            plugin: None,
+            port: None,
+            binary: None,
+            models_root: None,
+            draft_root: None,
+            models: vec![],
+            actions: vec![],
+            status: None,
+            source_path: None,
+        }
+    }
+
+    fn st(id: &str, kind: StatusKind) -> ToolRuntimeStatus {
+        ToolRuntimeStatus {
+            tool_id: id.into(),
+            kind,
+            label: "x".into(),
+            detail: None,
+            model: None,
+            extras: None,
+        }
+    }
+
+    #[test]
+    fn pinned_before_unpinned_and_order() {
+        let mut prefs = Prefs::default();
+        prefs.pinned = vec!["b".into(), "a".into()];
+        let mut tools = vec![tool("c"), tool("a"), tool("b")];
+        let statuses = vec![st("a", StatusKind::Unknown), st("b", StatusKind::Unknown), st("c", StatusKind::Unknown)];
+        sort_tools(&mut tools, &prefs, &statuses);
+        assert_eq!(
+            tools.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a", "c"]
+        );
+    }
+
+    #[test]
+    fn usage_score_orders_unpinned() {
+        let mut prefs = Prefs::default();
+        let now = now_secs();
+        prefs.usage = vec![
+            UsageEvent {
+                ts: now,
+                tool: "hot".into(),
+                action: "x".into(),
+            },
+            UsageEvent {
+                ts: now,
+                tool: "hot".into(),
+                action: "x".into(),
+            },
+            UsageEvent {
+                ts: now - 3600,
+                tool: "cold".into(),
+                action: "x".into(),
+            },
+        ];
+        let mut tools = vec![tool("cold"), tool("hot")];
+        let statuses = vec![st("cold", StatusKind::Unknown), st("hot", StatusKind::Unknown)];
+        sort_tools(&mut tools, &prefs, &statuses);
+        assert_eq!(tools[0].id, "hot");
+    }
+}

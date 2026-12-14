@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Quickbar M3 UI check</title>
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      html,
+      body {
+        width: 300px;
+        height: 420px;
+      }
+      #log {
+        position: fixed;
+        left: 4px;
+        bottom: 28px;
+        right: 4px;
+        font-size: 9px;
+        color: #6ee7b7;
+        background: rgba(0, 0, 0, 0.55);
+        padding: 2px 4px;
+        border-radius: 3px;
+        z-index: 9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="titlebar">
+      <div class="brand">
+        <span class="logo"></span>
+        <span class="title">Quickbar</span>
+      </div>
+      <button id="btn-reload" class="icon-btn" type="button">↻</button>
+    </header>
+    <div class="search-row">
+      <input
+        id="search-input"
+        class="search-input"
+        type="search"
+        placeholder="搜索工具 / 动作 · 回车执行"
+        autocomplete="off"
+      />
+    </div>
+    <main id="tool-list" class="tool-list"></main>
+    <footer class="footer"><span id="footer-note">m3 check</span></footer>
+    <div id="log">ready</div>
+    <script>
+      const logEl = document.getElementById("log");
+      window.__CHECK__ = { result: "RUNNING" };
+
+      let tools = [
+        {
+          id: "splash",
+          name: "Splash 本地 AI",
+          busy: false,
+          pinned: false,
+          usage_score: 0.2,
+          status: { kind: "running", label: "运行中", model: "local/qwen4" },
+          models: [
+            { id: "qwen4", label: "Qwen4", model: "local/qwen4", active: true },
+            { id: "qwen3", label: "Qwen3", model: "local/qwen3", active: false },
+          ],
+          actions: [{ id: "stop", label: "停止" }],
+        },
+        {
+          id: "test",
+          name: "测试工具",
+          busy: false,
+          pinned: true,
+          pin_index: 0,
+          usage_score: 1.5,
+          status: { kind: "unknown", label: "无状态" },
+          models: [],
+          actions: [
+            { id: "notify", label: "发送通知" },
+            { id: "calculator", label: "打开计算器" },
+          ],
+        },
+      ];
+
+      // Sorted as backend would: pinned test first.
+      tools = [tools[1], tools[0]];
+
+      window.__QUICKBAR_MOCK_INVOKE__ = async function (cmd, args) {
+        if (cmd === "list_tools") return JSON.parse(JSON.stringify(tools));
+        if (cmd === "pin_tool") {
+          const t = tools.find((x) => x.id === args.toolId);
+          if (t) {
+            t.pinned = true;
+            t.pin_index = 0;
+          }
+          tools.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+          return JSON.parse(JSON.stringify(tools));
+        }
+        if (cmd === "unpin_tool") {
+          const t = tools.find((x) => x.id === args.toolId);
+          if (t) {
+            t.pinned = false;
+            t.pin_index = null;
+          }
+          return JSON.parse(JSON.stringify(tools));
+        }
+        if (cmd === "move_pinned_tool") return JSON.parse(JSON.stringify(tools));
+        if (cmd === "run_tool_action") {
+          window.__lastRun = { ...args };
+          return { ok: true, message: "ok" };
+        }
+        if (cmd === "hide_panel") {
+          window.__hidden = true;
+          return null;
+        }
+        if (cmd === "reload_tools") return JSON.parse(JSON.stringify(tools));
+        return null;
+      };
+    </script>
+    <script src="app.js"></script>
+    <script>
+      setTimeout(async () => {
+        const fails = [];
+        const order = [...document.querySelectorAll("[data-tool-id]")].map((el) =>
+          el.getAttribute("data-tool-id")
+        );
+        if (order[0] !== "test") fails.push("pin order expected test first got " + order);
+
+        const star = document.querySelector('.pin-btn[data-tool="test"]');
+        if (!star?.classList.contains("pinned")) fails.push("test star not pinned");
+
+        window.__QUICKBAR_UI__.setSearch("计算");
+        const vis = window.__QUICKBAR_UI__.visibleTools().map((t) => t.id);
+        if (!(vis.length === 1 && vis[0] === "test")) {
+          fails.push("search 计算 expected [test] got " + JSON.stringify(vis));
+        }
+
+        const input = document.getElementById("search-input");
+        input.value = "测试";
+        window.__QUICKBAR_UI__.setSearch("测试");
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 50));
+        if (
+          !window.__lastRun ||
+          window.__lastRun.toolId !== "test" ||
+          window.__lastRun.actionId !== "notify"
+        ) {
+          fails.push("Enter should run test/notify got " + JSON.stringify(window.__lastRun));
+        }
+
+        window.__QUICKBAR_UI__.setSearch("splash");
+        const def = window.__QUICKBAR_UI__.defaultAction(
+          window.__QUICKBAR_UI__.visibleTools()[0]
+        );
+        if (!(def?.actionId === "start" && def.model === "qwen3")) {
+          fails.push("splash default should start inactive model got " + JSON.stringify(def));
+        }
+
+        input.value = "x";
+        window.__QUICKBAR_UI__.setSearch("x");
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+        if (input.value !== "") fails.push("Esc should clear search");
+
+        window.__CHECK__.result = fails.length
+          ? "FAIL " + fails.join("; ")
+          : "PASS pin+search+enter+esc";
+        logEl.textContent = window.__CHECK__.result;
+        document.title = window.__CHECK__.result;
+      }, 300);
+    </script>
+  </body>
+</html>

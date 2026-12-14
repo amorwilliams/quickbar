@@ -1,7 +1,8 @@
 pub mod core;
 
 use core::{
-    probe_tool_status, resolve_tools_dir, ActionRunner, Tool, ToolRegistry, ToolRuntimeStatus,
+    probe_tool_status, record_usage, resolve_tools_dir, sort_tools, ActionRunner, Prefs, Tool,
+    ToolRegistry, ToolRuntimeStatus, ToolScore,
 };
 
 use parking_lot::RwLock;
@@ -36,6 +37,10 @@ struct ToolView {
     models: Vec<core::ModelListing>,
     status: ToolRuntimeStatus,
     busy: bool,
+    pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin_index: Option<usize>,
+    usage_score: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -58,10 +63,21 @@ where
 }
 
 fn build_tool_views(state: &AppState) -> Vec<ToolView> {
+    let prefs = Prefs::load();
     let reg = state.registry.read();
-    reg.tools
+    let mut tools = reg.tools.clone();
+    let statuses: Vec<ToolRuntimeStatus> = tools.iter().map(probe_tool_status).collect();
+    sort_tools(&mut tools, &prefs, &statuses);
+    tools
         .iter()
-        .map(|t| tool_view(t, state.runner.is_busy(&t.id)))
+        .map(|t| {
+            let status = statuses
+                .iter()
+                .find(|s| s.tool_id == t.id)
+                .cloned()
+                .unwrap_or_else(|| probe_tool_status(t));
+            tool_view(t, state.runner.is_busy(&t.id), &prefs, status)
+        })
         .collect()
 }
 
@@ -110,12 +126,102 @@ async fn run_tool_action(
                 .cloned()
                 .ok_or_else(|| format!("tool not found: {tool_id}"))?
         };
+        // Every click counts toward usage (success or failure).
+        record_usage(&tool_id, &action_id);
         state
             .runner
             .run(&tool, &action_id, model.as_deref())
             .map_err(|e| e.to_string())
     })
     .await
+}
+
+#[tauri::command]
+async fn pin_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+) -> Result<Vec<ToolView>, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let mut prefs = Prefs::load();
+        if state.registry.read().get(&tool_id).is_none() {
+            return Err(format!("tool not found: {tool_id}"));
+        }
+        prefs.pin(&tool_id);
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(build_tool_views(&state))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn unpin_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+) -> Result<Vec<ToolView>, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let mut prefs = Prefs::load();
+        prefs.unpin(&tool_id);
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(build_tool_views(&state))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn move_pinned_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+    direction: String,
+) -> Result<Vec<ToolView>, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let delta = match direction.as_str() {
+            "up" => -1,
+            "down" => 1,
+            other => return Err(format!("direction must be up|down, got {other}")),
+        };
+        let mut prefs = Prefs::load();
+        prefs.move_pin(&tool_id, delta).map_err(|e| e.to_string())?;
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(build_tool_views(&state))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn usage_stats() -> Result<Vec<ToolScore>, String> {
+    blocking(move || {
+        let prefs = Prefs::load();
+        // Include every tool id that appears in pins or usage.
+        let mut ids: Vec<String> = prefs.pinned.clone();
+        for e in &prefs.usage {
+            if !ids.iter().any(|id| id == &e.tool) {
+                ids.push(e.tool.clone());
+            }
+        }
+        Ok(prefs.scores_summary(&ids))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn clear_usage_stats() -> Result<(), String> {
+    blocking(move || {
+        let mut prefs = Prefs::load();
+        prefs.clear_usage();
+        prefs.save().map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn hide_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -155,7 +261,12 @@ async fn reload_tools(
     Ok(views)
 }
 
-fn tool_view(tool: &Tool, busy: bool) -> ToolView {
+fn tool_view(
+    tool: &Tool,
+    busy: bool,
+    prefs: &Prefs,
+    status: ToolRuntimeStatus,
+) -> ToolView {
     let mut actions: Vec<ActionView> = tool
         .actions
         .iter()
@@ -197,8 +308,11 @@ fn tool_view(tool: &Tool, busy: bool) -> ToolView {
         .into(),
         actions,
         models,
-        status: probe_tool_status(tool),
+        status,
         busy,
+        pinned: prefs.is_pinned(&tool.id),
+        pin_index: prefs.pin_index(&tool.id),
+        usage_score: prefs.score_for(&tool.id),
     }
 }
 
@@ -218,6 +332,7 @@ fn toggle_panel(app: &AppHandle) {
                 position_panel_near_tray(app, &panel);
                 let _ = panel.show();
                 let _ = panel.set_focus();
+                let _ = app.emit("panel-shown", ());
             }
         }
     }
@@ -328,7 +443,13 @@ pub fn run() {
             get_tool_status,
             run_tool_action,
             list_splash_models,
-            reload_tools
+            reload_tools,
+            pin_tool,
+            unpin_tool,
+            move_pinned_tool,
+            usage_stats,
+            clear_usage_stats,
+            hide_panel
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
