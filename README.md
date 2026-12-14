@@ -45,3 +45,8 @@ cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json models
 面板：展示发现的模型按钮，点选即启动/切换；保留停止与状态（模型、上下文、内存）。
 
 全程 **不** 调用 `pi-splash` / shell 脚本，**不** 启动 `pi`。日志：`/tmp/splash-<slug>.log`。
+
+### UI 备注
+
+- 菜单栏托盘图标为 18×18 / 36×36 template（`scripts/gen_icons.py`），`icon_templated` 加载，避免大画布导致图标偏高。
+- 面板默认 300×360，工具行紧凑：标题+状态单行省略，模型/停止按钮约 24px 高。

@@ -299,6 +299,8 @@ pub fn run() {
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&reload, &quit])?;
 
+            // macOS menu-bar template: 18×18 pt PNG (see scripts/gen_icons.py).
+            // Oversized canvases (e.g. 44×44) render too tall and sit high in the bar.
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
                 .expect("tray icon");

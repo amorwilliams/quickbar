@@ -25,6 +25,31 @@ function statusClass(kind) {
   return "unknown";
 }
 
+/** Compact one-line status: model slug or short label. */
+function shortStatus(tool) {
+  const st = tool.status || {};
+  if (st.kind === "running") {
+    const model = (st.model || "").replace(/^local\//, "");
+    if (model) return model;
+    if (st.detail) {
+      const first = String(st.detail).split("·")[0].trim();
+      return first.replace(/^local\//, "") || "运行中";
+    }
+    return "运行中";
+  }
+  if (st.kind === "stopped") return "已停止";
+  return st.label || "未知";
+}
+
+/** Shorten long model directory names for compact buttons. */
+function shortModelLabel(label) {
+  const s = String(label || "");
+  // Qwen4-35B-A3B → Qwen4 ; Qwen3.8-27B-Q8 → Qwen3.8
+  const m = s.match(/^([A-Za-z]+\d*(?:\.\d+)?)/);
+  if (m) return m[1];
+  return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+}
+
 function renderTools(tools) {
   if (!tools || tools.length === 0) {
     listEl.innerHTML = `<p class="empty">tools/ 里还没有工具清单</p>`;
@@ -35,8 +60,10 @@ function renderTools(tools) {
     .map((tool) => {
       const busy = tool.busy || loading.has(tool.id);
       const activeKey = loading.get(tool.id);
-      const statusLabel = tool.status?.label || "未知";
-      const detail = tool.status?.detail ? ` · ${tool.status.detail}` : "";
+      const statusText = shortStatus(tool);
+      const statusTitle = tool.status?.detail
+        ? `${tool.status.label || ""} · ${tool.status.detail}`
+        : tool.status?.label || statusText;
 
       const modelBtns = (tool.models || [])
         .map((m) => {
@@ -45,18 +72,15 @@ function renderTools(tools) {
           const active = m.active ? " active" : "";
           const disabled = busy ? "disabled" : "";
           const cls = `action-btn model-btn${active}${isLoading ? " loading" : ""}`;
-          const label = isLoading
-            ? `启动 ${m.label}…`
-            : m.active
-              ? `● ${m.label}`
-              : m.label;
+          const short = shortModelLabel(m.label);
+          const label = isLoading ? `${short}…` : m.active ? `● ${short}` : short;
           return `<button class="${cls}" data-tool="${escapeAttr(
             tool.id
           )}" data-action="start" data-model="${escapeAttr(
             m.id
-          )}" ${disabled} type="button" title="${escapeAttr(m.model)}">${escapeHtml(
-            label
-          )}</button>`;
+          )}" ${disabled} type="button" title="${escapeAttr(
+            `${m.label} (${m.model})`
+          )}">${escapeHtml(label)}</button>`;
         })
         .join("");
 
@@ -66,7 +90,8 @@ function renderTools(tools) {
           const key = action.id;
           const isLoading = busy && activeKey === key;
           const disabled = busy ? "disabled" : "";
-          const cls = isLoading ? "action-btn loading" : "action-btn";
+          const stopCls = action.id === "stop" ? " stop" : "";
+          const cls = `action-btn${stopCls}${isLoading ? " loading" : ""}`;
           const label = isLoading ? `${action.label}…` : action.label;
           return `<button class="${cls}" data-tool="${escapeAttr(
             tool.id
@@ -76,21 +101,18 @@ function renderTools(tools) {
         })
         .join("");
 
-      const modelsBlock = modelBtns
-        ? `<div class="models-label">模型</div><div class="actions models">${modelBtns}</div>`
-        : "";
-
       return `
         <section class="tool" data-tool-id="${escapeAttr(tool.id)}">
-          <div class="tool-head">
-            <div class="tool-name">${escapeHtml(tool.name)}</div>
-            <div class="status">
+          <div class="tool-row">
+            <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
+              tool.name
+            )}</div>
+            <div class="status" title="${escapeAttr(statusTitle)}">
               <span class="dot ${statusClass(tool.status?.kind)}"></span>
-              <span>${escapeHtml(statusLabel)}${escapeHtml(detail)}</span>
+              <span class="status-text">${escapeHtml(statusText)}</span>
             </div>
           </div>
-          ${modelsBlock}
-          <div class="actions">${otherActions}</div>
+          <div class="actions">${modelBtns}${otherActions}</div>
           <div class="error" hidden></div>
         </section>`;
     })
@@ -123,7 +145,7 @@ async function refresh() {
     }
     renderTools(tools);
     const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
-    footerNote.textContent = `已加载 ${tools.length} 个工具 · ${modelCount} 个模型 · 清单改动自动重载`;
+    footerNote.textContent = `${tools.length} 工具 · ${modelCount} 模型`;
   } catch (err) {
     listEl.innerHTML = `<p class="empty">加载失败：${escapeHtml(err)}</p>`;
   }
@@ -166,6 +188,12 @@ reloadBtn.addEventListener("click", async () => {
 });
 
 async function boot() {
+  // Allow static preview pages to inject window.__QUICKBAR_MOCK_TOOLS__
+  if (Array.isArray(window.__QUICKBAR_MOCK_TOOLS__)) {
+    renderTools(window.__QUICKBAR_MOCK_TOOLS__);
+    footerNote.textContent = "预览 · mock 数据";
+    return;
+  }
   await refresh();
   await listen("tools-changed", () => {
     refresh();

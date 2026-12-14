@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Generate Quickbar source + tray template PNGs (stdlib only)."""
+"""Generate Quickbar source + macOS menu-bar template tray icons (stdlib only).
+
+Tray templates follow Apple menu-bar sizing: 18×18 @1x and 36×36 @2x, with
+even transparent padding so the glyph is centered (avoids sitting high).
+"""
 import os
 import struct
 import zlib
@@ -39,7 +43,7 @@ def write_png(path, w, h, rgba_fn):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(png)
-    print("wrote", path)
+    print("wrote", path, f"{w}x{h}")
 
 
 def app_pixel(x, y, w, h):
@@ -60,22 +64,31 @@ def app_pixel(x, y, w, h):
 
 
 def tray_pixel(x, y, w, h):
-    a = 0
-    pad = w * 0.18
-    cell = (w - pad * 2) / 2.0
-    gap = w * 0.14
+    """2×2 grid glyph, centered with ~16–18% transparent margin on each side."""
+    a = 0.0
+    # Uniform inset so the mark sits in the middle of the 18pt menu-bar slot.
+    margin = w * 0.17
+    inner = w - margin * 2
+    gap = inner * 0.18
+    cell = (inner - gap) / 2.0
     for row in (0, 1):
         for col in (0, 1):
-            tx0 = pad + col * cell
-            ty0 = pad + row * cell
-            ts = cell - gap
-            if tx0 <= x < tx0 + ts and ty0 <= y < ty0 + ts:
-                a = 255
-    return 0, 0, 0, a
+            tx0 = margin + col * (cell + gap)
+            ty0 = margin + row * (cell + gap)
+            # Soft 0.5px edge for template anti-alias feel on integer grid.
+            if tx0 <= x < tx0 + cell and ty0 <= y < ty0 + cell:
+                # Distance to edge for light AA
+                dx = min(x - tx0, tx0 + cell - x)
+                dy = min(y - ty0, ty0 + cell - y)
+                edge = min(dx, dy)
+                cov = 1.0 if edge >= 0.6 else max(0.0, edge / 0.6)
+                a = max(a, cov)
+    return 0, 0, 0, int(255 * a)
 
 
 if __name__ == "__main__":
     icons = os.path.join(ROOT, "src-tauri", "icons")
     write_png(os.path.join(icons, "icon-source.png"), 1024, 1024, app_pixel)
-    write_png(os.path.join(icons, "tray-template.png"), 44, 44, tray_pixel)
-    write_png(os.path.join(icons, "tray-template@2x.png"), 88, 88, tray_pixel)
+    # macOS menu bar template: 18pt @1x / 36px @2x
+    write_png(os.path.join(icons, "tray-template.png"), 18, 18, tray_pixel)
+    write_png(os.path.join(icons, "tray-template@2x.png"), 36, 36, tray_pixel)
