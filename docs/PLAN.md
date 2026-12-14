@@ -99,8 +99,9 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 - **状态**：直连 `GET http://127.0.0.1:11435/v1/models`（绕过代理），显示运行中/已停止 + 当前模型；可附带 `/status` 的内存等信息。
 - **动作**：
   - 列出模型 → `quickbar models` / 面板模型列表
-  - 选择并启动/切换 → 直接 `splash serve --port … --model local/<slug> --model-dir …`（可选 `--mmproj` / `--draft-model`；无 mmproj 时 `--language-only`）
+  - 选择并启动/切换 → 直接 `splash serve --port … --model local/<slug> --model-dir …`（可选 `--mmproj` / `--draft-model`；无 mmproj 时 `--language-only`；`served_aliases` 映射则再加 `--served-model-name` 旧别名，不加 `--announce-served-name`）
   - 停止 → 结束 splash 相关进程并确认端口关闭
+- **模型名**：主名 `local/<slug>`；旧别名（如 `local/qwen4`）经 `served_aliases` 同时暴露，状态以主名为准
 - **注意**：Splash 单实例、启动要加载大模型到内存，
   启动按钮要有 loading 态，防重复点击。终端里若仍用 `pi-splash`，那是另一条独立路径，与 Quickbar 无关。
 

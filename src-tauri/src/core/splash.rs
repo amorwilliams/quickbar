@@ -143,14 +143,14 @@ pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
 
 pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
     let port = port_of(tool);
-    let active = current_model(port);
+    let active = current_model(port, tool);
     let models = discover_models(tool)?;
     Ok(models
         .into_iter()
         .map(|m| {
             let active = active
                 .as_ref()
-                .map(|a| model_matches(a, &m))
+                .map(|a| model_matches(a, &m, tool))
                 .unwrap_or(false);
             ModelListing {
                 id: m.id.clone(),
@@ -227,7 +227,8 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         };
     };
 
-    let model = extract_model_id(&models_body);
+    let discovered_early = discover_models(tool).unwrap_or_default();
+    let model = extract_primary_model_id(&models_body, &discovered_early);
     let context_from_models = extract_context_length(&models_body);
     let status_body = http_get_noproxy(&format!("{base}/status"), Duration::from_secs(2)).ok();
     let status_json: Option<serde_json::Value> =
@@ -278,11 +279,11 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         }
     };
 
-    let discovered = discover_models(tool).unwrap_or_default();
+    let discovered = discovered_early;
     let model_label = model.as_ref().and_then(|mid| {
         discovered
             .iter()
-            .find(|m| model_matches(mid, m))
+            .find(|m| model_matches(mid, m, tool))
             .map(|m| m.label.clone())
     });
 
@@ -334,12 +335,12 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
     }
 
     let port = port_of(tool);
-    let current = current_model(port);
+    let current = current_model(port, tool);
 
     let spec = match model_key {
         None | Some("") => {
             if let Some(cur) = &current {
-                if let Some(m) = models.iter().find(|m| model_matches(cur, m)) {
+                if let Some(m) = models.iter().find(|m| model_matches(cur, m, tool)) {
                     return Ok(format!(
                         "Splash already running ({}) — pass a model id to switch",
                         m.model
@@ -356,7 +357,7 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         }
         Some(key) => models
             .iter()
-            .find(|m| model_key_matches(key, m))
+            .find(|m| model_key_matches(key, m, tool))
             .cloned()
             .ok_or_else(|| {
                 let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
@@ -367,7 +368,10 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
             })?,
     };
 
-    if current.as_ref().is_some_and(|c| model_matches(c, &spec)) {
+    if current
+        .as_ref()
+        .is_some_and(|c| model_matches(c, &spec, tool))
+    {
         return Ok(format!("Splash already running ({})", spec.model));
     }
 
@@ -424,6 +428,10 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
     if let Some(draft) = &spec.draft_model {
         cmd.arg("--draft-model").arg(draft);
     }
+    // Extra API alias for legacy clients (e.g. local/qwen4). Primary id stays --model.
+    if let Some(alias) = served_alias_for(tool, &spec) {
+        cmd.arg("--served-model-name").arg(alias);
+    }
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
@@ -460,14 +468,14 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         }
 
         if !pid_alive(pid)
-            && !current_model(port)
+            && !current_model(port, tool)
                 .as_ref()
-                .is_some_and(|c| model_matches(c, &spec))
+                .is_some_and(|c| model_matches(c, &spec, tool))
         {
             thread::sleep(POLL_INTERVAL);
-            if current_model(port)
+            if current_model(port, tool)
                 .as_ref()
-                .is_some_and(|c| model_matches(c, &spec))
+                .is_some_and(|c| model_matches(c, &spec, tool))
             {
                 return Ok(format!("Splash Ready ({})", spec.model));
             }
@@ -479,9 +487,9 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
             }
         }
 
-        if current_model(port)
+        if current_model(port, tool)
             .as_ref()
-            .is_some_and(|c| model_matches(c, &spec))
+            .is_some_and(|c| model_matches(c, &spec, tool))
         {
             return Ok(format!("Splash Ready ({})", spec.model));
         }
@@ -508,7 +516,7 @@ pub fn stop(tool: &Tool) -> Result<(), SplashError> {
     }
 
     for _ in 0..20 {
-        if current_model(port).is_none() && !http_up(port) {
+        if current_model(port, tool).is_none() && !http_up(port) {
             break;
         }
         thread::sleep(Duration::from_millis(500));
@@ -531,13 +539,13 @@ pub fn stop(tool: &Tool) -> Result<(), SplashError> {
     Ok(())
 }
 
-fn model_matches(api_or_key: &str, spec: &SplashModel) -> bool {
-    model_key_matches(api_or_key, spec)
+fn model_matches(api_or_key: &str, spec: &SplashModel, tool: &Tool) -> bool {
+    model_key_matches(api_or_key, spec, tool)
 }
 
-fn model_key_matches(key: &str, spec: &SplashModel) -> bool {
+fn model_key_matches(key: &str, spec: &SplashModel, tool: &Tool) -> bool {
     let k = key.trim();
-    k.eq_ignore_ascii_case(&spec.id)
+    if k.eq_ignore_ascii_case(&spec.id)
         || k.eq_ignore_ascii_case(&spec.model)
         || k.eq_ignore_ascii_case(&spec.label)
         || spec.model.eq_ignore_ascii_case(&format!("local/{k}"))
@@ -546,6 +554,48 @@ fn model_key_matches(key: &str, spec: &SplashModel) -> bool {
             .rsplit('/')
             .next()
             .is_some_and(|s| s.eq_ignore_ascii_case(k))
+    {
+        return true;
+    }
+    // Accept configured served aliases (e.g. local/qwen4 → qwen4-35b-a3b).
+    if let Some(alias) = served_alias_for(tool, spec) {
+        if k.eq_ignore_ascii_case(&alias)
+            || alias.eq_ignore_ascii_case(&format!("local/{k}"))
+            || alias
+                .rsplit('/')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case(k))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Look up `served_aliases` by slug id, `local/<slug>`, or label.
+fn served_alias_for(tool: &Tool, spec: &SplashModel) -> Option<String> {
+    let map = &tool.served_aliases;
+    if map.is_empty() {
+        return None;
+    }
+    let keys = [
+        spec.id.as_str(),
+        spec.model.as_str(),
+        spec.model.strip_prefix("local/").unwrap_or(""),
+        spec.label.as_str(),
+    ];
+    for key in keys {
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(v) = map.get(key) {
+            let alias = v.trim();
+            if !alias.is_empty() {
+                return Some(alias.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn slugify_dir_name(name: &str) -> String {
@@ -685,13 +735,14 @@ fn resolve_splash_binary(tool: &Tool) -> Result<String, SplashError> {
     )))
 }
 
-fn current_model(port: u16) -> Option<String> {
+fn current_model(port: u16, tool: &Tool) -> Option<String> {
     let body = http_get_noproxy(
         &format!("http://127.0.0.1:{port}/v1/models"),
         Duration::from_secs(2),
     )
     .ok()?;
-    extract_model_id(&body)
+    let discovered = discover_models(tool).unwrap_or_default();
+    extract_primary_model_id(&body, &discovered)
 }
 
 fn http_up(port: u16) -> bool {
@@ -741,11 +792,25 @@ fn http_get_noproxy(url: &str, timeout: Duration) -> Result<String, String> {
     Ok(body.trim().to_string())
 }
 
-fn extract_model_id(body: &str) -> Option<String> {
+/// Prefer a `/v1/models` id that matches a discovered primary model, so
+/// `--served-model-name` aliases do not become the reported "current" model.
+fn extract_primary_model_id(body: &str, discovered: &[SplashModel]) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    v.get("data")?
-        .as_array()?
-        .first()?
+    let arr = v.get("data")?.as_array()?;
+    for item in arr {
+        let Some(id) = item.get("id").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        if discovered.iter().any(|m| {
+            m.model.eq_ignore_ascii_case(id)
+                || m.id.eq_ignore_ascii_case(id)
+                || m.model.eq_ignore_ascii_case(&format!("local/{id}"))
+                || id.eq_ignore_ascii_case(&format!("local/{}", m.id))
+        }) {
+            return Some(id.to_string());
+        }
+    }
+    arr.first()?
         .get("id")?
         .as_str()
         .map(|s| s.to_string())

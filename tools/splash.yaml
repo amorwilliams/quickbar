@@ -7,6 +7,11 @@ port: 11435
 binary: splash
 models_root: "/Volumes/RB 2T/AI/Models/splash-local"
 draft_root: "/Volumes/RB 2T/AI/Models/hf/hub"
+# Extra API names via splash --served-model-name (primary remains --model / local/<slug>).
+# Do not set --announce-served-name; status/list keep the primary id.
+served_aliases:
+  qwen4-35b-a3b: local/qwen4
+  qwen3.8-27b-q8: local/qwen38
 actions:
   - id: stop
     label: 停止

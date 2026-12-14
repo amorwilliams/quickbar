@@ -333,6 +333,7 @@ mod tests {
             models_root: None,
             draft_root: None,
             models: vec![],
+            served_aliases: Default::default(),
             actions: vec![],
             status: None,
             source_path: None,

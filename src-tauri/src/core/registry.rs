@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -77,6 +78,10 @@ pub struct Tool {
     /// Optional static models (usually empty; discovery fills runtime list).
     #[serde(default)]
     pub models: Vec<SplashModel>,
+    /// Extra `--served-model-name` aliases keyed by model slug / id / `local/...`.
+    /// Example: `qwen4-35b-a3b: local/qwen4` so old clients keep working.
+    #[serde(default)]
+    pub served_aliases: HashMap<String, String>,
     #[serde(default)]
     pub actions: Vec<ToolAction>,
     #[serde(default)]

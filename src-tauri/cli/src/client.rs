@@ -132,11 +132,11 @@ fn try_connect(timeout_ms: u64) -> Option<ApiClient> {
     if !pid_alive(info.pid) {
         return None;
     }
-    let agent = ureq::AgentBuilder::new()
+    let probe = ureq::AgentBuilder::new()
         .timeout(Duration::from_millis(timeout_ms.max(2000)))
         .build();
     let url = format!("{}/health", info.base_url());
-    let ok = agent
+    let ok = probe
         .get(&url)
         .set("X-Quickbar-Token", &info.token)
         .call()
@@ -146,6 +146,10 @@ fn try_connect(timeout_ms: u64) -> Option<ApiClient> {
     if !ok {
         return None;
     }
+    // Splash start/switch can take minutes; keep client requests open long enough.
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(300))
+        .build();
     Some(ApiClient { info, agent })
 }
 

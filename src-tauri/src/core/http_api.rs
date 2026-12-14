@@ -74,7 +74,12 @@ fn serve_loop(server: Server, daemon: Arc<Daemon>, token: String, stop: Arc<Atom
             let _ = request.respond(Response::empty(200));
             break;
         }
-        handle_request(request, &daemon, &token);
+        // One thread per request so long Splash starts do not block /health.
+        let daemon = daemon.clone();
+        let token = token.clone();
+        let _ = std::thread::Builder::new()
+            .name("quickbar-api-req".into())
+            .spawn(move || handle_request(request, &daemon, &token));
     }
 }
 

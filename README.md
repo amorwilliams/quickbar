@@ -88,3 +88,8 @@ curl -s -H "X-Quickbar-Token: $TOKEN" "http://127.0.0.1:$PORT/v1/tools" | jq .
 
 见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作）。  
 Splash：`tools/splash.yaml` + 动态扫模型。测试工具：`tools/test.yaml`。
+
+### Splash 新旧模型名
+
+主名：`local/<slug>`（如 `local/qwen4-35b-a3b`）。  
+`tools/splash.yaml` 的 `served_aliases` 会在 `splash serve` 时附加 `--served-model-name`（不加 `--announce-served-name`），使 `/v1/models` 同时提供旧别名（`local/qwen4`、`local/qwen38`）。面板/状态仍以主名为准。
