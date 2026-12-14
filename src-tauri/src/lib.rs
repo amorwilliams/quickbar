@@ -32,6 +32,8 @@ struct ToolView {
     #[serde(rename = "type")]
     tool_type: String,
     actions: Vec<ActionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    models: Vec<core::ModelListing>,
     status: ToolRuntimeStatus,
     busy: bool,
 }
@@ -40,6 +42,8 @@ struct ToolView {
 struct ActionView {
     id: String,
     label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 #[tauri::command]
@@ -75,6 +79,7 @@ fn run_tool_action(
     state: State<'_, Arc<AppState>>,
     tool_id: String,
     action_id: String,
+    model: Option<String>,
 ) -> Result<ActionResult, String> {
     let tool = {
         let reg = state.registry.read();
@@ -84,8 +89,24 @@ fn run_tool_action(
     };
     state
         .runner
-        .run(&tool, &action_id)
+        .run(&tool, &action_id, model.as_deref())
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_splash_models(
+    state: State<'_, Arc<AppState>>,
+    tool_id: Option<String>,
+) -> Result<Vec<core::ModelListing>, String> {
+    let id = tool_id.unwrap_or_else(|| "splash".into());
+    let reg = state.registry.read();
+    let tool = reg
+        .get(&id)
+        .ok_or_else(|| format!("tool not found: {id}"))?;
+    if !core::splash::is_splash_tool(tool) {
+        return Err(format!("tool `{id}` is not splash"));
+    }
+    core::splash::list_models(tool).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -96,6 +117,33 @@ fn reload_tools(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<Vec<T
 }
 
 fn tool_view(tool: &Tool, busy: bool) -> ToolView {
+    let mut actions: Vec<ActionView> = tool
+        .actions
+        .iter()
+        .map(|a| ActionView {
+            id: a.id.clone(),
+            label: a.label.clone(),
+            model: a.model.clone(),
+        })
+        .collect();
+
+    let models = if core::splash::is_splash_tool(tool) {
+        core::splash::list_models(tool).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    if core::splash::is_splash_tool(tool) {
+        // Ensure stop is present; start is done via model buttons.
+        if !actions.iter().any(|a| a.id == "stop") {
+            actions.push(ActionView {
+                id: "stop".into(),
+                label: "停止".into(),
+                model: None,
+            });
+        }
+    }
+
     ToolView {
         id: tool.id.clone(),
         name: tool.name.clone(),
@@ -108,14 +156,8 @@ fn tool_view(tool: &Tool, busy: bool) -> ToolView {
             core::ToolType::Unknown => "unknown",
         }
         .into(),
-        actions: tool
-            .actions
-            .iter()
-            .map(|a| ActionView {
-                id: a.id.clone(),
-                label: a.label.clone(),
-            })
-            .collect(),
+        actions,
+        models,
         status: probe_tool_status(tool),
         busy,
     }
@@ -246,6 +288,7 @@ pub fn run() {
             list_tools,
             get_tool_status,
             run_tool_action,
+            list_splash_models,
             reload_tools
         ])
         .setup(move |app| {

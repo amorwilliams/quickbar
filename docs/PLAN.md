@@ -88,12 +88,15 @@ YAML 清单适合**声明式**的简单工具（上面四类）。但工具会�
 Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: splash`），
 不调用 `pi-splash` 或任何自写 shell 脚本，也绝不启动 `pi` TUI。
 
-- **配置**：`tools/splash.yaml` 声明端口、模型路径（`model_dir` / `mmproj` / `draft_model`）与动作标签。
+- **配置**：`tools/splash.yaml` 只声明 `port` / `binary` / `models_root` / `draft_root` 等；
+  **不硬编码模型列表**。运行时扫描 `models_root` 子目录发现可用模型（权重 `.gguf`、
+  `mmproj*.gguf`、draft 在 `draft_root` 中按 `<base>-DFlash2` 匹配）。
 - **状态**：直连 `GET http://127.0.0.1:11435/v1/models`（绕过代理），显示运行中/已停止 + 当前模型；可附带 `/status` 的内存等信息。
 - **动作**：
-  - 启动 Qwen4 / Qwen3.8 → 直接 `splash serve --port … --model …`（后台、独立进程组，日志 `/tmp/splash-<name>.log`）
+  - 列出模型 → `quickbar models` / 面板模型列表
+  - 选择并启动/切换 → 直接 `splash serve --port … --model local/<slug> --model-dir …`（可选 `--mmproj` / `--draft-model`；无 mmproj 时 `--language-only`）
   - 停止 → 结束 splash 相关进程并确认端口关闭
-- **注意**：Splash 单实例、启动要加载 ~26GB 模型到内存，
+- **注意**：Splash 单实例、启动要加载大模型到内存，
   启动按钮要有 loading 态，防重复点击。终端里若仍用 `pi-splash`，那是另一条独立路径，与 Quickbar 无关。
 
 ## 6. 里程碑

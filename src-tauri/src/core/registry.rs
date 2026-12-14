@@ -26,19 +26,24 @@ pub struct ToolAction {
     pub url: Option<String>,
     #[serde(default)]
     pub app: Option<String>,
-    /// For builtin splash: which model profile to start.
+    /// Optional fixed model key (legacy); splash prefers runtime discovery.
     #[serde(default)]
     pub model: Option<String>,
 }
 
+/// Discovered or declared Splash model profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SplashModel {
+    /// Short stable id / slug (e.g. `qwen4-35b-a3b`).
     pub id: String,
     pub label: String,
+    /// API model id passed to `splash serve --model` (e.g. `local/qwen4-35b-a3b`).
     pub model: String,
     pub model_dir: String,
-    pub mmproj: String,
-    pub draft_model: String,
+    #[serde(default)]
+    pub mmproj: Option<String>,
+    #[serde(default)]
+    pub draft_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +68,13 @@ pub struct Tool {
     pub port: Option<u16>,
     #[serde(default)]
     pub binary: Option<String>,
+    /// Directory of local Splash model folders (scanned at runtime).
+    #[serde(default)]
+    pub models_root: Option<String>,
+    /// Hugging Face hub cache root for DFlash2 drafts.
+    #[serde(default)]
+    pub draft_root: Option<String>,
+    /// Optional static models (usually empty; discovery fills runtime list).
     #[serde(default)]
     pub models: Vec<SplashModel>,
     #[serde(default)]

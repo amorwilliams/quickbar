@@ -1,12 +1,13 @@
-//! Native Splash service management (no shell wrappers, never launches `pi`).
+//! Native Splash service management with runtime model discovery.
+//! Never launches `pi` or shell wrappers.
 
-use crate::core::registry::{Tool, ToolAction};
+use crate::core::registry::{SplashModel, Tool};
 use crate::core::status::{StatusKind, ToolRuntimeStatus};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -52,6 +53,22 @@ pub struct SplashInfo {
     pub pids: Option<Vec<u32>>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelListing {
+    pub id: String,
+    pub model: String,
+    pub label: String,
+    pub model_dir: String,
+    pub available: bool,
+    pub has_mmproj: bool,
+    pub has_draft: bool,
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mmproj: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_model: Option<String>,
+}
+
 pub fn is_splash_tool(tool: &Tool) -> bool {
     tool.plugin.as_deref() == Some("splash")
         || (tool.tool_type == crate::core::registry::ToolType::Builtin && tool.id == "splash")
@@ -59,6 +76,96 @@ pub fn is_splash_tool(tool: &Tool) -> bool {
 
 pub fn port_of(tool: &Tool) -> u16 {
     tool.port.unwrap_or(DEFAULT_PORT)
+}
+
+/// Scan `models_root` for local GGUF model directories.
+pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
+    let root = tool
+        .models_root
+        .as_deref()
+        .ok_or_else(|| SplashError::Message("splash tool missing models_root".into()))?;
+    let root = PathBuf::from(root);
+    if !root.is_dir() {
+        return Err(SplashError::Message(format!(
+            "models_root not a directory: {}",
+            root.display()
+        )));
+    }
+
+    let draft_root = tool.draft_root.as_deref().map(PathBuf::from);
+    let mut models = Vec::new();
+    let mut entries: Vec<_> = fs::read_dir(&root)
+        .map_err(|e| SplashError::Message(format!("read {}: {e}", root.display())))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    entries.sort();
+
+    for dir in entries {
+        let label = dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if label.is_empty() || label.starts_with('.') {
+            continue;
+        }
+        if !dir_has_weight_gguf(&dir) {
+            continue;
+        }
+
+        let slug = slugify_dir_name(&label);
+        let api_id = format!("local/{slug}");
+        let mmproj = find_mmproj(&dir);
+        let draft = draft_root
+            .as_ref()
+            .and_then(|dr| find_draft_snapshot(dr, &label));
+
+        models.push(SplashModel {
+            id: slug,
+            label: label.clone(),
+            model: api_id,
+            model_dir: dir.to_string_lossy().into_owned(),
+            mmproj: mmproj.map(|p| p.to_string_lossy().into_owned()),
+            draft_model: draft.map(|p| p.to_string_lossy().into_owned()),
+        });
+    }
+
+    // Fall back to any statically declared models if discovery found nothing
+    // but YAML still lists them (optional escape hatch).
+    if models.is_empty() && !tool.models.is_empty() {
+        return Ok(tool.models.clone());
+    }
+
+    Ok(models)
+}
+
+pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
+    let port = port_of(tool);
+    let active = current_model(port);
+    let models = discover_models(tool)?;
+    Ok(models
+        .into_iter()
+        .map(|m| {
+            let active = active
+                .as_ref()
+                .map(|a| model_matches(a, &m))
+                .unwrap_or(false);
+            ModelListing {
+                id: m.id.clone(),
+                model: m.model.clone(),
+                label: m.label.clone(),
+                model_dir: m.model_dir.clone(),
+                available: true,
+                has_mmproj: m.mmproj.is_some(),
+                has_draft: m.draft_model.is_some(),
+                active,
+                mmproj: m.mmproj,
+                draft_model: m.draft_model,
+            }
+        })
+        .collect())
 }
 
 pub fn probe(tool: &Tool) -> ToolRuntimeStatus {
@@ -171,17 +278,12 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         }
     };
 
+    let discovered = discover_models(tool).unwrap_or_default();
     let model_label = model.as_ref().and_then(|mid| {
-        tool.models
+        discovered
             .iter()
-            .find(|m| &m.model == mid)
+            .find(|m| model_matches(mid, m))
             .map(|m| m.label.clone())
-            .or_else(|| {
-                tool.models
-                    .iter()
-                    .find(|m| mid.ends_with(&m.id) || mid.contains(&m.id))
-                    .map(|m| m.label.clone())
-            })
     });
 
     SplashInfo {
@@ -200,31 +302,72 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
     }
 }
 
-pub fn run_action(tool: &Tool, action: &ToolAction) -> Result<String, SplashError> {
-    if action.id == "stop" {
-        stop(tool)?;
-        return Ok("Splash 服务已停止。".into());
+/// Handle splash actions. `model_key` is used for `start` (optional).
+pub fn run_action(
+    tool: &Tool,
+    action_id: &str,
+    model_key: Option<&str>,
+) -> Result<String, SplashError> {
+    match action_id {
+        "stop" => {
+            stop(tool)?;
+            Ok("Splash 服务已停止。".into())
+        }
+        "start" | "run" => start(tool, model_key),
+        other if other.starts_with("start:") => {
+            let key = other.trim_start_matches("start:");
+            start(tool, Some(key))
+        }
+        other => Err(SplashError::Message(format!(
+            "unknown splash action: {other} (use start|stop)"
+        ))),
     }
-
-    let model_key = action
-        .model
-        .as_deref()
-        .ok_or_else(|| SplashError::Message(format!("action `{}` missing model", action.id)))?;
-    start(tool, model_key)
 }
 
-pub fn start(tool: &Tool, model_key: &str) -> Result<String, SplashError> {
-    let spec = tool
-        .models
-        .iter()
-        .find(|m| m.id == model_key || m.model == model_key || m.model.ends_with(model_key))
-        .ok_or_else(|| SplashError::Message(format!("unknown splash model: {model_key}")))?
-        .clone();
+pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError> {
+    let models = discover_models(tool)?;
+    if models.is_empty() {
+        return Err(SplashError::Message(format!(
+            "no models found under {}",
+            tool.models_root.as_deref().unwrap_or("(unset)")
+        )));
+    }
 
     let port = port_of(tool);
     let current = current_model(port);
 
-    if current.as_deref() == Some(spec.model.as_str()) {
+    let spec = match model_key {
+        None | Some("") => {
+            if let Some(cur) = &current {
+                if let Some(m) = models.iter().find(|m| model_matches(cur, m)) {
+                    return Ok(format!(
+                        "Splash already running ({}) — pass a model id to switch",
+                        m.model
+                    ));
+                }
+                return Ok(format!(
+                    "Splash already running ({cur}) — pass a model id to switch"
+                ));
+            }
+            models
+                .first()
+                .cloned()
+                .ok_or_else(|| SplashError::Message("no models".into()))?
+        }
+        Some(key) => models
+            .iter()
+            .find(|m| model_key_matches(key, m))
+            .cloned()
+            .ok_or_else(|| {
+                let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+                SplashError::Message(format!(
+                    "unknown splash model `{key}` (available: {})",
+                    ids.join(", ")
+                ))
+            })?,
+    };
+
+    if current.as_ref().is_some_and(|c| model_matches(c, &spec)) {
         return Ok(format!("Splash already running ({})", spec.model));
     }
 
@@ -268,12 +411,21 @@ pub fn start(tool: &Tool, model_key: &str) -> Result<String, SplashError> {
         .arg("--model")
         .arg(&spec.model)
         .arg("--model-dir")
-        .arg(&spec.model_dir)
-        .arg("--mmproj")
-        .arg(&spec.mmproj)
-        .arg("--draft-model")
-        .arg(&spec.draft_model)
-        .stdin(Stdio::null())
+        .arg(&spec.model_dir);
+
+    match &spec.mmproj {
+        Some(mm) => {
+            cmd.arg("--mmproj").arg(mm);
+        }
+        None => {
+            cmd.arg("--language-only");
+        }
+    }
+    if let Some(draft) = &spec.draft_model {
+        cmd.arg("--draft-model").arg(draft);
+    }
+
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err))
         .env("PATH", enriched_path())
@@ -292,7 +444,6 @@ pub fn start(tool: &Tool, model_key: &str) -> Result<String, SplashError> {
     *MANAGED_PID.lock() = Some(pid);
     let _ = fs::write(PID_FILE, pid.to_string());
 
-    // Reap in background so the tray/CLI process does not leave zombies.
     thread::spawn(move || {
         let _ = child.wait();
     });
@@ -308,12 +459,16 @@ pub fn start(tool: &Tool, model_key: &str) -> Result<String, SplashError> {
             )));
         }
 
-        if !pid_alive(pid) && current_model(port).as_deref() != Some(spec.model.as_str()) {
-            // Process may have re-exec'd to splash serve-native under a new PID;
-            // only fail if the HTTP endpoint never shows the model and our PID is gone
-            // without another splash process.
+        if !pid_alive(pid)
+            && !current_model(port)
+                .as_ref()
+                .is_some_and(|c| model_matches(c, &spec))
+        {
             thread::sleep(POLL_INTERVAL);
-            if current_model(port).as_deref() == Some(spec.model.as_str()) {
+            if current_model(port)
+                .as_ref()
+                .is_some_and(|c| model_matches(c, &spec))
+            {
                 return Ok(format!("Splash Ready ({})", spec.model));
             }
             if find_splash_pids().unwrap_or_default().is_empty() {
@@ -324,7 +479,10 @@ pub fn start(tool: &Tool, model_key: &str) -> Result<String, SplashError> {
             }
         }
 
-        if current_model(port).as_deref() == Some(spec.model.as_str()) {
+        if current_model(port)
+            .as_ref()
+            .is_some_and(|c| model_matches(c, &spec))
+        {
             return Ok(format!("Splash Ready ({})", spec.model));
         }
         thread::sleep(POLL_INTERVAL);
@@ -373,6 +531,144 @@ pub fn stop(tool: &Tool) -> Result<(), SplashError> {
     Ok(())
 }
 
+fn model_matches(api_or_key: &str, spec: &SplashModel) -> bool {
+    model_key_matches(api_or_key, spec)
+}
+
+fn model_key_matches(key: &str, spec: &SplashModel) -> bool {
+    let k = key.trim();
+    k.eq_ignore_ascii_case(&spec.id)
+        || k.eq_ignore_ascii_case(&spec.model)
+        || k.eq_ignore_ascii_case(&spec.label)
+        || spec.model.eq_ignore_ascii_case(&format!("local/{k}"))
+        || spec
+            .model
+            .rsplit('/')
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case(k))
+}
+
+fn slugify_dir_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Strip trailing quantization tags like `-Q8`, `-Q4_K_M`, `-UD-Q8_K_L`.
+fn strip_quant_suffix(name: &str) -> String {
+    let mut parts: Vec<&str> = name.split('-').collect();
+    while let Some(last) = parts.last() {
+        if looks_like_quant(last) {
+            parts.pop();
+        } else {
+            break;
+        }
+    }
+    if parts.is_empty() {
+        name.to_string()
+    } else {
+        parts.join("-")
+    }
+}
+
+fn looks_like_quant(s: &str) -> bool {
+    let u = s.to_ascii_uppercase();
+    if u == "UD" {
+        return true;
+    }
+    if let Some(rest) = u.strip_prefix("UD") {
+        if rest.is_empty() {
+            return true;
+        }
+        // UD-Q8_K_L might be one token if somehow joined
+        return looks_like_quant(rest.trim_start_matches(|c| c == '-' || c == '_'));
+    }
+    u.starts_with('Q')
+        && u.chars().nth(1).is_some_and(|c| c.is_ascii_digit())
+}
+
+fn dir_has_weight_gguf(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    rd.filter_map(|e| e.ok())
+        .any(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            name.ends_with(".gguf") && !name.starts_with("mmproj")
+        })
+}
+
+fn find_mmproj(dir: &Path) -> Option<PathBuf> {
+    let mut matches: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| {
+                    let lower = n.to_ascii_lowercase();
+                    lower.starts_with("mmproj") && lower.ends_with(".gguf")
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    matches.sort();
+    matches.into_iter().next()
+}
+
+fn find_draft_snapshot(draft_root: &Path, dir_label: &str) -> Option<PathBuf> {
+    let base = strip_quant_suffix(dir_label);
+    let needle = format!("{base}-DFlash2");
+    let Ok(rd) = fs::read_dir(draft_root) else {
+        return None;
+    };
+
+    let mut candidates: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.contains(&needle))
+                .unwrap_or(false)
+        })
+        .collect();
+    candidates.sort();
+    // Prefer incoai org if present.
+    candidates.sort_by_key(|p| {
+        let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+        if n.contains("models--incoai--") {
+            0
+        } else {
+            1
+        }
+    });
+
+    let repo = candidates.into_iter().next()?;
+    let snapshots = repo.join("snapshots");
+    let mut snaps: Vec<PathBuf> = fs::read_dir(&snapshots)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    snaps.sort();
+    // Prefer the lexicographically last snapshot hash (usually the only one).
+    snaps.pop()
+}
+
 fn resolve_splash_binary(tool: &Tool) -> Result<String, SplashError> {
     let name = tool.binary.as_deref().unwrap_or("splash");
     if Path::new(name).is_file() {
@@ -406,7 +702,6 @@ fn http_up(port: u16) -> bool {
     .is_ok()
 }
 
-/// Direct TCP HTTP GET to loopback — never uses an HTTP proxy.
 fn http_get_noproxy(url: &str, timeout: Duration) -> Result<String, String> {
     let url = url.strip_prefix("http://").ok_or("only http supported")?;
     let (hostport, path) = match url.split_once('/') {
@@ -419,8 +714,7 @@ fn http_get_noproxy(url: &str, timeout: Duration) -> Result<String, String> {
         .next()
         .ok_or_else(|| format!("resolve failed: {hostport}"))?;
 
-    let mut stream =
-        TcpStream::connect_timeout(&addr, timeout).map_err(|e| e.to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
@@ -467,11 +761,10 @@ fn extract_context_length(body: &str) -> Option<u64> {
 }
 
 fn find_splash_pids() -> Result<Vec<u32>, String> {
-    // Match splash server process names used by the Homebrew splash package.
     let output = Command::new("pgrep")
         .args([
             "-f",
-            r"splash serve|splash serve-native|server\.server.*--model local/qwen",
+            r"splash serve|splash serve-native|server\.server.*--model local/",
         ])
         .output()
         .map_err(|e| e.to_string())?;
@@ -481,7 +774,6 @@ fn find_splash_pids() -> Result<Vec<u32>, String> {
     let mut pids = Vec::new();
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         if let Ok(pid) = line.trim().parse::<u32>() {
-            // Skip ourselves if somehow matched.
             if pid != std::process::id() {
                 pids.push(pid);
             }
@@ -535,7 +827,6 @@ fn enriched_path() -> String {
 }
 
 fn chrono_like_now() -> String {
-    // Avoid extra chrono dep: local-ish timestamp via system.
     Command::new("date")
         .arg("+%Y-%m-%d %H:%M:%S")
         .output()
@@ -544,5 +835,3 @@ fn chrono_like_now() -> String {
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "now".into())
 }
-
-use std::net::ToSocketAddrs;

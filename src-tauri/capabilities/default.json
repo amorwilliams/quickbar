@@ -21,6 +21,7 @@
     "allow-list-tools",
     "allow-get-tool-status",
     "allow-run-tool-action",
+    "allow-list-splash-models",
     "allow-reload-tools"
   ]
 }

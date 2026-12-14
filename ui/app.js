@@ -2,7 +2,7 @@ const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
 const footerNote = document.getElementById("footer-note");
 
-/** @type {Map<string, string>} toolId -> actionId currently loading */
+/** @type {Map<string, string>} toolId -> loading key */
 const loading = new Map();
 
 function invoke(cmd, args = {}) {
@@ -34,12 +34,37 @@ function renderTools(tools) {
   listEl.innerHTML = tools
     .map((tool) => {
       const busy = tool.busy || loading.has(tool.id);
-      const activeAction = loading.get(tool.id);
+      const activeKey = loading.get(tool.id);
       const statusLabel = tool.status?.label || "未知";
       const detail = tool.status?.detail ? ` · ${tool.status.detail}` : "";
-      const actions = (tool.actions || [])
+
+      const modelBtns = (tool.models || [])
+        .map((m) => {
+          const key = `start:${m.id}`;
+          const isLoading = busy && activeKey === key;
+          const active = m.active ? " active" : "";
+          const disabled = busy ? "disabled" : "";
+          const cls = `action-btn model-btn${active}${isLoading ? " loading" : ""}`;
+          const label = isLoading
+            ? `启动 ${m.label}…`
+            : m.active
+              ? `● ${m.label}`
+              : m.label;
+          return `<button class="${cls}" data-tool="${escapeAttr(
+            tool.id
+          )}" data-action="start" data-model="${escapeAttr(
+            m.id
+          )}" ${disabled} type="button" title="${escapeAttr(m.model)}">${escapeHtml(
+            label
+          )}</button>`;
+        })
+        .join("");
+
+      const otherActions = (tool.actions || [])
+        .filter((a) => a.id !== "start")
         .map((action) => {
-          const isLoading = busy && activeAction === action.id;
+          const key = action.id;
+          const isLoading = busy && activeKey === key;
           const disabled = busy ? "disabled" : "";
           const cls = isLoading ? "action-btn loading" : "action-btn";
           const label = isLoading ? `${action.label}…` : action.label;
@@ -51,6 +76,10 @@ function renderTools(tools) {
         })
         .join("");
 
+      const modelsBlock = modelBtns
+        ? `<div class="models-label">模型</div><div class="actions models">${modelBtns}</div>`
+        : "";
+
       return `
         <section class="tool" data-tool-id="${escapeAttr(tool.id)}">
           <div class="tool-head">
@@ -60,7 +89,8 @@ function renderTools(tools) {
               <span>${escapeHtml(statusLabel)}${escapeHtml(detail)}</span>
             </div>
           </div>
-          <div class="actions">${actions}</div>
+          ${modelsBlock}
+          <div class="actions">${otherActions}</div>
           <div class="error" hidden></div>
         </section>`;
     })
@@ -68,7 +98,7 @@ function renderTools(tools) {
 
   listEl.querySelectorAll(".action-btn").forEach((btn) => {
     btn.addEventListener("click", () =>
-      onAction(btn.dataset.tool, btn.dataset.action, btn)
+      onAction(btn.dataset.tool, btn.dataset.action, btn.dataset.model, btn)
     );
   });
 }
@@ -88,20 +118,21 @@ function escapeAttr(s) {
 async function refresh() {
   try {
     const tools = await invoke("list_tools");
-    // Preserve local loading flags over server busy.
     for (const tool of tools) {
       if (loading.has(tool.id)) tool.busy = true;
     }
     renderTools(tools);
-    footerNote.textContent = `已加载 ${tools.length} 个工具 · 清单改动自动重载`;
+    const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
+    footerNote.textContent = `已加载 ${tools.length} 个工具 · ${modelCount} 个模型 · 清单改动自动重载`;
   } catch (err) {
     listEl.innerHTML = `<p class="empty">加载失败：${escapeHtml(err)}</p>`;
   }
 }
 
-async function onAction(toolId, actionId, btn) {
+async function onAction(toolId, actionId, model, btn) {
   if (loading.has(toolId)) return;
-  loading.set(toolId, actionId);
+  const key = model ? `start:${model}` : actionId;
+  loading.set(toolId, key);
   const section = btn.closest(".tool");
   const errEl = section?.querySelector(".error");
   if (errEl) {
@@ -111,7 +142,9 @@ async function onAction(toolId, actionId, btn) {
   await refresh();
 
   try {
-    await invoke("run_tool_action", { toolId, actionId });
+    const args = { toolId, actionId };
+    if (model) args.model = model;
+    await invoke("run_tool_action", args);
   } catch (err) {
     if (errEl) {
       errEl.hidden = false;
@@ -137,7 +170,6 @@ async function boot() {
   await listen("tools-changed", () => {
     refresh();
   });
-  // Poll status so Splash start (~slow) eventually flips the green dot.
   setInterval(() => {
     if (loading.size === 0) refresh();
   }, 4000);

@@ -1,6 +1,6 @@
 # Quickbar
 
-个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。第一版：macOS 菜单栏面板、YAML 工具注册、内置 Splash 服务管理、CLI。
+个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。第一版：macOS 菜单栏面板、YAML 工具注册、内置 Splash 服务管理（动态扫模型）、CLI。
 
 ## 开发运行
 
@@ -10,23 +10,38 @@ cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app
 
 # CLI
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- list
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- models
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- status splash
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start-qwen38
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start qwen4-35b-a3b
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start qwen3.8-27b-q8
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash stop
 # JSON
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json status splash
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json models
 ```
 
-工具清单目录：`tools/`（可用环境变量 `QUICKBAR_TOOLS` 覆盖）。改 YAML 后面板会热重载。
+工具清单目录：`tools/`（可用 `QUICKBAR_TOOLS` 覆盖）。改 YAML 后面板会热重载。
 
 ## Splash
 
-`tools/splash.yaml` 为 builtin 工具（`plugin: splash`）。启停与状态探测全部在 Rust 内实现：
+`tools/splash.yaml` 只保留配置（`port` / `binary` / `models_root` / `draft_root`），**不写死模型列表**。
 
-- 直接 spawn `splash serve …`（参数与模型路径写在 YAML）
-- 状态：`GET http://127.0.0.1:11435/v1/models`（绕过代理）
-- 停止：结束 splash 进程并等待端口关闭
-- **不会**调用 `pi-splash` / `scripts/*`，也**不会**启动 `pi`
+运行时扫描 `models_root` 下每个含权重 `.gguf` 的子目录：
 
-日志：`/tmp/splash-qwen4.log`、`/tmp/splash-qwen38.log`。
+| 字段 | 来源 |
+|---|---|
+| label | 目录名 |
+| model | `local/<slug>`（由目录名生成） |
+| model_dir | 子目录绝对路径 |
+| mmproj | 目录内 `mmproj*.gguf`（没有则 `--language-only`） |
+| draft_model | 在 `draft_root` 中匹配 `<base>-DFlash2` 的 snapshots（去掉量化后缀后匹配） |
+
+### CLI 行为
+
+- `quickbar models`：列出扫描到的模型，标记当前运行中的那个
+- `quickbar run splash start <model>`：启动/切换到指定模型（id / label / `local/...` 均可）
+- `quickbar run splash start`（无参数）：已在运行则报告当前模型；已停止则启动列表中第一个
+- `quickbar run splash stop`：停止服务
+
+面板：展示发现的模型按钮，点选即启动/切换；保留停止与状态（模型、上下文、内存）。
+
+全程 **不** 调用 `pi-splash` / shell 脚本，**不** 启动 `pi`。日志：`/tmp/splash-<slug>.log`。

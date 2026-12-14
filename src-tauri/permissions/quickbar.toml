@@ -14,6 +14,11 @@ description = "Allows running a tool action"
 commands.allow = ["run_tool_action"]
 
 [[permission]]
+identifier = "allow-list-splash-models"
+description = "Allows listing discovered Splash models"
+commands.allow = ["list_splash_models"]
+
+[[permission]]
 identifier = "allow-reload-tools"
 description = "Allows reloading tool manifests from disk"
 commands.allow = ["reload_tools"]

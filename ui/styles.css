@@ -146,10 +146,25 @@ body {
   background: #a78bfa;
 }
 
+.models-label {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.actions.models {
+  margin-bottom: 8px;
+}
+
+.model-btn.active {
+  border-color: var(--accent-dim);
+  color: var(--accent);
 }
 
 .action-btn {

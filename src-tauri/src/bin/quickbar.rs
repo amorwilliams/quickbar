@@ -1,10 +1,16 @@
 use clap::{Parser, Subcommand};
-use quickbar_lib::core::{load_tools, probe_tool_status, resolve_tools_dir, run_action};
+use quickbar_lib::core::{
+    load_tools, probe_tool_status, resolve_tools_dir, run_action_with_model, splash,
+};
 use serde::Serialize;
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
-#[command(name = "quickbar", version, about = "Quickbar CLI — list / status / run tools")]
+#[command(
+    name = "quickbar",
+    version,
+    about = "Quickbar CLI — list / status / run / models"
+)]
 struct Cli {
     /// Emit JSON instead of human-readable text
     #[arg(long, global = true)]
@@ -27,12 +33,22 @@ enum Commands {
         /// Tool id (optional; omit for all)
         tool: Option<String>,
     },
+    /// List discovered Splash models (scans models_root)
+    Models {
+        /// Tool id (default: splash)
+        #[arg(default_value = "splash")]
+        tool: String,
+    },
     /// Trigger a tool action
     Run {
         /// Tool id
         tool: String,
-        /// Action id
+        /// Action id (`start` / `stop` for splash)
         action: String,
+        /// Model id/label/api-id for `splash start` (optional).
+        /// If omitted and Splash is already running, prints current status;
+        /// if stopped, starts the first discovered model.
+        model: Option<String>,
     },
 }
 
@@ -60,8 +76,6 @@ fn main() -> ExitCode {
             struct ActionOut<'a> {
                 id: &'a str,
                 label: &'a str,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                model: Option<&'a str>,
             }
             #[derive(Serialize)]
             struct ToolOut<'a> {
@@ -78,27 +92,38 @@ fn main() -> ExitCode {
             let out: Vec<ToolOut> = registry
                 .tools
                 .iter()
-                .map(|t| ToolOut {
-                    id: &t.id,
-                    name: &t.name,
-                    tool_type: match t.tool_type {
-                        quickbar_lib::core::ToolType::Command => "command".into(),
-                        quickbar_lib::core::ToolType::App => "app".into(),
-                        quickbar_lib::core::ToolType::Url => "url".into(),
-                        quickbar_lib::core::ToolType::Builtin => "builtin".into(),
-                        quickbar_lib::core::ToolType::Unknown => "unknown".into(),
-                    },
-                    plugin: t.plugin.as_deref(),
-                    actions: t
+                .map(|t| {
+                    let mut actions: Vec<ActionOut> = t
                         .actions
                         .iter()
                         .map(|a| ActionOut {
                             id: &a.id,
                             label: &a.label,
-                            model: a.model.as_deref(),
                         })
-                        .collect(),
-                    status: probe_tool_status(t),
+                        .collect();
+                    if splash::is_splash_tool(t) && !actions.iter().any(|a| a.id == "start") {
+                        actions.insert(
+                            0,
+                            ActionOut {
+                                id: "start",
+                                label: "启动/切换模型",
+                            },
+                        );
+                    }
+                    ToolOut {
+                        id: &t.id,
+                        name: &t.name,
+                        tool_type: match t.tool_type {
+                            quickbar_lib::core::ToolType::Command => "command".into(),
+                            quickbar_lib::core::ToolType::App => "app".into(),
+                            quickbar_lib::core::ToolType::Url => "url".into(),
+                            quickbar_lib::core::ToolType::Builtin => "builtin".into(),
+                            quickbar_lib::core::ToolType::Unknown => "unknown".into(),
+                        },
+                        plugin: t.plugin.as_deref(),
+                        actions,
+                        status: probe_tool_status(t),
+                    }
                 })
                 .collect();
 
@@ -120,11 +145,7 @@ fn main() -> ExitCode {
                         t.id, t.name, t.tool_type, st.label, detail
                     );
                     for a in &t.actions {
-                        if let Some(m) = a.model {
-                            println!("  - {}  {}  (model={m})", a.id, a.label);
-                        } else {
-                            println!("  - {}  {}", a.id, a.label);
-                        }
+                        println!("  - {}  {}", a.id, a.label);
                     }
                 }
             }
@@ -162,7 +183,53 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Run { tool, action } => {
+        Commands::Models { tool } => {
+            let t = match registry.get(tool) {
+                Some(t) if splash::is_splash_tool(t) => t,
+                Some(_) => {
+                    emit_err(&cli, &format!("tool `{tool}` is not a splash builtin"));
+                    return ExitCode::from(2);
+                }
+                None => {
+                    emit_err(&cli, &format!("tool not found: {tool}"));
+                    return ExitCode::from(2);
+                }
+            };
+            match splash::list_models(t) {
+                Ok(models) => {
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&models).unwrap());
+                    } else {
+                        if models.is_empty() {
+                            println!(
+                                "(no models under {})",
+                                t.models_root.as_deref().unwrap_or("?")
+                            );
+                        }
+                        for m in &models {
+                            let mark = if m.active { "*" } else { " " };
+                            let mm = if m.has_mmproj { "mmproj" } else { "lang-only" };
+                            let draft = if m.has_draft { "draft" } else { "no-draft" };
+                            println!(
+                                "{mark} {}  {}  [{}]  {mm}  {draft}",
+                                m.id, m.label, m.model
+                            );
+                        }
+                        println!("(* = currently running)");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    emit_err(&cli, &e.to_string());
+                    ExitCode::from(3)
+                }
+            }
+        }
+        Commands::Run {
+            tool,
+            action,
+            model,
+        } => {
             let t = match registry.get(tool) {
                 Some(t) => t,
                 None => {
@@ -170,7 +237,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            match run_action(t, action) {
+            match run_action_with_model(t, action, model.as_deref()) {
                 Ok(result) => {
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&result).unwrap());

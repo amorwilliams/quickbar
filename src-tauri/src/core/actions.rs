@@ -47,13 +47,12 @@ impl ActionRunner {
         self.inflight.lock().contains(tool_id)
     }
 
-    pub fn run(&self, tool: &Tool, action_id: &str) -> Result<ActionResult, ActionError> {
-        let action = tool
-            .actions
-            .iter()
-            .find(|a| a.id == action_id)
-            .ok_or_else(|| ActionError::ActionNotFound(tool.id.clone(), action_id.to_string()))?;
-
+    pub fn run(
+        &self,
+        tool: &Tool,
+        action_id: &str,
+        model: Option<&str>,
+    ) -> Result<ActionResult, ActionError> {
         {
             let mut guard = self.inflight.lock();
             if guard.contains(&tool.id) {
@@ -62,27 +61,46 @@ impl ActionRunner {
             guard.insert(tool.id.clone());
         }
 
-        let result = run_action_inner(tool, action);
+        let result = run_action_inner(tool, action_id, model);
         self.inflight.lock().remove(&tool.id);
         result
     }
 }
 
 pub fn run_action(tool: &Tool, action_id: &str) -> Result<ActionResult, ActionError> {
-    ActionRunner::new().run(tool, action_id)
+    ActionRunner::new().run(tool, action_id, None)
 }
 
-fn run_action_inner(tool: &Tool, action: &ToolAction) -> Result<ActionResult, ActionError> {
+pub fn run_action_with_model(
+    tool: &Tool,
+    action_id: &str,
+    model: Option<&str>,
+) -> Result<ActionResult, ActionError> {
+    ActionRunner::new().run(tool, action_id, model)
+}
+
+fn run_action_inner(
+    tool: &Tool,
+    action_id: &str,
+    model: Option<&str>,
+) -> Result<ActionResult, ActionError> {
     if crate::core::splash::is_splash_tool(tool) {
-        return crate::core::splash::run_action(tool, action)
+        // Splash actions are dynamic (start [model] / stop); YAML may only declare stop.
+        return crate::core::splash::run_action(tool, action_id, model)
             .map(|message| ActionResult {
                 tool_id: tool.id.clone(),
-                action_id: action.id.clone(),
+                action_id: action_id.to_string(),
                 ok: true,
                 message,
             })
             .map_err(|e| ActionError::Exec(e.to_string()));
     }
+
+    let action = tool
+        .actions
+        .iter()
+        .find(|a| a.id == action_id)
+        .ok_or_else(|| ActionError::ActionNotFound(tool.id.clone(), action_id.to_string()))?;
 
     match tool.tool_type {
         ToolType::Command => run_command_action(tool, action),
@@ -116,12 +134,9 @@ fn run_command_action(tool: &Tool, action: &ToolAction) -> Result<ActionResult, 
 
     if let Some(root) = project_root() {
         command.env("QUICKBAR_ROOT", &root);
-        // Prefer running with project root as cwd so relative paths work.
         command.current_dir(&root);
     }
 
-    // Put the shell in its own process group so background daemons started by
-    // the command are less likely to receive SIGHUP when the shell exits.
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -174,7 +189,6 @@ fn run_app_action(tool: &Tool, action: &ToolAction) -> Result<ActionResult, Acti
         .or(action.command.as_deref())
         .ok_or_else(|| ActionError::MissingField("app/path".into()))?;
 
-    // macOS: prefer `open -a` for app names without path separators.
     let status = if cfg!(target_os = "macos") && !target.contains('/') && !target.ends_with(".app")
     {
         Command::new("open")
