@@ -28,10 +28,11 @@ function listen(event, handler) {
   return api.event.listen(event, handler);
 }
 
-function statusClass(kind) {
+function statusClass(kind, status) {
+  if (kind === "pending") return "pending";
+  if (kind === "running" && status?.weights_released) return "dormant";
   if (kind === "running") return "running";
   if (kind === "stopped") return "stopped";
-  if (kind === "pending") return "pending";
   return "unknown";
 }
 
@@ -64,6 +65,7 @@ function progressStatus(tool, loadingKey) {
 function shortStatus(tool) {
   const st = tool.status || {};
   if (st.kind === "running") {
+    if (st.weights_released) return "已休眠";
     const model = (st.model || "").replace(/^local\//, "");
     if (model) return model;
     if (st.detail) {
@@ -74,6 +76,16 @@ function shortStatus(tool) {
   }
   if (st.kind === "stopped") return "已停止";
   return st.label || "未知";
+}
+
+function statusTooltip(tool, fallbackText) {
+  const st = tool.status || {};
+  if (st.weights_released && st.kind === "running") {
+    const detail = st.detail ? ` · ${st.detail}` : "";
+    return `已休眠 · 权重已释放：默认闲置约 10 分钟后释放内存，下次请求自动恢复${detail}`;
+  }
+  if (st.detail) return `${st.label || ""} · ${st.detail}`;
+  return st.label || fallbackText;
 }
 
 /** Shorten long model directory names for compact buttons. */
@@ -161,10 +173,9 @@ function renderTools(tools) {
       const statusText = progress ? progress.text : shortStatus(tool);
       const statusTitle = progress
         ? progress.title
-        : tool.status?.detail
-          ? `${tool.status.label || ""} · ${tool.status.detail}`
-          : tool.status?.label || statusText;
+        : statusTooltip(tool, statusText);
       const dotKind = progress ? progress.kind : tool.status?.kind;
+      const dotClass = statusClass(dotKind, progress ? null : tool.status);
       const errText = errors.get(tool.id) || "";
       const pinned = !!tool.pinned;
       const pinControls = pinned
@@ -227,10 +238,10 @@ function renderTools(tools) {
             <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
               tool.name
             )}</div>
-            <div class="status${progress ? " pending" : ""}" title="${escapeAttr(
-              statusTitle
-            )}">
-              <span class="dot ${statusClass(dotKind)}"></span>
+            <div class="status${progress ? " pending" : ""}${
+              !progress && tool.status?.weights_released ? " dormant" : ""
+            }" title="${escapeAttr(statusTitle)}">
+              <span class="dot ${dotClass}"></span>
               <span class="status-text">${escapeHtml(statusText)}</span>
             </div>
           </div>

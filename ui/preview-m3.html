@@ -58,7 +58,13 @@
           busy: false,
           pinned: false,
           usage_score: 0.2,
-          status: { kind: "running", label: "运行中", model: "local/qwen4" },
+          status: {
+            kind: "running",
+            label: "已休眠",
+            model: "local/qwen4",
+            weights_released: true,
+            detail: "local/qwen4 · 1.9 GB · 权重已释放",
+          },
           models: [
             { id: "qwen4", label: "Qwen4", model: "local/qwen4", active: true },
             { id: "qwen3", label: "Qwen3", model: "local/qwen3", active: false },

@@ -22,6 +22,9 @@ pub struct ToolRuntimeStatus {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Splash: weights unloaded after idle release (service still accepts requests).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weights_released: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extras: Option<Value>,
 }
@@ -39,6 +42,7 @@ pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
             label: "无状态".into(),
             detail: None,
             model: None,
+            weights_released: false,
             extras: None,
         },
     }
@@ -54,6 +58,7 @@ fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
                 label: "splash 状态需 plugin: splash".into(),
                 detail: None,
                 model: None,
+                weights_released: false,
                 extras: None,
             }
         }
@@ -65,6 +70,7 @@ fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
             label: format!("未知探测类型: {other}"),
             detail: None,
             model: None,
+            weights_released: false,
             extras: None,
         },
     }
@@ -82,6 +88,7 @@ fn probe_port(tool_id: &str, check: &str) -> ToolRuntimeStatus {
             label: "运行中".into(),
             detail: None,
             model: None,
+            weights_released: false,
             extras: None,
         }
     } else {
@@ -91,6 +98,7 @@ fn probe_port(tool_id: &str, check: &str) -> ToolRuntimeStatus {
             label: "已停止".into(),
             detail: None,
             model: None,
+            weights_released: false,
             extras: None,
         }
     }
@@ -120,6 +128,7 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
                     label: "运行中".into(),
                     detail,
                     model,
+                    weights_released: false,
                     extras: None,
                 };
             }
@@ -135,6 +144,7 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
                 label: "运行中".into(),
                 detail: None,
                 model: None,
+                weights_released: false,
                 extras: None,
             };
         }
@@ -146,6 +156,7 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
         label: "已停止".into(),
         detail: None,
         model: None,
+        weights_released: false,
         extras: None,
     }
 }

@@ -256,6 +256,18 @@ body {
   box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.18);
 }
 
+/* Splash idle-release: process up, weights unloaded. */
+.dot.dormant {
+  background: transparent;
+  border: 1.5px solid #eab308;
+  box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.18);
+  box-sizing: border-box;
+}
+
+.status.dormant .status-text {
+  color: #eab308;
+}
+
 .dot.stopped {
   background: #64748b;
 }

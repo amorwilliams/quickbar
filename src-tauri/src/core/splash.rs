@@ -31,6 +31,9 @@ pub enum SplashError {
 pub struct SplashInfo {
     pub running: bool,
     pub port: u16,
+    /// Idle / POST /v1/memory/release unloaded weights; process + /v1/models still up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weights_released: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,17 +184,27 @@ pub fn probe(tool: &Tool) -> ToolRuntimeStatus {
         if let Some(mem) = info.memory_gb {
             detail_parts.push(format!("{mem:.1} GB"));
         }
+        if info.weights_released {
+            detail_parts.push("权重已释放".into());
+        }
         let model = info.model.clone();
+        // Still Running: /v1/models is up and the next request restores weights.
+        let label = if info.weights_released {
+            "已休眠".into()
+        } else {
+            "运行中".into()
+        };
         ToolRuntimeStatus {
             tool_id: tool.id.clone(),
             kind: StatusKind::Running,
-            label: "运行中".into(),
+            label,
             detail: if detail_parts.is_empty() {
                 None
             } else {
                 Some(detail_parts.join(" · "))
             },
             model,
+            weights_released: info.weights_released,
             extras: Some(serde_json::to_value(&info).unwrap_or_default()),
         }
     } else {
@@ -201,6 +214,7 @@ pub fn probe(tool: &Tool) -> ToolRuntimeStatus {
             label: "已停止".into(),
             detail: None,
             model: None,
+            weights_released: false,
             extras: Some(serde_json::to_value(&info).unwrap_or_default()),
         }
     }
@@ -214,6 +228,7 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         return SplashInfo {
             running: false,
             port,
+            weights_released: false,
             model: None,
             model_label: None,
             context_length: None,
@@ -241,11 +256,11 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
             .and_then(|v| v.as_u64())
     });
 
-    let memory_gb = status_json
+    let memory_bytes = status_json
         .as_ref()
         .and_then(|v| v.pointer("/memory_actual/current_bytes"))
-        .and_then(|v| v.as_f64())
-        .map(|b| b / 1e9);
+        .and_then(|v| v.as_f64());
+    let memory_gb = memory_bytes.map(|b| b / 1e9);
     let memory_limit_gb = status_json
         .as_ref()
         .and_then(|v| v.pointer("/memory_governor/limit_bytes"))
@@ -265,6 +280,9 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         .and_then(|v| v.get("thermal_state"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+
+    let weights_released =
+        detect_weights_released(status_json.as_ref(), memory_bytes);
 
     let short = model
         .as_ref()
@@ -290,6 +308,7 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
     SplashInfo {
         running: true,
         port,
+        weights_released,
         model,
         model_label,
         context_length,
@@ -300,6 +319,35 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         thermal_state,
         log_path,
         pids: find_splash_pids().ok().filter(|p| !p.is_empty()),
+    }
+}
+
+/// Prefer `/status.weights` (`released` and not `restoring`); if that object is
+/// absent, treat a clearly tiny `memory_actual.current_bytes` as released.
+fn detect_weights_released(
+    status: Option<&serde_json::Value>,
+    memory_bytes: Option<f64>,
+) -> bool {
+    let Some(status) = status else {
+        return false;
+    };
+    if let Some(weights) = status.get("weights") {
+        if weights.is_object() {
+            let released = weights
+                .get("released")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let restoring = weights
+                .get("restoring")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return released && !restoring;
+        }
+    }
+    // Fallback when older Splash builds omit `weights`.
+    match memory_bytes {
+        Some(b) if b > 0.0 && b < 4.0e9 => true,
+        _ => false,
     }
 }
 

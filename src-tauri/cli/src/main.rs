@@ -285,6 +285,15 @@ fn print_status(v: &Value) {
     for s in arr {
         let id = s.get("tool_id").and_then(|x| x.as_str()).unwrap_or("?");
         let label = s.get("label").and_then(|x| x.as_str()).unwrap_or("");
+        let released = s
+            .get("weights_released")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let label = if released && label == "运行中" {
+            "已休眠".to_string()
+        } else {
+            label.to_string()
+        };
         let detail = s
             .get("detail")
             .and_then(|x| x.as_str())

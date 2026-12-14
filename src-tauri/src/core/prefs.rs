@@ -347,6 +347,7 @@ mod tests {
             label: "x".into(),
             detail: None,
             model: None,
+            weights_released: false,
             extras: None,
         }
     }

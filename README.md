@@ -75,3 +75,7 @@ Splash：`tools/splash.yaml` + 动态扫模型。测试工具：`tools/test.yaml
 
 主名：`local/<slug>`（如 `local/qwen4-35b-a3b`）。  
 `tools/splash.yaml` 的 `served_aliases` 会在 `splash serve` 时附加 `--served-model-name`（不加 `--announce-served-name`），使 `/v1/models` 同时提供旧别名（`local/qwen4`、`local/qwen38`）。面板/状态仍以主名为准。
+
+### Splash 闲置释放权重（休眠）
+
+Splash 默认 `--idle-release 10m`：闲置约 10 分钟后解除权重驻留、释放内存，但进程与 `/v1/models` 仍在；也可用 `POST /v1/memory/release` 立刻释放。Quickbar 读 `/status.weights`（`released` 且非 `restoring`）后仍判为 **running**，展示为「已休眠」/空心黄点，并带 `weights_released: true`；下次请求会自动恢复权重。
