@@ -7,7 +7,8 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "cli": "cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar --"
+    "cli": "cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar --",
+    "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

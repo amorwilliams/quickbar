@@ -1,5 +1,6 @@
 const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
+const autostartBtn = document.getElementById("btn-autostart");
 const footerNote = document.getElementById("footer-note");
 const searchInput = document.getElementById("search-input");
 
@@ -81,6 +82,22 @@ function shortModelLabel(label) {
   const m = s.match(/^([A-Za-z]+\d*(?:\.\d+)?)/);
   if (m) return m[1];
   return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+}
+
+function toolInitial(tool) {
+  const s = String(tool.name || tool.id || "?").trim();
+  return (s[0] || "?").toUpperCase();
+}
+
+function toolIconHtml(tool) {
+  if (tool.icon_url) {
+    return `<img class="tool-icon" src="${escapeAttr(
+      tool.icon_url
+    )}" alt="" width="16" height="16" />`;
+  }
+  return `<span class="tool-icon-fallback" aria-hidden="true">${escapeHtml(
+    toolInitial(tool)
+  )}</span>`;
 }
 
 function toolMatches(tool, q) {
@@ -206,6 +223,7 @@ function renderTools(tools) {
               tool.id
             )}" title="${pinned ? "取消收藏" : "收藏"}">${pinned ? "★" : "☆"}</button>
             ${pinControls}
+            ${toolIconHtml(tool)}
             <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
               tool.name
             )}</div>
@@ -379,6 +397,38 @@ reloadBtn.addEventListener("click", async () => {
   await refresh();
 });
 
+async function refreshAutostart() {
+  if (!autostartBtn) return;
+  try {
+    const st = await invoke("get_autostart");
+    const on = !!st?.enabled;
+    autostartBtn.classList.toggle("active", on);
+    autostartBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    autostartBtn.title = on
+      ? "开机自启：已开启（点击关闭）"
+      : "开机自启：已关闭（点击开启）";
+  } catch (_) {
+    autostartBtn.title = "开机自启（当前环境不可用）";
+  }
+}
+
+if (autostartBtn) {
+  autostartBtn.addEventListener("click", async () => {
+    const wantOn = !autostartBtn.classList.contains("active");
+    try {
+      const st = await invoke("set_autostart", { enabled: wantOn });
+      const on = !!st?.enabled;
+      autostartBtn.classList.toggle("active", on);
+      autostartBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      autostartBtn.title = on
+        ? "开机自启：已开启（点击关闭）"
+        : "开机自启：已关闭（点击开启）";
+    } catch (err) {
+      footerNote.textContent = `自启失败：${err}`;
+    }
+  });
+}
+
 async function boot() {
   if (Array.isArray(window.__QUICKBAR_MOCK_TOOLS__)) {
     renderTools(window.__QUICKBAR_MOCK_TOOLS__);
@@ -397,11 +447,13 @@ async function boot() {
   }
 
   await refresh();
+  await refreshAutostart();
   await listen("tools-changed", () => {
     refresh();
   });
   await listen("panel-shown", () => {
     refresh();
+    refreshAutostart();
     focusSearch();
   });
   // Poll keeps running during actions; renderTools prefers loading-map

@@ -1,7 +1,8 @@
 pub mod core;
 
 use core::{
-    probe_tool_status, record_usage, resolve_tools_dir, sort_tools, ActionRunner, Prefs, Tool,
+    autostart_disable, autostart_enable, autostart_status, probe_tool_status, record_usage,
+    resolve_tools_dir, sort_tools, tool_icon_data_url, ActionRunner, AutostartStatus, Prefs, Tool,
     ToolRegistry, ToolRuntimeStatus, ToolScore,
 };
 
@@ -30,6 +31,9 @@ struct ToolView {
     id: String,
     name: String,
     icon: Option<String>,
+    /// `data:` URL for panel `<img>` (resolved from tools/ icon file).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_url: Option<String>,
     #[serde(rename = "type")]
     tool_type: String,
     actions: Vec<ActionView>,
@@ -66,6 +70,7 @@ fn build_tool_views(state: &AppState) -> Vec<ToolView> {
     let prefs = Prefs::load();
     let reg = state.registry.read();
     let mut tools = reg.tools.clone();
+    let tools_dir = state.tools_dir.clone();
     let statuses: Vec<ToolRuntimeStatus> = tools.iter().map(probe_tool_status).collect();
     sort_tools(&mut tools, &prefs, &statuses);
     tools
@@ -76,7 +81,7 @@ fn build_tool_views(state: &AppState) -> Vec<ToolView> {
                 .find(|s| s.tool_id == t.id)
                 .cloned()
                 .unwrap_or_else(|| probe_tool_status(t));
-            tool_view(t, state.runner.is_busy(&t.id), &prefs, status)
+            tool_view(t, state.runner.is_busy(&t.id), &prefs, status, &tools_dir)
         })
         .collect()
 }
@@ -225,6 +230,24 @@ async fn hide_panel(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn get_autostart() -> Result<AutostartStatus, String> {
+    blocking(move || autostart_status().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn set_autostart(enabled: bool) -> Result<AutostartStatus, String> {
+    blocking(move || {
+        if enabled {
+            autostart_enable().map_err(|e| e.to_string())?;
+        } else {
+            autostart_disable().map_err(|e| e.to_string())?;
+        }
+        autostart_status().map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn list_splash_models(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,
@@ -266,6 +289,7 @@ fn tool_view(
     busy: bool,
     prefs: &Prefs,
     status: ToolRuntimeStatus,
+    tools_dir: &std::path::Path,
 ) -> ToolView {
     let mut actions: Vec<ActionView> = tool
         .actions
@@ -298,6 +322,7 @@ fn tool_view(
         id: tool.id.clone(),
         name: tool.name.clone(),
         icon: tool.icon.clone(),
+        icon_url: tool_icon_data_url(tool, tools_dir),
         tool_type: match tool.tool_type {
             core::ToolType::Command => "command",
             core::ToolType::App => "app",
@@ -449,7 +474,9 @@ pub fn run() {
             move_pinned_tool,
             usage_stats,
             clear_usage_stats,
-            hide_panel
+            hide_panel,
+            get_autostart,
+            set_autostart
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]

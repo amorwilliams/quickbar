@@ -112,7 +112,7 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 | M1 | Tauri 骨架：托盘图标 + 点击弹出空面板 | 能常驻、能弹出 |
 | M2 | 工具注册机制（读清单文件）+ Splash 工具接入 | 第一个真功能跑通 |
 | M3 | 收藏 + 常用度排序 + 搜索 | ✅ 自组织核心（面板星标/搜索 + CLI pin/move/stats） |
-| M4 | 打磨：图标、开机自启、（可选）Windows/Linux 实测 | 日常可用 |
+| M4 | 打磨：工具图标、开机自启、打包配置 | ✅ macOS 日常可用；Windows/Linux **实测仍待办**（shell/PATH/自启已集中封装） |
 
 ## 7. AI-native = 方便 AI 操控（主人 2026-12-16 澄清，范围待确认）
 
@@ -137,11 +137,12 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 
 - 前端：纯 HTML/CSS/JS，零构建
 - 平台：第一版只做 macOS，Windows/Linux 留到 M4
-- 开机自启：留到 M4
+- 开机自启：✅ M4（LaunchAgent / `auto-launch`；默认关；面板 ⏻ + `quickbar autostart`）
 - 项目名：quickbar
-- 工具清单：YAML
+- 工具清单：YAML（`icon` 字段 → 面板 data URL / 首字母回退）
 - 复杂工具：分层插件方案，第一版只做声明式，协议留口子
-- AI 操控接口：第一版 CLI（run / list / status / models / pin / unpin / move / stats / prefs），HTTP/MCP 以后
+- AI 操控接口：CLI（run / list / status / models / pin / unpin / move / stats / prefs / autostart），HTTP/MCP 以后
+- 打包：`npm run build` / `cargo tauri build` → `Quickbar.app`；跨平台实测待办
 
 ## 9. 待讨论的点（已全部定稿，保留存档）
 

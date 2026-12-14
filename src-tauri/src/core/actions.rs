@@ -123,11 +123,9 @@ fn run_command_action(tool: &Tool, action: &ToolAction) -> Result<ActionResult, 
         return Err(ActionError::MissingField("command".into()));
     }
 
-    let mut command = Command::new("/bin/zsh");
+    let mut command = crate::core::platform::shell_command(cmd);
     command
-        .arg("-lc")
-        .arg(cmd)
-        .env("PATH", enriched_path())
+        .env("PATH", crate::core::platform::enriched_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -238,20 +236,6 @@ fn run_url_action(tool: &Tool, action: &ToolAction) -> Result<ActionResult, Acti
         ok: true,
         message: format!("opened {url}"),
     })
-}
-
-fn enriched_path() -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        parts.push(format!("{}/.local/bin", home.to_string_lossy()));
-        parts.push(format!("{}/.cargo/bin", home.to_string_lossy()));
-    }
-    parts.push("/opt/homebrew/bin".into());
-    parts.push("/usr/local/bin".into());
-    if let Ok(path) = env::var("PATH") {
-        parts.push(path);
-    }
-    parts.join(":")
 }
 
 fn project_root() -> Option<std::path::PathBuf> {

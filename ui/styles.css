@@ -86,6 +86,17 @@ body {
   color: var(--text);
 }
 
+.title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn.active {
+  color: var(--accent);
+}
+
 .search-row {
   padding: 6px 8px 0;
   flex-shrink: 0;
@@ -172,6 +183,30 @@ body {
   align-items: center;
   gap: 0;
   flex-shrink: 0;
+}
+
+.tool-icon,
+.tool-icon-fallback {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.tool-icon {
+  object-fit: cover;
+  background: transparent;
+}
+
+.tool-icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text);
+  background: linear-gradient(135deg, #3b4558, #2a3140);
+  border: 1px solid var(--line);
 }
 
 .tool-name {

@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand};
 use quickbar_lib::core::{
-    load_tools, probe_tool_status, record_usage, resolve_data_dir, resolve_tools_dir, sort_tools,
-    Prefs, run_action_with_model, splash,
+    autostart_disable, autostart_enable, autostart_status, load_tools, probe_tool_status,
+    record_usage, resolve_data_dir, resolve_tools_dir, run_action_with_model, sort_tools, splash,
+    Prefs,
 };
 use serde::Serialize;
 use std::process::ExitCode;
@@ -10,7 +11,7 @@ use std::process::ExitCode;
 #[command(
     name = "quickbar",
     version,
-    about = "Quickbar CLI — list / status / run / models / pin / stats"
+    about = "Quickbar CLI — list / status / run / models / pin / stats / autostart"
 )]
 struct Cli {
     /// Emit JSON instead of human-readable text
@@ -75,6 +76,11 @@ enum Commands {
     },
     /// Print preferences file path and data directory
     Prefs,
+    /// Login autostart (LaunchAgent on macOS). Default is off.
+    Autostart {
+        /// `status` | `on` | `off`
+        action: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -101,6 +107,42 @@ fn main() -> ExitCode {
                 println!("prefs     {}", path.display());
             }
             return ExitCode::SUCCESS;
+        }
+        Commands::Autostart { action } => {
+            let result = match action.as_str() {
+                "status" => autostart_status().map_err(|e| e.to_string()),
+                "on" | "enable" => autostart_enable()
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| autostart_status().map_err(|e| e.to_string())),
+                "off" | "disable" => autostart_disable()
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| autostart_status().map_err(|e| e.to_string())),
+                other => {
+                    emit_err(
+                        &cli,
+                        &format!("autostart action must be status|on|off, got {other}"),
+                    );
+                    return ExitCode::from(2);
+                }
+            };
+            return match result {
+                Ok(st) => {
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&st).unwrap());
+                    } else {
+                        println!(
+                            "autostart {}  app={}",
+                            if st.enabled { "on" } else { "off" },
+                            st.app_path
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    emit_err(&cli, &e);
+                    ExitCode::from(3)
+                }
+            };
         }
         Commands::Stats { clear } if *clear => {
             let mut prefs = Prefs::load();
@@ -442,7 +484,9 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Stats { clear: true } | Commands::Prefs => unreachable!(),
+        Commands::Stats { clear: true } | Commands::Prefs | Commands::Autostart { .. } => {
+            unreachable!()
+        }
     }
 }
 
