@@ -4,6 +4,11 @@ const footerNote = document.getElementById("footer-note");
 
 /** @type {Map<string, string>} toolId -> loading key */
 const loading = new Map();
+/** @type {Map<string, string>} toolId -> last error */
+const errors = new Map();
+
+let refreshInFlight = null;
+let lastTools = [];
 
 function invoke(cmd, args = {}) {
   const api = window.__TAURI__;
@@ -44,13 +49,13 @@ function shortStatus(tool) {
 /** Shorten long model directory names for compact buttons. */
 function shortModelLabel(label) {
   const s = String(label || "");
-  // Qwen4-35B-A3B → Qwen4 ; Qwen3.8-27B-Q8 → Qwen3.8
   const m = s.match(/^([A-Za-z]+\d*(?:\.\d+)?)/);
   if (m) return m[1];
   return s.length > 12 ? `${s.slice(0, 11)}…` : s;
 }
 
 function renderTools(tools) {
+  lastTools = tools;
   if (!tools || tools.length === 0) {
     listEl.innerHTML = `<p class="empty">tools/ 里还没有工具清单</p>`;
     return;
@@ -64,6 +69,7 @@ function renderTools(tools) {
       const statusTitle = tool.status?.detail
         ? `${tool.status.label || ""} · ${tool.status.detail}`
         : tool.status?.label || statusText;
+      const errText = errors.get(tool.id) || "";
 
       const modelBtns = (tool.models || [])
         .map((m) => {
@@ -113,14 +119,14 @@ function renderTools(tools) {
             </div>
           </div>
           <div class="actions">${modelBtns}${otherActions}</div>
-          <div class="error" hidden></div>
+          <div class="error" ${errText ? "" : "hidden"}>${escapeHtml(errText)}</div>
         </section>`;
     })
     .join("");
 
   listEl.querySelectorAll(".action-btn").forEach((btn) => {
     btn.addEventListener("click", () =>
-      onAction(btn.dataset.tool, btn.dataset.action, btn.dataset.model, btn)
+      onAction(btn.dataset.tool, btn.dataset.action, btn.dataset.model)
     );
   });
 }
@@ -138,40 +144,55 @@ function escapeAttr(s) {
 }
 
 async function refresh() {
-  try {
-    const tools = await invoke("list_tools");
-    for (const tool of tools) {
-      if (loading.has(tool.id)) tool.busy = true;
+  // Coalesce concurrent refreshes; never block the UI thread on the Rust side.
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const tools = await invoke("list_tools");
+      for (const tool of tools) {
+        if (loading.has(tool.id)) tool.busy = true;
+      }
+      renderTools(tools);
+      const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
+      const busyN = loading.size;
+      footerNote.textContent =
+        busyN > 0
+          ? `${tools.length} 工具 · ${modelCount} 模型 · 执行中…`
+          : `${tools.length} 工具 · ${modelCount} 模型`;
+    } catch (err) {
+      // Keep last render if a refresh fails mid-action.
+      if (!lastTools.length) {
+        listEl.innerHTML = `<p class="empty">加载失败：${escapeHtml(err)}</p>`;
+      }
+    } finally {
+      refreshInFlight = null;
     }
-    renderTools(tools);
-    const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
-    footerNote.textContent = `${tools.length} 工具 · ${modelCount} 模型`;
-  } catch (err) {
-    listEl.innerHTML = `<p class="empty">加载失败：${escapeHtml(err)}</p>`;
-  }
+  })();
+  return refreshInFlight;
 }
 
-async function onAction(toolId, actionId, model, btn) {
+async function onAction(toolId, actionId, model) {
   if (loading.has(toolId)) return;
   const key = model ? `start:${model}` : actionId;
   loading.set(toolId, key);
-  const section = btn.closest(".tool");
-  const errEl = section?.querySelector(".error");
-  if (errEl) {
-    errEl.hidden = true;
-    errEl.textContent = "";
+  errors.delete(toolId);
+  // Paint loading state immediately from cached tools (no await required).
+  if (lastTools.length) {
+    const painted = lastTools.map((t) =>
+      t.id === toolId ? { ...t, busy: true } : { ...t }
+    );
+    renderTools(painted);
   }
-  await refresh();
+  // Soft refresh in background (non-blocking once Rust side is async).
+  refresh();
 
   try {
     const args = { toolId, actionId };
     if (model) args.model = model;
     await invoke("run_tool_action", args);
+    errors.delete(toolId);
   } catch (err) {
-    if (errEl) {
-      errEl.hidden = false;
-      errEl.textContent = String(err);
-    }
+    errors.set(toolId, String(err));
   } finally {
     loading.delete(toolId);
     await refresh();
@@ -188,16 +209,27 @@ reloadBtn.addEventListener("click", async () => {
 });
 
 async function boot() {
-  // Allow static preview pages to inject window.__QUICKBAR_MOCK_TOOLS__
   if (Array.isArray(window.__QUICKBAR_MOCK_TOOLS__)) {
     renderTools(window.__QUICKBAR_MOCK_TOOLS__);
     footerNote.textContent = "预览 · mock 数据";
     return;
   }
+  // Optional mock delayed invoke for headless UI responsiveness checks.
+  if (typeof window.__QUICKBAR_MOCK_INVOKE__ === "function") {
+    const real = window.__TAURI__;
+    window.__TAURI__ = {
+      core: {
+        invoke: (cmd, args) => window.__QUICKBAR_MOCK_INVOKE__(cmd, args, real),
+      },
+      event: real?.event,
+    };
+  }
+
   await refresh();
   await listen("tools-changed", () => {
     refresh();
   });
+  // Skip polling while an action is in flight to avoid races; resume after.
   setInterval(() => {
     if (loading.size === 0) refresh();
   }, 4000);

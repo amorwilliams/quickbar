@@ -50,3 +50,4 @@ cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json models
 
 - 菜单栏托盘图标为 18×18 / 36×36 template（`scripts/gen_icons.py`），`icon_templated` 加载，避免大画布导致图标偏高。
 - 面板默认 300×360，工具行紧凑：标题+状态单行省略，模型/停止按钮约 24px 高。
+- 托盘面板的 Tauri 命令（含 Splash 启停）在后台线程执行，切换模型时 UI 不冻结。

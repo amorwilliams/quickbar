@@ -46,74 +46,113 @@ struct ActionView {
     model: Option<String>,
 }
 
-#[tauri::command]
-fn list_tools(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolView>, String> {
+/// Run blocking work off the UI/main thread so the panel stays responsive.
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
+fn build_tool_views(state: &AppState) -> Vec<ToolView> {
     let reg = state.registry.read();
-    Ok(reg
-        .tools
+    reg.tools
         .iter()
         .map(|t| tool_view(t, state.runner.is_busy(&t.id)))
-        .collect())
+        .collect()
 }
 
 #[tauri::command]
-fn get_tool_status(
+async fn list_tools(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolView>, String> {
+    let state = state.inner().clone();
+    blocking(move || Ok(build_tool_views(&state))).await
+}
+
+#[tauri::command]
+async fn get_tool_status(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,
 ) -> Result<Vec<ToolRuntimeStatus>, String> {
-    let reg = state.registry.read();
-    let tools: Vec<&Tool> = match tool_id {
-        Some(id) => {
-            let t = reg
-                .get(&id)
-                .ok_or_else(|| format!("tool not found: {id}"))?;
-            vec![t]
-        }
-        None => reg.tools.iter().collect(),
-    };
-    Ok(tools.into_iter().map(probe_tool_status).collect())
+    let state = state.inner().clone();
+    blocking(move || {
+        let reg = state.registry.read();
+        let tools: Vec<Tool> = match tool_id {
+            Some(id) => {
+                let t = reg
+                    .get(&id)
+                    .ok_or_else(|| format!("tool not found: {id}"))?;
+                vec![t.clone()]
+            }
+            None => reg.tools.clone(),
+        };
+        drop(reg);
+        Ok(tools.iter().map(probe_tool_status).collect())
+    })
+    .await
 }
 
 #[tauri::command]
-fn run_tool_action(
+async fn run_tool_action(
     state: State<'_, Arc<AppState>>,
     tool_id: String,
     action_id: String,
     model: Option<String>,
 ) -> Result<ActionResult, String> {
-    let tool = {
-        let reg = state.registry.read();
-        reg.get(&tool_id)
-            .cloned()
-            .ok_or_else(|| format!("tool not found: {tool_id}"))?
-    };
-    state
-        .runner
-        .run(&tool, &action_id, model.as_deref())
-        .map_err(|e| e.to_string())
+    let state = state.inner().clone();
+    // Splash start/switch can block for minutes — must not run on the UI thread.
+    blocking(move || {
+        let tool = {
+            let reg = state.registry.read();
+            reg.get(&tool_id)
+                .cloned()
+                .ok_or_else(|| format!("tool not found: {tool_id}"))?
+        };
+        state
+            .runner
+            .run(&tool, &action_id, model.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn list_splash_models(
+async fn list_splash_models(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,
 ) -> Result<Vec<core::ModelListing>, String> {
-    let id = tool_id.unwrap_or_else(|| "splash".into());
-    let reg = state.registry.read();
-    let tool = reg
-        .get(&id)
-        .ok_or_else(|| format!("tool not found: {id}"))?;
-    if !core::splash::is_splash_tool(tool) {
-        return Err(format!("tool `{id}` is not splash"));
-    }
-    core::splash::list_models(tool).map_err(|e| e.to_string())
+    let state = state.inner().clone();
+    blocking(move || {
+        let id = tool_id.unwrap_or_else(|| "splash".into());
+        let reg = state.registry.read();
+        let tool = reg
+            .get(&id)
+            .ok_or_else(|| format!("tool not found: {id}"))?
+            .clone();
+        drop(reg);
+        if !core::splash::is_splash_tool(&tool) {
+            return Err(format!("tool `{id}` is not splash"));
+        }
+        core::splash::list_models(&tool).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn reload_tools(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<Vec<ToolView>, String> {
-    reload_registry(&state).map_err(|e| e.to_string())?;
+async fn reload_tools(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ToolView>, String> {
+    let state = state.inner().clone();
+    let views = blocking(move || {
+        reload_registry(&state)?;
+        Ok(build_tool_views(&state))
+    })
+    .await?;
     let _ = app.emit("tools-changed", ());
-    list_tools(state)
+    Ok(views)
 }
 
 fn tool_view(tool: &Tool, busy: bool) -> ToolView {
@@ -316,11 +355,16 @@ pub fn run() {
                     }
                     "reload" => {
                         if let Some(state) = app.try_state::<Arc<AppState>>() {
-                            if let Err(e) = reload_registry(&state) {
-                                eprintln!("quickbar: reload failed: {e}");
-                            } else {
-                                let _ = app.emit("tools-changed", ());
-                            }
+                            let state = state.inner().clone();
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                match blocking(move || reload_registry(&state)).await {
+                                    Ok(()) => {
+                                        let _ = app.emit("tools-changed", ());
+                                    }
+                                    Err(e) => eprintln!("quickbar: reload failed: {e}"),
+                                }
+                            });
                         }
                     }
                     _ => {}

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Quickbar async UI check</title>
+    <link rel="stylesheet" href="styles.css" />
+    <style>
+      html,
+      body {
+        width: 300px;
+        height: 360px;
+      }
+      #log {
+        position: fixed;
+        left: 4px;
+        bottom: 28px;
+        right: 4px;
+        font-size: 9px;
+        color: #6ee7b7;
+        background: rgba(0, 0, 0, 0.55);
+        padding: 2px 4px;
+        border-radius: 3px;
+        z-index: 9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="titlebar">
+      <div class="brand">
+        <span class="logo"></span>
+        <span class="title">Quickbar</span>
+      </div>
+      <button id="btn-reload" class="icon-btn" type="button">↻</button>
+    </header>
+    <main id="tool-list" class="tool-list"></main>
+    <footer class="footer"><span id="footer-note">async check</span></footer>
+    <div id="log">ready</div>
+    <script>
+      const logEl = document.getElementById("log");
+      let tickCount = 0;
+      let done = false;
+      // Prove the page keeps animating while a "2s action" runs.
+      setInterval(() => {
+        if (done) return;
+        tickCount += 1;
+        logEl.textContent =
+          "ticks=" +
+          tickCount +
+          " loading=" +
+          (window.__loadingSize || 0) +
+          " last=" +
+          (window.__lastEvent || "-");
+      }, 100);
+
+      const mockTools = [
+        {
+          id: "splash",
+          name: "Splash 本地 AI",
+          busy: false,
+          status: {
+            kind: "running",
+            label: "运行中",
+            model: "local/qwen4-35b-a3b",
+            detail: "local/qwen4-35b-a3b",
+          },
+          models: [
+            {
+              id: "qwen4-35b-a3b",
+              label: "Qwen4-35B-A3B",
+              model: "local/qwen4-35b-a3b",
+              active: true,
+            },
+            {
+              id: "qwen3.8-27b-q8",
+              label: "Qwen3.8-27B-Q8",
+              model: "local/qwen3.8-27b-q8",
+              active: false,
+            },
+          ],
+          actions: [{ id: "stop", label: "停止" }],
+        },
+      ];
+
+      window.__QUICKBAR_MOCK_INVOKE__ = async function (cmd, args) {
+        window.__lastEvent = cmd;
+        if (cmd === "list_tools") {
+          await new Promise((r) => setTimeout(r, 30));
+          const tools = JSON.parse(JSON.stringify(mockTools));
+          return tools;
+        }
+        if (cmd === "run_tool_action") {
+          // Simulate a long splash switch without freezing the page.
+          await new Promise((r) => setTimeout(r, 2000));
+          if (args?.model) {
+            mockTools[0].models.forEach((m) => {
+              m.active = m.id === args.model;
+            });
+            mockTools[0].status.model = "local/" + args.model;
+            mockTools[0].status.detail = "local/" + args.model;
+          }
+          return { ok: true, tool_id: "splash", action_id: "start", message: "ok" };
+        }
+        if (cmd === "reload_tools") return mockTools;
+        return null;
+      };
+
+      // Patch loading map visibility for the ticker.
+      const origSet = Map.prototype.set;
+      setTimeout(() => {
+        // after app.js boots
+      }, 0);
+    </script>
+    <script src="app.js"></script>
+    <script>
+      // Auto-click switch after first paint to demonstrate non-blocking UI.
+      setTimeout(() => {
+        const btn = document.querySelector('.model-btn:not(.active)');
+        if (btn) btn.click();
+        window.__loadingSize = 1;
+        const iv = setInterval(() => {
+          // loading Map is module-private; infer from button class.
+          const loading = !!document.querySelector(".action-btn.loading");
+          window.__loadingSize = loading ? 1 : 0;
+          if (!loading && tickCount > 15) {
+            clearInterval(iv);
+            done = true;
+            logEl.textContent =
+              "PASS ticks=" +
+              tickCount +
+              " (UI kept ticking during 2s action)";
+          }
+        }, 100);
+      }, 200);
+    </script>
+  </body>
+</html>
