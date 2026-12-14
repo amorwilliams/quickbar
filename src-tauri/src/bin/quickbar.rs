@@ -20,7 +20,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// List registered tools and their actions
+    /// List registered tools and their actions (includes runtime status)
     List,
     /// Show runtime status for one tool or all tools
     Status {
@@ -60,6 +60,8 @@ fn main() -> ExitCode {
             struct ActionOut<'a> {
                 id: &'a str,
                 label: &'a str,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                model: Option<&'a str>,
             }
             #[derive(Serialize)]
             struct ToolOut<'a> {
@@ -67,7 +69,10 @@ fn main() -> ExitCode {
                 name: &'a str,
                 #[serde(rename = "type")]
                 tool_type: String,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                plugin: Option<&'a str>,
                 actions: Vec<ActionOut<'a>>,
+                status: quickbar_lib::core::ToolRuntimeStatus,
             }
 
             let out: Vec<ToolOut> = registry
@@ -83,14 +88,17 @@ fn main() -> ExitCode {
                         quickbar_lib::core::ToolType::Builtin => "builtin".into(),
                         quickbar_lib::core::ToolType::Unknown => "unknown".into(),
                     },
+                    plugin: t.plugin.as_deref(),
                     actions: t
                         .actions
                         .iter()
                         .map(|a| ActionOut {
                             id: &a.id,
                             label: &a.label,
+                            model: a.model.as_deref(),
                         })
                         .collect(),
+                    status: probe_tool_status(t),
                 })
                 .collect();
 
@@ -101,9 +109,22 @@ fn main() -> ExitCode {
                     println!("(no tools in {})", tools_dir.display());
                 }
                 for t in &out {
-                    println!("{}  {}  [{}]", t.id, t.name, t.tool_type);
+                    let st = &t.status;
+                    let detail = st
+                        .detail
+                        .as_ref()
+                        .map(|d| format!(" · {d}"))
+                        .unwrap_or_default();
+                    println!(
+                        "{}  {}  [{}]  {}{}",
+                        t.id, t.name, t.tool_type, st.label, detail
+                    );
                     for a in &t.actions {
-                        println!("  - {}  {}", a.id, a.label);
+                        if let Some(m) = a.model {
+                            println!("  - {}  {}  (model={m})", a.id, a.label);
+                        } else {
+                            println!("  - {}  {}", a.id, a.label);
+                        }
                     }
                 }
             }
@@ -131,7 +152,12 @@ fn main() -> ExitCode {
                         .as_ref()
                         .map(|d| format!(" ({d})"))
                         .unwrap_or_default();
-                    println!("{}  {}{}", s.tool_id, s.label, detail);
+                    let model = s
+                        .model
+                        .as_ref()
+                        .map(|m| format!(" model={m}"))
+                        .unwrap_or_default();
+                    println!("{}  {}{}{}", s.tool_id, s.label, detail, model);
                 }
             }
             ExitCode::SUCCESS

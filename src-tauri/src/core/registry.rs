@@ -26,6 +26,19 @@ pub struct ToolAction {
     pub url: Option<String>,
     #[serde(default)]
     pub app: Option<String>,
+    /// For builtin splash: which model profile to start.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SplashModel {
+    pub id: String,
+    pub label: String,
+    pub model: String,
+    pub model_dir: String,
+    pub mmproj: String,
+    pub draft_model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,7 +49,6 @@ pub struct StatusSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[allow(dead_code)]
 pub struct Tool {
     pub id: String,
     pub name: String,
@@ -44,6 +56,15 @@ pub struct Tool {
     pub icon: Option<String>,
     #[serde(rename = "type")]
     pub tool_type: ToolType,
+    /// Builtin plugin id, e.g. `splash`.
+    #[serde(default)]
+    pub plugin: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub binary: Option<String>,
+    #[serde(default)]
+    pub models: Vec<SplashModel>,
     #[serde(default)]
     pub actions: Vec<ToolAction>,
     #[serde(default)]

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod paths;
 pub mod registry;
+pub mod splash;
 pub mod status;
 
 pub use actions::{run_action, ActionError, ActionResult, ActionRunner};

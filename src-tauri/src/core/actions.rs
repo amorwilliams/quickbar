@@ -73,6 +73,17 @@ pub fn run_action(tool: &Tool, action_id: &str) -> Result<ActionResult, ActionEr
 }
 
 fn run_action_inner(tool: &Tool, action: &ToolAction) -> Result<ActionResult, ActionError> {
+    if crate::core::splash::is_splash_tool(tool) {
+        return crate::core::splash::run_action(tool, action)
+            .map(|message| ActionResult {
+                tool_id: tool.id.clone(),
+                action_id: action.id.clone(),
+                ok: true,
+                message,
+            })
+            .map_err(|e| ActionError::Exec(e.to_string()));
+    }
+
     match tool.tool_type {
         ToolType::Command => run_command_action(tool, action),
         ToolType::App => run_app_action(tool, action),

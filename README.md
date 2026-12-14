@@ -1,34 +1,32 @@
 # Quickbar
 
-个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。第一版：macOS 菜单栏面板、YAML 工具注册、Splash 启停、CLI。
+个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。第一版：macOS 菜单栏面板、YAML 工具注册、内置 Splash 服务管理、CLI。
 
 ## 开发运行
 
 ```bash
-# 依赖（一次性）
-npm install
-# 或只用 cargo
-
 # 托盘应用
-cd src-tauri && cargo run --bin quickbar-app
-# 或
-npm run dev
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app
 
 # CLI
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- list
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- status splash
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash start-qwen38
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- run splash stop
 # JSON
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json list
+cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar -- --json status splash
 ```
 
 工具清单目录：`tools/`（可用环境变量 `QUICKBAR_TOOLS` 覆盖）。改 YAML 后面板会热重载。
 
 ## Splash
 
-`tools/splash.yaml`：
+`tools/splash.yaml` 为 builtin 工具（`plugin: splash`）。启停与状态探测全部在 Rust 内实现：
 
-- `quickbar run splash start` → `scripts/splash-serve.sh qwen4`（只起服务；`pi-splash run` 会 `exec pi` 进 TUI，不适合作托盘动作）
-- `quickbar run splash start-qwen38` → 同上 qwen38
-- `quickbar run splash stop` → `pi-splash stop`
-- 状态探测：`http://127.0.0.1:11435`
+- 直接 spawn `splash serve …`（参数与模型路径写在 YAML）
+- 状态：`GET http://127.0.0.1:11435/v1/models`（绕过代理）
+- 停止：结束 splash 进程并等待端口关闭
+- **不会**调用 `pi-splash` / `scripts/*`，也**不会**启动 `pi`
+
+日志：`/tmp/splash-qwen4.log`、`/tmp/splash-qwen38.log`。

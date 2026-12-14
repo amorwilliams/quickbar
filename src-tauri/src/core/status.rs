@@ -1,5 +1,7 @@
 use crate::core::registry::{StatusSpec, Tool};
+use crate::core::splash;
 use serde::Serialize;
+use serde_json::Value;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -18,9 +20,17 @@ pub struct ToolRuntimeStatus {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Value>,
 }
 
 pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
+    if splash::is_splash_tool(tool) {
+        return splash::probe(tool);
+    }
+
     match &tool.status {
         Some(spec) => probe_spec(&tool.id, spec),
         None => ToolRuntimeStatus {
@@ -28,12 +38,25 @@ pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
             kind: StatusKind::Unknown,
             label: "无状态".into(),
             detail: None,
+            model: None,
+            extras: None,
         },
     }
 }
 
 fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
     match spec.kind.as_str() {
+        "splash" => {
+            // Fallback if plugin field missing but status type says splash.
+            ToolRuntimeStatus {
+                tool_id: tool_id.into(),
+                kind: StatusKind::Unknown,
+                label: "splash 状态需 plugin: splash".into(),
+                detail: None,
+                model: None,
+                extras: None,
+            }
+        }
         "port" => probe_port(tool_id, &spec.check),
         "http" => probe_http(tool_id, &spec.check),
         other => ToolRuntimeStatus {
@@ -41,23 +64,25 @@ fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
             kind: StatusKind::Unknown,
             label: format!("未知探测类型: {other}"),
             detail: None,
+            model: None,
+            extras: None,
         },
     }
 }
 
 fn probe_port(tool_id: &str, check: &str) -> ToolRuntimeStatus {
-    // Accept either host:port or http(s)://host:port[/...]
     if check.starts_with("http://") || check.starts_with("https://") {
         return probe_http(tool_id, check);
     }
 
-    let reachable = tcp_reachable(check);
-    if reachable {
+    if tcp_reachable(check) {
         ToolRuntimeStatus {
             tool_id: tool_id.into(),
             kind: StatusKind::Running,
             label: "运行中".into(),
             detail: None,
+            model: None,
+            extras: None,
         }
     } else {
         ToolRuntimeStatus {
@@ -65,6 +90,8 @@ fn probe_port(tool_id: &str, check: &str) -> ToolRuntimeStatus {
             kind: StatusKind::Stopped,
             label: "已停止".into(),
             detail: None,
+            model: None,
+            extras: None,
         }
     }
 }
@@ -75,7 +102,6 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
         .timeout_read(Duration::from_secs(2))
         .build();
 
-    // Prefer /v1/models for Splash-like services when base URL given.
     let candidates = http_candidates(check);
     for url in candidates {
         match agent.get(&url).call() {
@@ -87,18 +113,20 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
                 } else {
                     None
                 };
+                let model = detail.clone();
                 return ToolRuntimeStatus {
                     tool_id: tool_id.into(),
                     kind: StatusKind::Running,
                     label: "运行中".into(),
                     detail,
+                    model,
+                    extras: None,
                 };
             }
             Err(_) => continue,
         }
     }
 
-    // Fall back to TCP on host:port if HTTP failed.
     if let Some(hostport) = host_port_from_url(check) {
         if tcp_reachable(&hostport) {
             return ToolRuntimeStatus {
@@ -106,6 +134,8 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
                 kind: StatusKind::Running,
                 label: "运行中".into(),
                 detail: None,
+                model: None,
+                extras: None,
             };
         }
     }
@@ -115,6 +145,8 @@ fn probe_http(tool_id: &str, check: &str) -> ToolRuntimeStatus {
         kind: StatusKind::Stopped,
         label: "已停止".into(),
         detail: None,
+        model: None,
+        extras: None,
     }
 }
 
@@ -142,7 +174,6 @@ fn extract_model_id(body: &str) -> Option<String> {
 }
 
 fn host_port_from_url(check: &str) -> Option<String> {
-    // Minimal parse without requiring url crate for all cases.
     let stripped = check
         .strip_prefix("http://")
         .or_else(|| check.strip_prefix("https://"))?;
@@ -151,14 +182,10 @@ fn host_port_from_url(check: &str) -> Option<String> {
 }
 
 fn tcp_reachable(hostport: &str) -> bool {
-    let addrs = match hostport.to_socket_addrs() {
-        Ok(a) => a.collect::<Vec<SocketAddr>>(),
-        Err(_) => {
-            // If only a port-like URL path failed earlier; try as-is with localhost
-            return false;
-        }
+    let Ok(addrs) = hostport.to_socket_addrs() else {
+        return false;
     };
-    for addr in addrs {
+    for addr in addrs.collect::<Vec<SocketAddr>>() {
         if TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok() {
             return true;
         }

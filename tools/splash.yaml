@@ -1,19 +1,32 @@
 id: splash
 name: Splash 本地 AI
 icon: splash.svg
-type: command
+type: builtin
+plugin: splash
+port: 11435
+binary: splash
+models:
+  - id: qwen4
+    label: Qwen4 35B-A3B
+    model: local/qwen4
+    model_dir: "/Volumes/RB 2T/AI/Models/splash-local/Qwen4-35B-A3B"
+    mmproj: "/Volumes/RB 2T/AI/Models/splash-local/Qwen4-35B-A3B/mmproj-BF16.gguf"
+    draft_model: "/Volumes/RB 2T/AI/Models/hf/hub/models--incoai--Qwen4-35B-A3B-DFlash2/snapshots/c5a9152602aa9af9165e518f1df3aa09688217fe"
+  - id: qwen38
+    label: Qwen3.8-27B Q8
+    model: local/qwen38
+    model_dir: "/Volumes/RB 2T/AI/Models/splash-local/Qwen3.8-27B-Q8"
+    mmproj: "/Volumes/RB 2T/AI/Models/splash-local/Qwen3.8-27B-Q8/mmproj-BF16.gguf"
+    draft_model: "/Volumes/RB 2T/AI/Models/hf/hub/models--incoai--Qwen3.8-27B-DFlash2/snapshots/015e795645c74b1a0eeef3b570031fb62e769bc5"
 actions:
-  # Note: bare `pi-splash run <model>` ends in `exec pi` (TUI). Tray/CLI start
-  # actions use scripts/splash-serve.sh which mirrors pi-splash's serve start.
   - id: start
     label: 启动 Qwen4
-    command: bash "$QUICKBAR_ROOT/scripts/splash-serve.sh" qwen4
+    model: qwen4
   - id: start-qwen38
     label: 启动 Qwen3.8
-    command: bash "$QUICKBAR_ROOT/scripts/splash-serve.sh" qwen38
+    model: qwen38
   - id: stop
     label: 停止
-    command: pi-splash stop
 status:
-  type: port
+  type: splash
   check: "http://127.0.0.1:11435"
