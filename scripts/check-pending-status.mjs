@@ -111,9 +111,10 @@ async function domCheck() {
   let playwright;
   try {
     playwright = await import("playwright");
-  } catch {
-    console.log("SKIP dom: playwright unavailable");
-    return;
+  } catch (err) {
+    throw new Error(
+      `playwright missing (add as devDependency / npm ci): ${err?.message || err}`
+    );
   }
   const dist = join(root, "web/dist");
   if (!existsSync(join(dist, "index.html"))) {

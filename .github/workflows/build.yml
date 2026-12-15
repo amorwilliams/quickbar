@@ -11,12 +11,55 @@ permissions:
   contents: write
 
 jobs:
+  # Lightweight checks (Node 24 action runtime; Ubuntu is enough for Vite + Playwright).
+  ui-checks:
+    name: UI / Rust unit checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            src-tauri/cli -> target
+
+      - name: Cargo test (app lib)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Cargo test (CLI)
+        run: cargo test --manifest-path src-tauri/cli/Cargo.toml
+
+      - name: Build web frontend
+        run: npm run build:web
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run UI / static checks
+        run: npm run check:ui
+
   macos:
     name: macOS universal (arm64+x86_64)
     # GitHub-hosted Intel (x64) runner — avoids macos-15 arm64 capacity queue failures.
     # Cross-compiles aarch64 + x86_64 then lipo via Tauri `--target universal-apple-darwin`.
     # Label: actions/runner-images `macos-15-intel` (standard macOS 15 x64).
     runs-on: macos-15-intel
+    needs: ui-checks
     env:
       # Required for createUpdaterArtifacts signing (never commit the private key).
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -24,10 +67,10 @@ jobs:
       QUICKBAR_UNIVERSAL: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -44,6 +87,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+
+      # Fast unit gate on the build runner too (shared cache with universal compile).
+      - name: Cargo test (app lib)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Cargo test (CLI)
+        run: cargo test --manifest-path src-tauri/cli/Cargo.toml
 
       - name: Require updater signing key on tags
         if: startsWith(github.ref, 'refs/tags/v')
@@ -175,7 +225,7 @@ jobs:
             --out dist/latest.json
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: quickbar-macos-universal
           path: |
@@ -190,7 +240,7 @@ jobs:
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/Quickbar-macos-universal.app.zip

@@ -162,10 +162,25 @@ web/
 npm run dev:web           # 仅 Vite（http://127.0.0.1:1420）
 npm run build:web         # 产出 web/dist/
 npm run check:web         # svelte-check
+npm run check:ui          # 全部 scripts/check-*.mjs（需 playwright + web/dist）
 ```
 
-`npm run dev` / `npm run build` 会经 Tauri `beforeDevCommand` / `beforeBuildCommand` 自动跑 Vite。  
-静态校验：`node scripts/check-*.mjs`（部分 DOM 用例依赖已构建的 `web/dist`）。
+`npm run dev` / `npm run build` 会经 Tauri `beforeDevCommand` / `beforeBuildCommand` 自动跑 Vite。
+
+### 测试
+
+```bash
+# Rust 单元测试
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/cli/Cargo.toml
+
+# 前端静态 + Playwright headless（先装浏览器：npx playwright install chromium）
+npm ci
+npm run build:web
+npm run check:ui
+```
+
+CI（`.github/workflows/build.yml`）在 `ubuntu-latest` 上跑上述检查，再在 `macos-15-intel` 上打 universal 包；GitHub Actions 使用 Node 24 runtime 的 checkout/setup-node/upload-artifact/gh-release。
 
 ## 开发运行
 
@@ -250,7 +265,7 @@ npm run generate-latest-json -- \
 
 ### CI（GitHub Actions）
 
-`.github/workflows/build.yml` 在 GitHub-hosted **`macos-15-intel`（x64）** 上构建 **universal**（同时安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`；避开 arm64 runner 容量排队失败）：
+`.github/workflows/build.yml`：先在 **`ubuntu-latest`** 跑 `cargo test` + `npm run check:ui`（Playwright），再在 GitHub-hosted **`macos-15-intel`（x64）** 构建 **universal**（同时安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`；避开 arm64 runner 容量排队失败）：
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
 - Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填打 tag 发版）、可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`

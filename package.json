@@ -17,12 +17,14 @@
     "cli": "cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar --",
     "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release",
     "generate-latest-json": "node scripts/generate-latest-json.mjs",
-    "check:web": "svelte-check --tsconfig ./tsconfig.json"
+    "check:web": "svelte-check --tsconfig ./tsconfig.json",
+    "check:ui": "node scripts/run-checks.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.1.1",
     "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.9",
+    "playwright": "^1.66.0",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
     "typescript": "^5.9.3",

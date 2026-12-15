@@ -77,20 +77,10 @@ async function domCheck() {
   let playwright;
   try {
     playwright = await import("playwright");
-  } catch {
-    try {
-      spawnSync("npm", ["install", "--no-save", "--no-package-lock", "playwright"], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: "ignore",
-      });
-      playwright = await import(join(root, "node_modules/playwright/index.mjs")).catch(() =>
-        import("playwright")
-      );
-    } catch {
-      console.log("SKIP dom: playwright unavailable");
-      return;
-    }
+  } catch (err) {
+    throw new Error(
+      `playwright missing (add as devDependency / npm ci): ${err?.message || err}`
+    );
   }
 
   const mime = {
