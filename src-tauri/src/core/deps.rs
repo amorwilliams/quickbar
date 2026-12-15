@@ -719,14 +719,34 @@ mod tests {
     fn brew_missing_install_returns_guidance() {
         // Soft check: if brew is actually missing on the machine, message must guide.
         // If brew exists, skip — we do not uninstall host tools in CI/dev.
+        // On Linux / unsupported hosts, install short-circuits with splash_brew_supported=false
+        // (platform blocker) before the Homebrew-missing branch — assert that path too.
         let brew = probe_brew();
         if brew.found {
             return;
         }
         let result = install_splash_via_brew();
         assert!(!result.ok);
-        assert!(result.message.contains("Homebrew") || result.message.contains("brew"));
-        assert!(result.output_tail.contains("brew") || result.output_tail.contains("curl"));
+        assert!(
+            result.message.contains("Homebrew")
+                || result.message.contains("brew")
+                || result.message.contains("不支持")
+                || result.message.contains("仅支持"),
+            "unexpected message: {}",
+            result.message
+        );
+        assert!(
+            !result.output_tail.is_empty(),
+            "output_tail should explain brew install or platform blocker"
+        );
+        assert!(
+            result.output_tail.contains("brew")
+                || result.output_tail.contains("curl")
+                || result.output_tail.contains("要求")
+                || result.output_tail.contains("当前"),
+            "unexpected output_tail: {}",
+            result.output_tail
+        );
     }
 
     #[test]
