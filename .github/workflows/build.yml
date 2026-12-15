@@ -60,12 +60,14 @@ jobs:
             console.log("createUpdaterArtifacts=false (no signing key)");
           '
 
-      - name: Build Quickbar.app + DMG (+ updater artifacts when key present)
+      # Tauri may leave a linker-signed .app and/or an unsigned DMG; the ensure
+      # script always ad-hoc re-signs the app, then rebuilds DMG + updater tarball.
+      - name: Build Quickbar.app (+ optional Tauri DMG / updater drafts)
         id: tauri_build
         continue-on-error: true
         run: npm run build
 
-      - name: Ensure macOS artifacts (DMG / updater fallback)
+      - name: Ad-hoc codesign app, rebuild DMG + updater archive
         run: |
           set -euo pipefail
           test -d src-tauri/target/release/bundle/macos/Quickbar.app
@@ -82,6 +84,7 @@ jobs:
           CLI_TARGET="src-tauri/target/release/quickbar"
           test -d "$APP"
           test -f "$APP/Contents/MacOS/quickbar-app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           if [ -f "$CLI_IN_APP" ]; then
             CLI="$CLI_IN_APP"
           else
@@ -97,7 +100,7 @@ jobs:
           chmod +x dist/quickbar-cli-macos-arm64
           (cd dist && zip -q quickbar-cli-macos-arm64.zip quickbar-cli-macos-arm64)
 
-          # DMG (first match)
+          # DMG rebuilt from signed app by ensure-macos-artifacts.sh
           if ls "$DMG_DIR"/*.dmg >/dev/null 2>&1; then
             cp "$DMG_DIR"/*.dmg dist/Quickbar-macos-arm64.dmg
           else
@@ -105,7 +108,6 @@ jobs:
             exit 1
           fi
 
-          # Updater archive + signature (created when signing key is set)
           UPD_TGZ=""
           for cand in \
             "src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz" \

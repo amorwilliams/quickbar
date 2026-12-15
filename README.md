@@ -47,14 +47,27 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.2.0**。
+当前版本：**0.2.1**。
 
 ```bash
-# 会先编译 CLI，嵌入 Contents/MacOS/quickbar-cli，再打 .app + .dmg
+# 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
+# → ad-hoc 重签 bundle → 再打带 Applications 链接的 DMG / updater 归档
 npm run build
 # → src-tauri/target/release/bundle/macos/Quickbar.app
 # → src-tauri/target/release/bundle/dmg/*.dmg
 # 另有独立 CLI：src-tauri/target/release/quickbar
+# 仅重签/重打产物：npm run package:macos
+```
+
+### 首次打开（Gatekeeper）
+
+从浏览器/网盘下载的 DMG 会带 quarantine。本发布为 **ad-hoc 签名**（非 Apple Developer ID），可能提示「无法验证开发者」，但不应再报「安装包已损坏」。
+
+- 推荐：在 Finder 中 **右键 → 打开** `Quickbar.app`（或拖到「应用程序」后再右键打开），确认一次即可。
+- 或清除隔离属性后双击打开：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Quickbar.app
 ```
 
 安装 DMG 后，可把 CLI 链到 PATH：
@@ -76,17 +89,17 @@ Bundle id：`com.quickbar.desktop`。偏好目录名仍为 `com.quickbar.app`。
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""   # 若密钥无密码
 npm run build
-# → Quickbar.app.tar.gz + .sig（updater 产物）
+# → 已重签的 .app + DMG + Quickbar.app.tar.gz + .sig
 ```
 
 生成 `latest.json`：
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.2.0 \
+  --version 0.2.1 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.0/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.1/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```

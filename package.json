@@ -1,13 +1,14 @@
 {
   "name": "quickbar",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Personal tool tray panel (Tauri 2)",
   "scripts": {
     "dev": "tauri dev",
     "build:cli": "cargo build --manifest-path src-tauri/cli/Cargo.toml --release",
     "prepare-cli-bin": "node scripts/prepare-cli-bin.mjs",
-    "build": "tauri build",
+    "package:macos": "bash scripts/ensure-macos-artifacts.sh",
+    "build": "bash scripts/build-macos.sh",
     "tauri": "tauri",
     "cli": "cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar --",
     "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release",
