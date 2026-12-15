@@ -450,6 +450,15 @@ body {
   text-overflow: ellipsis;
 }
 
+.app-version {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  opacity: 0.9;
+}
+
 .update-btn {
   flex-shrink: 0;
   border: 1px solid var(--line);

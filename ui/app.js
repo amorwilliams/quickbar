@@ -2,6 +2,7 @@ const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
 const settingsBtn = document.getElementById("btn-settings");
 const footerNote = document.getElementById("footer-note");
+const appVersionEl = document.getElementById("app-version");
 const updateBtn = document.getElementById("btn-update");
 const searchInput = document.getElementById("search-input");
 
@@ -541,6 +542,9 @@ async function boot() {
   await refresh();
   try {
     const ver = await invoke("get_app_version");
+    if (appVersionEl && ver) {
+      appVersionEl.textContent = `v${ver}`;
+    }
     if (updateBtn) {
       updateBtn.hidden = false;
       updateBtn.title = `当前 v${ver} · 点击检查更新`;
