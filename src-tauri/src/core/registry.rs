@@ -198,7 +198,8 @@ fn collect_yaml_paths(tools_dir: &Path, nested: bool) -> Result<Vec<PathBuf>, Re
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("");
-            if name.starts_with('.') {
+            // Skip templates / hidden dirs so tools/examples never auto-loads.
+            if name.starts_with('.') || name.eq_ignore_ascii_case("examples") {
                 continue;
             }
             subdirs.push(path);
@@ -276,8 +277,8 @@ fn parse_tool_file(path: &Path) -> Option<Tool> {
 }
 
 /// Load YAML tools from a directory.
-/// - `nested=false` (builtin): only top-level `*.yaml`
-/// - `nested=true` (user/data): also one-level subdirs (`tools/<name>/tool.yaml`)
+/// - `nested=false`: only top-level `*.yaml`
+/// - `nested=true`: also one-level subdirs (`tools/<name>/tool.yaml`), skipping `examples/`
 pub fn load_tools_from_dir_ex(tools_dir: &Path, nested: bool) -> Result<Vec<Tool>, RegistryError> {
     if !tools_dir.is_dir() {
         return Err(RegistryError::MissingDir(tools_dir.to_path_buf()));
@@ -338,7 +339,7 @@ fn load_dir_soft(dir: &Path, label: &str, nested: bool) -> Vec<Tool> {
 }
 
 /// Load builtin < data-dir tools < home tools (home wins), or `QUICKBAR_TOOLS` alone.
-/// Builtin stays flat; user/data scan one nested level.
+/// Builtin/user/data all scan one nested level (`examples/` skipped).
 pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryError> {
     if let Some(override_dir) = &paths.override_dir {
         let tools = load_tools_from_dir_ex(override_dir, true)?;
@@ -352,8 +353,8 @@ pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryErr
     }
 
     let builtin = if paths.builtin_dir.is_dir() {
-        // Flat only so tools/examples/*.yaml is never auto-loaded as a builtin.
-        load_tools_from_dir_ex(&paths.builtin_dir, false)?
+        // Nested so tools/test/tool.yaml works; tools/examples/ is skipped by name.
+        load_tools_from_dir_ex(&paths.builtin_dir, true)?
     } else {
         eprintln!(
             "quickbar: builtin tools dir missing: {}",
@@ -570,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_flat_skips_examples_subdir() {
+    fn nested_skips_examples_subdir() {
         let root = std::env::temp_dir().join(format!("qb-flat-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         write_yaml(
@@ -583,9 +584,15 @@ mod tests {
             "nested.yaml",
             "id: nested\nname: Nested\ntype: command\nactions: []\n",
         );
-        let tools = load_tools_from_dir_ex(&root, false).unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].id, "top");
+        write_yaml(
+            &root.join("test"),
+            "tool.yaml",
+            "id: test\nname: Test\ntype: script\nruntime: bash\nentry: ./run.sh\nactions: []\n",
+        );
+        let tools = load_tools_from_dir_ex(&root, true).unwrap();
+        assert!(tools.iter().any(|t| t.id == "top"));
+        assert!(tools.iter().any(|t| t.id == "test"));
+        assert!(!tools.iter().any(|t| t.id == "nested"));
         let _ = fs::remove_dir_all(&root);
     }
 

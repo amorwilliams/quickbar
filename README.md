@@ -39,20 +39,21 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径与 yaml 数量。
 - 首次创建家目录 tools 时会写入 `README.txt`（若已存在则不覆盖）。
 
-内置示例：`tools/system.yaml`（静音/活动监视器/终端）、`tools/links.yaml`（常用网址）、`tools/test.yaml`。  
+内置默认脚本工具（目录形式）：`tools/{test,system,links}/`（`tool.yaml` + `run.sh`）。Splash 仍为 `tools/splash.yaml`（Rust builtin）。  
 参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。  
-脚本工具示例（**不会**作为内置自动加载）：`tools/examples/hello-{bash,node,deno}/`（说明见 `docs/examples/README.md`）。
+脚本示例（**不会**自动加载）：`tools/examples/hello-{bash,node,deno}/`（说明见 `docs/examples/README.md`）。
+
+**默认工具 seed：** 首次启动（或升级后发现缺失）会把 `test` / `system` / `links` 从 app bundle 复制到可写数据目录  
+`~/Library/Application Support/com.quickbar.app/tools/`（`QUICKBAR_DATA` 可覆盖）。**已存在的文件绝不覆盖**；只补缺失；重复启动幂等。删掉数据目录里的某个工具目录后重启会重新 seed 内置版。优先级不变：内置 bundle &lt; 数据目录 &lt; `~/.quickbar/tools`。
 
 **icon** 支持：相对 **YAML 所在目录** 的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
 
-用户目录支持嵌套：
+用户 / 数据 / 内置目录均支持嵌套（跳过 `examples/`）：
 
 ```
 ~/.quickbar/tools/hello-bash/tool.yaml
 ~/.quickbar/tools/hello-bash/run.sh
 ```
-
-（家目录 / 数据目录会扫描一层子目录里的 `*.yaml`；内置 `tools/` 仍只加载顶层 YAML。）
 
 示例 `~/.quickbar/tools/hello.yaml`：
 
@@ -85,7 +86,8 @@ YAML **只声明能力**，实现放在同目录独立文件（bash / node / den
 
 执行约定：cwd = YAML 目录；环境变量 `QUICKBAR_TOOL_ID` / `QUICKBAR_ACTION_ID` / `QUICKBAR_TOOL_DIR`（及 enriched `PATH`）；stdin 关闭。退出码 0 且 stdout 可为纯文本或 JSON `{ok,message,output}`；失败取 stderr 末行 + exit code；超时杀进程组。
 
-Node **无强制沙箱**（与用户同权）；Deno 按 `permissions` 收紧。缺运行时错误会提示 `brew install node` / `brew install deno`（设置依赖区 / `quickbar doctor` / `deps status` 也会显示）。
+Node **无强制沙箱**（与用户同权）；Deno 按 `permissions` 收紧。缺运行时错误会提示 `brew install node` / `brew install deno`（设置依赖区 / `quickbar doctor` / `deps status` 也会显示）。  
+运行时探测会合并 login shell（`zsh -lc 'command -v node'`）与常见路径（`~/.nvm/versions/node/*/bin`、`~/.volta/bin`、`~/.fnm`、Homebrew），以便 Finder 启动的 app 也能找到 nvm 安装的 Node。
 
 ```bash
 cp -R tools/examples/hello-bash ~/.quickbar/tools/
@@ -255,7 +257,7 @@ npm run build:universal   # 或仅本机：npm run build
 ## 自组织 / Splash / 测试工具
 
 见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作；`↑/↓` 选中后回车优先当前项）。  
-Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。测试工具：内置 `tools/test.yaml`。
+Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。测试工具：内置/seed 的 `tools/test/`（`type: script`）。
 
 ### Splash 新旧模型名
 

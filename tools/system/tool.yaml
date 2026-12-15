@@ -2,17 +2,20 @@
 id: system
 name: 系统工具
 icon: 🖥️
-type: command
+type: script
+runtime: bash
+entry: ./run.sh
+timeout: 30
 actions:
   - id: mute
     label: 静音
-    command: osascript -e 'set volume output muted true'
+    args: ["mute"]
   - id: unmute
     label: 取消静音
-    command: osascript -e 'set volume output muted false'
+    args: ["unmute"]
   - id: activity-monitor
     label: 活动监视器
-    command: open -a "Activity Monitor"
+    args: ["activity-monitor"]
   - id: terminal
     label: 打开终端
-    command: open -a Terminal
+    args: ["terminal"]

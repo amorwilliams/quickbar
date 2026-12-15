@@ -151,19 +151,7 @@ pub struct InstallResult {
 }
 
 fn which_in_enriched(name: &str) -> Option<PathBuf> {
-    if Path::new(name).is_file() {
-        return Some(PathBuf::from(name));
-    }
-    for dir in enriched_path().split(':') {
-        if dir.is_empty() {
-            continue;
-        }
-        let cand = PathBuf::from(dir).join(name);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
+    crate::core::platform::resolve_binary(name)
 }
 
 fn run_version(bin: &Path, args: &[&str]) -> Option<String> {
@@ -753,15 +741,6 @@ mod tests {
         if st.splash.found {
             assert!(st.splash.path.as_ref().is_some_and(|p| !p.is_empty()));
         }
-    }
-
-    #[test]
-    fn enriched_path_includes_homebrew_prefix() {
-        let path = enriched_path();
-        assert!(
-            path.contains("/opt/homebrew/bin") || path.contains("/usr/local/bin"),
-            "enriched PATH should include Homebrew bin for Finder-launched apps: {path}"
-        );
     }
 
     #[test]

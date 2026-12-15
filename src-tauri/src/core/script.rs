@@ -137,19 +137,7 @@ fn push_allow(flags: &mut Vec<String>, flag: &str, list: &[String]) {
 }
 
 fn which_runtime(bin: &str) -> Option<PathBuf> {
-    if Path::new(bin).is_file() {
-        return Some(PathBuf::from(bin));
-    }
-    for dir in enriched_path().split(':') {
-        if dir.is_empty() {
-            continue;
-        }
-        let cand = PathBuf::from(dir).join(bin);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
+    crate::core::platform::resolve_binary(bin)
 }
 
 fn missing_runtime_hint(runtime: ScriptRuntime) -> String {

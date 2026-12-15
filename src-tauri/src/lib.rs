@@ -849,6 +849,8 @@ pub fn run() {
 
     let tools_paths = ToolsPaths::resolve();
     let _ = core::ensure_extension_tools_dirs();
+    // First-run / upgrade: copy missing default script tools into writable data dir.
+    let _ = core::seed_from_paths(&tools_paths.builtin_dir, &tools_paths.data_dir);
     let daemon = Arc::new(Daemon::new(tools_paths));
     let initial_shortcut = status_from_prefs(&Prefs::load(), false, None);
     let state = Arc::new(AppState {

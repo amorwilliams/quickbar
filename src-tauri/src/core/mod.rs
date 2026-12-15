@@ -12,6 +12,7 @@ pub mod prefs;
 pub mod registry;
 pub mod runtime;
 pub mod script;
+pub mod seed;
 pub mod splash;
 pub mod status;
 
@@ -27,6 +28,7 @@ pub use paths::{
     resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir, runtime_path, socket_path,
     ToolsPaths, DEFAULT_HOME_TOOLS_DISPLAY, DEFAULT_USER_TOOLS_DISPLAY,
 };
+pub use seed::{seed_default_tools, seed_from_paths, SeedReport};
 pub use prefs::{
     record_usage, resolved_global_shortcut, sort_tools, Prefs, PrefsError, ToolScore,
     DEFAULT_GLOBAL_SHORTCUT,
