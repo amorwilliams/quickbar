@@ -927,7 +927,7 @@ fn resolve_splash_binary(tool: &Tool) -> Result<String, SplashError> {
         }
     }
     Err(SplashError::Message(format!(
-        "未安装 splash（找不到 `{name}`）。可在设置里安装，或执行：brew install splash"
+        "未安装 splash（找不到 `{name}`）。可在设置里安装，或执行：brew install incoai/tap/splash"
     )))
 }
 

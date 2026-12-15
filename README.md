@@ -34,7 +34,7 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 ### 首次使用 Splash
 
 1. 安装 **Quickbar**（DMG / `npm run build` 产物），打开托盘应用。
-2. 打开设置（面板齿轮或托盘「设置…」）→ **依赖** 区块：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`。
+2. 打开设置（面板齿轮或托盘「设置…」）→ **依赖** 区块：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`（实际执行 `brew install incoai/tap/splash`，第三方 tap，非 homebrew-core）。
 3. 在同一设置窗口选择 **Splash 模型目录**（每个子目录放 `.gguf`；可选 Draft = HF hub 缓存）。
 4. 回到面板启动/切换模型。诊断：`quickbar doctor` / `quickbar doctor --json`。
 
@@ -43,7 +43,7 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 ```bash
 quickbar doctor                 # Splash/brew、路径、daemon
 quickbar deps status            # 仅依赖探测
-quickbar deps install splash    # brew install splash
+quickbar deps install splash    # brew install incoai/tap/splash
 quickbar config get
 quickbar config set splash-models-root ~/Models/splash-local
 quickbar config set splash-draft-root ~/Models/hf/hub   # 可选
@@ -70,7 +70,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.2.3**。
+当前版本：**0.2.4**。
 
 ```bash
 # 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
@@ -119,10 +119,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.2.3 \
+  --version 0.2.4 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.3/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.4/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```

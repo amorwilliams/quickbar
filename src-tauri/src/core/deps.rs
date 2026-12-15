@@ -12,6 +12,10 @@ use std::process::Command;
 pub const BREW_INSTALL_URL: &str = "https://brew.sh";
 pub const BREW_INSTALL_CMD: &str =
     "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"";
+/// Splash lives on the third-party tap `incoai/tap`, not homebrew-core.
+pub const SPLASH_BREW_FORMULA: &str = "incoai/tap/splash";
+pub const SPLASH_BREW_TAP: &str = "incoai/tap";
+pub const SPLASH_BREW_INSTALL_CMD: &str = "brew install incoai/tap/splash";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +34,8 @@ pub struct DepsStatus {
     pub brew: BinaryProbe,
     pub brew_install_url: String,
     pub brew_install_cmd: String,
+    /// Correct Homebrew install command for Splash (`brew install incoai/tap/splash`).
+    pub splash_install_cmd: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,6 +151,7 @@ pub fn deps_status() -> DepsStatus {
         brew: probe_brew(),
         brew_install_url: BREW_INSTALL_URL.into(),
         brew_install_cmd: BREW_INSTALL_CMD.into(),
+        splash_install_cmd: SPLASH_BREW_INSTALL_CMD.into(),
     }
 }
 
@@ -229,6 +236,37 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
     }
 }
 
+fn brew_env(cmd: &mut Command) {
+    cmd.env("PATH", enriched_path())
+        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+        .env("HOMEBREW_NO_ENV_HINTS", "1");
+}
+
+fn run_brew(brew_path: &str, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(brew_path);
+    cmd.args(args);
+    brew_env(&mut cmd);
+    cmd.output().map_err(|e| format!("启动 brew 失败：{e}"))
+}
+
+fn looks_like_missing_formula(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("no available formula")
+        || lower.contains("no formulae found")
+        || lower.contains("did you mean")
+        || lower.contains("is not tapped")
+        || (lower.contains("error:") && lower.contains("formula"))
+}
+
+fn friendly_install_failure(exit: i32, combined: &str) -> String {
+    let hint = format!("请改用：{SPLASH_BREW_INSTALL_CMD}（Splash 在第三方 tap incoai/tap，不在 homebrew-core）");
+    if looks_like_missing_formula(combined) {
+        format!("找不到 Splash formula（exit {exit}）。{hint}")
+    } else {
+        format!("{SPLASH_BREW_INSTALL_CMD} 失败（exit {exit}）。{hint}")
+    }
+}
+
 pub fn install_splash_via_brew() -> InstallResult {
     let brew = probe_brew();
     if !brew.found {
@@ -237,36 +275,65 @@ pub fn install_splash_via_brew() -> InstallResult {
             message: format!(
                 "未找到 Homebrew，无法安装 Splash。请先安装 Homebrew：{BREW_INSTALL_URL}"
             ),
-            output_tail: format!("提示命令：\n{BREW_INSTALL_CMD}"),
+            output_tail: format!("提示命令：\n{BREW_INSTALL_CMD}\n然后：\n{SPLASH_BREW_INSTALL_CMD}"),
             deps: deps_status(),
         };
     }
     let brew_path = brew.path.clone().unwrap_or_else(|| "brew".into());
-    let mut cmd = Command::new(&brew_path);
-    cmd.args(["install", "splash"])
-        .env("PATH", enriched_path())
-        .env("HOMEBREW_NO_AUTO_UPDATE", "1")
-        .env("HOMEBREW_NO_ENV_HINTS", "1");
-    // Generous timeout via spawning + wait; brew install can take minutes.
-    let output = match cmd.output() {
-        Ok(o) => o,
+
+    // Primary: fully-qualified formula (Homebrew auto-taps incoai/tap).
+    let mut combined = String::new();
+    let mut last_ok = false;
+    let mut last_code: i32 = -1;
+    match run_brew(&brew_path, &["install", SPLASH_BREW_FORMULA]) {
+        Ok(o) => {
+            combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            last_ok = o.status.success();
+            last_code = o.status.code().unwrap_or(-1);
+            if !last_ok && looks_like_missing_formula(&combined) {
+                // Fallback: explicit tap then short name.
+                let _ = run_brew(&brew_path, &["tap", SPLASH_BREW_TAP]);
+                match run_brew(&brew_path, &["install", "splash"]) {
+                    Ok(o2) => {
+                        let part = format!(
+                            "{}\n{}",
+                            String::from_utf8_lossy(&o2.stdout),
+                            String::from_utf8_lossy(&o2.stderr)
+                        );
+                        combined = format!(
+                            "{combined}\n--- retry after brew tap {SPLASH_BREW_TAP} ---\n{part}"
+                        );
+                        last_ok = o2.status.success();
+                        last_code = o2.status.code().unwrap_or(-1);
+                    }
+                    Err(e) => {
+                        return InstallResult {
+                            ok: false,
+                            message: e,
+                            output_tail: tail_lines(&combined, 40),
+                            deps: deps_status(),
+                        };
+                    }
+                }
+            }
+        }
         Err(e) => {
             return InstallResult {
                 ok: false,
-                message: format!("启动 brew 失败：{e}"),
+                message: e,
                 output_tail: String::new(),
                 deps: deps_status(),
             };
         }
-    };
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    }
+
     let tail = tail_lines(&combined, 40);
     let deps = deps_status();
-    if output.status.success() && deps.splash.found {
+    if last_ok && deps.splash.found {
         InstallResult {
             ok: true,
             message: format!(
@@ -276,20 +343,19 @@ pub fn install_splash_via_brew() -> InstallResult {
             output_tail: tail,
             deps,
         }
-    } else if output.status.success() {
+    } else if last_ok {
         InstallResult {
             ok: false,
-            message: "brew install splash 退出码为 0，但仍找不到 splash 可执行文件；请检查 PATH 或重开终端".into(),
+            message: format!(
+                "{SPLASH_BREW_INSTALL_CMD} 退出码为 0，但仍找不到 splash；请确认 PATH 含 /opt/homebrew/bin 或重开应用"
+            ),
             output_tail: tail,
             deps,
         }
     } else {
         InstallResult {
             ok: false,
-            message: format!(
-                "brew install splash 失败（exit {}）",
-                output.status.code().unwrap_or(-1)
-            ),
+            message: friendly_install_failure(last_code, &combined),
             output_tail: tail,
             deps,
         }
@@ -334,8 +400,29 @@ mod tests {
         // Still assert structural fields either way.
         assert!(!st.brew_install_url.is_empty());
         assert!(st.brew_install_url.contains("brew.sh"));
+        assert_eq!(st.splash_install_cmd, SPLASH_BREW_INSTALL_CMD);
+        assert!(st.splash_install_cmd.contains("incoai/tap/splash"));
         if st.splash.found {
             assert!(st.splash.path.as_ref().is_some_and(|p| !p.is_empty()));
         }
+    }
+
+    #[test]
+    fn enriched_path_includes_homebrew_prefix() {
+        let path = enriched_path();
+        assert!(
+            path.contains("/opt/homebrew/bin") || path.contains("/usr/local/bin"),
+            "enriched PATH should include Homebrew bin for Finder-launched apps: {path}"
+        );
+    }
+
+    #[test]
+    fn missing_formula_hint_mentions_tap() {
+        let msg = friendly_install_failure(
+            1,
+            "Error: No available formula with the name \"splash\". Did you mean espflash?",
+        );
+        assert!(msg.contains("incoai/tap/splash"));
+        assert!(msg.contains("找不到") || msg.contains("formula"));
     }
 }

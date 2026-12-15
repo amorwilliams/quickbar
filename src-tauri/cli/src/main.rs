@@ -284,7 +284,7 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                         "unsupported package `{package}` (only splash)"
                     )));
                 }
-                eprintln!("installing splash via brew…");
+                eprintln!("installing splash via brew install incoai/tap/splash…");
                 let v = client.call("deps_install", json!({ "package": "splash" }))?;
                 if cli.json {
                     println!("{}", pretty(&v));
@@ -388,7 +388,7 @@ fn print_config(v: &Value) {
     println!(
         "splash binary       {}{}",
         bin,
-        if bin_ok { "" } else { "  ← 设置里安装 / brew install splash" }
+        if bin_ok { "" } else { "  ← 设置里安装 / brew install incoai/tap/splash" }
     );
 }
 
@@ -409,6 +409,18 @@ fn print_deps(v: &Value) {
     }
     if let Some(b) = v.get("brew") {
         print_probe("brew", b);
+    }
+    let splash_ok = v
+        .get("splash")
+        .and_then(|s| s.get("found"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    if !splash_ok {
+        let cmd = v
+            .get("splashInstallCmd")
+            .and_then(|x| x.as_str())
+            .unwrap_or("brew install incoai/tap/splash");
+        println!("splash hint  {cmd}");
     }
     if !v
         .get("brew")

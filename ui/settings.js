@@ -111,10 +111,11 @@ function applyDeps(deps) {
     btnInstallSplash.textContent = splash.ok ? "已安装" : "安装 Splash";
   }
   if (depStatusEl) {
+    const installCmd = deps.splashInstallCmd || "brew install incoai/tap/splash";
     depStatusEl.textContent = splash.ok
       ? "Splash 就绪"
       : brew.ok
-        ? "可点击安装 Splash"
+        ? `可点击安装（${installCmd}）`
         : "请先安装 Homebrew";
   }
 }
@@ -297,7 +298,7 @@ if (btnInstallSplash) {
   btnInstallSplash.addEventListener("click", async () => {
     btnInstallSplash.disabled = true;
     btnInstallSplash.textContent = "安装中…";
-    if (depStatusEl) depStatusEl.textContent = "正在 brew install splash…";
+    if (depStatusEl) depStatusEl.textContent = "正在 brew install incoai/tap/splash…";
     if (depOutputEl) {
       depOutputEl.hidden = true;
       depOutputEl.textContent = "";

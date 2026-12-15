@@ -353,7 +353,7 @@ fn tool_view(
             let cfg = splash::splash_config_view(tool);
             if !cfg.binary_found {
                 models_hint = Some(
-                    "未安装 splash。请打开设置安装，或执行：brew install splash".into(),
+                    "未安装 splash。请打开设置安装，或执行：brew install incoai/tap/splash".into(),
                 );
             }
         }
