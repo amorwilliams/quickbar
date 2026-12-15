@@ -10,15 +10,11 @@ on:
 permissions:
   contents: write
 
-env:
-  # Private GitHub-hosted macOS runners are x86_64; cross-compile Apple Silicon.
-  CARGO_TARGET: aarch64-apple-darwin
-
 jobs:
   macos:
-    name: macOS arm64 (cross from x64)
-    # macos-14 maps to an unsupported arm64 label on private repos; macos-13 is Intel.
-    runs-on: macos-13
+    name: macOS arm64
+    # GitHub-hosted arm64 standard runners: macos-15 / macos-26 / macos-latest.
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,34 +30,26 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          shared-key: ${{ env.CARGO_TARGET }}
 
-      - name: Build Quickbar.app (aarch64)
-        run: npx tauri build --target "${{ env.CARGO_TARGET }}"
+      - name: Build Quickbar.app
+        run: npm run build
 
-      - name: Build CLI (aarch64)
-        run: >
-          cargo build
-          --manifest-path src-tauri/cli/Cargo.toml
-          --release
-          --target "${{ env.CARGO_TARGET }}"
+      - name: Build CLI
+        run: cargo build --manifest-path src-tauri/cli/Cargo.toml --release
 
       - name: Package artifacts
         run: |
           set -euo pipefail
           mkdir -p dist
-          APP="src-tauri/target/${CARGO_TARGET}/release/bundle/macos/Quickbar.app"
-          CLI="src-tauri/target/${CARGO_TARGET}/release/quickbar"
+          APP="src-tauri/target/release/bundle/macos/Quickbar.app"
+          CLI="src-tauri/target/release/quickbar"
           test -d "$APP"
           test -f "$CLI"
-          # Confirm Mach-O arch is arm64
           file "$CLI" | tee /tmp/cli-file.txt
           file "$APP/Contents/MacOS/quickbar-app" | tee /tmp/app-file.txt
           grep -qi 'arm64\|aarch64' /tmp/cli-file.txt
