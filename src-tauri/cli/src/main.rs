@@ -1,10 +1,13 @@
 //! Thin Quickbar CLI — talks to the tray daemon over a Unix domain socket.
 mod client;
 mod paths;
+mod scaffold;
 
 use clap::{Parser, Subcommand};
-use client::{ensure_daemon, ApiClient, ApiError};
+use client::{ensure_daemon, try_daemon, ApiClient, ApiError};
+use scaffold::{default_tools_dir, print_templates, scaffold, templates_json, RuntimeKind, ScaffoldRequest};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
@@ -83,6 +86,23 @@ enum Commands {
     Logs {
         #[command(subcommand)]
         action: LogsCmd,
+    },
+    /// Scaffold a new script plugin under ~/.quickbar/tools (or --dir)
+    New {
+        /// Tool id / folder name (letters, digits, `_`, `-`)
+        name: Option<String>,
+        /// Script runtime: bash | node | deno
+        #[arg(long, value_name = "bash|node|deno")]
+        runtime: Option<String>,
+        /// Parent tools directory (default: QUICKBAR_USER_TOOLS or ~/.quickbar/tools)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Overwrite an existing tool directory
+        #[arg(long)]
+        force: bool,
+        /// List available script templates and exit
+        #[arg(long)]
+        list_templates: bool,
     },
 }
 
@@ -194,6 +214,31 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
         }
+    }
+
+    // Scaffold writes to disk; daemon optional (best-effort reload).
+    if let Commands::New {
+        name,
+        runtime,
+        dir,
+        force,
+        list_templates,
+    } = &cli.command
+    {
+        return match run_new(
+            &cli,
+            name.as_deref(),
+            runtime.as_deref(),
+            dir.as_ref(),
+            *force,
+            *list_templates,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                emit_err(&cli, &e);
+                ExitCode::from(1)
+            }
+        };
     }
 
     let client = match ensure_daemon(!cli.no_spawn) {
@@ -474,7 +519,88 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 println!("pid     {}", info.pid);
             }
         }
-        Commands::Prefs | Commands::Logs { .. } => unreachable!(),
+        Commands::Prefs | Commands::Logs { .. } | Commands::New { .. } => unreachable!(),
+    }
+    Ok(())
+}
+
+fn run_new(
+    cli: &Cli,
+    name: Option<&str>,
+    runtime: Option<&str>,
+    dir: Option<&PathBuf>,
+    force: bool,
+    list_templates: bool,
+) -> Result<(), String> {
+    if list_templates {
+        if cli.json {
+            println!("{}", pretty(&templates_json()));
+        } else {
+            print_templates();
+        }
+        return Ok(());
+    }
+
+    let name = name.ok_or_else(|| {
+        "missing <name> (or pass --list-templates). Example: quickbar new my-tool --runtime bash"
+            .to_string()
+    })?;
+    let runtime_s = runtime.ok_or_else(|| {
+        "missing --runtime bash|node|deno (or pass --list-templates)".to_string()
+    })?;
+    let runtime = RuntimeKind::parse(runtime_s)?;
+    let parent = dir.cloned().unwrap_or_else(default_tools_dir);
+
+    let result = scaffold(&ScaffoldRequest {
+        name: name.to_string(),
+        runtime,
+        parent_dir: parent,
+        force,
+    })?;
+
+    let mut reloaded = false;
+    let mut reload_error: Option<String> = None;
+    if let Some(client) = try_daemon() {
+        match client.call("reload", json!({})) {
+            Ok(_) => reloaded = true,
+            Err(e) => reload_error = Some(e.to_string()),
+        }
+    }
+
+    if cli.json {
+        println!(
+            "{}",
+            pretty(&json!({
+                "ok": true,
+                "tool_id": result.tool_id,
+                "tool_dir": result.tool_dir,
+                "runtime": result.runtime.as_str(),
+                "entry": result.entry,
+                "yaml": result.yaml_path,
+                "script": result.script_path,
+                "action": result.action_id,
+                "reloaded": reloaded,
+                "reload_error": reload_error,
+                "run": format!("quickbar run {} {} --yes", result.tool_id, result.action_id),
+            }))
+        );
+    } else {
+        println!("created script plugin `{}`", result.tool_id);
+        println!("  dir     {}", result.tool_dir.display());
+        println!("  runtime {}", result.runtime.as_str());
+        println!("  entry   {}", result.entry);
+        println!("  edit    {}", result.yaml_path.display());
+        println!(
+            "  run     quickbar run {} {} --yes",
+            result.tool_id, result.action_id
+        );
+        if reloaded {
+            println!("  reload  daemon registry refreshed");
+        } else if let Some(err) = reload_error {
+            println!("  reload  failed: {err} (restart Quickbar or wait for file watcher)");
+        } else {
+            println!("  reload  daemon not running (start Quickbar to pick up the tool)");
+        }
     }
     Ok(())
 }

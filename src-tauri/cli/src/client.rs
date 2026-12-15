@@ -122,6 +122,11 @@ pub fn ensure_daemon(allow_spawn: bool) -> Result<ApiClient, ApiError> {
     )))
 }
 
+/// Connect if a healthy daemon is already running (does not spawn).
+pub fn try_daemon() -> Option<ApiClient> {
+    try_connect(Duration::from_millis(400))
+}
+
 fn try_connect(timeout: Duration) -> Option<ApiClient> {
     let info = read_runtime()?;
     if !pid_alive(info.pid) {

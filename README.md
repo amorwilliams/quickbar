@@ -76,7 +76,8 @@ actions:
 
 ### Script tools（`type: script`）——脚本插件
 
-YAML **只声明插件能力**，实现放在同目录独立文件；由 host **ScriptRuntime** 执行（bash / node / deno 为**脚本运行时**，不是插件种类）。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+YAML **只声明插件能力**，实现放在同目录独立文件；由 host **ScriptRuntime** 执行（bash / node / deno 为**脚本运行时**，不是插件种类）。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。  
+脚手架：`quickbar new <name> --runtime bash|node|deno`（默认写入 `~/.quickbar/tools/<name>/`）。
 
 | 字段 | 说明 |
 |---|---|
@@ -253,6 +254,19 @@ npm run build:universal   # 或仅本机：npm run build
 | `autostart status\|on\|off` | 开机自启（默认关） |
 | `daemon` | 打印 socket 路径与 pid |
 | `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
+| `new <name> --runtime bash\|node\|deno` | 脚手架：在 `~/.quickbar/tools/<name>/` 生成脚本插件（不需 daemon） |
+| `new --list-templates` | 列出脚本模板 |
+
+```bash
+quickbar new my-tool --runtime bash
+quickbar new my-node --runtime node
+quickbar new my-deno --runtime deno
+quickbar new demo --runtime bash --dir "$QUICKBAR_DATA/tools"   # 写到数据目录 tools
+quickbar new my-tool --runtime bash --force                     # 覆盖已存在目录
+quickbar run my-tool run --yes
+```
+
+`new` 默认写到 `QUICKBAR_USER_TOOLS` 或 `~/.quickbar/tools`（家目录最高优先级）；`--dir` 可改父目录。非法 name / 已存在目录会报错（除非 `--force`）。若 daemon 在跑会调用 `reload`；支持 `--json`。
 
 `doctor` 额外打印 `data_dir`、prefs、`splash_log[*]`。设置窗口 **诊断/维护** 可打开目录、导出诊断 txt、重置偏好。
 
