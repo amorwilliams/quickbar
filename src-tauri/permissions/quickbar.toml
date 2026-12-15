@@ -88,6 +88,17 @@ commands.allow = [
 ]
 
 [[permission]]
+identifier = "allow-observability"
+description = "Allows metrics, permissions report, audit tail, and opening audit/daemon logs"
+commands.allow = [
+  "get_metrics",
+  "get_permissions_report",
+  "get_audit_tail",
+  "open_audit_log",
+  "open_daemon_log"
+]
+
+[[permission]]
 identifier = "allow-pi"
 description = "Allows detecting and configuring the pi coding agent Splash provider"
 commands.allow = ["get_pi_status", "configure_pi"]

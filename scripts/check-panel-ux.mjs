@@ -35,7 +35,30 @@ assert(styles.includes("scrollbar-width: thin"), "styles missing thin scrollbar"
 assert(styles.includes("::-webkit-scrollbar"), "styles missing webkit scrollbar");
 assert(styles.includes(".tool-group"), "styles missing tool-group");
 assert(styles.includes(".tool.collapsed"), "styles missing tool.collapsed");
-console.log("PASS styles collapse/groups/scrollbar");
+assert(
+  !styles.includes("outline: 2px solid #6ee7b7"),
+  "kb-focused should not use thick bright outline"
+);
+assert(
+  styles.includes("rgba(110, 231, 183, 0.14)") ||
+    styles.includes("rgba(110, 231, 183, 0.1"),
+  "kb-focused should use soft accent fill"
+);
+assert(
+  styles.includes("rgba(255, 255, 255, 0.035)") ||
+    styles.includes("rgba(255, 255, 255, 0.03"),
+  "kb-selected should use subtle background"
+);
+console.log("PASS styles collapse/groups/scrollbar/soft-focus");
+
+assert(
+  appJs.includes("if (inSearch) return") &&
+    appJs.includes('ev.key === "ArrowLeft"') &&
+    appJs.includes('ev.key === "ArrowRight"'),
+  "search box should keep ←→ for caret (inSearch early return)"
+);
+assert(appJs.includes('ev.key === "Tab"'), "Tab should still cycle actions");
+console.log("PASS keyboard ←→ vs Tab in search");
 
 const settingsCss = readFileSync(join(root, "ui/settings.css"), "utf8");
 assert(

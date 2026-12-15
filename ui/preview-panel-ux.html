@@ -133,15 +133,42 @@
           fails.push("group order expected 链接…其他 got " + groupNames());
         }
 
-        // ArrowRight should focus second action on selected tool (links → brew)
+        // ←→ (not in search) should focus second action on selected tool (links → brew)
         ui.selectedIndex = 0;
         ui.selectedActionIndex = 0;
-        ui.moveActionSelection(1);
+        document.getElementById("search-input")?.blur();
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })
+        );
         ui.renderTools(ui.lastTools);
         const focused = document.querySelector(".kb-focused");
         if (!focused || focused.dataset.action !== "brew") {
           fails.push("ArrowRight should focus brew got " + focused?.dataset.action);
         }
+
+        // While search focused, ←→ must not steal caret / change action focus
+        ui.selectedIndex = 0;
+        ui.selectedActionIndex = 0;
+        ui.renderTools(ui.lastTools);
+        const search = document.getElementById("search-input");
+        search.focus();
+        search.value = "ab";
+        search.setSelectionRange(1, 1);
+        const beforeAction = ui.selectedActionIndex;
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })
+        );
+        if (ui.selectedActionIndex !== beforeAction) {
+          fails.push("ArrowRight in search should not move action focus");
+        }
+        // Tab still cycles actions while search focused
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
+        );
+        if (ui.selectedActionIndex === beforeAction) {
+          fails.push("Tab in search should move action focus got " + ui.selectedActionIndex);
+        }
+        search.blur();
 
         // Collapse tool: actions hidden, height shrinks
         const hBefore = ui.measurePanelHeight();

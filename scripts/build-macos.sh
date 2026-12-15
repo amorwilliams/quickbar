@@ -16,16 +16,19 @@ fi
 
 if [[ "$UNIVERSAL" == "1" ]]; then
   APP="$ROOT/src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
-  TAURI_ARGS=(--target universal-apple-darwin)
   export QUICKBAR_BUNDLE_ARCH=universal
 else
   APP="$ROOT/src-tauri/target/release/bundle/macos/Quickbar.app"
-  TAURI_ARGS=()
   export QUICKBAR_BUNDLE_ARCH=host
 fi
 
+# Avoid bash 3.2 `set -u` unbound-variable on empty "${TAURI_ARGS[@]}".
 set +e
-(cd "$ROOT" && npx tauri build "${TAURI_ARGS[@]}")
+if [[ "$UNIVERSAL" == "1" ]]; then
+  (cd "$ROOT" && npx tauri build --target universal-apple-darwin)
+else
+  (cd "$ROOT" && npx tauri build)
+fi
 TAURI_STATUS=$?
 set -e
 

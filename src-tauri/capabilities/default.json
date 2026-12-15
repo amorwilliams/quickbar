@@ -34,6 +34,7 @@
     "allow-splash-config",
     "allow-settings-window",
     "allow-deps",
+    "allow-observability",
     "allow-pi",
     "allow-tools-dirs",
     "allow-global-shortcut",

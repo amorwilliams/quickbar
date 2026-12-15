@@ -651,6 +651,7 @@ function renderToolCard(tool, { hide, selectedId, focusKey }) {
   const expanded = isToolExpanded(tool.id);
   const kb =
     !hide && selectedId && tool.id === selectedId ? " kb-selected" : "";
+  // Pin up/down live in the expanded body so the title keeps room for the name.
   const pinControls = pinned
     ? `<span class="pin-controls">
             <button type="button" class="pin-move" tabindex="-1" data-move="up" data-tool="${escapeAttr(
@@ -741,7 +742,6 @@ function renderToolCard(tool, { hide, selectedId, focusKey }) {
             <button type="button" class="pin-btn${pinned ? " pinned" : ""}" tabindex="-1" data-tool="${escapeAttr(
               tool.id
             )}" title="${pinned ? "取消收藏" : "收藏"}">${pinned ? "★" : "☆"}</button>
-            ${pinControls}
             ${toolIconHtml(tool)}
             <div class="tool-name" data-collapse-tool="${escapeAttr(
               tool.id
@@ -755,7 +755,7 @@ function renderToolCard(tool, { hide, selectedId, focusKey }) {
             ${logBtn}
           </div>
           <div class="tool-body">
-            <div class="actions">${modelBtns}${otherActions}</div>
+            <div class="actions">${pinControls}${modelBtns}${otherActions}</div>
             ${modelsHint}
             <div class="error" ${errText ? "" : "hidden"}>${escapeHtml(errText)}</div>
           </div>
@@ -1111,12 +1111,16 @@ function focusSearch() {
 function onPanelKeydown(ev) {
   // Keep native button activation only when the user clicked/tabbed onto a
   // control; our custom kb-focused path owns arrows / enter from search.
-  const inSearch = ev.target === searchInput;
+  // Prefer activeElement so synthetic key events (tests) still see search focus.
+  const inSearch =
+    !!searchInput &&
+    (document.activeElement === searchInput || ev.target === searchInput);
   const onNativeControl =
     !inSearch &&
     ev.target &&
     (ev.target.tagName === "BUTTON" || ev.target.tagName === "A");
 
+  // ↑↓ always move tools (even while search is focused).
   if (ev.key === "ArrowDown") {
     ev.preventDefault();
     moveSelection(1);
@@ -1129,34 +1133,32 @@ function onPanelKeydown(ev) {
   }
   if (ev.key === " " || ev.code === "Space") {
     if (onNativeControl) return;
-    // Space toggles expand/collapse of the selected tool (not typing in search).
-    if (inSearch && searchInput?.value) return;
+    // Space toggles expand/collapse; leave typing spaces in the search box alone.
+    if (inSearch) return;
     ev.preventDefault();
     toggleSelectedToolExpanded();
     return;
   }
-  if (ev.key === "ArrowRight" || (ev.key === "Tab" && !ev.shiftKey)) {
+  // While typing in search, ←→ keep the text caret; Tab still cycles actions.
+  if (ev.key === "ArrowRight") {
+    if (inSearch) return;
     ev.preventDefault();
     moveActionSelection(1);
     return;
   }
-  if (ev.key === "ArrowLeft" || (ev.key === "Tab" && ev.shiftKey)) {
+  if (ev.key === "ArrowLeft") {
+    if (inSearch) return;
     ev.preventDefault();
-    // ← on expanded tool at first action collapses; otherwise move actions.
-    if (
-      !actionMatchList?.length &&
-      ev.key === "ArrowLeft" &&
-      !ev.shiftKey
-    ) {
-      const visible = visibleTools();
-      const tool = visible[selectedIndex];
-      if (tool && isToolExpanded(tool.id) && selectedActionIndex <= 0) {
-        setToolExpanded(tool.id, false);
-        selectedActionIndex = 0;
-        renderTools(lastTools);
-        return;
-      }
-    }
+    moveActionSelection(-1);
+    return;
+  }
+  if (ev.key === "Tab" && !ev.shiftKey) {
+    ev.preventDefault();
+    moveActionSelection(1);
+    return;
+  }
+  if (ev.key === "Tab" && ev.shiftKey) {
+    ev.preventDefault();
     moveActionSelection(-1);
     return;
   }
