@@ -111,6 +111,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          # Restore only — universal target dirs are huge; post-job cache upload can hang 30m+.
+          save-if: "false"
 
       # Host-only CLI for cargo test (job env QUICKBAR_UNIVERSAL=1 would otherwise lipo).
       # Full universal CLI is prepared again inside `npm run build:universal`.
