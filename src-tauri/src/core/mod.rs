@@ -8,12 +8,12 @@ pub mod ipc;
 pub mod paths;
 pub mod pi;
 pub mod platform;
+pub mod plugin;
 pub mod prefs;
 pub mod registry;
 pub mod runtime;
 pub mod script;
 pub mod seed;
-pub mod splash;
 pub mod status;
 
 pub use actions::{run_action, run_action_with_model, ActionError, ActionResult, ActionRunner};
@@ -21,7 +21,7 @@ pub use autostart::{
     disable as autostart_disable, enable as autostart_enable, is_enabled as autostart_is_enabled,
     status_report as autostart_status, AutostartStatus,
 };
-pub use daemon::{ActionView, Daemon, PrefsInfo, ToolView};
+pub use daemon::{Daemon, PrefsInfo, ToolView};
 pub use icons::{resolve_tool_icon, tool_icon_data_url, ResolvedIcon};
 pub use paths::{
     ensure_data_tools_dir, ensure_extension_tools_dirs, ensure_user_tools_dir, prefs_path,
@@ -29,6 +29,10 @@ pub use paths::{
     ToolsPaths, DEFAULT_HOME_TOOLS_DISPLAY, DEFAULT_USER_TOOLS_DISPLAY,
 };
 pub use seed::{seed_default_tools, seed_from_paths, SeedReport};
+pub use plugin::{
+    runtime as plugin_runtime, tool_has_live_status, ActionParams, ActionView, ModelListing,
+    PluginRuntime, ToolPlugin, ViewEnrichment,
+};
 pub use prefs::{
     record_usage, resolved_global_shortcut, sort_tools, Prefs, PrefsError, ToolScore,
     DEFAULT_GLOBAL_SHORTCUT,
@@ -42,5 +46,5 @@ pub use deps::{
     ToolsDirsView,
 };
 pub use pi::{configure as pi_configure, status as pi_status, PiConfigureResult, PiStatus};
-pub use splash::{list_models as list_splash_models, ModelListing, SplashConfigView};
+pub use crate::plugins::splash::{list_models as list_splash_models, SplashConfigView};
 pub use status::{probe_tool_status, ToolRuntimeStatus};

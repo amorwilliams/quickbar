@@ -5,13 +5,14 @@ use crate::core::autostart::{
     AutostartStatus,
 };
 use crate::core::icons::resolve_tool_icon;
+use crate::core::plugin::{self, ActionView, ModelListing};
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::paths::ToolsPaths;
 use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
 use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult, ToolsDirsView};
 use crate::core::pi::{self, PiConfigureResult, PiStatus};
-use crate::core::splash::{self, ModelListing, SplashConfigView};
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
+use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::RwLock;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -55,16 +56,6 @@ pub struct ToolView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin_index: Option<usize>,
     pub usage_score: f64,
-}
-
-#[derive(Clone, Serialize)]
-pub struct ActionView {
-    pub id: String,
-    pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub confirm: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -156,10 +147,7 @@ impl Daemon {
             .ok_or_else(|| format!("tool not found: {tool_id}"))?
             .clone();
         drop(reg);
-        if !splash::is_splash_tool(&tool) {
-            return Err(format!("tool `{tool_id}` is not splash"));
-        }
-        splash::list_models(&tool).map_err(|e| e.to_string())
+        plugin::runtime().list_models(&tool)
     }
 
     pub fn splash_config(&self, tool_id: Option<&str>) -> Result<SplashConfigView, String> {
@@ -243,7 +231,7 @@ impl Daemon {
                 .cloned()
                 .ok_or_else(|| "未找到 splash 工具定义".to_string())?
         };
-        let models = splash::list_models(&tool).map_err(|e| e.to_string())?;
+        let models = plugin::runtime().list_models(&tool)?;
         let port = splash::port_of(&tool);
         pi::configure(port, &models)
     }
@@ -454,7 +442,7 @@ fn tool_view(
     status: ToolRuntimeStatus,
     tools_dir: &std::path::Path,
 ) -> ToolView {
-    let mut actions: Vec<ActionView> = tool
+    let actions: Vec<ActionView> = tool
         .actions
         .iter()
         .map(|a| ActionView {
@@ -465,51 +453,8 @@ fn tool_view(
         })
         .collect();
 
-    let mut models_hint = None;
-    let models = if splash::is_splash_tool(tool) {
-        match splash::list_models(tool) {
-            Ok(m) => m,
-            Err(e) => {
-                models_hint = Some(e.to_string());
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
-
-    if splash::is_splash_tool(tool) {
-        if models_hint.is_none() {
-            let cfg = splash::splash_config_view(tool);
-            if !cfg.binary_found {
-                models_hint = Some(
-                    "未安装 splash。请打开设置安装，或执行：brew install incoai/tap/splash".into(),
-                );
-            }
-        }
-        if !actions.iter().any(|a| a.id == "start") {
-            actions.insert(
-                0,
-                ActionView {
-                    id: "start".into(),
-                    label: "启动/切换模型".into(),
-                    model: None,
-                    confirm: false,
-                },
-            );
-        }
-        if !actions.iter().any(|a| a.id == "stop") {
-            actions.push(ActionView {
-                id: "stop".into(),
-                label: "停止".into(),
-                model: None,
-                confirm: false,
-            });
-        }
-    }
-
     let icon = resolve_tool_icon(tool, tools_dir);
-    ToolView {
+    let mut view = ToolView {
         id: tool.id.clone(),
         name: tool.name.clone(),
         icon: tool.icon.clone(),
@@ -524,26 +469,31 @@ fn tool_view(
             ToolType::Unknown => "unknown",
         }
         .into(),
-        log_path: if splash::is_splash_tool(tool) {
-            status
-                .extras
-                .as_ref()
-                .and_then(|v| v.get("log_path"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| splash::splash_log_path_for(tool, status.model.as_deref()))
-        } else {
-            None
-        },
+        log_path: None,
         actions,
-        models,
-        models_hint,
+        models: Vec::new(),
+        models_hint: None,
         status,
         busy,
         pinned: prefs.is_pinned(&tool.id),
         pin_index: prefs.pin_index(&tool.id),
         usage_score: prefs.score_for(&tool.id),
+    };
+
+    let enrich = plugin::runtime().enrich_view(tool, &view.status);
+    view.models = enrich.models;
+    view.models_hint = enrich.models_hint;
+    view.log_path = enrich.log_path;
+    for action in enrich.extra_actions {
+        if !view.actions.iter().any(|a| a.id == action.id) {
+            if action.id == "start" {
+                view.actions.insert(0, action);
+            } else {
+                view.actions.push(action);
+            }
+        }
     }
+    view
 }
 
 enum ConfigKey {

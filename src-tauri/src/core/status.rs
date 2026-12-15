@@ -1,5 +1,5 @@
+use crate::core::plugin::runtime;
 use crate::core::registry::{StatusSpec, Tool};
-use crate::core::splash;
 use serde::Serialize;
 use serde_json::Value;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -22,7 +22,7 @@ pub struct ToolRuntimeStatus {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Splash: weights unloaded after idle release (service still accepts requests).
+    /// Idle release unloaded weights (service still accepts requests).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub weights_released: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,8 +30,8 @@ pub struct ToolRuntimeStatus {
 }
 
 pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
-    if splash::is_splash_tool(tool) {
-        return splash::probe(tool);
+    if let Some(status) = runtime().probe_status(tool) {
+        return status;
     }
 
     match &tool.status {
@@ -51,7 +51,7 @@ pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
 fn probe_spec(tool: &Tool, spec: &StatusSpec) -> ToolRuntimeStatus {
     match spec.kind.as_str() {
         "splash" => {
-            // Fallback if plugin field missing but status type says splash.
+            // Owned by the splash plugin; this is only reached if plugin missed.
             ToolRuntimeStatus {
                 tool_id: tool.id.clone(),
                 kind: StatusKind::Unknown,

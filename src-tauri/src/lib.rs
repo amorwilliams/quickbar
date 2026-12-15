@@ -1,4 +1,5 @@
 pub mod core;
+pub mod plugins;
 
 use core::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, ToolsPaths,
@@ -826,6 +827,7 @@ fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Dae
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    plugins::install_default_runtime();
     eprintln!(
         "quickbar: daemon boot pid={} ppid={} (Splash is spawned with setsid; quit does not stop Splash)",
         std::process::id(),

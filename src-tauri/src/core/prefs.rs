@@ -316,8 +316,8 @@ pub fn sort_tools(tools: &mut [Tool], prefs: &Prefs, statuses: &[ToolRuntimeStat
                 // Close scores: status attention, then score, then id.
                 let sta = status_map.get(a.id.as_str());
                 let stb = status_map.get(b.id.as_str());
-                let has_a = a.status.is_some() || crate::core::splash::is_splash_tool(a);
-                let has_b = b.status.is_some() || crate::core::splash::is_splash_tool(b);
+                let has_a = crate::core::plugin::tool_has_live_status(a);
+                let has_b = crate::core::plugin::tool_has_live_status(b);
                 let att_a = sta.map(|s| status_attention(s, has_a)).unwrap_or(0);
                 let att_b = stb.map(|s| status_attention(s, has_b)).unwrap_or(0);
                 att_b

@@ -6,13 +6,16 @@
 
 ## 架构
 
+> 目标架构、插件接口与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座；Splash 为内置 Rust 插件）。
+
 ```
 quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
                                       │
                                  quickbar-app
-                                 (Daemon + IPC)
+                                 (Daemon + PluginRuntime + IPC)
 ```
 
+- **插件层**：内置 Rust（`plugins/splash`）+ `type: script` 适配器 + 声明式 command/app/url；面板/CLI 经统一 `ToolPlugin` 委托，不再对 Splash 散落特判。
 - 启动托盘时在数据目录绑定 `quickbar.sock`（权限 `0600`），并写入  
   `~/Library/Application Support/com.quickbar.app/runtime.json`  
   （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限，不再使用 token/TCP 端口。

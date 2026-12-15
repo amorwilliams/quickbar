@@ -5,7 +5,7 @@ use crate::core::platform::enriched_path;
 use crate::core::prefs::Prefs;
 use crate::core::runtime::{daemon_reachable, read_runtime};
 use crate::core::registry::Tool;
-use crate::core::splash::{self, PathResolution};
+use crate::plugins::splash::{self, PathResolution};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -56,12 +56,17 @@ assert(
 );
 console.log("PASS Rust global-shortcut registration surface");
 
-const splash = read("src-tauri/src/core/splash.rs");
+const splash = read("src-tauri/src/plugins/splash/mod.rs");
 assert(splash.includes("invalidate_discover_cache"), "splash missing cache invalidate");
 assert(splash.includes("DISCOVER_CACHE"), "splash missing DISCOVER_CACHE");
 assert(splash.includes("models_mtime"), "splash missing mtime gate");
 assert(splash.includes("discover_models_reuses_mtime_cache"), "splash missing cache test");
-console.log("PASS splash discover mtime cache");
+assert(splash.includes("impl ToolPlugin for SplashPlugin"), "splash missing ToolPlugin impl");
+assert(
+  read("src-tauri/src/core/plugin.rs").includes("trait ToolPlugin"),
+  "core missing ToolPlugin trait"
+);
+console.log("PASS splash discover mtime cache + plugin surface");
 
 const settingsHtml = read("ui/settings.html");
 assert(settingsHtml.includes("全局快捷键"), "settings missing shortcut section");

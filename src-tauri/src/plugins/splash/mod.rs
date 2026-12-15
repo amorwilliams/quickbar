@@ -1,8 +1,10 @@
 //! Native Splash service management with runtime model discovery.
-//! Never launches `pi` or shell wrappers.
+//! Built-in Rust plugin (`plugin: splash`). Never launches `pi` or shell wrappers.
 
+use crate::core::actions::{ActionError, ActionResult};
+use crate::core::plugin::{ActionParams, ActionView, ModelListing, ToolPlugin};
 use crate::core::prefs::Prefs;
-use crate::core::registry::{SplashModel, Tool};
+use crate::core::registry::{SplashModel, Tool, ToolType};
 use crate::core::status::{StatusKind, ToolRuntimeStatus};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -103,25 +105,96 @@ pub struct SplashInfo {
     pub pids: Option<Vec<u32>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ModelListing {
-    pub id: String,
-    pub model: String,
-    pub label: String,
-    pub model_dir: String,
-    pub available: bool,
-    pub has_mmproj: bool,
-    pub has_draft: bool,
-    pub active: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mmproj: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub draft_model: Option<String>,
-}
-
 pub fn is_splash_tool(tool: &Tool) -> bool {
     tool.plugin.as_deref() == Some("splash")
-        || (tool.tool_type == crate::core::registry::ToolType::Builtin && tool.id == "splash")
+        || (tool.tool_type == ToolType::Builtin && tool.id == "splash")
+}
+
+/// Built-in Splash plugin registered in [`crate::plugins`].
+pub struct SplashPlugin;
+
+impl ToolPlugin for SplashPlugin {
+    fn id(&self) -> &'static str {
+        "splash"
+    }
+
+    fn matches(&self, tool: &Tool) -> bool {
+        is_splash_tool(tool)
+    }
+
+    fn run_action(
+        &self,
+        tool: &Tool,
+        action_id: &str,
+        params: &ActionParams<'_>,
+    ) -> Result<ActionResult, ActionError> {
+        run_action(tool, action_id, params.model)
+            .map(|message| ActionResult {
+                tool_id: tool.id.clone(),
+                action_id: action_id.to_string(),
+                ok: true,
+                message,
+            })
+            .map_err(|e| ActionError::Exec(e.to_string()))
+    }
+
+    fn probe_status(&self, tool: &Tool) -> Option<ToolRuntimeStatus> {
+        Some(probe(tool))
+    }
+
+    fn provides_status(&self, _tool: &Tool) -> bool {
+        true
+    }
+
+    fn supports_models(&self, _tool: &Tool) -> bool {
+        true
+    }
+
+    fn list_models(&self, tool: &Tool) -> Result<Vec<ModelListing>, String> {
+        list_models(tool).map_err(|e| e.to_string())
+    }
+
+    fn models_hint(&self, tool: &Tool, _models: &[ModelListing]) -> Option<String> {
+        let cfg = splash_config_view(tool);
+        if !cfg.binary_found {
+            Some(
+                "未安装 splash。请打开设置安装，或执行：brew install incoai/tap/splash".into(),
+            )
+        } else {
+            None
+        }
+    }
+
+    fn extra_actions(&self, tool: &Tool) -> Vec<ActionView> {
+        let mut out = Vec::new();
+        if !tool.actions.iter().any(|a| a.id == "start") {
+            out.push(ActionView {
+                id: "start".into(),
+                label: "启动/切换模型".into(),
+                model: None,
+                confirm: false,
+            });
+        }
+        if !tool.actions.iter().any(|a| a.id == "stop") {
+            out.push(ActionView {
+                id: "stop".into(),
+                label: "停止".into(),
+                model: None,
+                confirm: false,
+            });
+        }
+        out
+    }
+
+    fn log_path(&self, tool: &Tool, status: &ToolRuntimeStatus) -> Option<String> {
+        status
+            .extras
+            .as_ref()
+            .and_then(|v| v.get("log_path"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| splash_log_path_for(tool, status.model.as_deref()))
+    }
 }
 
 pub fn port_of(tool: &Tool) -> u16 {

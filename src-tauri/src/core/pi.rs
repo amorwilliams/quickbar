@@ -1,7 +1,7 @@
 //! Detect and configure the `pi` coding agent to use Splash as a provider.
 
 use crate::core::platform::enriched_path;
-use crate::core::splash::ModelListing;
+use crate::core::plugin::ModelListing;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::env;
