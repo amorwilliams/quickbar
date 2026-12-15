@@ -145,7 +145,7 @@ Quickbar 用户工具目录
 脚本示例：应用内 tools/examples/hello-{bash,node,deno}/
 普通模板：tools/examples/custom.example.yaml
 也可参考内置 tools/{test,system,links}/（脚本工具）。
-数据目录 tools/ 会在首次启动时 seed 默认工具副本（不覆盖已有文件）。
+数据目录 tools/ 会在启动时 seed 默认工具副本（`.quickbar-seed.json` 跟踪 hash；未改动的可升级，用户改过的不覆盖）。
 
 type: script 需要 runtime + entry（实现文件与 YAML 同目录，勿把脚本嵌进 YAML）。
 icon 支持：相对 YAML 目录的 png/svg/ico/webp、https URL、或 emoji。

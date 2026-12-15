@@ -48,8 +48,8 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。  
 脚本示例（**不会**自动加载）：`tools/examples/hello-{bash,node,deno}/`（说明见 `docs/examples/README.md`）。
 
-**默认工具 seed：** 首次启动（或升级后发现缺失）会把 `test` / `system` / `links` 从 app bundle 复制到可写数据目录  
-`~/Library/Application Support/com.quickbar.app/tools/`（`QUICKBAR_DATA` 可覆盖）。**已存在的文件绝不覆盖**；只补缺失；重复启动幂等。删掉数据目录里的某个工具目录后重启会重新 seed 内置版。优先级不变：内置 bundle &lt; 数据目录 &lt; `~/.quickbar/tools`。
+**默认工具 seed：** 启动时会把 `test` / `system` / `links` 从 app bundle 同步到可写数据目录  
+`~/Library/Application Support/com.quickbar.app/tools/`（`QUICKBAR_DATA` 可覆盖）。数据目录用 `.quickbar-seed.json` 记录各文件 sha256：缺失则复制；**未改动的 seed 文件**在内置升级时可自动更新；**你改过的文件不覆盖**。无清单的旧 emoji/无 group 遗留目录会先备份到 `.quickbar-backup/` 再替换。删掉某个工具目录后重启会重新 seed。优先级不变：内置 bundle &lt; 数据目录 &lt; `~/.quickbar/tools`。
 
 **icon** 支持：相对 **YAML 所在目录** 的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
 
