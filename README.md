@@ -57,13 +57,20 @@ Bundle id：`com.quickbar.desktop`。偏好目录名仍为 `com.quickbar.app`。
 
 ### CI（GitHub Actions）
 
-`.github/workflows/build.yml` 在 `macos-14`（Apple Silicon）上构建：
+`.github/workflows/build.yml` 在 GitHub-hosted `macos-13`（x86_64）上**交叉编译** `aarch64-apple-darwin`（私有仓不可用 macos-14 arm64 runner）：
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
 - 产物：`Quickbar-macos-arm64.app.zip`、`quickbar-cli-macos-arm64`（及 zip）
 - 非 tag 构建可在 Actions run 的 Artifacts 下载；Release 页可下发同样文件
+- 锁文件：workspace 共用 `src-tauri/Cargo.lock`（已提交）
 
-本地等价检查：`npm ci && npm run build && cargo build --manifest-path src-tauri/cli/Cargo.toml --release`。
+本地等价（本机已是 arm64 时可直接原生构建；交叉编译）：
+
+```bash
+npm ci
+npx tauri build --target aarch64-apple-darwin
+cargo build --manifest-path src-tauri/cli/Cargo.toml --release --target aarch64-apple-darwin
+```
 
 ## CLI
 
