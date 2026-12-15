@@ -3,8 +3,10 @@
 # If Tauri fails only while packaging DMG (Finder timeout), we still package when .app exists.
 #
 # Usage:
-#   bash scripts/build-macos.sh              # host arch (usually arm64)
-#   bash scripts/build-macos.sh --universal  # arm64 + x86_64 lipo (needs rustup targets)
+#   bash scripts/build-macos.sh              # host arch (arm64 or x86_64)
+#   bash scripts/build-macos.sh --universal  # arm64 + x86_64 lipo (needs both rustup targets)
+# CI uses macos-15-intel + QUICKBAR_UNIVERSAL=1; APP lands under
+# target/universal-apple-darwin/... with QUICKBAR_BUNDLE_ARCH=universal.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

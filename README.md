@@ -201,7 +201,7 @@ npm run build:universal
 # 仅重签/重打产物：npm run package:macos
 ```
 
-CI（`macos-15` arm64 runner）默认打 **universal** 产物：`Quickbar-macos-universal.dmg` / `.app.zip` / `quickbar-cli-macos-universal`；`latest.json` 同时含 `darwin-aarch64` 与 `darwin-x86_64`（共用同一 updater tar.gz / 签名）。
+CI（`macos-15-intel` x64 runner）默认打 **universal** 产物：`Quickbar-macos-universal.dmg` / `.app.zip` / `quickbar-cli-macos-universal`；`latest.json` 同时含 `darwin-aarch64` 与 `darwin-x86_64`（共用同一 updater tar.gz / 签名）。
 
 ### 首次打开（Gatekeeper）
 
@@ -250,7 +250,7 @@ npm run generate-latest-json -- \
 
 ### CI（GitHub Actions）
 
-`.github/workflows/build.yml` 在 GitHub-hosted **`macos-15`（arm64）** 上构建 **universal**（`rustup` 增加 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`）：
+`.github/workflows/build.yml` 在 GitHub-hosted **`macos-15-intel`（x64）** 上构建 **universal**（同时安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`；避开 arm64 runner 容量排队失败）：
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
 - Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填打 tag 发版）、可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`

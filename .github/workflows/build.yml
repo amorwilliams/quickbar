@@ -13,8 +13,10 @@ permissions:
 jobs:
   macos:
     name: macOS universal (arm64+x86_64)
-    # GitHub-hosted arm64 runner; cross-compiles x86_64 then lipo via Tauri universal.
-    runs-on: macos-15
+    # GitHub-hosted Intel (x64) runner — avoids macos-15 arm64 capacity queue failures.
+    # Cross-compiles aarch64 + x86_64 then lipo via Tauri `--target universal-apple-darwin`.
+    # Label: actions/runner-images `macos-15-intel` (standard macOS 15 x64).
+    runs-on: macos-15-intel
     env:
       # Required for createUpdaterArtifacts signing (never commit the private key).
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -108,9 +110,13 @@ jobs:
           test -f "$CLI_IN_APP"
           file "$CLI_IN_APP" | tee /tmp/cli-file.txt
           file "$APP/Contents/MacOS/quickbar-app" | tee /tmp/app-file.txt
-          # Prefer universal; accept arm64-only if lipo somehow skipped (fail loudly).
-          if ! grep -Eqi 'universal|x86_64' /tmp/app-file.txt; then
-            echo "expected universal or x86_64 binary, got:" >&2
+          # Require a true universal binary (Intel host alone must not pass as x86_64-only).
+          if grep -Eqi 'universal' /tmp/app-file.txt; then
+            :
+          elif grep -qi 'arm64' /tmp/app-file.txt && grep -qi 'x86_64' /tmp/app-file.txt; then
+            :
+          else
+            echo "expected universal (arm64+x86_64) binary, got:" >&2
             cat /tmp/app-file.txt >&2
             exit 1
           fi

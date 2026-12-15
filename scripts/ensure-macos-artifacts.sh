@@ -3,8 +3,10 @@
 # archive from the signed app (never ship Tauri's unsigned / linker-signed bundle).
 #
 # Optional env:
-#   QUICKBAR_APP_PATH  — path to Quickbar.app (default: release/bundle/macos)
-#   QUICKBAR_BUNDLE_ARCH — universal | aarch64 | x86_64 | host (affects DMG name)
+#   QUICKBAR_APP_PATH  — path to Quickbar.app (default: release/bundle/macos;
+#                        universal builds often use .../universal-apple-darwin/.../Quickbar.app)
+#   QUICKBAR_BUNDLE_ARCH — universal | aarch64 | x86_64 | host (affects DMG name;
+#                          CI sets universal explicitly on Intel or Apple silicon hosts)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
