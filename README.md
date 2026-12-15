@@ -6,7 +6,7 @@
 
 ## 架构
 
-> 目标架构、插件接口与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座；Splash 为内置 Rust 插件）。
+> 目标架构、**插件 vs 运行时/适配器**术语与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座）。
 
 ```
 quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
@@ -15,7 +15,8 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
                                  (Daemon + PluginRuntime + IPC)
 ```
 
-- **插件层**：内置 Rust（`plugins/splash`）+ `type: script` 适配器 + 声明式 command/app/url；面板/CLI 经统一 `ToolPlugin` 委托，不再对 Splash 散落特判。
+- **插件**（工具能力）：内置 Rust（Splash）、脚本插件（`tool.yaml` + 外部脚本）、声明式 command/app/url；**bash/node/deno 是 ScriptRuntime 的脚本运行时，不是插件**。
+- **适配器**（host 执行）：in-process / 声明式 / ScriptRuntime（探测、权限、spawn、超时与进程清理）；面板/CLI 经统一调度委托。
 - 启动托盘时在数据目录绑定 `quickbar.sock`（权限 `0600`），并写入  
   `~/Library/Application Support/com.quickbar.app/runtime.json`  
   （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限，不再使用 token/TCP 端口。
@@ -73,13 +74,13 @@ actions:
 
 > 不要把锁屏 / 睡眠 / 关机等危险动作放进默认可执行清单；测试时也避免自动触发。
 
-### Script tools（`type: script`）
+### Script tools（`type: script`）——脚本插件
 
-YAML **只声明能力**，实现放在同目录独立文件（bash / node / deno；`.sh` / `.js` / `.mjs` / `.ts`）。
+YAML **只声明插件能力**，实现放在同目录独立文件；由 host **ScriptRuntime** 执行（bash / node / deno 为**脚本运行时**，不是插件种类）。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 | 字段 | 说明 |
 |---|---|
-| `runtime` | `bash` \| `node` \| `deno` |
+| `runtime` | 脚本运行时：`bash` \| `node` \| `deno` |
 | `entry` | 相对 YAML 目录，如 `./run.sh`；若为目录则尝试 `run.sh` / `index.js` / `main.ts` 等 |
 | `timeout` | 默认 30s（可被 action.timeout 覆盖） |
 | `permissions` | 仅 Deno：`read`/`write`/`net`/`env`/`run` 列表 → `--allow-*=…`；空/未声明不授权；`allow_all: true` → `--allow-all`；始终 `--no-prompt` |
