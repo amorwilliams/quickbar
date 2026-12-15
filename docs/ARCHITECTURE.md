@@ -155,25 +155,47 @@ ToolPlugin（调度面；各后端实现）
 **权限与确认：** YAML `confirm: true` 已有；外置插件声明 `permissions`；**强制执行与超时在 Process adapter**，不在插件进程自觉遵守。  
 **长生命周期：** 清单可声明 `service: keep-alive`；adapter 管 pid/日志。
 
-## 9. 扩展路线图
+## 9. 权限、确认、审计与可观测性（已落地）
 
-1. **现在** — 插件/适配器概念分离落地：Splash 内置插件、脚本插件 + ScriptRuntime、声明式适配器、统一调度。  
+所有动作经 **daemon 统一入口**（面板 Tauri / CLI / IPC 一致）：`run_with_options(source, confirmed)`。
+
+| 规则 | 行为 |
+|---|---|
+| YAML `confirm: true` | 必须 `confirmed=true`（面板弹窗、CLI `--yes` / 交互、IPC `confirmed`），否则 **denied** 并写审计 |
+| 危险权限 | Deno `allow_all` / 非空 `write` / 非空 `run`：首次（未在 prefs `acked_dangerous`）同样要求确认；确认成功后记入 prefs |
+| 其它权限 | 记录到审计 / `permissions` 视图；不强制每次确认 |
+
+**文件（均在 `QUICKBAR_DATA` / 默认 Application Support）：**
+
+| 路径 | 说明 |
+|---|---|
+| `audit.jsonl` | 动作审计 JSONL（5MB×3 轮转） |
+| `logs/daemon.log` | daemon 结构化事件（启动、动作起止/失败、reload…；同时 stderr） |
+| `logs/crash.log` | panic hook 追加 |
+
+**CLI：** `quickbar audit [--limit N]` / `audit clear`、`metrics`、`permissions`；`doctor` 导出含 audit/log/metrics 摘要。  
+**设置窗口：**「权限 / 审计 / 日志」区可刷新、打开文件。
+
+## 10. 扩展路线图
+
+1. **现在** — 插件/适配器概念分离 + 权限/审计/日志收口 daemon。  
 2. **配置 schema / 状态事件 / 后台服务** — 通用 prefs、event 总线；超时/清理策略继续沉在 adapter。  
 3. **插件安装与示例** — 安装到数据目录；hello 脚本插件 +（可选）外置进程示例；**不**把解释器发行版当「插件包」。  
 4. **MCP / AI / 跨平台** — 工具目录暴露为 MCP tools；Windows named pipe；Linux 托盘。  
 5. **更多脚本运行时（可选）** — 仅扩展 ScriptRuntime（如 python）；现有脚本插件清单字段不变。
 
-## 10. 为什么 Splash 先做内部插件
+## 11. 为什么 Splash 先做内部插件
 
 - 与面板耦合深：模型列表、动态 `start`、休眠态、日志、pi、brew。  
 - 需要可靠的进程/端口/HTTP 与 `setsid` 生命周期 → 走 **in-process 适配**，而不是第一版就外置协议。  
 - 清单仍可被用户/数据目录覆盖；协议稳定后可 **平滑外置**：同一 `plugin: splash` 改由 Process adapter 加载可执行文件，YAML/CLI 不变。
 
-## 11. 源码与清单地图
+## 12. 源码与清单地图
 
 | 路径 | 概念角色 |
 |---|---|
 | `core/plugin.rs` | PluginRuntime 调度 |
+| `core/audit.rs` / `logging.rs` / `rotate.rs` | 审计、daemon 日志、轮转 |
 | `plugins/splash/` | Splash **插件** + in-process |
 | `plugins/script.rs` + `core/script.rs` | 脚本插件入口 + **ScriptRuntime** |
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |

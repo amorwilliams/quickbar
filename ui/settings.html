@@ -186,10 +186,33 @@
       </section>
 
       <section class="settings-section">
+        <h2 class="settings-h">权限 / 审计 / 日志</h2>
+        <p class="settings-help">
+          脚本工具声明的 Deno 权限与确认策略由 daemon 统一执行；动作写入
+          <code>audit.jsonl</code>，daemon 日志在 <code>logs/daemon.log</code>（均 5MB×3
+          轮转）。危险权限（allow_all / write / run）首次运行需确认。
+        </p>
+        <pre id="permissions-box" class="settings-pre" style="max-height: 140px; overflow: auto">
+加载权限…</pre>
+        <pre id="audit-box" class="settings-pre" style="max-height: 160px; overflow: auto; margin-top: 8px">
+加载审计…</pre>
+        <pre id="metrics-box" class="settings-pre" style="max-height: 100px; overflow: auto; margin-top: 8px">
+加载指标…</pre>
+        <div class="path-meta-row" style="margin-top: 8px">
+          <button id="btn-refresh-observe" class="settings-btn" type="button">刷新</button>
+          <button id="btn-open-audit" class="settings-btn ghost" type="button">打开审计日志</button>
+          <button id="btn-open-daemon-log" class="settings-btn ghost" type="button">
+            打开 daemon 日志
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
         <h2 class="settings-h">诊断 / 维护</h2>
         <p class="settings-help">
-          导出不含密钥的诊断文本；重置偏好只清 Quickbar 本地设置（收藏/统计/Splash
-          路径覆盖/快捷键），不动 pi、工具 YAML、也不会停止 Splash。
+          导出不含密钥的诊断文本（含 audit / daemon log / metrics 摘要）；重置偏好只清
+          Quickbar 本地设置（收藏/统计/Splash 路径覆盖/快捷键/危险权限确认），不动
+          pi、工具 YAML、也不会停止 Splash。
         </p>
         <div class="path-row">
           <code id="diag-data-dir" class="path-value" title="">数据目录…</code>

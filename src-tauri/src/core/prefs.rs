@@ -53,6 +53,9 @@ pub struct Prefs {
     /// Global hotkey accelerator (e.g. `CommandOrControl+Shift+Space`). Empty = disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub global_shortcut: Option<String>,
+    /// Tool ids whose dangerous script permissions were acknowledged (first-run confirm).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acked_dangerous: Vec<String>,
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
@@ -156,6 +159,18 @@ impl Prefs {
 
     pub fn clear_usage(&mut self) {
         self.usage.clear();
+    }
+
+    pub fn has_acked_dangerous(&self, tool_id: &str) -> bool {
+        self.acked_dangerous.iter().any(|id| id == tool_id)
+    }
+
+    pub fn ack_dangerous(&mut self, tool_id: &str) -> bool {
+        if self.has_acked_dangerous(tool_id) {
+            return false;
+        }
+        self.acked_dangerous.push(tool_id.to_string());
+        true
     }
 
     pub fn trim_usage(&mut self) {

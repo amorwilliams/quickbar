@@ -23,8 +23,12 @@ pub struct ActionView {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// YAML `confirm: true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirm: bool,
+    /// Effective: YAML confirm or unacked dangerous permissions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_confirm: bool,
 }
 
 /// Shared model row for tools that expose a model catalog (e.g. Splash).

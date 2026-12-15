@@ -127,9 +127,20 @@ async fn run_tool_action(
     tool_id: String,
     action_id: String,
     model: Option<String>,
+    confirmed: Option<bool>,
 ) -> Result<ActionResult, String> {
     let daemon = state.daemon.clone();
-    blocking(move || daemon.run(&tool_id, &action_id, model.as_deref())).await
+    let confirmed = confirmed.unwrap_or(false);
+    blocking(move || {
+        daemon.run_with_options(
+            &tool_id,
+            &action_id,
+            model.as_deref(),
+            core::audit::ActionSource::Panel,
+            confirmed,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -515,6 +526,58 @@ async fn get_doctor_report(
 }
 
 #[tauri::command]
+async fn get_metrics(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::MetricsReport, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.metrics())).await
+}
+
+#[tauri::command]
+async fn get_permissions_report(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<core::PermissionRow>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.permissions_report())).await
+}
+
+#[tauri::command]
+async fn get_audit_tail(
+    state: State<'_, Arc<AppState>>,
+    limit: Option<usize>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let daemon = state.daemon.clone();
+    let limit = limit.unwrap_or(40);
+    blocking(move || daemon.audit_tail(limit)).await
+}
+
+#[tauri::command]
+fn open_audit_log() -> Result<String, String> {
+    let path = core::audit::audit_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if !path.exists() {
+        std::fs::write(&path, "").map_err(|e| e.to_string())?;
+    }
+    open::that(&path).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_daemon_log() -> Result<String, String> {
+    let path = core::logging::daemon_log_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if !path.exists() {
+        std::fs::write(&path, "").map_err(|e| e.to_string())?;
+    }
+    open::that(&path).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn reset_prefs(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let daemon = state.daemon.clone();
     blocking(move || daemon.reset_prefs()).await
@@ -828,6 +891,7 @@ fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Dae
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     plugins::install_default_runtime();
+    core::logging::install_panic_hook();
     eprintln!(
         "quickbar: daemon boot pid={} ppid={} (Splash is spawned with setsid; quit does not stop Splash)",
         std::process::id(),
@@ -896,6 +960,11 @@ pub fn run() {
             open_data_tools_dir,
             get_deps_status,
             get_doctor_report,
+            get_metrics,
+            get_permissions_report,
+            get_audit_tail,
+            open_audit_log,
+            open_daemon_log,
             reset_prefs,
             export_diagnostics,
             open_data_dir,

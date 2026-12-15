@@ -1,16 +1,19 @@
 pub mod actions;
+pub mod audit;
 pub mod autostart;
 pub mod daemon;
 pub mod deps;
 pub mod detach;
 pub mod icons;
 pub mod ipc;
+pub mod logging;
 pub mod paths;
 pub mod pi;
 pub mod platform;
 pub mod plugin;
 pub mod prefs;
 pub mod registry;
+pub mod rotate;
 pub mod runtime;
 pub mod script;
 pub mod seed;
@@ -21,7 +24,8 @@ pub use autostart::{
     disable as autostart_disable, enable as autostart_enable, is_enabled as autostart_is_enabled,
     status_report as autostart_status, AutostartStatus,
 };
-pub use daemon::{Daemon, PrefsInfo, ToolView};
+pub use daemon::{Daemon, MetricsReport, PermissionRow, PrefsInfo, ToolView};
+pub use audit::{ActionSource, AuditRecord};
 pub use icons::{resolve_tool_icon, tool_icon_data_url, ResolvedIcon};
 pub use paths::{
     ensure_data_tools_dir, ensure_extension_tools_dirs, ensure_user_tools_dir, prefs_path,

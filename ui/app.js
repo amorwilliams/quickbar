@@ -455,15 +455,34 @@ function shortActionLabel(toolId, actionId, model) {
 function actionNeedsConfirm(toolId, actionId) {
   const tool = lastTools.find((t) => t.id === toolId);
   const action = (tool?.actions || []).find((a) => a.id === actionId);
-  return !!action?.confirm;
+  if (action?.requires_confirm || action?.confirm) return true;
+  // First-run dangerous Deno permissions (tool-level).
+  if (
+    tool?.dangerous_permissions &&
+    !tool?.permissions_acked &&
+    !model
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function onAction(toolId, actionId, model) {
   if (loading.has(toolId)) return;
+  let confirmed = false;
   if (!model && actionNeedsConfirm(toolId, actionId)) {
+    const tool = lastTools.find((t) => t.id === toolId);
     const label = shortActionLabel(toolId, actionId, model);
-    const ok = window.confirm(`确认执行「${label}」？`);
+    const perms = (tool?.permissions || []).join(", ");
+    const danger =
+      tool?.dangerous_permissions && !tool?.permissions_acked
+        ? `\n\n此脚本声明了危险权限：${perms || "allow_all/write/run"}`
+        : "";
+    const ok = window.confirm(`确认执行「${label}」？${danger}`);
     if (!ok) return;
+    confirmed = true;
+  } else {
+    confirmed = true; // no confirm required
   }
   const key = model ? `start:${model}` : actionId;
   loading.set(toolId, key);
@@ -479,7 +498,7 @@ async function onAction(toolId, actionId, model) {
   refresh();
 
   try {
-    const args = { toolId, actionId };
+    const args = { toolId, actionId, confirmed };
     if (model) args.model = model;
     const result = await invoke("run_tool_action", args);
     errors.delete(toolId);

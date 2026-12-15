@@ -173,6 +173,7 @@ impl ToolPlugin for SplashPlugin {
                 label: "启动/切换模型".into(),
                 model: None,
                 confirm: false,
+                requires_confirm: false,
             });
         }
         if !tool.actions.iter().any(|a| a.id == "stop") {
@@ -181,6 +182,7 @@ impl ToolPlugin for SplashPlugin {
                 label: "停止".into(),
                 model: None,
                 confirm: false,
+                requires_confirm: false,
             });
         }
         out

@@ -104,6 +104,23 @@ enum Commands {
         #[arg(long)]
         list_templates: bool,
     },
+    /// Show recent action audit records (JSONL under data dir)
+    Audit {
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[command(subcommand)]
+        action: Option<AuditCmd>,
+    },
+    /// Daemon health / action counters / log paths
+    Metrics,
+    /// Declared script permissions per tool
+    Permissions,
+}
+
+#[derive(Subcommand, Debug)]
+enum AuditCmd {
+    /// Delete audit.jsonl (+ rotated backups)
+    Clear,
 }
 
 #[derive(Subcommand, Debug)]
@@ -294,36 +311,71 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             model,
             yes,
         } => {
-            if !*yes {
-                // Best-effort confirm for script actions flagged in list_tools.
+            let mut confirmed = *yes;
+            if !confirmed {
+                // Prompt when daemon reports requires_confirm / confirm / dangerous perms.
+                // Declining still calls daemon with confirmed=false so audit records "denied".
                 if let Ok(list) = client.call("list_tools", json!({})) {
                     if let Some(arr) = list.as_array() {
-                        if let Some(t) = arr.iter().find(|t| t.get("id").and_then(|x| x.as_str()) == Some(tool.as_str())) {
-                            if let Some(actions) = t.get("actions").and_then(|a| a.as_array()) {
-                                if let Some(a) = actions.iter().find(|a| {
-                                    a.get("id").and_then(|x| x.as_str()) == Some(action.as_str())
-                                }) {
-                                    if a.get("confirm").and_then(|c| c.as_bool()).unwrap_or(false) {
-                                        eprint!(
-                                            "confirm run {tool}/{action}? [y/N] "
-                                        );
-                                        let mut line = String::new();
-                                        let _ = std::io::stdin().read_line(&mut line);
-                                        let ans = line.trim().to_ascii_lowercase();
-                                        if ans != "y" && ans != "yes" {
-                                            return Err(ApiError::Message("cancelled".into()));
-                                        }
-                                    }
+                        if let Some(t) = arr.iter().find(|t| {
+                            t.get("id").and_then(|x| x.as_str()) == Some(tool.as_str())
+                        }) {
+                            let need = t
+                                .get("actions")
+                                .and_then(|a| a.as_array())
+                                .and_then(|actions| {
+                                    actions.iter().find(|a| {
+                                        a.get("id").and_then(|x| x.as_str())
+                                            == Some(action.as_str())
+                                    })
+                                })
+                                .map(|a| {
+                                    a.get("requires_confirm")
+                                        .and_then(|c| c.as_bool())
+                                        .unwrap_or(false)
+                                        || a.get("confirm")
+                                            .and_then(|c| c.as_bool())
+                                            .unwrap_or(false)
+                                })
+                                .unwrap_or(false)
+                                || (t
+                                    .get("dangerous_permissions")
+                                    .and_then(|c| c.as_bool())
+                                    .unwrap_or(false)
+                                    && !t
+                                        .get("permissions_acked")
+                                        .and_then(|c| c.as_bool())
+                                        .unwrap_or(false));
+                            if need {
+                                use std::io::IsTerminal;
+                                if std::io::stdin().is_terminal() {
+                                    eprint!("confirm run {tool}/{action}? [y/N] ");
+                                    let mut line = String::new();
+                                    let _ = std::io::stdin().read_line(&mut line);
+                                    let ans = line.trim().to_ascii_lowercase();
+                                    confirmed = ans == "y" || ans == "yes";
+                                } else {
+                                    confirmed = false;
                                 }
+                            } else {
+                                confirmed = true;
                             }
+                        } else {
+                            confirmed = true;
                         }
+                    } else {
+                        confirmed = true;
                     }
+                } else {
+                    confirmed = true;
                 }
             }
             let params = json!({
                 "tool": tool,
                 "action": action,
                 "model": model,
+                "confirmed": confirmed,
+                "source": "cli",
             });
             let v = client.call("run", params)?;
             if cli.json {
@@ -519,9 +571,131 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 println!("pid     {}", info.pid);
             }
         }
+        Commands::Audit { limit, action } => match action {
+            Some(AuditCmd::Clear) => {
+                let v = client.call("audit_clear", json!({}))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    println!("audit cleared");
+                }
+            }
+            None => {
+                let v = client.call("audit", json!({ "limit": limit }))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    print_audit(&v);
+                }
+            }
+        },
+        Commands::Metrics => {
+            let v = client.call("metrics", json!({}))?;
+            if cli.json {
+                println!("{}", pretty(&v));
+            } else {
+                print_metrics(&v);
+            }
+        }
+        Commands::Permissions => {
+            let v = client.call("permissions", json!({}))?;
+            if cli.json {
+                println!("{}", pretty(&v));
+            } else {
+                print_permissions(&v);
+            }
+        }
         Commands::Prefs | Commands::Logs { .. } | Commands::New { .. } => unreachable!(),
     }
     Ok(())
+}
+
+fn print_audit(v: &Value) {
+    let Some(arr) = v.as_array() else {
+        println!("{v}");
+        return;
+    };
+    if arr.is_empty() {
+        println!("(no audit records)");
+        return;
+    }
+    for row in arr {
+        let ts = row.get("ts_end").or_else(|| row.get("ts_start")).unwrap_or(&Value::Null);
+        let tool = row.get("tool_id").and_then(|x| x.as_str()).unwrap_or("?");
+        let action = row.get("action_id").and_then(|x| x.as_str()).unwrap_or("?");
+        let outcome = row.get("outcome").and_then(|x| x.as_str()).unwrap_or("?");
+        let source = row.get("source").and_then(|x| x.as_str()).unwrap_or("?");
+        let ms = row.get("duration_ms").and_then(|x| x.as_u64()).unwrap_or(0);
+        println!("{ts}  {source:5}  {outcome:7}  {tool}/{action}  {ms}ms");
+        if let Some(err) = row.get("error").and_then(|e| e.as_str()) {
+            println!("         error: {err}");
+        }
+    }
+}
+
+fn print_metrics(v: &Value) {
+    println!(
+        "pid {}  uptime {}s  tools {}",
+        v.get("pid").and_then(|x| x.as_u64()).unwrap_or(0),
+        v.get("uptime_secs").and_then(|x| x.as_u64()).unwrap_or(0),
+        v.get("tool_count").and_then(|x| x.as_u64()).unwrap_or(0)
+    );
+    println!(
+        "actions  ok={} fail={} denied={}",
+        v.get("actions_ok").and_then(|x| x.as_u64()).unwrap_or(0),
+        v.get("actions_fail").and_then(|x| x.as_u64()).unwrap_or(0),
+        v.get("actions_denied").and_then(|x| x.as_u64()).unwrap_or(0)
+    );
+    if let Some(p) = v.get("audit_path").and_then(|x| x.as_str()) {
+        let n = v.get("audit_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+        println!("audit   {p}  ({n} bytes)");
+    }
+    if let Some(p) = v.get("daemon_log_path").and_then(|x| x.as_str()) {
+        let n = v.get("daemon_log_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+        println!("log     {p}  ({n} bytes)");
+    }
+    if let Some(p) = v.get("socket").and_then(|x| x.as_str()) {
+        println!("socket  {p}");
+    }
+}
+
+fn print_permissions(v: &Value) {
+    let Some(arr) = v.as_array() else {
+        println!("{v}");
+        return;
+    };
+    for row in arr {
+        let id = row.get("tool_id").and_then(|x| x.as_str()).unwrap_or("?");
+        let rt = row
+            .get("runtime")
+            .and_then(|x| x.as_str())
+            .unwrap_or("-");
+        let danger = row
+            .get("dangerous")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let acked = row.get("acked").and_then(|x| x.as_bool()).unwrap_or(false);
+        let perms = row
+            .get("permissions")
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let flag = if danger {
+            if acked {
+                "danger:acked"
+            } else {
+                "danger:need-confirm"
+            }
+        } else {
+            "ok"
+        };
+        println!("{id:16}  runtime={rt:5}  {flag}  {perms}");
+    }
 }
 
 fn run_new(

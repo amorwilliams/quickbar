@@ -239,12 +239,15 @@ pub fn resolve_tools_dir() -> PathBuf {
     ToolsPaths::resolve().primary_dir().to_path_buf()
 }
 
+/// Serializes tests that mutate process env (`QUICKBAR_DATA`, etc.).
+#[cfg(test)]
+pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use super::TEST_ENV_LOCK as ENV_LOCK;
 
     #[test]
     fn user_tools_default_under_home_quickbar() {

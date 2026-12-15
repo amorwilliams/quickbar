@@ -17,6 +17,7 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 
 - **插件**（工具能力）：内置 Rust（Splash）、脚本插件（`tool.yaml` + 外部脚本）、声明式 command/app/url；**bash/node/deno 是 ScriptRuntime 的脚本运行时，不是插件**。
 - **适配器**（host 执行）：in-process / 声明式 / ScriptRuntime（探测、权限、spawn、超时与进程清理）；面板/CLI 经统一调度委托。
+- **权限 / 审计 / 日志**：动作一律经 daemon；`confirm: true` 与危险 Deno 权限（allow_all/write/run）需确认；`audit.jsonl` + `logs/daemon.log`（5MB×3）；详见 ARCHITECTURE §9。
 - 启动托盘时在数据目录绑定 `quickbar.sock`（权限 `0600`），并写入  
   `~/Library/Application Support/com.quickbar.app/runtime.json`  
   （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限，不再使用 token/TCP 端口。
@@ -256,6 +257,9 @@ npm run build:universal   # 或仅本机：npm run build
 | `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
 | `new <name> --runtime bash\|node\|deno` | 脚手架：在 `~/.quickbar/tools/<name>/` 生成脚本插件（不需 daemon） |
 | `new --list-templates` | 列出脚本模板 |
+| `audit [--limit N]` / `audit clear` | 查/清动作审计（`audit.jsonl`） |
+| `metrics` | daemon 指标（uptime、动作计数、日志路径） |
+| `permissions` | 各工具 runtime 与声明权限 |
 
 ```bash
 quickbar new my-tool --runtime bash

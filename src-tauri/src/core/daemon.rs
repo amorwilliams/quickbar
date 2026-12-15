@@ -1,22 +1,31 @@
 //! Shared daemon state used by the tray panel and the Unix socket IPC.
-use crate::core::actions::{ActionResult, ActionRunner};
+use crate::core::actions::{ActionError, ActionResult, ActionRunner};
+use crate::core::audit::{
+    self, args_summary, has_dangerous_permissions, permissions_summary, requires_confirm,
+    ActionSource, AuditRecord,
+};
 use crate::core::autostart::{
     disable as autostart_disable, enable as autostart_enable, status_report as autostart_status,
     AutostartStatus,
 };
 use crate::core::icons::resolve_tool_icon;
+use crate::core::logging;
 use crate::core::plugin::{self, ActionView, ModelListing};
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
-use crate::core::paths::ToolsPaths;
+use crate::core::paths::{resolve_data_dir, ToolsPaths};
 use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
 use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult, ToolsDirsView};
 use crate::core::pi::{self, PiConfigureResult, PiStatus};
+use crate::core::rotate;
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
 use crate::plugins::splash::{self, SplashConfigView};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
+use serde_json::json;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 pub type NotifyFn = Arc<dyn Fn() + Send + Sync>;
 
@@ -27,6 +36,12 @@ pub struct Daemon {
     /// Legacy alias: builtin or QUICKBAR_TOOLS override directory.
     pub tools_dir: PathBuf,
     notify: RwLock<Option<NotifyFn>>,
+    started_at: Instant,
+    started_unix: u64,
+    actions_ok: AtomicU64,
+    actions_fail: AtomicU64,
+    actions_denied: AtomicU64,
+    last_action_unix: Mutex<Option<u64>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -56,6 +71,49 @@ pub struct ToolView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin_index: Option<usize>,
     pub usage_score: f64,
+    /// Script runtime name when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// Declared Deno/script permission grants (summary strings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dangerous_permissions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permissions_acked: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct MetricsReport {
+    pub pid: u32,
+    pub uptime_secs: u64,
+    pub started_at: u64,
+    pub socket: String,
+    pub data_dir: String,
+    pub tool_count: usize,
+    pub actions_ok: u64,
+    pub actions_fail: u64,
+    pub actions_denied: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_action_at: Option<u64>,
+    pub audit_path: String,
+    pub audit_bytes: u64,
+    pub daemon_log_path: String,
+    pub daemon_log_bytes: u64,
+    pub crash_log_path: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PermissionRow {
+    pub tool_id: String,
+    pub name: String,
+    pub tool_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    pub permissions: Vec<String>,
+    pub dangerous: bool,
+    pub acked: bool,
+    pub confirm_actions: Vec<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -80,12 +138,25 @@ impl Daemon {
                 override_only: tools_paths.override_dir.is_some(),
             }
         });
+        logging::info(
+            "daemon_boot",
+            json!({
+                "tools": registry.tools.len(),
+                "builtin": tools_paths.builtin_dir.display().to_string(),
+            }),
+        );
         Self {
             registry: RwLock::new(registry),
             runner: ActionRunner::new(),
             tools_paths,
             tools_dir,
             notify: RwLock::new(None),
+            started_at: Instant::now(),
+            started_unix: audit::now_secs(),
+            actions_ok: AtomicU64::new(0),
+            actions_fail: AtomicU64::new(0),
+            actions_denied: AtomicU64::new(0),
+            last_action_unix: Mutex::new(None),
         }
     }
 
@@ -236,11 +307,23 @@ impl Daemon {
         pi::configure(port, &models)
     }
 
+    /// Unified action entry (panel / CLI / IPC). Enforces confirm + writes audit.
     pub fn run(
         &self,
         tool_id: &str,
         action_id: &str,
         model: Option<&str>,
+    ) -> Result<ActionResult, String> {
+        self.run_with_options(tool_id, action_id, model, ActionSource::Internal, true)
+    }
+
+    pub fn run_with_options(
+        &self,
+        tool_id: &str,
+        action_id: &str,
+        model: Option<&str>,
+        source: ActionSource,
+        confirmed: bool,
     ) -> Result<ActionResult, String> {
         let tool = {
             let reg = self.registry.read();
@@ -248,13 +331,213 @@ impl Daemon {
                 .cloned()
                 .ok_or_else(|| format!("tool not found: {tool_id}"))?
         };
+        let action = tool.actions.iter().find(|a| a.id == action_id);
+        let prefs = Prefs::load();
+        // Splash may use dynamic action ids (start / start:model) not listed in YAML.
+        let need_confirm = if let Some(a) = action {
+            requires_confirm(&tool, a, &prefs.acked_dangerous)
+        } else {
+            has_dangerous_permissions(tool.permissions.as_ref())
+                && !prefs.has_acked_dangerous(&tool.id)
+        };
+
+        let ts_start = audit::now_secs();
+        let t0 = audit::now_millis();
+        let runtime = tool_runtime_label(&tool);
+        let declared = permissions_summary(tool.permissions.as_ref());
+        let args_sum = action
+            .map(|a| args_summary(a, model))
+            .unwrap_or_else(|| {
+                model
+                    .filter(|m| !m.is_empty())
+                    .map(|m| vec![format!("model={m}")])
+                    .unwrap_or_default()
+            });
+
+        logging::info(
+            "action_start",
+            json!({
+                "source": source.as_str(),
+                "tool": tool_id,
+                "action": action_id,
+                "confirmed": confirmed,
+                "requires_confirm": need_confirm,
+            }),
+        );
+
+        if need_confirm && !confirmed {
+            let err = format!(
+                "confirmation required for `{tool_id}/{action_id}` (pass confirmed / --yes)"
+            );
+            let ts_end = audit::now_secs();
+            audit::append(&AuditRecord {
+                ts_start,
+                ts_end,
+                duration_ms: (audit::now_millis().saturating_sub(t0)) as u64,
+                source,
+                tool_id: tool_id.into(),
+                action_id: action_id.into(),
+                model: model.map(|s| s.to_string()),
+                args_summary: args_sum,
+                runtime,
+                declared_permissions: declared,
+                requires_confirm: true,
+                confirmed: false,
+                outcome: "denied".into(),
+                exit_code: None,
+                error: Some(err.clone()),
+                message: None,
+            });
+            self.actions_denied.fetch_add(1, Ordering::Relaxed);
+            *self.last_action_unix.lock() = Some(ts_end);
+            logging::warn(
+                "action_denied",
+                json!({ "tool": tool_id, "action": action_id, "source": source.as_str() }),
+            );
+            return Err(err);
+        }
+
         record_usage(tool_id, action_id);
-        let result = self
-            .runner
-            .run(&tool, action_id, model)
-            .map_err(|e| e.to_string())?;
-        self.bump();
-        Ok(result)
+        let result = self.runner.run(&tool, action_id, model);
+        let ts_end = audit::now_secs();
+        let duration_ms = (audit::now_millis().saturating_sub(t0)) as u64;
+        *self.last_action_unix.lock() = Some(ts_end);
+
+        match result {
+            Ok(res) => {
+                if need_confirm
+                    && has_dangerous_permissions(tool.permissions.as_ref())
+                    && !prefs.has_acked_dangerous(&tool.id)
+                {
+                    let mut p = Prefs::load();
+                    p.ack_dangerous(&tool.id);
+                    let _ = p.save();
+                }
+                audit::append(&AuditRecord {
+                    ts_start,
+                    ts_end,
+                    duration_ms,
+                    source,
+                    tool_id: tool_id.into(),
+                    action_id: action_id.into(),
+                    model: model.map(|s| s.to_string()),
+                    args_summary: args_sum,
+                    runtime,
+                    declared_permissions: declared,
+                    requires_confirm: need_confirm,
+                    confirmed,
+                    outcome: "ok".into(),
+                    exit_code: None,
+                    error: None,
+                    message: Some(res.message.clone()),
+                });
+                self.actions_ok.fetch_add(1, Ordering::Relaxed);
+                logging::info(
+                    "action_ok",
+                    json!({
+                        "tool": tool_id,
+                        "action": action_id,
+                        "duration_ms": duration_ms,
+                    }),
+                );
+                self.bump();
+                Ok(res)
+            }
+            Err(e) => {
+                let (exit_code, err_s) = match &e {
+                    ActionError::ExitStatus(code, msg) => (Some(*code), format!("{msg}")),
+                    other => (None, other.to_string()),
+                };
+                audit::append(&AuditRecord {
+                    ts_start,
+                    ts_end,
+                    duration_ms,
+                    source,
+                    tool_id: tool_id.into(),
+                    action_id: action_id.into(),
+                    model: model.map(|s| s.to_string()),
+                    args_summary: args_sum,
+                    runtime,
+                    declared_permissions: declared,
+                    requires_confirm: need_confirm,
+                    confirmed,
+                    outcome: "error".into(),
+                    exit_code,
+                    error: Some(err_s.clone()),
+                    message: None,
+                });
+                self.actions_fail.fetch_add(1, Ordering::Relaxed);
+                logging::error(
+                    "action_fail",
+                    json!({
+                        "tool": tool_id,
+                        "action": action_id,
+                        "error": err_s,
+                        "duration_ms": duration_ms,
+                    }),
+                );
+                Err(e.to_string())
+            }
+        }
+    }
+
+    pub fn metrics(&self) -> MetricsReport {
+        MetricsReport {
+            pid: std::process::id(),
+            uptime_secs: self.started_at.elapsed().as_secs(),
+            started_at: self.started_unix,
+            socket: crate::core::paths::socket_path()
+                .to_string_lossy()
+                .into_owned(),
+            data_dir: resolve_data_dir().to_string_lossy().into_owned(),
+            tool_count: self.registry.read().tools.len(),
+            actions_ok: self.actions_ok.load(Ordering::Relaxed),
+            actions_fail: self.actions_fail.load(Ordering::Relaxed),
+            actions_denied: self.actions_denied.load(Ordering::Relaxed),
+            last_action_at: *self.last_action_unix.lock(),
+            audit_path: audit::audit_path().to_string_lossy().into_owned(),
+            audit_bytes: rotate::file_size(&audit::audit_path()),
+            daemon_log_path: logging::daemon_log_path().to_string_lossy().into_owned(),
+            daemon_log_bytes: rotate::file_size(&logging::daemon_log_path()),
+            crash_log_path: logging::crash_log_path().to_string_lossy().into_owned(),
+        }
+    }
+
+    pub fn permissions_report(&self) -> Vec<PermissionRow> {
+        let prefs = Prefs::load();
+        self.registry
+            .read()
+            .tools
+            .iter()
+            .map(|t| {
+                let dangerous = has_dangerous_permissions(t.permissions.as_ref());
+                PermissionRow {
+                    tool_id: t.id.clone(),
+                    name: t.name.clone(),
+                    tool_type: format!("{:?}", t.tool_type).to_ascii_lowercase(),
+                    runtime: t.runtime.map(|r| format!("{r:?}").to_ascii_lowercase()),
+                    permissions: permissions_summary(t.permissions.as_ref()),
+                    dangerous,
+                    acked: prefs.has_acked_dangerous(&t.id),
+                    confirm_actions: t
+                        .actions
+                        .iter()
+                        .filter(|a| requires_confirm(t, a, &prefs.acked_dangerous))
+                        .map(|a| a.id.clone())
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn audit_tail(&self, limit: usize) -> Result<Vec<serde_json::Value>, String> {
+        audit::tail(limit)
+    }
+
+    pub fn audit_clear(&self) -> Result<(), String> {
+        audit::clear()?;
+        logging::info("audit_cleared", json!({}));
+        Ok(())
     }
 
     pub fn pin(&self, tool_id: &str) -> Result<Vec<ToolView>, String> {
@@ -329,6 +612,7 @@ impl Daemon {
             splash_models_root: None,
             splash_draft_root: None,
             global_shortcut: None,
+            acked_dangerous: vec![],
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
@@ -403,6 +687,39 @@ impl Daemon {
         if doctor.splash_logs.is_empty() {
             out.push_str("(none)\n");
         }
+        out.push_str("\n== metrics ==\n");
+        if let Ok(j) = serde_json::to_string_pretty(&self.metrics()) {
+            out.push_str(&j);
+            out.push('\n');
+        }
+        out.push_str("\n== permissions ==\n");
+        if let Ok(j) = serde_json::to_string_pretty(&self.permissions_report()) {
+            out.push_str(&j);
+            out.push('\n');
+        }
+        out.push_str("\n== audit tail (40) ==\n");
+        match self.audit_tail(40) {
+            Ok(rows) if rows.is_empty() => out.push_str("(none)\n"),
+            Ok(rows) => {
+                for r in rows {
+                    if let Ok(s) = serde_json::to_string(&r) {
+                        out.push_str(&s);
+                        out.push('\n');
+                    }
+                }
+            }
+            Err(e) => out.push_str(&format!("(error: {e})\n")),
+        }
+        out.push_str("\n== daemon log tail (80) ==\n");
+        let dlog = logging::tail_daemon_log(80);
+        if dlog.is_empty() {
+            out.push_str("(none)\n");
+        } else {
+            for line in dlog {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
         out
     }
 
@@ -442,6 +759,8 @@ fn tool_view(
     status: ToolRuntimeStatus,
     tools_dir: &std::path::Path,
 ) -> ToolView {
+    let dangerous = has_dangerous_permissions(tool.permissions.as_ref());
+    let acked = prefs.has_acked_dangerous(&tool.id);
     let actions: Vec<ActionView> = tool
         .actions
         .iter()
@@ -450,6 +769,7 @@ fn tool_view(
             label: a.label.clone(),
             model: a.model.clone(),
             confirm: a.confirm,
+            requires_confirm: requires_confirm(tool, a, &prefs.acked_dangerous),
         })
         .collect();
 
@@ -478,6 +798,10 @@ fn tool_view(
         pinned: prefs.is_pinned(&tool.id),
         pin_index: prefs.pin_index(&tool.id),
         usage_score: prefs.score_for(&tool.id),
+        runtime: tool_runtime_label(tool),
+        permissions: permissions_summary(tool.permissions.as_ref()),
+        dangerous_permissions: dangerous,
+        permissions_acked: acked,
     };
 
     let enrich = plugin::runtime().enrich_view(tool, &view.status);
@@ -509,4 +833,16 @@ fn normalize_config_key(key: &str) -> Result<ConfigKey, String> {
             "unknown config key `{other}` (use splash-models-root | splash-draft-root)"
         )),
     }
+}
+
+fn tool_runtime_label(tool: &Tool) -> Option<String> {
+    use crate::core::registry::ScriptRuntime;
+    if let Some(r) = tool.runtime {
+        return Some(match r {
+            ScriptRuntime::Bash => "bash".into(),
+            ScriptRuntime::Node => "node".into(),
+            ScriptRuntime::Deno => "deno".into(),
+        });
+    }
+    tool.plugin.clone()
 }

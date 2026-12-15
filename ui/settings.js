@@ -37,6 +37,12 @@ const btnDiagOpenDataTools = document.getElementById("btn-diag-open-data-tools")
 const btnDiagOpenLog = document.getElementById("btn-diag-open-log");
 const btnExportDiag = document.getElementById("btn-export-diag");
 const btnResetPrefs = document.getElementById("btn-reset-prefs");
+const permissionsBox = document.getElementById("permissions-box");
+const auditBox = document.getElementById("audit-box");
+const metricsBox = document.getElementById("metrics-box");
+const btnRefreshObserve = document.getElementById("btn-refresh-observe");
+const btnOpenAudit = document.getElementById("btn-open-audit");
+const btnOpenDaemonLog = document.getElementById("btn-open-daemon-log");
 const btnPickModels = document.getElementById("btn-pick-models");
 const btnPickDraft = document.getElementById("btn-pick-draft");
 const btnClearModels = document.getElementById("btn-clear-models");
@@ -408,6 +414,60 @@ async function refreshSplashLog() {
     if (btnOpenSplashLog) btnOpenSplashLog.disabled = true;
     if (diagSplashLogEl) diagSplashLogEl.textContent = "（无法读取）";
     if (btnDiagOpenLog) btnDiagOpenLog.disabled = true;
+  }
+}
+
+async function refreshObserve() {
+  try {
+    const [perms, audit, metrics] = await Promise.all([
+      invoke("get_permissions_report"),
+      invoke("get_audit_tail", { limit: 25 }),
+      invoke("get_metrics"),
+    ]);
+    if (permissionsBox) {
+      const rows = Array.isArray(perms) ? perms : [];
+      if (!rows.length) {
+        permissionsBox.textContent = "（无工具）";
+      } else {
+        permissionsBox.textContent = rows
+          .map((r) => {
+            const flag = r.dangerous
+              ? r.acked
+                ? "danger:acked"
+                : "danger:need-confirm"
+              : "ok";
+            const p = (r.permissions || []).join(", ") || "-";
+            return `${r.toolId || r.tool_id}  ${r.runtime || "-"}  ${flag}  ${p}`;
+          })
+          .join("\n");
+      }
+    }
+    if (auditBox) {
+      const rows = Array.isArray(audit) ? audit : [];
+      if (!rows.length) {
+        auditBox.textContent = "（暂无审计记录）";
+      } else {
+        auditBox.textContent = rows
+          .map((r) => {
+            const id = `${r.tool_id || "?"}/${r.action_id || "?"}`;
+            const err = r.error ? `  err=${r.error}` : "";
+            return `${r.ts_end || r.ts_start || "?"}  ${r.source || "?"}  ${r.outcome || "?"}  ${id}${err}`;
+          })
+          .join("\n");
+      }
+    }
+    if (metricsBox && metrics) {
+      metricsBox.textContent = [
+        `pid=${metrics.pid} uptime=${metrics.uptimeSecs ?? metrics.uptime_secs}s tools=${metrics.toolCount ?? metrics.tool_count}`,
+        `actions ok=${metrics.actionsOk ?? metrics.actions_ok} fail=${metrics.actionsFail ?? metrics.actions_fail} denied=${metrics.actionsDenied ?? metrics.actions_denied}`,
+        `audit ${metrics.auditPath || metrics.audit_path} (${metrics.auditBytes ?? metrics.audit_bytes} B)`,
+        `log ${metrics.daemonLogPath || metrics.daemon_log_path} (${metrics.daemonLogBytes ?? metrics.daemon_log_bytes} B)`,
+      ].join("\n");
+    }
+  } catch (err) {
+    if (permissionsBox) permissionsBox.textContent = `读取失败：${err}`;
+    if (auditBox) auditBox.textContent = String(err);
+    if (metricsBox) metricsBox.textContent = String(err);
   }
 }
 
@@ -825,6 +885,32 @@ if (btnInstallSplash) {
   });
 }
 
+if (btnRefreshObserve) {
+  btnRefreshObserve.addEventListener("click", () => {
+    refreshObserve();
+  });
+}
+if (btnOpenAudit) {
+  btnOpenAudit.addEventListener("click", async () => {
+    try {
+      const p = await invoke("open_audit_log");
+      setStatus(`已打开：${p}`);
+    } catch (err) {
+      setStatus(`打开审计失败：${err}`, true);
+    }
+  });
+}
+if (btnOpenDaemonLog) {
+  btnOpenDaemonLog.addEventListener("click", async () => {
+    try {
+      const p = await invoke("open_daemon_log");
+      setStatus(`已打开：${p}`);
+    } catch (err) {
+      setStatus(`打开日志失败：${err}`, true);
+    }
+  });
+}
+
 async function boot() {
   await refreshVersion();
   await refreshToolsDirs();
@@ -834,12 +920,14 @@ async function boot() {
   await refreshAutostart();
   await refreshShortcut();
   await refreshDiagnostics();
+  await refreshObserve();
   await listen("tools-changed", () => {
     refreshConfig();
     refreshDeps();
     refreshPi();
     refreshToolsDirs();
     refreshDiagnostics();
+    refreshObserve();
   });
   await listen("shortcut-status", (event) => {
     applyShortcutStatus(event?.payload || event);

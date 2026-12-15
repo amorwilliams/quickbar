@@ -170,8 +170,36 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .get("model")
                 .and_then(|m| m.as_str())
                 .map(|s| s.to_string());
-            ser(daemon.run(tool, action, model.as_deref())?)
+            let confirmed = params
+                .get("confirmed")
+                .and_then(|c| c.as_bool())
+                .unwrap_or(false);
+            let source = params
+                .get("source")
+                .and_then(|s| s.as_str())
+                .map(crate::core::audit::ActionSource::parse)
+                .unwrap_or(crate::core::audit::ActionSource::Ipc);
+            ser(daemon.run_with_options(
+                tool,
+                action,
+                model.as_deref(),
+                source,
+                confirmed,
+            )?)
         }
+        "audit" => {
+            let limit = params
+                .get("limit")
+                .and_then(|n| n.as_u64())
+                .unwrap_or(50) as usize;
+            ser(daemon.audit_tail(limit)?)
+        }
+        "audit_clear" => {
+            daemon.audit_clear()?;
+            Ok(json!({ "ok": true }))
+        }
+        "metrics" => ser(daemon.metrics()),
+        "permissions" => ser(daemon.permissions_report()),
         "pin" => {
             let tool = req_str(&params, "tool")?;
             ser(daemon.pin(tool)?)
