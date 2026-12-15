@@ -282,45 +282,8 @@ pub fn install_splash_via_brew() -> InstallResult {
     let brew_path = brew.path.clone().unwrap_or_else(|| "brew".into());
 
     // Primary: fully-qualified formula (Homebrew auto-taps incoai/tap).
-    let mut combined = String::new();
-    let mut last_ok = false;
-    let mut last_code: i32 = -1;
-    match run_brew(&brew_path, &["install", SPLASH_BREW_FORMULA]) {
-        Ok(o) => {
-            combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            );
-            last_ok = o.status.success();
-            last_code = o.status.code().unwrap_or(-1);
-            if !last_ok && looks_like_missing_formula(&combined) {
-                // Fallback: explicit tap then short name.
-                let _ = run_brew(&brew_path, &["tap", SPLASH_BREW_TAP]);
-                match run_brew(&brew_path, &["install", "splash"]) {
-                    Ok(o2) => {
-                        let part = format!(
-                            "{}\n{}",
-                            String::from_utf8_lossy(&o2.stdout),
-                            String::from_utf8_lossy(&o2.stderr)
-                        );
-                        combined = format!(
-                            "{combined}\n--- retry after brew tap {SPLASH_BREW_TAP} ---\n{part}"
-                        );
-                        last_ok = o2.status.success();
-                        last_code = o2.status.code().unwrap_or(-1);
-                    }
-                    Err(e) => {
-                        return InstallResult {
-                            ok: false,
-                            message: e,
-                            output_tail: tail_lines(&combined, 40),
-                            deps: deps_status(),
-                        };
-                    }
-                }
-            }
-        }
+    let first = match run_brew(&brew_path, &["install", SPLASH_BREW_FORMULA]) {
+        Ok(o) => o,
         Err(e) => {
             return InstallResult {
                 ok: false,
@@ -328,6 +291,39 @@ pub fn install_splash_via_brew() -> InstallResult {
                 output_tail: String::new(),
                 deps: deps_status(),
             };
+        }
+    };
+    let mut combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let mut last_ok = first.status.success();
+    let mut last_code = first.status.code().unwrap_or(-1);
+    if !last_ok && looks_like_missing_formula(&combined) {
+        // Fallback: explicit tap then short name.
+        let _ = run_brew(&brew_path, &["tap", SPLASH_BREW_TAP]);
+        match run_brew(&brew_path, &["install", "splash"]) {
+            Ok(o2) => {
+                let part = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&o2.stdout),
+                    String::from_utf8_lossy(&o2.stderr)
+                );
+                combined = format!(
+                    "{combined}\n--- retry after brew tap {SPLASH_BREW_TAP} ---\n{part}"
+                );
+                last_ok = o2.status.success();
+                last_code = o2.status.code().unwrap_or(-1);
+            }
+            Err(e) => {
+                return InstallResult {
+                    ok: false,
+                    message: e,
+                    output_tail: tail_lines(&combined, 40),
+                    deps: deps_status(),
+                };
+            }
         }
     }
 
