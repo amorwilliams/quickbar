@@ -1,3 +1,4 @@
+use crate::core::paths::{ensure_user_tools_dir, ToolsPaths};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -94,7 +95,12 @@ pub struct Tool {
 #[derive(Debug, Clone, Default)]
 pub struct ToolRegistry {
     pub tools: Vec<Tool>,
+    /// Primary / builtin (or QUICKBAR_TOOLS override) directory.
     pub tools_dir: PathBuf,
+    /// User extension directory (`~/.quickbar/tools`), when merge mode is active.
+    pub user_tools_dir: Option<PathBuf>,
+    /// True when `QUICKBAR_TOOLS` forces a single-directory load.
+    pub override_only: bool,
 }
 
 #[derive(Debug, Error)]
@@ -107,14 +113,14 @@ pub enum RegistryError {
     Parse(PathBuf, String),
 }
 
-pub fn load_tools(tools_dir: &Path) -> Result<ToolRegistry, RegistryError> {
+/// Load YAML tools from a single directory. Invalid files are skipped (logged), not fatal.
+pub fn load_tools_from_dir(tools_dir: &Path) -> Result<Vec<Tool>, RegistryError> {
     if !tools_dir.is_dir() {
         return Err(RegistryError::MissingDir(tools_dir.to_path_buf()));
     }
 
-    let mut tools = Vec::new();
-    let entries = fs::read_dir(tools_dir)
-        .map_err(|e| RegistryError::Io(tools_dir.to_path_buf(), e))?;
+    let entries =
+        fs::read_dir(tools_dir).map_err(|e| RegistryError::Io(tools_dir.to_path_buf(), e))?;
 
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -127,22 +133,208 @@ pub fn load_tools(tools_dir: &Path) -> Result<ToolRegistry, RegistryError> {
         .collect();
     paths.sort();
 
+    let mut tools = Vec::new();
     for path in paths {
-        let raw = fs::read_to_string(&path).map_err(|e| RegistryError::Io(path.clone(), e))?;
-        let mut tool: Tool = serde_yaml::from_str(&raw)
-            .map_err(|e| RegistryError::Parse(path.clone(), e.to_string()))?;
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("quickbar: skip tool {}: read failed: {e}", path.display());
+                continue;
+            }
+        };
+        let mut tool: Tool = match serde_yaml::from_str(&raw) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("quickbar: skip tool {}: parse failed: {e}", path.display());
+                continue;
+            }
+        };
+        if tool.id.trim().is_empty() {
+            eprintln!("quickbar: skip tool {}: empty id", path.display());
+            continue;
+        }
         tool.source_path = Some(path);
         tools.push(tool);
     }
+    Ok(tools)
+}
 
+/// Legacy: load only one directory into a registry.
+pub fn load_tools(tools_dir: &Path) -> Result<ToolRegistry, RegistryError> {
+    let tools = load_tools_from_dir(tools_dir)?;
     Ok(ToolRegistry {
         tools,
         tools_dir: tools_dir.to_path_buf(),
+        user_tools_dir: None,
+        override_only: true,
+    })
+}
+
+fn merge_by_id(builtin: Vec<Tool>, user: Vec<Tool>) -> Vec<Tool> {
+    let mut map: HashMap<String, Tool> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for t in builtin {
+        if !map.contains_key(&t.id) {
+            order.push(t.id.clone());
+        }
+        map.insert(t.id.clone(), t);
+    }
+    for t in user {
+        if !map.contains_key(&t.id) {
+            order.push(t.id.clone());
+        }
+        map.insert(t.id.clone(), t);
+    }
+    order
+        .into_iter()
+        .filter_map(|id| map.remove(&id))
+        .collect()
+}
+
+/// Load builtin + user tools (user id wins), or `QUICKBAR_TOOLS` override alone.
+/// Ensures the user tools directory exists when not in override mode.
+pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryError> {
+    if let Some(override_dir) = &paths.override_dir {
+        let tools = load_tools_from_dir(override_dir)?;
+        return Ok(ToolRegistry {
+            tools,
+            tools_dir: override_dir.clone(),
+            user_tools_dir: None,
+            override_only: true,
+        });
+    }
+
+    let builtin = if paths.builtin_dir.is_dir() {
+        load_tools_from_dir(&paths.builtin_dir)?
+    } else {
+        eprintln!(
+            "quickbar: builtin tools dir missing: {}",
+            paths.builtin_dir.display()
+        );
+        Vec::new()
+    };
+
+    let user_dir = ensure_user_tools_dir().map_err(|e| {
+        RegistryError::Io(
+            paths.user_dir.clone(),
+            std::io::Error::new(std::io::ErrorKind::Other, e),
+        )
+    })?;
+    let user = if user_dir.is_dir() {
+        load_tools_from_dir(&user_dir).unwrap_or_else(|e| {
+            eprintln!("quickbar: user tools load failed: {e}");
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+
+    Ok(ToolRegistry {
+        tools: merge_by_id(builtin, user),
+        tools_dir: paths.builtin_dir.clone(),
+        user_tools_dir: Some(user_dir),
+        override_only: false,
     })
 }
 
 impl ToolRegistry {
     pub fn get(&self, id: &str) -> Option<&Tool> {
         self.tools.iter().find(|t| t.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::paths::{ENV_TOOLS, ENV_USER_TOOLS};
+    use std::env;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn write_yaml(dir: &Path, name: &str, body: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(name), body).unwrap();
+    }
+
+    #[test]
+    fn merge_user_overrides_builtin_same_id() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_TOOLS);
+        let root = std::env::temp_dir().join(format!("qb-merge-{}", std::process::id()));
+        let builtin = root.join("builtin");
+        let user = root.join("user");
+        let _ = fs::remove_dir_all(&root);
+        write_yaml(
+            &builtin,
+            "test.yaml",
+            "id: test\nname: Built-in Test\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &user,
+            "test.yaml",
+            "id: test\nname: User Test\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &user,
+            "extra.yaml",
+            "id: extra\nname: Extra\ntype: command\nactions: []\n",
+        );
+        env::set_var(ENV_USER_TOOLS, &user);
+        let paths = ToolsPaths {
+            override_dir: None,
+            builtin_dir: builtin,
+            user_dir: user.clone(),
+            user_dir_source: "env",
+        };
+        let reg = load_tools_merged(&paths).unwrap();
+        assert_eq!(reg.tools.len(), 2);
+        let test = reg.get("test").unwrap();
+        assert_eq!(test.name, "User Test");
+        assert!(reg.get("extra").is_some());
+        env::remove_var(ENV_USER_TOOLS);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invalid_yaml_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("qb-bad-yaml-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write_yaml(&dir, "good.yaml", "id: good\nname: Good\ntype: command\nactions: []\n");
+        write_yaml(&dir, "bad.yaml", ":::: not yaml\n");
+        let tools = load_tools_from_dir(&dir).unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].id, "good");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn override_env_skips_user_merge() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("qb-ov-{}", std::process::id()));
+        let ov = root.join("only");
+        let user = root.join("user");
+        let _ = fs::remove_dir_all(&root);
+        write_yaml(
+            &ov,
+            "a.yaml",
+            "id: only\nname: Only\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &user,
+            "u.yaml",
+            "id: user\nname: User\ntype: command\nactions: []\n",
+        );
+        let paths = ToolsPaths {
+            override_dir: Some(ov.clone()),
+            builtin_dir: root.join("builtin"),
+            user_dir: user,
+            user_dir_source: "env",
+        };
+        let reg = load_tools_merged(&paths).unwrap();
+        assert!(reg.override_only);
+        assert_eq!(reg.tools.len(), 1);
+        assert_eq!(reg.tools[0].id, "only");
+        let _ = fs::remove_dir_all(&root);
     }
 }

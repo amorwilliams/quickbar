@@ -33,6 +33,7 @@
     "allow-splash-config",
     "allow-settings-window",
     "allow-deps",
-    "allow-pi"
+    "allow-pi",
+    "allow-tools-dirs"
   ]
 }

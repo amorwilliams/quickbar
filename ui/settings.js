@@ -32,6 +32,9 @@ const depStatusEl = document.getElementById("dep-status");
 const depOutputEl = document.getElementById("dep-output");
 const btnInstallSplash = document.getElementById("btn-install-splash");
 const btnRedetect = document.getElementById("btn-redeetect");
+const userToolsPathEl = document.getElementById("user-tools-path");
+const userToolsMetaEl = document.getElementById("user-tools-meta");
+const btnOpenUserTools = document.getElementById("btn-open-user-tools");
 const piBinaryEl = document.getElementById("pi-binary");
 const piModelsEl = document.getElementById("pi-models");
 const piStatusEl = document.getElementById("pi-status");
@@ -146,6 +149,35 @@ async function refreshDeps() {
     applyDeps(deps);
   } catch (err) {
     if (depStatusEl) depStatusEl.textContent = `检测失败：${err}`;
+  }
+}
+
+function applyToolsDirs(dirs) {
+  if (!dirs) return;
+  const display = dirs.userDirDisplay || dirs.userDir || "~/.quickbar/tools";
+  if (userToolsPathEl) {
+    userToolsPathEl.textContent = display;
+    userToolsPathEl.title = dirs.userDir || display;
+  }
+  if (userToolsMetaEl) {
+    if (dirs.overrideOnly) {
+      userToolsMetaEl.textContent = `QUICKBAR_TOOLS 覆盖中：${dirs.overrideDir || "?"}`;
+    } else {
+      const src =
+        dirs.userDirSource === "env" ? "来源：环境变量" : "默认家目录";
+      userToolsMetaEl.textContent = dirs.userExists
+        ? `${src} · 已创建`
+        : `${src} · 将自动创建`;
+    }
+  }
+}
+
+async function refreshToolsDirs() {
+  try {
+    const dirs = await invoke("get_tools_dirs");
+    applyToolsDirs(dirs);
+  } catch (err) {
+    if (userToolsMetaEl) userToolsMetaEl.textContent = `读取失败：${err}`;
   }
 }
 
@@ -364,6 +396,18 @@ if (btnRedetect) {
   });
 }
 
+if (btnOpenUserTools) {
+  btnOpenUserTools.addEventListener("click", async () => {
+    try {
+      const path = await invoke("open_user_tools_dir");
+      setStatus(`已打开：${path}`);
+      await refreshToolsDirs();
+    } catch (err) {
+      setStatus(`打开失败：${err}`, true);
+    }
+  });
+}
+
 if (btnRedetectPi) {
   btnRedetectPi.addEventListener("click", async () => {
     if (piStatusEl) piStatusEl.textContent = "重新检测中…";
@@ -455,6 +499,7 @@ if (btnInstallSplash) {
 
 async function boot() {
   await refreshVersion();
+  await refreshToolsDirs();
   await refreshDeps();
   await refreshPi();
   await refreshConfig();
@@ -463,6 +508,7 @@ async function boot() {
     refreshConfig();
     refreshDeps();
     refreshPi();
+    refreshToolsDirs();
   });
   await listen("settings-check-update", () => {
     runUpdateCheck();
@@ -482,6 +528,7 @@ window.__QUICKBAR_SETTINGS__ = {
   applyPickResult,
   applyDeps,
   applyPiStatus,
+  applyToolsDirs,
   formatProbe,
   sourceLabel,
 };

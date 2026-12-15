@@ -221,6 +221,7 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
         }
         "pi_status" => ser(daemon.pi_status()),
         "pi_configure" => ser(daemon.pi_configure()?),
+        "tools_dirs" => ser(daemon.tools_dirs()),
         "autostart_get" => ser(daemon.get_autostart()?),
         "autostart_set" => {
             let enabled = params

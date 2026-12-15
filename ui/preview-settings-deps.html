@@ -12,6 +12,9 @@
       // Minimal DOM stub matching settings.html deps + footer bits used by settings.js
       document.getElementById("mount").innerHTML = `
         <span id="settings-version"></span>
+        <code id="user-tools-path"></code>
+        <span id="user-tools-meta"></span>
+        <button id="btn-open-user-tools" type="button"></button>
         <span id="dep-splash" class="dep-detail"></span>
         <span id="dep-brew" class="dep-detail"></span>
         <p id="dep-brew-hint" class="settings-help" hidden></p>
@@ -77,8 +80,28 @@
                 binary: null,
               };
             }
-            if (cmd === "get_app_version") return "0.2.3";
+            if (cmd === "get_app_version") return "0.2.6";
             if (cmd === "get_autostart") return { enabled: false };
+            if (cmd === "get_tools_dirs") {
+              return {
+                builtinDir: "/app/tools",
+                userDir: "/tmp/.quickbar/tools",
+                userDirDisplay: "~/.quickbar/tools",
+                userDirSource: "default",
+                userExists: true,
+                overrideOnly: false,
+              };
+            }
+            if (cmd === "get_pi_status") {
+              return {
+                pi: { found: false },
+                modelsPath: "/tmp/models.json",
+                modelsExists: false,
+                splashConfigured: false,
+                splashModelCount: 0,
+                splashModelIds: [],
+              };
+            }
             if (cmd === "install_splash_dep") {
               return {
                 ok: true,

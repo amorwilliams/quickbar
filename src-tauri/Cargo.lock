@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "quickbar"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "auto-launch",
  "libc",
@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "quickbar-cli"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "clap",
  "libc",

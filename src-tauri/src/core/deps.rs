@@ -1,11 +1,13 @@
 //! Detect and install Quickbar runtime dependencies (Splash / Homebrew).
 
+use crate::core::paths::{ToolsPaths, DEFAULT_USER_TOOLS_DISPLAY};
 use crate::core::platform::enriched_path;
 use crate::core::prefs::Prefs;
 use crate::core::runtime::{daemon_reachable, read_runtime};
 use crate::core::registry::Tool;
 use crate::core::splash::{self, PathResolution};
 use serde::Serialize;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -65,6 +67,35 @@ pub struct DoctorPaths {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DoctorTools {
+    pub builtin_dir: String,
+    pub builtin_exists: bool,
+    pub builtin_yaml_count: usize,
+    pub user_dir: String,
+    pub user_dir_display: String,
+    pub user_dir_source: String,
+    pub user_exists: bool,
+    pub user_yaml_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub override_dir: Option<String>,
+    pub override_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsDirsView {
+    pub builtin_dir: String,
+    pub user_dir: String,
+    pub user_dir_display: String,
+    pub user_dir_source: String,
+    pub user_exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub override_dir: Option<String>,
+    pub override_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorDaemon {
     pub running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,6 +109,7 @@ pub struct DoctorDaemon {
 pub struct DoctorReport {
     pub deps: DepsStatus,
     pub paths: DoctorPaths,
+    pub tools: DoctorTools,
     pub daemon: DoctorDaemon,
     pub prefs_path: String,
 }
@@ -265,8 +297,59 @@ fn resolve_override_only(env_key: &str, prefs_val: Option<&str>) -> PathResoluti
     }
 }
 
+fn count_yaml(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+pub fn tools_dirs_view(paths: &ToolsPaths) -> ToolsDirsView {
+    ToolsDirsView {
+        builtin_dir: paths.builtin_dir.to_string_lossy().into_owned(),
+        user_dir: paths.user_dir.to_string_lossy().into_owned(),
+        user_dir_display: if paths.user_dir_source == "env" {
+            paths.user_dir.to_string_lossy().into_owned()
+        } else {
+            DEFAULT_USER_TOOLS_DISPLAY.into()
+        },
+        user_dir_source: paths.user_dir_source.into(),
+        user_exists: paths.user_dir.is_dir(),
+        override_dir: paths
+            .override_dir
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        override_only: paths.override_dir.is_some(),
+    }
+}
+
+pub fn doctor_tools(paths: &ToolsPaths) -> DoctorTools {
+    let view = tools_dirs_view(paths);
+    DoctorTools {
+        builtin_dir: view.builtin_dir,
+        builtin_exists: paths.builtin_dir.is_dir(),
+        builtin_yaml_count: count_yaml(&paths.builtin_dir),
+        user_dir: view.user_dir,
+        user_dir_display: view.user_dir_display,
+        user_dir_source: view.user_dir_source,
+        user_exists: view.user_exists,
+        user_yaml_count: count_yaml(&paths.user_dir),
+        override_dir: view.override_dir,
+        override_only: view.override_only,
+    }
+}
+
 pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
     let deps = deps_status();
+    let tools_paths = ToolsPaths::resolve();
     let (models_root, draft_root) = if let Some(tool) = splash_tool {
         (
             splash::resolve_models_root(tool),
@@ -325,6 +408,7 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
             models_root_exists,
             draft_root_exists,
         },
+        tools: doctor_tools(&tools_paths),
         daemon,
         prefs_path: Prefs::path().to_string_lossy().into_owned(),
     }

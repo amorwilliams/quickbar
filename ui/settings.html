@@ -18,6 +18,23 @@
 
     <main class="settings-main">
       <section class="settings-section">
+        <h2 class="settings-h">用户工具</h2>
+        <p class="settings-help">
+          在此目录放入 <code>*.yaml</code> 即可新增工具；与内置同
+          <code>id</code> 时用户覆盖内置。改完自动热重载。
+        </p>
+        <div class="path-row">
+          <code id="user-tools-path" class="path-value" title="">~/.quickbar/tools</code>
+          <button id="btn-open-user-tools" class="settings-btn primary" type="button">
+            打开工具目录
+          </button>
+        </div>
+        <div class="path-meta-row">
+          <span id="user-tools-meta" class="path-source"></span>
+        </div>
+      </section>
+
+      <section class="settings-section">
         <h2 class="settings-h">依赖</h2>
         <p class="settings-help">Quickbar 需要本机安装 Splash；推荐 <code>brew install incoai/tap/splash</code>（第三方 tap）。</p>
         <div class="dep-row">

@@ -261,7 +261,12 @@ fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
         if app.extension().and_then(|e| e.to_str()) == Some("app") {
             let mut cmd = Command::new("open");
             cmd.args(["-g", "-a"]).arg(app);
-            for key in ["QUICKBAR_TOOLS", "QUICKBAR_DATA", "QUICKBAR_APP"] {
+            for key in [
+                "QUICKBAR_TOOLS",
+                "QUICKBAR_USER_TOOLS",
+                "QUICKBAR_DATA",
+                "QUICKBAR_APP",
+            ] {
                 if let Ok(val) = std::env::var(key) {
                     if !val.is_empty() {
                         cmd.arg("--env").arg(format!("{key}={val}"));

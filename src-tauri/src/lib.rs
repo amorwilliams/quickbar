@@ -1,7 +1,7 @@
 pub mod core;
 
 use core::{
-    clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, resolve_tools_dir,
+    clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, ToolsPaths,
     runtime, ActionResult, AutostartStatus, Daemon, ToolRuntimeStatus, ToolScore, ToolView,
 };
 
@@ -324,6 +324,29 @@ fn open_settings_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn get_tools_dirs(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::ToolsDirsView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.tools_dirs())).await
+}
+
+#[tauri::command]
+fn open_user_tools_dir(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    let dir = core::ensure_user_tools_dir()?;
+    // Prefer daemon-resolved path when available (respects QUICKBAR_USER_TOOLS).
+    let path = state.daemon.tools_paths.user_dir.clone();
+    let path = if path.as_os_str().is_empty() {
+        dir
+    } else {
+        let _ = std::fs::create_dir_all(&path);
+        path
+    };
+    open::that(&path).map_err(|e| format!("打开工具目录失败：{e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn get_deps_status(
     state: State<'_, Arc<AppState>>,
 ) -> Result<core::DepsStatus, String> {
@@ -526,7 +549,7 @@ fn position_panel_near_tray(app: &AppHandle, panel: &WebviewWindow) {
     }
 }
 
-fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, daemon: Arc<Daemon>) {
+fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Daemon>) {
     std::thread::spawn(move || {
         use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -544,8 +567,20 @@ fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, daemon: Arc<Daemon>) 
             }
         };
 
-        if let Err(e) = watcher.watch(&tools_dir, RecursiveMode::NonRecursive) {
-            eprintln!("quickbar: watch {} failed: {e}", tools_dir.display());
+        let mut watched = 0usize;
+        for dir in &watch_dirs {
+            if !dir.is_dir() {
+                eprintln!("quickbar: skip watch (missing): {}", dir.display());
+                continue;
+            }
+            if let Err(e) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+                eprintln!("quickbar: watch {} failed: {e}", dir.display());
+                continue;
+            }
+            watched += 1;
+        }
+        if watched == 0 {
+            eprintln!("quickbar: no tools directories to watch");
             return;
         }
 
@@ -594,8 +629,9 @@ pub fn run() {
         }
     }
 
-    let tools_dir = resolve_tools_dir();
-    let daemon = Arc::new(Daemon::new(tools_dir.clone()));
+    let tools_paths = ToolsPaths::resolve();
+    let _ = core::ensure_user_tools_dir();
+    let daemon = Arc::new(Daemon::new(tools_paths));
     let state = Arc::new(AppState {
         daemon: daemon.clone(),
     });
@@ -625,6 +661,8 @@ pub fn run() {
             clear_splash_draft_dir,
             clear_splash_models_dir,
             open_settings_window,
+            get_tools_dirs,
+            open_user_tools_dir,
             get_deps_status,
             get_doctor_report,
             install_splash_dep,
@@ -746,7 +784,7 @@ pub fn run() {
 
             start_tools_watcher(
                 app.handle().clone(),
-                state_for_setup.daemon.tools_dir.clone(),
+                state_for_setup.daemon.tools_paths.watch_dirs(),
                 state_for_setup.daemon.clone(),
             );
 

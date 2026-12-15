@@ -6,8 +6,9 @@ use crate::core::autostart::{
 };
 use crate::core::icons::tool_icon_data_url;
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
-use crate::core::registry::{load_tools, Tool, ToolRegistry, ToolType};
-use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult};
+use crate::core::paths::ToolsPaths;
+use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
+use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult, ToolsDirsView};
 use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::splash::{self, ModelListing, SplashConfigView};
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
@@ -21,6 +22,8 @@ pub type NotifyFn = Arc<dyn Fn() + Send + Sync>;
 pub struct Daemon {
     pub registry: RwLock<ToolRegistry>,
     pub runner: ActionRunner,
+    pub tools_paths: ToolsPaths,
+    /// Legacy alias: builtin or QUICKBAR_TOOLS override directory.
     pub tools_dir: PathBuf,
     notify: RwLock<Option<NotifyFn>>,
 }
@@ -63,20 +66,24 @@ pub struct PrefsInfo {
 }
 
 impl Daemon {
-    pub fn new(tools_dir: PathBuf) -> Self {
-        let registry = load_tools(&tools_dir).unwrap_or_else(|e| {
+    pub fn new(tools_paths: ToolsPaths) -> Self {
+        let tools_dir = tools_paths.primary_dir().to_path_buf();
+        let registry = load_tools_merged(&tools_paths).unwrap_or_else(|e| {
             eprintln!(
-                "quickbar: failed to load tools from {}: {e}",
-                tools_dir.display()
+                "quickbar: failed to load tools (builtin {}): {e}",
+                tools_paths.builtin_dir.display()
             );
             ToolRegistry {
                 tools: vec![],
                 tools_dir: tools_dir.clone(),
+                user_tools_dir: Some(tools_paths.user_dir.clone()),
+                override_only: tools_paths.override_dir.is_some(),
             }
         });
         Self {
             registry: RwLock::new(registry),
             runner: ActionRunner::new(),
+            tools_paths,
             tools_dir,
             notify: RwLock::new(None),
         }
@@ -93,7 +100,7 @@ impl Daemon {
     }
 
     pub fn reload_registry(&self) -> Result<(), String> {
-        let reg = load_tools(&self.tools_dir).map_err(|e| e.to_string())?;
+        let reg = load_tools_merged(&self.tools_paths).map_err(|e| e.to_string())?;
         *self.registry.write() = reg;
         Ok(())
     }
@@ -196,7 +203,14 @@ impl Daemon {
 
     pub fn doctor(&self) -> DoctorReport {
         let tool = self.registry.read().get("splash").cloned();
-        deps::doctor_report(tool.as_ref())
+        let mut report = deps::doctor_report(tool.as_ref());
+        // Prefer the daemon's resolved tools paths (same as live registry).
+        report.tools = deps::doctor_tools(&self.tools_paths);
+        report
+    }
+
+    pub fn tools_dirs(&self) -> ToolsDirsView {
+        deps::tools_dirs_view(&self.tools_paths)
     }
 
     pub fn install_splash(&self) -> InstallResult {

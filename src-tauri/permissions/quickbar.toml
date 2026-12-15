@@ -66,6 +66,11 @@ description = "Allows opening the settings window"
 commands.allow = ["open_settings_window"]
 
 [[permission]]
+identifier = "allow-tools-dirs"
+description = "Allows viewing and opening the user tools directory"
+commands.allow = ["get_tools_dirs", "open_user_tools_dir"]
+
+[[permission]]
 identifier = "allow-deps"
 description = "Allows dependency doctor checks and installing Splash via Homebrew"
 commands.allow = ["get_deps_status", "get_doctor_report", "install_splash_dep"]

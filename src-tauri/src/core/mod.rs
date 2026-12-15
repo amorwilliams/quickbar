@@ -21,13 +21,19 @@ pub use autostart::{
 };
 pub use daemon::{ActionView, Daemon, PrefsInfo, ToolView};
 pub use icons::tool_icon_data_url;
-pub use paths::{prefs_path, resolve_data_dir, resolve_tools_dir, runtime_path, socket_path};
+pub use paths::{
+    ensure_user_tools_dir, prefs_path, resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir,
+    runtime_path, socket_path, ToolsPaths, DEFAULT_USER_TOOLS_DISPLAY,
+};
 pub use prefs::{record_usage, sort_tools, Prefs, PrefsError, ToolScore};
-pub use registry::{load_tools, Tool, ToolAction, ToolRegistry, ToolType};
+pub use registry::{load_tools, load_tools_merged, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };
-pub use deps::{deps_status, doctor_report, install_splash_via_brew, DepsStatus, DoctorReport, InstallResult};
+pub use deps::{
+    deps_status, doctor_report, install_splash_via_brew, DepsStatus, DoctorReport, InstallResult,
+    ToolsDirsView,
+};
 pub use pi::{configure as pi_configure, status as pi_status, PiConfigureResult, PiStatus};
 pub use splash::{list_models as list_splash_models, ModelListing, SplashConfigView};
 pub use status::{probe_tool_status, ToolRuntimeStatus};

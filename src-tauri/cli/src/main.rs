@@ -613,6 +613,47 @@ fn print_doctor(v: &Value) {
             if d_ok { "exists" } else { "missing" }
         );
     }
+    if let Some(t) = v.get("tools") {
+        println!("== tools ==");
+        let builtin = t.get("builtinDir").and_then(|x| x.as_str()).unwrap_or("-");
+        let b_ok = t
+            .get("builtinExists")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let b_n = t
+            .get("builtinYamlCount")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let user = t
+            .get("userDirDisplay")
+            .and_then(|x| x.as_str())
+            .or_else(|| t.get("userDir").and_then(|x| x.as_str()))
+            .unwrap_or("-");
+        let u_src = t
+            .get("userDirSource")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let u_ok = t.get("userExists").and_then(|x| x.as_bool()).unwrap_or(false);
+        let u_n = t
+            .get("userYamlCount")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        println!(
+            "builtin    {builtin}  {}  yaml={b_n}",
+            if b_ok { "exists" } else { "missing" }
+        );
+        println!(
+            "user       {user}  [{u_src}]  {}  yaml={u_n}",
+            if u_ok { "exists" } else { "missing" }
+        );
+        if t.get("overrideOnly").and_then(|x| x.as_bool()).unwrap_or(false) {
+            let ov = t
+                .get("overrideDir")
+                .and_then(|x| x.as_str())
+                .unwrap_or("(set)");
+            println!("override   QUICKBAR_TOOLS={ov}  (merge disabled)");
+        }
+    }
     if let Some(d) = v.get("daemon") {
         let running = d.get("running").and_then(|x| x.as_bool()).unwrap_or(false);
         let pid = d
