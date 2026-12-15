@@ -1,21 +1,46 @@
 #!/usr/bin/env bash
 # Run tauri build, then always ad-hoc re-sign and rebuild DMG/updater from the app.
 # If Tauri fails only while packaging DMG (Finder timeout), we still package when .app exists.
+#
+# Usage:
+#   bash scripts/build-macos.sh              # host arch (usually arm64)
+#   bash scripts/build-macos.sh --universal  # arm64 + x86_64 lipo (needs rustup targets)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/src-tauri/target/release/bundle/macos/Quickbar.app"
+UNIVERSAL=0
+if [[ "${1:-}" == "--universal" ]] || [[ "${QUICKBAR_UNIVERSAL:-}" == "1" ]]; then
+  UNIVERSAL=1
+  export QUICKBAR_UNIVERSAL=1
+fi
+
+if [[ "$UNIVERSAL" == "1" ]]; then
+  APP="$ROOT/src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
+  TAURI_ARGS=(--target universal-apple-darwin)
+  export QUICKBAR_BUNDLE_ARCH=universal
+else
+  APP="$ROOT/src-tauri/target/release/bundle/macos/Quickbar.app"
+  TAURI_ARGS=()
+  export QUICKBAR_BUNDLE_ARCH=host
+fi
 
 set +e
-(cd "$ROOT" && npx tauri build)
+(cd "$ROOT" && npx tauri build "${TAURI_ARGS[@]}")
 TAURI_STATUS=$?
 set -e
 
 if [ ! -d "$APP" ]; then
-  echo "build-macos: Quickbar.app missing (tauri exit $TAURI_STATUS)" >&2
-  exit "$TAURI_STATUS"
+  # Fallback: some Tauri versions still emit under release/ for universal.
+  ALT="$ROOT/src-tauri/target/release/bundle/macos/Quickbar.app"
+  if [[ "$UNIVERSAL" == "1" && -d "$ALT" ]]; then
+    APP="$ALT"
+  else
+    echo "build-macos: Quickbar.app missing (tauri exit $TAURI_STATUS)" >&2
+    exit "$TAURI_STATUS"
+  fi
 fi
 
+export QUICKBAR_APP_PATH="$APP"
 bash "$ROOT/scripts/ensure-macos-artifacts.sh"
 
 if [ "$TAURI_STATUS" -ne 0 ]; then

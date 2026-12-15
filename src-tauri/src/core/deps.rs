@@ -128,6 +128,11 @@ pub struct DoctorReport {
     pub tools: DoctorTools,
     pub daemon: DoctorDaemon,
     pub prefs_path: String,
+    /// Application data directory (`QUICKBAR_DATA` / Application Support).
+    pub data_dir: String,
+    /// Existing `/tmp/splash-*.log` paths (newest last).
+    #[serde(default)]
+    pub splash_logs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -444,6 +449,8 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
         tools: doctor_tools(&tools_paths),
         daemon,
         prefs_path: Prefs::path().to_string_lossy().into_owned(),
+        data_dir: Prefs::data_dir().to_string_lossy().into_owned(),
+        splash_logs: splash::list_splash_log_paths(),
     }
 }
 

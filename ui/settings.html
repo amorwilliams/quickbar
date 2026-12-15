@@ -173,6 +173,44 @@
       </section>
 
       <section class="settings-section">
+        <h2 class="settings-h">诊断 / 维护</h2>
+        <p class="settings-help">
+          导出不含密钥的诊断文本；重置偏好只清 Quickbar 本地设置（收藏/统计/Splash
+          路径覆盖/快捷键），不动 pi、工具 YAML、也不会停止 Splash。
+        </p>
+        <div class="path-row">
+          <code id="diag-data-dir" class="path-value" title="">数据目录…</code>
+          <button id="btn-open-data-dir" class="settings-btn" type="button">打开</button>
+        </div>
+        <div class="path-row" style="margin-top: 6px">
+          <code id="diag-home-tools" class="path-value" title="">家目录 tools…</code>
+          <button id="btn-diag-open-home-tools" class="settings-btn ghost" type="button">
+            打开
+          </button>
+        </div>
+        <div class="path-row" style="margin-top: 6px">
+          <code id="diag-data-tools" class="path-value" title="">数据目录 tools…</code>
+          <button id="btn-diag-open-data-tools" class="settings-btn ghost" type="button">
+            打开
+          </button>
+        </div>
+        <div class="path-row" style="margin-top: 6px">
+          <code id="diag-splash-log" class="path-value" title="">Splash 日志…</code>
+          <button id="btn-diag-open-log" class="settings-btn ghost" type="button" disabled>
+            打开日志
+          </button>
+        </div>
+        <div class="path-meta-row" style="margin-top: 8px">
+          <button id="btn-export-diag" class="settings-btn primary" type="button">
+            导出诊断信息
+          </button>
+          <button id="btn-reset-prefs" class="settings-btn ghost" type="button">
+            重置偏好…
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
         <h2 class="settings-h">开机自启</h2>
         <label class="toggle-row">
           <input id="chk-autostart" type="checkbox" />

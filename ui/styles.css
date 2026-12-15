@@ -511,3 +511,34 @@ body {
   opacity: 0.55;
   cursor: default;
 }
+
+.tool-icon-fallback.glyph {
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  border: 0;
+}
+
+.toast {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 36px;
+  z-index: 20;
+  max-height: 3.2em;
+  overflow: hidden;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(22, 25, 34, 0.92);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.toast.error {
+  border-color: #f87171;
+  color: #fecaca;
+}

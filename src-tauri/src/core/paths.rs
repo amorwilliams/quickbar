@@ -132,8 +132,24 @@ pub fn ensure_dir(dir: &Path, label: &str) -> Result<PathBuf, String> {
 }
 
 /// Ensure home user tools directory exists (`mkdir -p`).
+/// Writes a README once if missing (never overwrites user files).
 pub fn ensure_user_tools_dir() -> Result<PathBuf, String> {
-    ensure_dir(&resolve_home_tools_dir(), "家目录工具目录")
+    let dir = ensure_dir(&resolve_home_tools_dir(), "家目录工具目录")?;
+    let readme = dir.join("README.txt");
+    if !readme.exists() {
+        let body = "\
+Quickbar 用户工具目录
+====================
+把 *.yaml / *.yml 放在这里即可扩展/覆盖工具（最高优先级）。
+内置示例见应用内 tools/examples/custom.example.yaml，
+也可参考内置 system.yaml / links.yaml / test.yaml。
+
+icon 支持：相对本目录的 png/svg/ico/webp、https URL、或 emoji。
+不要把锁屏/睡眠/关机等危险动作放进默认可执行清单。
+";
+        let _ = fs::write(&readme, body);
+    }
+    Ok(dir)
 }
 
 /// Ensure data-dir tools directory exists.

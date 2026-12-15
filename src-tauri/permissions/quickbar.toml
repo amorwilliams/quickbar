@@ -73,7 +73,14 @@ commands.allow = ["get_tools_dirs", "open_user_tools_dir", "open_data_tools_dir"
 [[permission]]
 identifier = "allow-deps"
 description = "Allows dependency doctor checks and installing Splash via Homebrew"
-commands.allow = ["get_deps_status", "get_doctor_report", "install_splash_dep"]
+commands.allow = [
+  "get_deps_status",
+  "get_doctor_report",
+  "install_splash_dep",
+  "reset_prefs",
+  "export_diagnostics",
+  "open_data_dir"
+]
 
 [[permission]]
 identifier = "allow-pi"

@@ -12,13 +12,14 @@ permissions:
 
 jobs:
   macos:
-    name: macOS arm64
-    # GitHub-hosted arm64 standard runners: macos-15 / macos-26 / macos-latest.
+    name: macOS universal (arm64+x86_64)
+    # GitHub-hosted arm64 runner; cross-compiles x86_64 then lipo via Tauri universal.
     runs-on: macos-15
     env:
       # Required for createUpdaterArtifacts signing (never commit the private key).
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      QUICKBAR_UNIVERSAL: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +35,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -62,15 +65,25 @@ jobs:
 
       # Tauri may leave a linker-signed .app and/or an unsigned DMG; the ensure
       # script always ad-hoc re-signs the app, then rebuilds DMG + updater tarball.
-      - name: Build Quickbar.app (+ optional Tauri DMG / updater drafts)
+      - name: Build universal Quickbar.app (+ optional Tauri DMG / updater drafts)
         id: tauri_build
         continue-on-error: true
-        run: npm run build
+        run: npm run build:universal
 
       - name: Ad-hoc codesign app, rebuild DMG + updater archive
         run: |
           set -euo pipefail
-          test -d src-tauri/target/release/bundle/macos/Quickbar.app
+          APP_UNI="src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
+          APP_REL="src-tauri/target/release/bundle/macos/Quickbar.app"
+          if [ -d "$APP_UNI" ]; then
+            export QUICKBAR_APP_PATH="$APP_UNI"
+          elif [ -d "$APP_REL" ]; then
+            export QUICKBAR_APP_PATH="$APP_REL"
+          else
+            echo "Quickbar.app missing after build" >&2
+            exit 1
+          fi
+          export QUICKBAR_BUNDLE_ARCH=universal
           chmod +x scripts/ensure-macos-artifacts.sh
           ./scripts/ensure-macos-artifacts.sh
 
@@ -78,31 +91,40 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          APP="src-tauri/target/release/bundle/macos/Quickbar.app"
+          APP_UNI="src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
+          APP_REL="src-tauri/target/release/bundle/macos/Quickbar.app"
+          if [ -d "$APP_UNI" ]; then
+            APP="$APP_UNI"
+            MACOS_DIR="$(dirname "$APP")"
+          else
+            APP="$APP_REL"
+            MACOS_DIR="$(dirname "$APP")"
+          fi
           DMG_DIR="src-tauri/target/release/bundle/dmg"
           CLI_IN_APP="$APP/Contents/MacOS/quickbar-cli"
-          CLI_TARGET="src-tauri/target/release/quickbar"
           test -d "$APP"
           test -f "$APP/Contents/MacOS/quickbar-app"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          if [ -f "$CLI_IN_APP" ]; then
-            CLI="$CLI_IN_APP"
-          else
-            CLI="$CLI_TARGET"
-          fi
-          test -f "$CLI"
-          file "$CLI" | tee /tmp/cli-file.txt
+          test -f "$CLI_IN_APP"
+          file "$CLI_IN_APP" | tee /tmp/cli-file.txt
           file "$APP/Contents/MacOS/quickbar-app" | tee /tmp/app-file.txt
-          grep -qi 'arm64\|aarch64' /tmp/cli-file.txt
+          # Prefer universal; accept arm64-only if lipo somehow skipped (fail loudly).
+          if ! grep -Eqi 'universal|x86_64' /tmp/app-file.txt; then
+            echo "expected universal or x86_64 binary, got:" >&2
+            cat /tmp/app-file.txt >&2
+            exit 1
+          fi
 
-          ditto -c -k --keepParent "$APP" dist/Quickbar-macos-arm64.app.zip
-          cp "$CLI" dist/quickbar-cli-macos-arm64
-          chmod +x dist/quickbar-cli-macos-arm64
-          (cd dist && zip -q quickbar-cli-macos-arm64.zip quickbar-cli-macos-arm64)
+          ditto -c -k --keepParent "$APP" dist/Quickbar-macos-universal.app.zip
+          cp "$CLI_IN_APP" dist/quickbar-cli-macos-universal
+          chmod +x dist/quickbar-cli-macos-universal
+          (cd dist && zip -q quickbar-cli-macos-universal.zip quickbar-cli-macos-universal)
 
           # DMG rebuilt from signed app by ensure-macos-artifacts.sh
-          if ls "$DMG_DIR"/*.dmg >/dev/null 2>&1; then
-            cp "$DMG_DIR"/*.dmg dist/Quickbar-macos-arm64.dmg
+          if ls "$DMG_DIR"/*universal*.dmg >/dev/null 2>&1; then
+            cp "$DMG_DIR"/*universal*.dmg dist/Quickbar-macos-universal.dmg
+          elif ls "$DMG_DIR"/*.dmg >/dev/null 2>&1; then
+            cp "$DMG_DIR"/*.dmg dist/Quickbar-macos-universal.dmg
           else
             echo "DMG missing after ensure step" >&2
             exit 1
@@ -110,8 +132,9 @@ jobs:
 
           UPD_TGZ=""
           for cand in \
+            "$MACOS_DIR/Quickbar.app.tar.gz" \
             "src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz" \
-            "src-tauri/target/release/bundle/macos/Quickbar.tar.gz"; do
+            "src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app.tar.gz"; do
             if [ -f "$cand" ]; then
               UPD_TGZ="$cand"
               break
@@ -136,10 +159,11 @@ jobs:
           test -f dist/Quickbar.app.tar.gz
           test -f "$SIG"
           URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Quickbar.app.tar.gz"
+          # Universal binary serves both Apple silicon and Intel Macs.
           node scripts/generate-latest-json.mjs \
             --version "$VERSION" \
-            --notes "Quickbar ${TAG}" \
-            --platform darwin-aarch64 \
+            --notes "Quickbar ${TAG} (macOS universal)" \
+            --platforms darwin-aarch64,darwin-x86_64 \
             --url "$URL" \
             --signature-file "$SIG" \
             --out dist/latest.json
@@ -147,12 +171,12 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: quickbar-macos-arm64
+          name: quickbar-macos-universal
           path: |
-            dist/Quickbar-macos-arm64.app.zip
-            dist/Quickbar-macos-arm64.dmg
-            dist/quickbar-cli-macos-arm64
-            dist/quickbar-cli-macos-arm64.zip
+            dist/Quickbar-macos-universal.app.zip
+            dist/Quickbar-macos-universal.dmg
+            dist/quickbar-cli-macos-universal
+            dist/quickbar-cli-macos-universal.zip
             dist/Quickbar.app.tar.gz
             dist/Quickbar.app.tar.gz.sig
             dist/latest.json
@@ -163,10 +187,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/Quickbar-macos-arm64.app.zip
-            dist/Quickbar-macos-arm64.dmg
-            dist/quickbar-cli-macos-arm64
-            dist/quickbar-cli-macos-arm64.zip
+            dist/Quickbar-macos-universal.app.zip
+            dist/Quickbar-macos-universal.dmg
+            dist/quickbar-cli-macos-universal
+            dist/quickbar-cli-macos-universal.zip
             dist/Quickbar.app.tar.gz
             dist/Quickbar.app.tar.gz.sig
             dist/latest.json

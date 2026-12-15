@@ -1,0 +1,18 @@
+# Built-in system helpers — safe, no lock/sleep/shutdown.
+id: system
+name: 系统工具
+icon: 🖥️
+type: command
+actions:
+  - id: mute
+    label: 静音
+    command: osascript -e 'set volume output muted true'
+  - id: unmute
+    label: 取消静音
+    command: osascript -e 'set volume output muted false'
+  - id: activity-monitor
+    label: 活动监视器
+    command: open -a "Activity Monitor"
+  - id: terminal
+    label: 打开终端
+    command: open -a Terminal

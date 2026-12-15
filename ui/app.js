@@ -5,9 +5,12 @@ const footerNote = document.getElementById("footer-note");
 const appVersionEl = document.getElementById("app-version");
 const updateBtn = document.getElementById("btn-update");
 const searchInput = document.getElementById("search-input");
+const toastEl = document.getElementById("toast");
 
 /** @type {{ available: boolean, version?: string } | null} */
 let pendingUpdate = null;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let toastTimer = null;
 let updateBusy = false;
 
 /** @type {Map<string, string>} toolId -> loading key */
@@ -111,14 +114,18 @@ function toolInitial(tool) {
 }
 
 function toolIconHtml(tool) {
+  const fallback = escapeHtml(tool.icon_glyph || toolInitial(tool));
   if (tool.icon_url) {
     return `<img class="tool-icon" src="${escapeAttr(
       tool.icon_url
-    )}" alt="" width="16" height="16" />`;
+    )}" alt="" width="16" height="16" data-fallback="${escapeAttr(
+      tool.icon_glyph || toolInitial(tool)
+    )}" onerror="this.onerror=null;var s=document.createElement('span');s.className='tool-icon-fallback';s.textContent=this.dataset.fallback||'?';this.replaceWith(s);" />`;
   }
-  return `<span class="tool-icon-fallback" aria-hidden="true">${escapeHtml(
-    toolInitial(tool)
-  )}</span>`;
+  if (tool.icon_glyph) {
+    return `<span class="tool-icon-fallback glyph" aria-hidden="true">${fallback}</span>`;
+  }
+  return `<span class="tool-icon-fallback" aria-hidden="true">${fallback}</span>`;
 }
 
 function toolMatches(tool, q) {
@@ -420,6 +427,31 @@ async function refresh() {
   return refreshInFlight;
 }
 
+function showToast(message, { error = false, ms = 2800 } = {}) {
+  if (!toastEl) return;
+  const text = String(message || "").trim();
+  if (!text) return;
+  toastEl.hidden = false;
+  toastEl.textContent = text.length > 120 ? `${text.slice(0, 117)}…` : text;
+  toastEl.classList.toggle("error", !!error);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+    toastEl.classList.remove("error");
+    toastTimer = null;
+  }, ms);
+}
+
+function shortActionLabel(toolId, actionId, model) {
+  const tool = lastTools.find((t) => t.id === toolId);
+  if (model) {
+    const m = (tool?.models || []).find((x) => x.id === model);
+    return m?.label || model;
+  }
+  const action = (tool?.actions || []).find((a) => a.id === actionId);
+  return action?.label || actionId;
+}
+
 async function onAction(toolId, actionId, model) {
   if (loading.has(toolId)) return;
   const key = model ? `start:${model}` : actionId;
@@ -438,10 +470,19 @@ async function onAction(toolId, actionId, model) {
   try {
     const args = { toolId, actionId };
     if (model) args.model = model;
-    await invoke("run_tool_action", args);
+    const result = await invoke("run_tool_action", args);
     errors.delete(toolId);
+    const label = shortActionLabel(toolId, actionId, model);
+    const msg =
+      (result?.message && String(result.message).trim()) ||
+      `已执行：${label}`;
+    const toastMsg =
+      msg === "ok" || msg.length > 80 ? `已执行：${label}` : msg;
+    showToast(toastMsg, { error: false });
   } catch (err) {
-    errors.set(toolId, String(err));
+    const text = String(err);
+    errors.set(toolId, text);
+    showToast(text, { error: true, ms: 4500 });
   } finally {
     loading.delete(toolId);
     await refresh();

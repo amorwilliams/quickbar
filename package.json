@@ -5,10 +5,11 @@
   "description": "Personal tool tray panel (Tauri 2)",
   "scripts": {
     "dev": "tauri dev",
-    "build:cli": "cargo build --manifest-path src-tauri/cli/Cargo.toml --release",
+    "build:cli": "node scripts/build-cli.mjs",
     "prepare-cli-bin": "node scripts/prepare-cli-bin.mjs",
     "package:macos": "bash scripts/ensure-macos-artifacts.sh",
     "build": "bash scripts/build-macos.sh",
+    "build:universal": "QUICKBAR_UNIVERSAL=1 bash scripts/build-macos.sh --universal",
     "tauri": "tauri",
     "cli": "cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar --",
     "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release",

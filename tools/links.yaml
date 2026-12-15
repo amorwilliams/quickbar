@@ -1,0 +1,15 @@
+# Common links — type url opens in the default browser.
+id: links
+name: 常用网址
+icon: 🔗
+type: url
+actions:
+  - id: github
+    label: GitHub
+    url: https://github.com
+  - id: brew
+    label: Homebrew
+    url: https://brew.sh
+  - id: docs-tauri
+    label: Tauri 文档
+    url: https://v2.tauri.app

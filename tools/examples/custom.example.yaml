@@ -1,0 +1,18 @@
+# 复制到 ~/.quickbar/tools/ 并去掉 .example 后缀即可加载。
+# 同 id 会覆盖内置/数据目录工具。不要提交含密钥的命令。
+#
+# icon 支持：
+#   - 相对 YAML 的本地文件：icon.png / icon.svg / icon.ico / icon.webp
+#   - 远程：https://example.com/icon.png
+#   - emoji：🔧
+id: my-tool
+name: 我的工具
+icon: ✨
+type: command
+actions:
+  - id: hello
+    label: 打招呼
+    command: say "hello from quickbar"
+  - id: open-home
+    label: 打开主目录
+    command: open ~

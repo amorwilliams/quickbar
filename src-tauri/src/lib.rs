@@ -514,6 +514,72 @@ async fn get_doctor_report(
 }
 
 #[tauri::command]
+async fn reset_prefs(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.reset_prefs()).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportDiagnosticsResult {
+    cancelled: bool,
+    path: Option<String>,
+}
+
+#[tauri::command]
+fn export_diagnostics(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ExportDiagnosticsResult, String> {
+    let version = app.package_info().version.to_string();
+    let body = state.daemon.diagnostics_text(&version);
+    let stamp = std::process::Command::new("date")
+        .arg("+%Y%m%d-%H%M%S")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "now".into());
+    let default_name = format!("quickbar-diagnostics-{stamp}.txt");
+
+    #[cfg(desktop)]
+    {
+        let picked = app
+            .dialog()
+            .file()
+            .set_file_name(&default_name)
+            .add_filter("Text", &["txt"])
+            .blocking_save_file();
+        let Some(file_path) = picked else {
+            return Ok(ExportDiagnosticsResult {
+                cancelled: true,
+                path: None,
+            });
+        };
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("invalid save path: {e}"))?;
+        std::fs::write(&path, body).map_err(|e| format!("write {}: {e}", path.display()))?;
+        Ok(ExportDiagnosticsResult {
+            cancelled: false,
+            path: Some(path.to_string_lossy().into_owned()),
+        })
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, body, default_name);
+        Err("export unsupported".into())
+    }
+}
+
+#[tauri::command]
+fn open_data_dir(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    let dir = state.daemon.prefs_info().data_dir;
+    open::that(&dir).map_err(|e| format!("open {dir}: {e}"))?;
+    Ok(dir)
+}
+
+#[tauri::command]
 async fn install_splash_dep(
     state: State<'_, Arc<AppState>>,
 ) -> Result<core::InstallResult, String> {
@@ -825,6 +891,9 @@ pub fn run() {
             open_data_tools_dir,
             get_deps_status,
             get_doctor_report,
+            reset_prefs,
+            export_diagnostics,
+            open_data_dir,
             install_splash_dep,
             get_pi_status,
             configure_pi,

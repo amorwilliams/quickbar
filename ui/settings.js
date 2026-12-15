@@ -27,6 +27,16 @@ const btnClearShortcut = document.getElementById("btn-clear-shortcut");
 const btnDefaultShortcut = document.getElementById("btn-default-shortcut");
 const splashLogPathEl = document.getElementById("splash-log-path");
 const btnOpenSplashLog = document.getElementById("btn-open-splash-log");
+const diagDataDirEl = document.getElementById("diag-data-dir");
+const diagHomeToolsEl = document.getElementById("diag-home-tools");
+const diagDataToolsEl = document.getElementById("diag-data-tools");
+const diagSplashLogEl = document.getElementById("diag-splash-log");
+const btnOpenDataDir = document.getElementById("btn-open-data-dir");
+const btnDiagOpenHomeTools = document.getElementById("btn-diag-open-home-tools");
+const btnDiagOpenDataTools = document.getElementById("btn-diag-open-data-tools");
+const btnDiagOpenLog = document.getElementById("btn-diag-open-log");
+const btnExportDiag = document.getElementById("btn-export-diag");
+const btnResetPrefs = document.getElementById("btn-reset-prefs");
 const btnPickModels = document.getElementById("btn-pick-models");
 const btnPickDraft = document.getElementById("btn-pick-draft");
 const btnClearModels = document.getElementById("btn-clear-models");
@@ -343,23 +353,72 @@ async function refreshShortcut() {
 }
 
 async function refreshSplashLog() {
-  if (!splashLogPathEl) return;
+  if (!splashLogPathEl && !diagSplashLogEl) return;
   try {
     const tools = await invoke("list_tools");
     const splash = (tools || []).find(
       (t) => t.id === "splash" || t.log_path
     );
     const path = splash?.log_path || "";
-    splashLogPathEl.textContent = path || "（暂无日志）";
-    splashLogPathEl.title = path || "";
+    if (splashLogPathEl) {
+      splashLogPathEl.textContent = path || "（暂无日志）";
+      splashLogPathEl.title = path || "";
+    }
     if (btnOpenSplashLog) {
       btnOpenSplashLog.disabled = !path;
       btnOpenSplashLog.dataset.path = path || "";
     }
+    if (diagSplashLogEl) {
+      diagSplashLogEl.textContent = path || "（暂无 /tmp/splash-*.log）";
+      diagSplashLogEl.title = path || "";
+    }
+    if (btnDiagOpenLog) {
+      btnDiagOpenLog.disabled = !path;
+      btnDiagOpenLog.dataset.path = path || "";
+    }
   } catch (_) {
-    splashLogPathEl.textContent = "（无法读取）";
+    if (splashLogPathEl) splashLogPathEl.textContent = "（无法读取）";
     if (btnOpenSplashLog) btnOpenSplashLog.disabled = true;
+    if (diagSplashLogEl) diagSplashLogEl.textContent = "（无法读取）";
+    if (btnDiagOpenLog) btnDiagOpenLog.disabled = true;
   }
+}
+
+async function refreshDiagnostics() {
+  try {
+    const report = await invoke("get_doctor_report");
+    if (diagDataDirEl) {
+      diagDataDirEl.textContent = report?.dataDir || "（未知）";
+      diagDataDirEl.title = report?.dataDir || "";
+    }
+    if (diagHomeToolsEl) {
+      const home =
+        report?.tools?.homeDirDisplay ||
+        report?.tools?.userDirDisplay ||
+        report?.tools?.homeDir ||
+        "（未知）";
+      diagHomeToolsEl.textContent = home;
+      diagHomeToolsEl.title = home;
+    }
+    if (diagDataToolsEl) {
+      const data = report?.tools?.dataDir || "（未知）";
+      diagDataToolsEl.textContent = data;
+      diagDataToolsEl.title = data;
+    }
+    const logs = report?.splashLogs || [];
+    if (logs.length && diagSplashLogEl && !diagSplashLogEl.title) {
+      const last = logs[logs.length - 1];
+      diagSplashLogEl.textContent = last;
+      diagSplashLogEl.title = last;
+      if (btnDiagOpenLog) {
+        btnDiagOpenLog.disabled = false;
+        btnDiagOpenLog.dataset.path = last;
+      }
+    }
+  } catch (err) {
+    if (diagDataDirEl) diagDataDirEl.textContent = `读取失败：${err}`;
+  }
+  await refreshSplashLog();
 }
 
 async function refreshVersion() {
@@ -504,6 +563,82 @@ if (btnOpenSplashLog) {
       setStatus(`已打开 ${path}`);
     } catch (err) {
       setStatus(`打开日志失败：${err}`, true);
+    }
+  });
+}
+
+if (btnOpenDataDir) {
+  btnOpenDataDir.addEventListener("click", async () => {
+    try {
+      const path = await invoke("open_data_dir");
+      setStatus(`已打开 ${path}`);
+    } catch (err) {
+      setStatus(`打开数据目录失败：${err}`, true);
+    }
+  });
+}
+
+if (btnDiagOpenHomeTools) {
+  btnDiagOpenHomeTools.addEventListener("click", () => {
+    if (btnOpenHomeTools) btnOpenHomeTools.click();
+    else if (btnOpenUserTools) btnOpenUserTools.click();
+  });
+}
+
+if (btnDiagOpenDataTools) {
+  btnDiagOpenDataTools.addEventListener("click", () => {
+    if (btnOpenDataTools) btnOpenDataTools.click();
+  });
+}
+
+if (btnDiagOpenLog) {
+  btnDiagOpenLog.addEventListener("click", async () => {
+    const path = btnDiagOpenLog.dataset.path;
+    if (!path) return;
+    try {
+      await invoke("open_path", { path });
+      setStatus(`已打开 ${path}`);
+    } catch (err) {
+      setStatus(`打开日志失败：${err}`, true);
+    }
+  });
+}
+
+if (btnExportDiag) {
+  btnExportDiag.addEventListener("click", async () => {
+    btnExportDiag.disabled = true;
+    setStatus("正在导出诊断信息…");
+    try {
+      const result = await invoke("export_diagnostics");
+      if (result?.cancelled) {
+        setStatus("已取消导出");
+      } else if (result?.path) {
+        setStatus(`诊断已保存：${result.path}`);
+      } else {
+        setStatus("导出完成");
+      }
+    } catch (err) {
+      setStatus(`导出失败：${err}`, true);
+    } finally {
+      btnExportDiag.disabled = false;
+    }
+  });
+}
+
+if (btnResetPrefs) {
+  btnResetPrefs.addEventListener("click", async () => {
+    const ok = window.confirm(
+      "确定重置 Quickbar 偏好？\n将清空收藏、使用统计、Splash 目录覆盖与全局快捷键设置。\n不会删除工具文件、不会修改 pi、不会停止 Splash。"
+    );
+    if (!ok) return;
+    try {
+      await invoke("reset_prefs");
+      setStatus("偏好已重置，面板将刷新");
+      await refreshConfig();
+      await refreshShortcut();
+      await refreshDiagnostics();
+    } catch (err) {
+      setStatus(`重置失败：${err}`, true);
     }
   });
 }
@@ -671,13 +806,13 @@ async function boot() {
   await refreshConfig();
   await refreshAutostart();
   await refreshShortcut();
-  await refreshSplashLog();
+  await refreshDiagnostics();
   await listen("tools-changed", () => {
     refreshConfig();
     refreshDeps();
     refreshPi();
     refreshToolsDirs();
-    refreshSplashLog();
+    refreshDiagnostics();
   });
   await listen("shortcut-status", (event) => {
     applyShortcutStatus(event?.payload || event);

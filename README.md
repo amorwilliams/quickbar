@@ -37,18 +37,27 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - 两个扩展目录启动时自动创建；可各放多个 `*.yaml` / `*.yml`；修改后热重载。
 - 无效 YAML 跳过并打日志，不拖垮加载。
 - 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径与 yaml 数量。
+- 首次创建家目录 tools 时会写入 `README.txt`（若已存在则不覆盖）。
+
+内置示例：`tools/system.yaml`（静音/活动监视器/终端）、`tools/links.yaml`（常用网址）、`tools/test.yaml`。  
+参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。
+
+**icon** 支持：相对 YAML 目录的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
 
 示例 `~/.quickbar/tools/hello.yaml`：
 
 ```yaml
 id: hello
 name: Hello
+icon: ✨
 type: command
 actions:
   - id: run
     label: 打招呼
     command: say "hello from quickbar"
 ```
+
+> 不要把锁屏 / 睡眠 / 关机等危险动作放进默认可执行清单；测试时也避免自动触发。
 
 ### IPC 协议
 
@@ -108,14 +117,20 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 当前版本：**0.2.5**。
 
 ```bash
-# 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
-# → ad-hoc 重签 bundle → 再打带 Applications 链接的 DMG / updater 归档
+# 本机架构（通常 arm64）：编译 CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater
 npm run build
 # → src-tauri/target/release/bundle/macos/Quickbar.app
 # → src-tauri/target/release/bundle/dmg/*.dmg
-# 另有独立 CLI：src-tauri/target/release/quickbar
+
+# Universal（arm64 + x86_64，需 rustup target add x86_64-apple-darwin）：
+npm run build:universal
+# → …/universal-apple-darwin/release/bundle/macos/Quickbar.app
+# → DMG 名含 universal（如 Quickbar_0.2.5_universal.dmg）
+
 # 仅重签/重打产物：npm run package:macos
 ```
+
+CI（`macos-15` arm64 runner）默认打 **universal** 产物：`Quickbar-macos-universal.dmg` / `.app.zip` / `quickbar-cli-macos-universal`；`latest.json` 同时含 `darwin-aarch64` 与 `darwin-x86_64`（共用同一 updater tar.gz / 签名）。
 
 ### 首次打开（Gatekeeper）
 
@@ -164,11 +179,11 @@ npm run generate-latest-json -- \
 
 ### CI（GitHub Actions）
 
-`.github/workflows/build.yml` 在 GitHub-hosted **`macos-15`（arm64）** 上原生构建：
+`.github/workflows/build.yml` 在 GitHub-hosted **`macos-15`（arm64）** 上构建 **universal**（`rustup` 增加 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`）：
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
 - Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填打 tag 发版）、可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-- 产物：DMG、`.app.zip`、嵌入/独立 CLI、`Quickbar.app.tar.gz` + `.sig`、`latest.json`（tag）
+- 产物：`Quickbar-macos-universal.dmg` / `.app.zip`、`quickbar-cli-macos-universal`、`Quickbar.app.tar.gz` + `.sig`、`latest.json`（tag，双平台条目）
 - 非 tag 构建可在 Actions Artifacts 下载；Release 页可下发同样文件
 - 锁文件：workspace 共用 `src-tauri/Cargo.lock`（已提交）
 
@@ -176,9 +191,12 @@ npm run generate-latest-json -- \
 
 ```bash
 npm ci
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
-npm run build
+npm run build:universal   # 或仅本机：npm run build
 ```
+
+下载：优先 `Quickbar-macos-universal.dmg`（Apple silicon 与 Intel Mac 通用）。
 
 ## CLI
 
@@ -195,6 +213,8 @@ npm run build
 | `autostart status\|on\|off` | 开机自启（默认关） |
 | `daemon` | 打印 socket 路径与 pid |
 | `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
+
+`doctor` 额外打印 `data_dir`、prefs、`splash_log[*]`。设置窗口 **诊断/维护** 可打开目录、导出诊断 txt、重置偏好。
 
 全局：`--json`、`--data-dir`、`--no-spawn`。
 

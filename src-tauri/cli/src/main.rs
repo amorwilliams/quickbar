@@ -634,6 +634,27 @@ fn print_pi_configure(v: &Value) -> Result<(), ApiError> {
 }
 
 fn print_doctor(v: &Value) {
+    if let Some(data) = v.get("dataDir").or_else(|| v.get("data_dir")).and_then(|x| x.as_str()) {
+        println!("data_dir   {data}");
+    }
+    if let Some(prefs) = v.get("prefsPath").or_else(|| v.get("prefs_path")).and_then(|x| x.as_str()) {
+        println!("prefs      {prefs}");
+    }
+    if let Some(logs) = v
+        .get("splashLogs")
+        .or_else(|| v.get("splash_logs"))
+        .and_then(|x| x.as_array())
+    {
+        if logs.is_empty() {
+            println!("splash_log (none)");
+        } else {
+            for (i, log) in logs.iter().enumerate() {
+                if let Some(p) = log.as_str() {
+                    println!("splash_log[{i}] {p}");
+                }
+            }
+        }
+    }
     if let Some(deps) = v.get("deps") {
         println!("== deps ==");
         print_deps(deps);
@@ -749,9 +770,6 @@ fn print_doctor(v: &Value) {
             "daemon     {}  pid={pid}  socket={sock}",
             if running { "up" } else { "down" }
         );
-    }
-    if let Some(p) = v.get("prefsPath").and_then(|x| x.as_str()) {
-        println!("prefs      {p}");
     }
 }
 

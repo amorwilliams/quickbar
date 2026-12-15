@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # After `tauri build`: ad-hoc re-sign Quickbar.app, then rebuild DMG + updater
 # archive from the signed app (never ship Tauri's unsigned / linker-signed bundle).
+#
+# Optional env:
+#   QUICKBAR_APP_PATH  — path to Quickbar.app (default: release/bundle/macos)
+#   QUICKBAR_BUNDLE_ARCH — universal | aarch64 | x86_64 | host (affects DMG name)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MACOS="$ROOT/src-tauri/target/release/bundle/macos"
+MACOS_DEFAULT="$ROOT/src-tauri/target/release/bundle/macos"
+APP="${QUICKBAR_APP_PATH:-$MACOS_DEFAULT/Quickbar.app}"
+MACOS="$(cd "$(dirname "$APP")" && pwd)"
 DMG_DIR="$ROOT/src-tauri/target/release/bundle/dmg"
-APP="$MACOS/Quickbar.app"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
-DMG_OUT="$DMG_DIR/Quickbar_${VERSION}_aarch64.dmg"
-TGZ="$MACOS/Quickbar.app.tar.gz"
 BUNDLE_ID="com.quickbar.desktop"
 
 test -d "$APP"
@@ -17,7 +20,20 @@ test -f "$APP/Contents/MacOS/quickbar-app"
 test -f "$APP/Contents/MacOS/quickbar-cli"
 mkdir -p "$DMG_DIR"
 
-echo "ensure-macos-artifacts: ad-hoc codesign $APP"
+ARCH_TAG="${QUICKBAR_BUNDLE_ARCH:-host}"
+if [[ "$ARCH_TAG" == "host" ]]; then
+  if file "$APP/Contents/MacOS/quickbar-app" | grep -qi 'universal\|x86_64.*arm64\|arm64.*x86_64'; then
+    ARCH_TAG=universal
+  elif file "$APP/Contents/MacOS/quickbar-app" | grep -qi 'x86_64'; then
+    ARCH_TAG=x86_64
+  else
+    ARCH_TAG=aarch64
+  fi
+fi
+DMG_OUT="$DMG_DIR/Quickbar_${VERSION}_${ARCH_TAG}.dmg"
+TGZ="$MACOS/Quickbar.app.tar.gz"
+
+echo "ensure-macos-artifacts: ad-hoc codesign $APP (arch=$ARCH_TAG)"
 # Strip stale linker-signed / partial signatures, then sign nested bins and bundle.
 codesign --force --sign - --identifier "$BUNDLE_ID" \
   "$APP/Contents/MacOS/quickbar-cli"
@@ -64,5 +80,7 @@ fi
 
 echo "ensure-macos-artifacts: ok"
 ls -lh "$APP/Contents/MacOS" || true
+file "$APP/Contents/MacOS/quickbar-app" || true
+file "$APP/Contents/MacOS/quickbar-cli" || true
 ls -lh "$DMG_DIR"/*.dmg 2>/dev/null || true
 ls -lh "$TGZ" "${TGZ}.sig" 2>/dev/null || true

@@ -4,7 +4,7 @@ use crate::core::autostart::{
     disable as autostart_disable, enable as autostart_enable, status_report as autostart_status,
     AutostartStatus,
 };
-use crate::core::icons::tool_icon_data_url;
+use crate::core::icons::resolve_tool_icon;
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::paths::ToolsPaths;
 use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
@@ -35,6 +35,9 @@ pub struct ToolView {
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
+    /// Emoji / short glyph when `icon` is not a file or URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_glyph: Option<String>,
     #[serde(rename = "type")]
     pub tool_type: String,
     pub actions: Vec<ActionView>,
@@ -326,6 +329,93 @@ impl Daemon {
         Ok(())
     }
 
+    /// Reset Quickbar preferences (pins, usage, Splash path overrides, shortcut).
+    /// Does not touch pi config, tool YAML files, or running Splash.
+    pub fn reset_prefs(&self) -> Result<(), String> {
+        let prefs = Prefs {
+            version: 1,
+            pinned: vec![],
+            usage: vec![],
+            splash_models_root: None,
+            splash_draft_root: None,
+            global_shortcut: None,
+        };
+        prefs.save().map_err(|e| e.to_string())?;
+        splash::invalidate_discover_cache();
+        self.bump();
+        Ok(())
+    }
+
+    /// Build a plain-text diagnostics dump (no secrets / keys).
+    pub fn diagnostics_text(&self, app_version: &str) -> String {
+        let doctor = self.doctor();
+        let tools = self.list_tools();
+        let cfg = self.splash_config(None).ok();
+        let mut out = String::new();
+        out.push_str(&format!("Quickbar diagnostics\n"));
+        out.push_str(&format!("version: {app_version}\n"));
+        out.push_str(&format!(
+            "arch: {}\n",
+            std::env::consts::ARCH
+        ));
+        out.push_str(&format!(
+            "os: {} {}\n",
+            std::env::consts::OS,
+            doctor
+                .deps
+                .platform
+                .os_version
+                .clone()
+                .unwrap_or_else(|| "?".into())
+        ));
+        out.push_str(&format!("data_dir: {}\n", doctor.data_dir));
+        out.push_str(&format!("prefs: {}\n", doctor.prefs_path));
+        out.push_str(&format!(
+            "home_tools: {}\n",
+            doctor.tools.home_dir_display
+        ));
+        out.push_str(&format!("data_tools: {}\n", doctor.tools.data_dir));
+        out.push_str("\n== doctor (json) ==\n");
+        if let Ok(j) = serde_json::to_string_pretty(&doctor) {
+            out.push_str(&j);
+            out.push('\n');
+        }
+        out.push_str("\n== tools (summary) ==\n");
+        for t in &tools {
+            out.push_str(&format!(
+                "- {} ({}) pinned={} status={:?}\n",
+                t.id,
+                t.name,
+                t.pinned,
+                t.status.kind
+            ));
+        }
+        if let Some(cfg) = cfg {
+            out.push_str("\n== splash config ==\n");
+            if let Ok(j) = serde_json::to_string_pretty(&cfg) {
+                out.push_str(&j);
+                out.push('\n');
+            }
+        }
+        out.push_str("\n== splash logs (tail) ==\n");
+        for path in &doctor.splash_logs {
+            out.push_str(&format!("--- {path} ---\n"));
+            match std::fs::read_to_string(path) {
+                Ok(content) => {
+                    let lines: Vec<&str> = content.lines().collect();
+                    let start = lines.len().saturating_sub(80);
+                    out.push_str(&lines[start..].join("\n"));
+                    out.push('\n');
+                }
+                Err(e) => out.push_str(&format!("(unreadable: {e})\n")),
+            }
+        }
+        if doctor.splash_logs.is_empty() {
+            out.push_str("(none)\n");
+        }
+        out
+    }
+
     pub fn prefs_info(&self) -> PrefsInfo {
         PrefsInfo {
             data_dir: crate::core::paths::resolve_data_dir()
@@ -413,11 +503,13 @@ fn tool_view(
         }
     }
 
+    let icon = resolve_tool_icon(tool, tools_dir);
     ToolView {
         id: tool.id.clone(),
         name: tool.name.clone(),
         icon: tool.icon.clone(),
-        icon_url: tool_icon_data_url(tool, tools_dir),
+        icon_url: icon.url,
+        icon_glyph: icon.glyph,
         tool_type: match tool.tool_type {
             ToolType::Command => "command",
             ToolType::App => "app",

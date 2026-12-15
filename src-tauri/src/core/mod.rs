@@ -20,7 +20,7 @@ pub use autostart::{
     status_report as autostart_status, AutostartStatus,
 };
 pub use daemon::{ActionView, Daemon, PrefsInfo, ToolView};
-pub use icons::tool_icon_data_url;
+pub use icons::{resolve_tool_icon, tool_icon_data_url, ResolvedIcon};
 pub use paths::{
     ensure_data_tools_dir, ensure_extension_tools_dirs, ensure_user_tools_dir, prefs_path,
     resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir, runtime_path, socket_path,
