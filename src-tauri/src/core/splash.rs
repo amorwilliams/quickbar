@@ -424,7 +424,7 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
     }
 
     if current.is_some() {
-        stop(tool)?;
+        stop_with_reason(tool, "switch-model")?;
         thread::sleep(Duration::from_millis(400));
     }
 
@@ -442,9 +442,12 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
             .map_err(|e| SplashError::Message(format!("truncate log {log_path}: {e}")))?;
         let _ = writeln!(
             header,
-            "===== quickbar splash start {} @ {} =====",
+            "===== quickbar splash start {} @ {} =====\nsource=quickbar-daemon pid={} parent={} port={} detach=setsid",
             spec.model,
-            chrono_like_now()
+            chrono_like_now(),
+            std::process::id(),
+            std::os::unix::process::parent_id(),
+            port
         );
     }
     let log_file = OpenOptions::new()
@@ -487,11 +490,8 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         .env("PATH", enriched_path())
         .env("SPLASH_PORT", port.to_string());
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    // Own session so Splash survives daemon exit / launcher session cleanup.
+    crate::core::detach::detach_session(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -499,16 +499,25 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
     let pid = child.id();
     *MANAGED_PID.lock() = Some(pid);
     let _ = fs::write(PID_FILE, pid.to_string());
+    eprintln!(
+        "quickbar: spawned splash pid={pid} model={} log={log_path} (setsid)",
+        spec.model
+    );
+    append_log_line(
+        &log_path,
+        &format!("spawned child_pid={pid} (setsid); waiting for Ready"),
+    );
 
     thread::spawn(move || {
-        let _ = child.wait();
+        let status = child.wait();
+        eprintln!("quickbar: splash child pid exited: {status:?}");
     });
 
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if Instant::now() > deadline {
             let tail = read_log_tail(&log_path, 40);
-            let _ = stop(tool);
+            let _ = stop_with_reason(tool, "ready-timeout");
             return Err(SplashError::Message(format!(
                 "Splash Ready timeout for {} (log {log_path}).\n{tail}",
                 spec.model
@@ -546,7 +555,30 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
 }
 
 pub fn stop(tool: &Tool) -> Result<(), SplashError> {
+    stop_with_reason(tool, "explicit")
+}
+
+fn stop_with_reason(tool: &Tool, reason: &str) -> Result<(), SplashError> {
     let port = port_of(tool);
+    let model = current_model(port, tool);
+    if let Some(m) = &model {
+        let short = m.rsplit('/').next().unwrap_or("splash");
+        let log_path = format!("/tmp/splash-{short}.log");
+        append_log_line(
+            &log_path,
+            &format!(
+                "===== quickbar splash stop ({reason}) @ {} =====\nsource=quickbar-daemon pid={}",
+                chrono_like_now(),
+                std::process::id()
+            ),
+        );
+    }
+    eprintln!(
+        "quickbar: stopping splash ({reason}) model={:?} daemon_pid={}",
+        model,
+        std::process::id()
+    );
+
     let mut pids = find_splash_pids().unwrap_or_default();
     if let Some(pid) = MANAGED_PID.lock().take() {
         pids.push(pid);
@@ -947,4 +979,10 @@ fn chrono_like_now() -> String {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "now".into())
+}
+
+fn append_log_line(path: &str, line: &str) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
 }

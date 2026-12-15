@@ -217,8 +217,10 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
 fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
     let _ = fs::create_dir_all(resolve_data_dir());
 
-    // Prefer the Mach-O inside the .app so QUICKBAR_* env is inherited.
-    // `open -g` drops the parent environment and can stall on volume access.
+    // Prefer the Mach-O inside the .app with setsid: inherits QUICKBAR_* and
+    // the caller's disk/volume access (LaunchServices `open -g` often stalls
+    // on external volumes). New session so shell/session cleanup cannot take
+    // the daemon (or its Splash children) with it.
     let exe = if app.extension().and_then(|e| e.to_str()) == Some("app") {
         let macos = app.join("Contents/MacOS");
         ["quickbar-app", "Quickbar"]
@@ -230,31 +232,63 @@ fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
         app.to_path_buf()
     };
 
-    if exe.extension().and_then(|e| e.to_str()) == Some("app") {
-        #[cfg(target_os = "macos")]
+    if exe.is_file() {
+        let mut cmd = Command::new(&exe);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
         {
-            let status = Command::new("open")
-                .args(["-g", "-a"])
-                .arg(&exe)
+            use std::os::unix::process::CommandExt;
+            unsafe {
+                cmd.pre_exec(|| {
+                    let _ = libc::setsid();
+                    Ok(())
+                });
+            }
+        }
+        cmd.spawn()
+            .map_err(|e| ApiError::Message(format!("spawn {}: {e}", exe.display())))?;
+        eprintln!(
+            "quickbar-cli: spawned {} with setsid (detached from CLI session)",
+            exe.display()
+        );
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if app.extension().and_then(|e| e.to_str()) == Some("app") {
+            let mut cmd = Command::new("open");
+            cmd.args(["-g", "-a"]).arg(app);
+            for key in ["QUICKBAR_TOOLS", "QUICKBAR_DATA", "QUICKBAR_APP"] {
+                if let Ok(val) = std::env::var(key) {
+                    if !val.is_empty() {
+                        cmd.arg("--env").arg(format!("{key}={val}"));
+                    }
+                }
+            }
+            let status = cmd
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-                .map_err(|e| ApiError::Message(format!("open {}: {e}", exe.display())))?;
-            if !status.success() {
-                return Err(ApiError::Message(format!(
-                    "open -g failed for {}",
-                    exe.display()
-                )));
+                .map_err(|e| ApiError::Message(format!("open {}: {e}", app.display())))?;
+            if status.success() {
+                eprintln!(
+                    "quickbar-cli: launched {} via open -g --env (fallback)",
+                    app.display()
+                );
+                return Ok(());
             }
-            return Ok(());
+            return Err(ApiError::Message(format!(
+                "open -g failed for {}",
+                app.display()
+            )));
         }
     }
 
-    Command::new(&exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| ApiError::Message(format!("spawn {}: {e}", exe.display())))?;
-    Ok(())
+    Err(ApiError::Message(format!(
+        "could not spawn daemon from {}",
+        app.display()
+    )))
 }

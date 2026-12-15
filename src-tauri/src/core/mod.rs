@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod autostart;
 pub mod daemon;
+pub mod detach;
 pub mod icons;
 pub mod ipc;
 pub mod paths;

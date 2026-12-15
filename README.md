@@ -18,7 +18,9 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
   （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限，不再使用 token/TCP 端口。
 - 退出时清理**本进程**写的 runtime 与 socket。
 - 已有可达 daemon 时再开托盘会直接退出（单实例）。
-- CLI 若发现 daemon 未运行：尝试启动同目录 `quickbar-app` 或 `Quickbar.app`（`open -g`），等待 runtime（约 8s）；`--no-spawn` 可禁止拉起。
+- CLI 若发现 daemon 未运行：`setsid` 拉起 `.app` 内 `quickbar-app`（继承 `QUICKBAR_*` 与磁盘权限；失败再回退 `open -g --env`），避免随调用方 shell/会话一起被清掉；`--no-spawn` 可禁止拉起。
+- Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。闲置释放权重只是休眠，进程应继续存活。
+- 退出托盘（菜单退出）只清理本进程的 `runtime.json` / socket，**不会** stop Splash。
 
 环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_TOOLS`（工具 YAML）、`QUICKBAR_APP`（自启/拉起目标）。
 

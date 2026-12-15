@@ -230,6 +230,11 @@ fn start_tools_watcher(app: AppHandle, tools_dir: PathBuf, daemon: Arc<Daemon>) 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    eprintln!(
+        "quickbar: daemon boot pid={} ppid={} (Splash is spawned with setsid; quit does not stop Splash)",
+        std::process::id(),
+        std::os::unix::process::parent_id()
+    );
     // Single instance: if a live daemon already answers on the Unix socket, exit quietly.
     if let Some(info) = daemon_reachable(400) {
         eprintln!(
