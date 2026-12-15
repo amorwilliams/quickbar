@@ -3,8 +3,9 @@
  * Copy the release CLI into src-tauri/binaries/quickbar-cli-<triple>
  * so Tauri externalBin embeds it as Contents/MacOS/quickbar-cli.
  *
- * Set QUICKBAR_UNIVERSAL=1 to prepare both aarch64 and x86_64 triples
- * (required for `tauri build --target universal-apple-darwin`).
+ * Set QUICKBAR_UNIVERSAL=1 to prepare aarch64 + x86_64 triples and lipo them
+ * into `quickbar-cli-universal-apple-darwin` (required for
+ * `tauri build --target universal-apple-darwin`).
  */
 import { execSync } from "node:child_process";
 import fs from "node:fs";
@@ -47,13 +48,41 @@ function copyTriple(triple) {
   fs.copyFileSync(src, dest);
   fs.chmodSync(dest, 0o755);
   console.log(`prepare-cli-bin: ${src} -> ${dest}`);
+  return dest;
+}
+
+function lipoUniversal(arm64Bin, x64Bin) {
+  const dest = path.join(destDir, "quickbar-cli-universal-apple-darwin");
+  execSync(`lipo -create "${arm64Bin}" "${x64Bin}" -output "${dest}"`, {
+    stdio: "inherit",
+  });
+  fs.chmodSync(dest, 0o755);
+  const fileOut = execSync(`file "${dest}"`, { encoding: "utf8" }).trim();
+  console.log(`prepare-cli-bin: lipo -> ${dest}`);
+  console.log(`prepare-cli-bin: ${fileOut}`);
+  const ok =
+    /universal/i.test(fileOut) ||
+    (/arm64/i.test(fileOut) && /x86_64/i.test(fileOut));
+  if (!ok) {
+    console.error(
+      "prepare-cli-bin: expected universal (arm64+x86_64) binary after lipo"
+    );
+    process.exit(1);
+  }
+  const arches = execSync(`lipo -archs "${dest}"`, { encoding: "utf8" }).trim();
+  console.log(`prepare-cli-bin: lipo -archs ${arches}`);
+  if (!/\barm64\b/.test(arches) || !/\bx86_64\b/.test(arches)) {
+    console.error(`prepare-cli-bin: lipo arches missing arm64/x86_64: ${arches}`);
+    process.exit(1);
+  }
+  return dest;
 }
 
 const universal = process.env.QUICKBAR_UNIVERSAL === "1";
 if (universal) {
-  for (const triple of ["aarch64-apple-darwin", "x86_64-apple-darwin"]) {
-    copyTriple(triple);
-  }
+  const arm64 = copyTriple("aarch64-apple-darwin");
+  const x64 = copyTriple("x86_64-apple-darwin");
+  lipoUniversal(arm64, x64);
 } else {
   copyTriple(hostTriple());
 }
