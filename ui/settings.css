@@ -55,6 +55,23 @@
   align-items: stretch;
 }
 
+.shortcut-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  outline: none;
+  min-width: 0;
+  flex: 1;
+}
+
+.shortcut-input:focus {
+  border-color: #6ee7b7;
+}
+
 .path-value {
   flex: 1;
   min-width: 0;

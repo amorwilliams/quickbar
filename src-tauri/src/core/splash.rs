@@ -13,11 +13,34 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use thiserror::Error;
 
 const ENV_MODELS_ROOT: &str = "QUICKBAR_SPLASH_MODELS_ROOT";
 const ENV_DRAFT_ROOT: &str = "QUICKBAR_SPLASH_DRAFT_ROOT";
+
+struct DiscoverCache {
+    models_root: String,
+    draft_root: Option<String>,
+    models_mtime: Option<SystemTime>,
+    draft_mtime: Option<SystemTime>,
+    models: Vec<SplashModel>,
+}
+
+static DISCOVER_CACHE: Mutex<Option<DiscoverCache>> = Mutex::new(None);
+
+#[cfg(test)]
+static DISCOVER_SCAN_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Drop cached `discover_models` results (call after models_root / draft_root changes).
+pub fn invalidate_discover_cache() {
+    *DISCOVER_CACHE.lock() = None;
+}
+
+fn path_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PathResolution {
@@ -191,6 +214,7 @@ pub fn splash_config_view(tool: &Tool) -> SplashConfigView {
 }
 
 /// Scan effective `models_root` for local GGUF model directories.
+/// Cached while models_root / draft_root directory mtimes are unchanged.
 pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
     let tool = with_effective_paths(tool);
     let root = tool.models_root.as_deref().ok_or_else(|| {
@@ -198,13 +222,34 @@ pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
     })?;
     let root_path = PathBuf::from(root);
     if !root_path.is_dir() {
+        invalidate_discover_cache();
         return Err(SplashError::Message(format!(
             "未找到模型，请设置模型目录（当前: {}，路径不存在或不是目录）",
             root_path.display()
         )));
     }
 
-    let draft_root = tool.draft_root.as_deref().map(PathBuf::from);
+    let draft_root_str = tool.draft_root.clone();
+    let draft_root = draft_root_str.as_deref().map(PathBuf::from);
+    let models_mtime = path_mtime(&root_path);
+    let draft_mtime = draft_root.as_ref().and_then(|p| path_mtime(p));
+
+    {
+        let cache = DISCOVER_CACHE.lock();
+        if let Some(c) = cache.as_ref() {
+            if c.models_root == root
+                && c.draft_root == draft_root_str
+                && c.models_mtime == models_mtime
+                && c.draft_mtime == draft_mtime
+            {
+                return Ok(c.models.clone());
+            }
+        }
+    }
+
+    #[cfg(test)]
+    DISCOVER_SCAN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
     let mut models = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(&root_path)
         .map_err(|e| SplashError::Message(format!("read {}: {e}", root_path.display())))?
@@ -254,7 +299,67 @@ pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
         return Err(SplashError::Message(no_models_hint(Some(root))));
     }
 
+    *DISCOVER_CACHE.lock() = Some(DiscoverCache {
+        models_root: root.to_string(),
+        draft_root: draft_root_str,
+        models_mtime,
+        draft_mtime,
+        models: models.clone(),
+    });
+
     Ok(models)
+}
+
+/// Resolve log path for the active (or named) Splash model slug.
+pub fn splash_log_path_for(tool: &Tool, slug_hint: Option<&str>) -> Option<String> {
+    let short = slug_hint
+        .map(|s| s.trim_start_matches("local/").to_string())
+        .or_else(|| {
+            let port = port_of(tool);
+            current_model(port, tool).map(|m| {
+                m.rsplit('/')
+                    .next()
+                    .unwrap_or("splash")
+                    .to_string()
+            })
+        })
+        .unwrap_or_else(|| "splash".into());
+    let p = format!("/tmp/splash-{short}.log");
+    if Path::new(&p).exists() {
+        Some(p)
+    } else {
+        // Fall back to any splash-*.log
+        let mut logs: Vec<_> = fs::read_dir("/tmp")
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("splash-") && n.ends_with(".log"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        logs.sort();
+        logs.pop().map(|p| p.to_string_lossy().into_owned())
+    }
+}
+
+pub fn list_splash_log_paths() -> Vec<String> {
+    let mut logs: Vec<_> = fs::read_dir("/tmp")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("splash-") && n.ends_with(".log"))
+                .unwrap_or(false)
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    logs.sort();
+    logs
 }
 
 pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
@@ -1090,5 +1195,84 @@ fn chrono_like_now() -> String {
 fn append_log_line(path: &str, line: &str) {
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");
+    }
+}
+
+#[cfg(test)]
+mod discover_cache_tests {
+    use super::*;
+    use crate::core::registry::{Tool, ToolType};
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, SystemTime};
+
+    fn sample_tool(root: &Path) -> Tool {
+        Tool {
+            id: "splash".into(),
+            name: "Splash".into(),
+            icon: None,
+            tool_type: ToolType::Builtin,
+            plugin: Some("splash".into()),
+            port: Some(11435),
+            binary: None,
+            models_root: Some(root.to_string_lossy().into_owned()),
+            draft_root: None,
+            models: vec![],
+            served_aliases: Default::default(),
+            actions: vec![],
+            status: None,
+            source_path: None,
+        }
+    }
+
+    fn write_model_dir(root: &Path, name: &str) {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("weights.gguf"), b"gguf").unwrap();
+    }
+
+    #[test]
+    fn discover_models_reuses_mtime_cache() {
+        let tmp = std::env::temp_dir().join(format!(
+            "quickbar-discover-cache-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        write_model_dir(&tmp, "Demo-Model");
+
+        invalidate_discover_cache();
+        DISCOVER_SCAN_COUNT.store(0, Ordering::SeqCst);
+
+        let tool = sample_tool(&tmp);
+        let first = discover_models(&tool).expect("first scan");
+        assert_eq!(first.len(), 1);
+        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 1);
+
+        let second = discover_models(&tool).expect("cached scan");
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            DISCOVER_SCAN_COUNT.load(Ordering::SeqCst),
+            1,
+            "unchanged mtime must not rescan"
+        );
+
+        invalidate_discover_cache();
+        let third = discover_models(&tool).expect("after invalidate");
+        assert_eq!(third.len(), 1);
+        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 2);
+
+        // New subdirectory changes models_root mtime → cache miss.
+        std::thread::sleep(Duration::from_millis(20));
+        write_model_dir(&tmp, "Another-Model");
+        let fourth = discover_models(&tool).expect("after new model dir");
+        assert_eq!(fourth.len(), 2);
+        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 3);
+
+        let _ = fs::remove_dir_all(&tmp);
+        invalidate_discover_cache();
     }
 }

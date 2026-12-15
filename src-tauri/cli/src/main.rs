@@ -76,6 +76,11 @@ enum Commands {
     },
     /// Show daemon socket path / pid
     Daemon,
+    /// Open / list local log files
+    Logs {
+        #[command(subcommand)]
+        action: LogsCmd,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -112,6 +117,34 @@ enum PiCmd {
     Configure,
 }
 
+#[derive(Subcommand, Debug)]
+enum LogsCmd {
+    /// List /tmp/splash-*.log (optionally open the newest in Finder)
+    Splash {
+        /// Open the newest log with the system default app / Finder
+        #[arg(long)]
+        open: bool,
+    },
+}
+
+fn list_splash_logs() -> Vec<String> {
+    let mut logs: Vec<_> = std::fs::read_dir("/tmp")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("splash-") && n.ends_with(".log"))
+                .unwrap_or(false)
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    logs.sort();
+    logs
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Some(dir) = &cli.data_dir {
@@ -129,6 +162,35 @@ fn main() -> ExitCode {
             println!("prefs     {}", prefs.display());
         }
         return ExitCode::SUCCESS;
+    }
+
+    // Splash logs live under /tmp; no daemon required.
+    if let Commands::Logs { action } = &cli.command {
+        match action {
+            LogsCmd::Splash { open } => {
+                let logs = list_splash_logs();
+                if cli.json {
+                    println!("{}", json!({ "logs": logs }));
+                } else if logs.is_empty() {
+                    println!("(no /tmp/splash-*.log yet — start a Splash model first)");
+                } else {
+                    for p in &logs {
+                        println!("{p}");
+                    }
+                }
+                if *open {
+                    let Some(last) = logs.last() else {
+                        emit_err(&cli, "no splash log to open");
+                        return ExitCode::from(1);
+                    };
+                    if let Err(e) = std::process::Command::new("open").arg(last).status() {
+                        emit_err(&cli, &format!("open {last}: {e}"));
+                        return ExitCode::from(1);
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+        }
     }
 
     let client = match ensure_daemon(!cli.no_spawn) {
@@ -382,7 +444,7 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 println!("pid     {}", info.pid);
             }
         }
-        Commands::Prefs => unreachable!(),
+        Commands::Prefs | Commands::Logs { .. } => unreachable!(),
     }
     Ok(())
 }

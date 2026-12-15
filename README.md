@@ -56,6 +56,13 @@ actions:
 
 方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `pi_status` / `pi_configure` / `tools_dirs` / `autostart_get` / `autostart_set` / `reload`。
 
+### 面板交互
+
+- **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
+- **键盘导航**：打开面板自动聚焦搜索框；`↑/↓` 移动选中项，`Enter` 执行当前选中（无选中时仍执行第一个匹配），`Esc` 先清空搜索再隐藏面板。
+- **状态刷新**：工具列表/偏好/动作完成后通过 `tools-changed` 事件推送刷新；打开面板时刷新；另有约 45s 慢速兜底。Splash 模型目录扫描按目录 mtime 缓存，设置变更时清缓存。
+- **Splash 日志**：面板 Splash 卡片在有日志时显示「日志」；设置窗口也可打开。路径形如 `/tmp/splash-<slug>.log`。CLI：`quickbar logs splash`（`--open` 打开最新一份）。
+
 ### 首次使用 Splash
 
 1. 安装 **Quickbar**（DMG / `npm run build` 产物），打开托盘应用。
@@ -187,13 +194,14 @@ npm run build
 | `pi status` / `pi configure` | 检测 pi / 把 Splash 模型写入 models.json |
 | `autostart status\|on\|off` | 开机自启（默认关） |
 | `daemon` | 打印 socket 路径与 pid |
+| `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
 
 全局：`--json`、`--data-dir`、`--no-spawn`。
 
 ## 自组织 / Splash / 测试工具
 
-见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作）。  
-Splash：内置 `tools/splash.yaml` + 动态扫模型；用户可在家目录/数据目录 tools 覆盖。测试工具：内置 `tools/test.yaml`。
+见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作；`↑/↓` 选中后回车优先当前项）。  
+Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。测试工具：内置 `tools/test.yaml`。
 
 ### Splash 新旧模型名
 

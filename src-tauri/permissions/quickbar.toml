@@ -79,3 +79,13 @@ commands.allow = ["get_deps_status", "get_doctor_report", "install_splash_dep"]
 identifier = "allow-pi"
 description = "Allows detecting and configuring the pi coding agent Splash provider"
 commands.allow = ["get_pi_status", "configure_pi"]
+
+[[permission]]
+identifier = "allow-global-shortcut"
+description = "Allows reading and updating the panel global hotkey"
+commands.allow = ["get_global_shortcut", "set_global_shortcut"]
+
+[[permission]]
+identifier = "allow-open-path"
+description = "Allows opening a local path in Finder / default app"
+commands.allow = ["open_path"]

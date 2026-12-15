@@ -43,6 +43,9 @@ pub struct ToolView {
     /// When Splash has no scannable models / bad path / missing binary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models_hint: Option<String>,
+    /// Splash serve log path when available (`/tmp/splash-<slug>.log`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_path: Option<String>,
     pub status: ToolRuntimeStatus,
     pub busy: bool,
     pub pinned: bool,
@@ -179,6 +182,7 @@ impl Daemon {
             }
         }
         prefs.save().map_err(|e| e.to_string())?;
+        splash::invalidate_discover_cache();
         self.bump();
         self.splash_config(None)
     }
@@ -194,6 +198,7 @@ impl Daemon {
             }
         }
         prefs.save().map_err(|e| e.to_string())?;
+        splash::invalidate_discover_cache();
         self.bump();
         self.splash_config(None)
     }
@@ -421,6 +426,17 @@ fn tool_view(
             ToolType::Unknown => "unknown",
         }
         .into(),
+        log_path: if splash::is_splash_tool(tool) {
+            status
+                .extras
+                .as_ref()
+                .and_then(|v| v.get("log_path"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| splash::splash_log_path_for(tool, status.model.as_deref()))
+        } else {
+            None
+        },
         actions,
         models,
         models_hint,

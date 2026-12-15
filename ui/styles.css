@@ -303,6 +303,33 @@ body {
   display: none;
 }
 
+.tool.kb-selected {
+  border-color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgba(110, 231, 183, 0.35);
+  background: linear-gradient(
+    180deg,
+    rgba(110, 231, 183, 0.08),
+    var(--bg-elev)
+  );
+}
+
+.log-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.log-btn:hover {
+  color: var(--text);
+  background: var(--btn);
+}
+
 .status {
   display: inline-flex;
   align-items: center;

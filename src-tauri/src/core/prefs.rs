@@ -50,6 +50,23 @@ pub struct Prefs {
     /// Override Splash `draft_root` (empty / missing → fall through to env/YAML).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub splash_draft_root: Option<String>,
+    /// Global hotkey accelerator (e.g. `CommandOrControl+Shift+Space`). Empty = disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_shortcut: Option<String>,
+}
+
+pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+
+/// Resolve the accelerator that should be registered.
+/// - missing / unset → default
+/// - empty string → disabled (`None`)
+/// - any other value → custom accelerator
+pub fn resolved_global_shortcut(prefs: &Prefs) -> Option<String> {
+    match prefs.global_shortcut.as_deref() {
+        None => Some(DEFAULT_GLOBAL_SHORTCUT.to_string()),
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(s.trim().to_string()),
+    }
 }
 
 fn default_version() -> u32 {

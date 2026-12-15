@@ -19,6 +19,9 @@ let refreshInFlight = null;
 /** @type {any[]} */
 let lastTools = [];
 let searchQuery = "";
+/** Index into visibleTools() for keyboard selection; -1 = none. */
+let selectedIndex = 0;
+const FALLBACK_REFRESH_MS = 45000;
 
 function invoke(cmd, args = {}) {
   const api = window.__TAURI__;
@@ -156,10 +159,71 @@ function visibleTools() {
   return lastTools.filter((t) => toolMatches(t, q));
 }
 
+function clampSelectedIndex() {
+  const n = visibleTools().length;
+  if (n === 0) {
+    selectedIndex = -1;
+    return;
+  }
+  if (selectedIndex < 0) selectedIndex = 0;
+  if (selectedIndex >= n) selectedIndex = n - 1;
+}
+
+function moveSelection(delta) {
+  const n = visibleTools().length;
+  if (n === 0) {
+    selectedIndex = -1;
+    return;
+  }
+  if (selectedIndex < 0) {
+    selectedIndex = delta > 0 ? 0 : n - 1;
+  } else {
+    selectedIndex = (selectedIndex + delta + n) % n;
+  }
+  applySelectionHighlight();
+  scrollSelectedIntoView();
+}
+
+function applySelectionHighlight() {
+  if (!listEl) return;
+  const visible = visibleTools();
+  const selectedId =
+    selectedIndex >= 0 && selectedIndex < visible.length
+      ? visible[selectedIndex].id
+      : null;
+  listEl.querySelectorAll(".tool").forEach((el) => {
+    const id = el.getAttribute("data-tool-id");
+    el.classList.toggle("kb-selected", !!selectedId && id === selectedId);
+  });
+}
+
+function scrollSelectedIntoView() {
+  if (!listEl) return;
+  const el = listEl.querySelector(".tool.kb-selected");
+  if (el && typeof el.scrollIntoView === "function") {
+    el.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function runSelectedAction() {
+  const visible = visibleTools();
+  if (!visible.length) return;
+  clampSelectedIndex();
+  const tool =
+    selectedIndex >= 0 && selectedIndex < visible.length
+      ? visible[selectedIndex]
+      : visible[0];
+  if (!tool) return;
+  const def = defaultAction(tool);
+  if (!def) return;
+  onAction(tool.id, def.actionId, def.model);
+}
+
 function renderTools(tools) {
   lastTools = tools;
   if (!tools || tools.length === 0) {
     listEl.innerHTML = `<p class="empty">tools/ 里还没有工具清单</p>`;
+    selectedIndex = -1;
     return;
   }
 
@@ -167,8 +231,16 @@ function renderTools(tools) {
   const matched = tools.filter((t) => toolMatches(t, q));
   if (q && matched.length === 0) {
     listEl.innerHTML = `<p class="empty">无匹配「${escapeHtml(searchQuery.trim())}」</p>`;
+    selectedIndex = -1;
     return;
   }
+
+  clampSelectedIndex();
+  const visible = matched;
+  const selectedId =
+    selectedIndex >= 0 && selectedIndex < visible.length
+      ? visible[selectedIndex].id
+      : null;
 
   listEl.innerHTML = tools
     .map((tool) => {
@@ -184,6 +256,8 @@ function renderTools(tools) {
       const dotClass = statusClass(dotKind, progress ? null : tool.status);
       const errText = errors.get(tool.id) || "";
       const pinned = !!tool.pinned;
+      const kb =
+        !hide && selectedId && tool.id === selectedId ? " kb-selected" : "";
       const pinControls = pinned
         ? `<span class="pin-controls">
             <button type="button" class="pin-move" data-move="up" data-tool="${escapeAttr(
@@ -240,8 +314,14 @@ function renderTools(tools) {
         })
         .join("");
 
+      const logBtn = tool.log_path
+        ? `<button type="button" class="log-btn" data-log="${escapeAttr(
+            tool.log_path
+          )}" title="${escapeAttr(tool.log_path)}">日志</button>`
+        : "";
+
       return `
-        <section class="tool${hide ? " hidden-by-search" : ""}" data-tool-id="${escapeAttr(
+        <section class="tool${hide ? " hidden-by-search" : ""}${kb}" data-tool-id="${escapeAttr(
           tool.id
         )}">
           <div class="tool-row">
@@ -259,6 +339,7 @@ function renderTools(tools) {
               <span class="dot ${dotClass}"></span>
               <span class="status-text">${escapeHtml(statusText)}</span>
             </div>
+            ${logBtn}
           </div>
           <div class="actions">${modelBtns}${otherActions}</div>
           ${modelsHint}
@@ -281,6 +362,18 @@ function renderTools(tools) {
   listEl.querySelectorAll("[data-open-settings]").forEach((el) => {
     el.addEventListener("click", () => openSettings());
   });
+  listEl.querySelectorAll(".log-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openLog(btn.dataset.log));
+  });
+}
+
+async function openLog(path) {
+  if (!path) return;
+  try {
+    await invoke("open_path", { path });
+  } catch (err) {
+    footerNote.textContent = `打开日志失败：${err}`;
+  }
 }
 
 function escapeHtml(s) {
@@ -388,35 +481,55 @@ function focusSearch() {
   if (!searchInput) return;
   searchInput.focus();
   searchInput.select();
+  clampSelectedIndex();
+  applySelectionHighlight();
+}
+
+function onPanelKeydown(ev) {
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    moveSelection(1);
+    return;
+  }
+  if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    moveSelection(-1);
+    return;
+  }
+  if (ev.key === "Enter") {
+    // Prefer selected item; fall back to first match (legacy rule).
+    if (
+      ev.target &&
+      (ev.target.tagName === "BUTTON" || ev.target.tagName === "A")
+    ) {
+      return;
+    }
+    ev.preventDefault();
+    runSelectedAction();
+    return;
+  }
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    if (searchInput?.value) {
+      searchInput.value = "";
+      searchQuery = "";
+      selectedIndex = 0;
+      renderTools(lastTools);
+    } else if (typeof window.__TAURI__?.core?.invoke === "function") {
+      invoke("hide_panel").catch(() => {});
+    }
+  }
 }
 
 if (searchInput) {
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
+    selectedIndex = 0;
     renderTools(lastTools);
   });
-  searchInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      if (searchInput.value) {
-        searchInput.value = "";
-        searchQuery = "";
-        renderTools(lastTools);
-      } else if (typeof window.__TAURI__?.core?.invoke === "function") {
-        invoke("hide_panel").catch(() => {});
-      }
-      return;
-    }
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      const first = visibleTools()[0];
-      if (!first) return;
-      const def = defaultAction(first);
-      if (!def) return;
-      onAction(first.id, def.actionId, def.model);
-    }
-  });
 }
+
+document.addEventListener("keydown", onPanelKeydown);
 
 reloadBtn.addEventListener("click", async () => {
   try {
@@ -556,8 +669,8 @@ async function boot() {
     refresh();
   });
   await listen("panel-shown", () => {
-    refresh();
-    focusSearch();
+    selectedIndex = 0;
+    refresh().then(() => focusSearch());
   });
   await listen("update-available", (event) => {
     setUpdateButton(event?.payload || event);
@@ -574,11 +687,12 @@ async function boot() {
       footerNote.textContent = `已是最新 · v${payload?.currentVersion || "?"}`;
     }
   });
-  // Poll keeps running during actions; renderTools prefers loading-map
-  // progress copy so stale "运行中" probe results cannot overwrite it.
+  // Event-driven refresh (tools-changed / panel-shown) + slow fallback.
+  // Actions still refresh immediately; loading-map keeps busy UI correct.
   setInterval(() => {
     refresh();
-  }, 4000);
+  }, FALLBACK_REFRESH_MS);
+  focusSearch();
 }
 
 boot();
@@ -588,12 +702,26 @@ window.__QUICKBAR_UI__ = {
   toolMatches,
   defaultAction,
   visibleTools,
+  moveSelection,
+  runSelectedAction,
+  onPanelKeydown,
+  get selectedIndex() {
+    return selectedIndex;
+  },
+  set selectedIndex(v) {
+    selectedIndex = v;
+  },
   get lastTools() {
     return lastTools;
   },
+  get fallbackRefreshMs() {
+    return FALLBACK_REFRESH_MS;
+  },
   setSearch(q) {
     searchQuery = q;
+    selectedIndex = 0;
     if (searchInput) searchInput.value = q;
     renderTools(lastTools);
   },
+  renderTools,
 };

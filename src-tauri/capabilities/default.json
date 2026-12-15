@@ -34,6 +34,8 @@
     "allow-settings-window",
     "allow-deps",
     "allow-pi",
-    "allow-tools-dirs"
+    "allow-tools-dirs",
+    "allow-global-shortcut",
+    "allow-open-path"
   ]
 }

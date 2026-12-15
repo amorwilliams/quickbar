@@ -26,7 +26,10 @@ pub use paths::{
     resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir, runtime_path, socket_path,
     ToolsPaths, DEFAULT_HOME_TOOLS_DISPLAY, DEFAULT_USER_TOOLS_DISPLAY,
 };
-pub use prefs::{record_usage, sort_tools, Prefs, PrefsError, ToolScore};
+pub use prefs::{
+    record_usage, resolved_global_shortcut, sort_tools, Prefs, PrefsError, ToolScore,
+    DEFAULT_GLOBAL_SHORTCUT,
+};
 pub use registry::{load_tools, load_tools_merged, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,

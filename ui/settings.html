@@ -131,6 +131,48 @@
       </section>
 
       <section class="settings-section">
+        <h2 class="settings-h">全局快捷键</h2>
+        <p class="settings-help">
+          呼出/隐藏托盘面板（即使面板失焦隐藏也可呼出）。默认
+          <code>Cmd/Ctrl+Shift+Space</code>。注册失败不会影响启动。
+        </p>
+        <div class="path-row">
+          <input
+            id="shortcut-input"
+            class="path-value shortcut-input"
+            type="text"
+            spellcheck="false"
+            placeholder="CommandOrControl+Shift+Space"
+          />
+          <button id="btn-save-shortcut" class="settings-btn primary" type="button">
+            保存
+          </button>
+        </div>
+        <div class="path-meta-row">
+          <span id="shortcut-status" class="path-source">检测中…</span>
+          <button id="btn-clear-shortcut" class="settings-btn ghost" type="button">
+            清空
+          </button>
+          <button id="btn-default-shortcut" class="settings-btn ghost" type="button">
+            恢复默认
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-h">Splash 日志</h2>
+        <p class="settings-help">
+          启动/切换模型时写入 <code>/tmp/splash-&lt;slug&gt;.log</code>。面板卡片在有日志时也有「日志」按钮。
+        </p>
+        <div class="path-row">
+          <code id="splash-log-path" class="path-value" title="">（暂无日志）</code>
+          <button id="btn-open-splash-log" class="settings-btn" type="button" disabled>
+            打开日志
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
         <h2 class="settings-h">开机自启</h2>
         <label class="toggle-row">
           <input id="chk-autostart" type="checkbox" />

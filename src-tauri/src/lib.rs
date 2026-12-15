@@ -2,9 +2,11 @@ pub mod core;
 
 use core::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, ToolsPaths,
-    runtime, ActionResult, AutostartStatus, Daemon, ToolRuntimeStatus, ToolScore, ToolView,
+    runtime, ActionResult, AutostartStatus, Daemon, Prefs, ToolRuntimeStatus, ToolScore,
+    ToolView, DEFAULT_GLOBAL_SHORTCUT,
 };
 
+use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,8 +44,54 @@ struct DirPickResult {
     path: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GlobalShortcutStatus {
+    /// Accelerator currently intended (None = disabled).
+    accelerator: Option<String>,
+    /// Human-readable label for settings UI.
+    display: String,
+    default: String,
+    enabled: bool,
+    registered: bool,
+    error: Option<String>,
+}
+
+struct ShortcutRuntime {
+    /// Last accelerator successfully registered with the OS (if any).
+    registered_accel: Option<String>,
+    status: GlobalShortcutStatus,
+}
+
 struct AppState {
     daemon: Arc<Daemon>,
+    shortcut: Mutex<ShortcutRuntime>,
+}
+
+fn shortcut_display(accel: Option<&str>) -> String {
+    match accel {
+        None => "已禁用".into(),
+        Some(a) => a
+            .replace("CommandOrControl", "Cmd/Ctrl")
+            .replace("Command", "⌘")
+            .replace("Control", "Ctrl")
+            .replace("Shift", "⇧")
+            .replace("Alt", "⌥")
+            .replace('+', ""),
+    }
+}
+
+fn status_from_prefs(prefs: &Prefs, registered: bool, error: Option<String>) -> GlobalShortcutStatus {
+    let accelerator = core::resolved_global_shortcut(prefs);
+    let enabled = accelerator.is_some();
+    GlobalShortcutStatus {
+        display: shortcut_display(accelerator.as_deref()),
+        default: DEFAULT_GLOBAL_SHORTCUT.to_string(),
+        enabled,
+        registered: registered && enabled,
+        accelerator,
+        error,
+    }
 }
 
 /// Run blocking work off the UI/main thread so the panel stays responsive.
@@ -129,6 +177,107 @@ async fn hide_panel(app: AppHandle) -> Result<(), String> {
         let _ = panel.hide();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn get_global_shortcut(state: State<'_, Arc<AppState>>) -> GlobalShortcutStatus {
+    state.shortcut.lock().status.clone()
+}
+
+#[tauri::command]
+fn set_global_shortcut(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    accelerator: Option<String>,
+    clear: Option<bool>,
+    restore_default: Option<bool>,
+) -> Result<GlobalShortcutStatus, String> {
+    let mut prefs = Prefs::load();
+    if restore_default.unwrap_or(false) {
+        prefs.global_shortcut = None;
+    } else if clear.unwrap_or(false) {
+        prefs.global_shortcut = Some(String::new());
+    } else if let Some(raw) = accelerator {
+        let trimmed = raw.trim().to_string();
+        if trimmed.is_empty() {
+            prefs.global_shortcut = Some(String::new());
+        } else if trimmed.eq_ignore_ascii_case(DEFAULT_GLOBAL_SHORTCUT) {
+            prefs.global_shortcut = None;
+        } else {
+            prefs.global_shortcut = Some(trimmed);
+        }
+    } else {
+        return Err("provide accelerator, clear, or restoreDefault".into());
+    }
+    prefs.save().map_err(|e| e.to_string())?;
+    let status = apply_global_shortcut(&app, &state);
+    Ok(status)
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    let p = path.trim();
+    if p.is_empty() {
+        return Err("path required".into());
+    }
+    if !std::path::Path::new(p).exists() {
+        return Err(format!("path not found: {p}"));
+    }
+    open::that(p).map_err(|e| format!("open {p}: {e}"))
+}
+
+#[cfg(desktop)]
+fn apply_global_shortcut(app: &AppHandle, state: &AppState) -> GlobalShortcutStatus {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+    let prefs = Prefs::load();
+    let desired = core::resolved_global_shortcut(&prefs);
+
+    // Unregister previous accelerator if any.
+    let previous = state.shortcut.lock().registered_accel.clone();
+    if let Some(prev) = previous.as_deref() {
+        if let Err(e) = app.global_shortcut().unregister(prev) {
+            eprintln!("quickbar: unregister shortcut `{prev}`: {e}");
+        }
+    }
+    state.shortcut.lock().registered_accel = None;
+
+    let mut registered = false;
+    let mut error = None;
+    match desired.as_deref() {
+        None => {
+            // Disabled intentionally.
+        }
+        Some(accel) => match app.global_shortcut().on_shortcut(accel, |app, _s, event| {
+            if event.state == ShortcutState::Pressed {
+                toggle_panel(app);
+            }
+        }) {
+            Ok(()) => {
+                registered = true;
+                state.shortcut.lock().registered_accel = Some(accel.to_string());
+                eprintln!("quickbar: global shortcut registered: {accel}");
+            }
+            Err(e) => {
+                let msg = format!("注册失败（可能被占用）：{e}");
+                eprintln!("quickbar: global shortcut `{accel}`: {msg}");
+                error = Some(msg);
+            }
+        },
+    }
+
+    let status = status_from_prefs(&prefs, registered, error);
+    state.shortcut.lock().status = status.clone();
+    let _ = app.emit("shortcut-status", status.clone());
+    status
+}
+
+#[cfg(not(desktop))]
+fn apply_global_shortcut(_app: &AppHandle, state: &AppState) -> GlobalShortcutStatus {
+    let prefs = Prefs::load();
+    let status = status_from_prefs(&prefs, false, Some("当前平台不支持全局快捷键".into()));
+    state.shortcut.lock().status = status.clone();
+    status
 }
 
 #[tauri::command]
@@ -634,8 +783,13 @@ pub fn run() {
     let tools_paths = ToolsPaths::resolve();
     let _ = core::ensure_extension_tools_dirs();
     let daemon = Arc::new(Daemon::new(tools_paths));
+    let initial_shortcut = status_from_prefs(&Prefs::load(), false, None);
     let state = Arc::new(AppState {
         daemon: daemon.clone(),
+        shortcut: Mutex::new(ShortcutRuntime {
+            registered_accel: None,
+            status: initial_shortcut,
+        }),
     });
 
     let daemon_for_setup = daemon.clone();
@@ -646,7 +800,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init());
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            // Register shortcuts later in setup so a conflict cannot abort boot.
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
 
     let app = builder
@@ -682,7 +839,10 @@ pub fn run() {
             set_autostart,
             get_app_version,
             check_update,
-            install_update
+            install_update,
+            get_global_shortcut,
+            set_global_shortcut,
+            open_path
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -692,6 +852,8 @@ pub fn run() {
             daemon_for_setup.set_notify(Arc::new(move || {
                 let _ = app_handle.emit("tools-changed", ());
             }));
+
+            let _ = apply_global_shortcut(app.handle(), &state_for_setup);
 
             let api = ipc::start(daemon_for_setup.clone()).map_err(|e| {
                 eprintln!("quickbar: IPC start failed: {e}");

@@ -20,6 +20,13 @@ const statusEl = document.getElementById("settings-status");
 const versionEl = document.getElementById("settings-version");
 const updateStatusEl = document.getElementById("update-status");
 const chkAutostart = document.getElementById("chk-autostart");
+const shortcutInput = document.getElementById("shortcut-input");
+const shortcutStatusEl = document.getElementById("shortcut-status");
+const btnSaveShortcut = document.getElementById("btn-save-shortcut");
+const btnClearShortcut = document.getElementById("btn-clear-shortcut");
+const btnDefaultShortcut = document.getElementById("btn-default-shortcut");
+const splashLogPathEl = document.getElementById("splash-log-path");
+const btnOpenSplashLog = document.getElementById("btn-open-splash-log");
 const btnPickModels = document.getElementById("btn-pick-models");
 const btnPickDraft = document.getElementById("btn-pick-draft");
 const btnClearModels = document.getElementById("btn-clear-models");
@@ -300,6 +307,61 @@ async function refreshAutostart() {
   }
 }
 
+function applyShortcutStatus(st) {
+  if (!st) return;
+  if (shortcutInput) {
+    shortcutInput.value = st.accelerator || "";
+    shortcutInput.placeholder = st.default || "CommandOrControl+Shift+Space";
+  }
+  if (shortcutStatusEl) {
+    if (!st.enabled) {
+      shortcutStatusEl.textContent = "已禁用（清空后不会注册全局快捷键）";
+      shortcutStatusEl.classList.remove("ok", "missing");
+    } else if (st.registered) {
+      shortcutStatusEl.textContent = `已注册 · ${st.display || st.accelerator}`;
+      shortcutStatusEl.classList.add("ok");
+      shortcutStatusEl.classList.remove("missing");
+    } else {
+      shortcutStatusEl.textContent =
+        st.error || `未注册 · ${st.display || st.accelerator || "—"}`;
+      shortcutStatusEl.classList.add("missing");
+      shortcutStatusEl.classList.remove("ok");
+    }
+  }
+}
+
+async function refreshShortcut() {
+  try {
+    const st = await invoke("get_global_shortcut");
+    applyShortcutStatus(st);
+  } catch (err) {
+    if (shortcutStatusEl) {
+      shortcutStatusEl.textContent = `读取失败：${err}`;
+      shortcutStatusEl.classList.add("missing");
+    }
+  }
+}
+
+async function refreshSplashLog() {
+  if (!splashLogPathEl) return;
+  try {
+    const tools = await invoke("list_tools");
+    const splash = (tools || []).find(
+      (t) => t.id === "splash" || t.log_path
+    );
+    const path = splash?.log_path || "";
+    splashLogPathEl.textContent = path || "（暂无日志）";
+    splashLogPathEl.title = path || "";
+    if (btnOpenSplashLog) {
+      btnOpenSplashLog.disabled = !path;
+      btnOpenSplashLog.dataset.path = path || "";
+    }
+  } catch (_) {
+    splashLogPathEl.textContent = "（无法读取）";
+    if (btnOpenSplashLog) btnOpenSplashLog.disabled = true;
+  }
+}
+
 async function refreshVersion() {
   try {
     const ver = await invoke("get_app_version");
@@ -372,6 +434,76 @@ if (chkAutostart) {
     } catch (err) {
       chkAutostart.checked = !want;
       setStatus(`自启设置失败：${err}`, true);
+    }
+  });
+}
+
+if (btnSaveShortcut) {
+  btnSaveShortcut.addEventListener("click", async () => {
+    const value = (shortcutInput?.value || "").trim();
+    try {
+      const st = await invoke("set_global_shortcut", {
+        accelerator: value,
+        clear: false,
+        restoreDefault: false,
+      });
+      applyShortcutStatus(st);
+      setStatus(
+        st.registered
+          ? `快捷键已保存并注册：${st.accelerator}`
+          : st.enabled
+            ? st.error || "快捷键已保存但注册失败"
+            : "快捷键已禁用"
+      );
+    } catch (err) {
+      setStatus(`保存快捷键失败：${err}`, true);
+    }
+  });
+}
+
+if (btnClearShortcut) {
+  btnClearShortcut.addEventListener("click", async () => {
+    try {
+      const st = await invoke("set_global_shortcut", {
+        clear: true,
+        restoreDefault: false,
+      });
+      applyShortcutStatus(st);
+      setStatus("已清空全局快捷键");
+    } catch (err) {
+      setStatus(`清空失败：${err}`, true);
+    }
+  });
+}
+
+if (btnDefaultShortcut) {
+  btnDefaultShortcut.addEventListener("click", async () => {
+    try {
+      const st = await invoke("set_global_shortcut", {
+        restoreDefault: true,
+        clear: false,
+      });
+      applyShortcutStatus(st);
+      setStatus(
+        st.registered
+          ? `已恢复默认并注册：${st.accelerator}`
+          : st.error || "已恢复默认"
+      );
+    } catch (err) {
+      setStatus(`恢复默认失败：${err}`, true);
+    }
+  });
+}
+
+if (btnOpenSplashLog) {
+  btnOpenSplashLog.addEventListener("click", async () => {
+    const path = btnOpenSplashLog.dataset.path;
+    if (!path) return;
+    try {
+      await invoke("open_path", { path });
+      setStatus(`已打开 ${path}`);
+    } catch (err) {
+      setStatus(`打开日志失败：${err}`, true);
     }
   });
 }
@@ -538,11 +670,17 @@ async function boot() {
   await refreshPi();
   await refreshConfig();
   await refreshAutostart();
+  await refreshShortcut();
+  await refreshSplashLog();
   await listen("tools-changed", () => {
     refreshConfig();
     refreshDeps();
     refreshPi();
     refreshToolsDirs();
+    refreshSplashLog();
+  });
+  await listen("shortcut-status", (event) => {
+    applyShortcutStatus(event?.payload || event);
   });
   await listen("settings-check-update", () => {
     runUpdateCheck();
@@ -563,6 +701,7 @@ window.__QUICKBAR_SETTINGS__ = {
   applyDeps,
   applyPiStatus,
   applyToolsDirs,
+  applyShortcutStatus,
   formatProbe,
   sourceLabel,
 };
