@@ -56,6 +56,12 @@ jobs:
             wget \
             file
 
+      # Tauri build.rs requires externalBin (binaries/quickbar-cli-<host-triple>).
+      - name: Build CLI and prepare externalBin
+        run: |
+          npm run build:cli
+          npm run prepare-cli-bin
+
       - name: Cargo test (app lib)
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
@@ -105,6 +111,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+
+      # Host-only CLI for cargo test (job env QUICKBAR_UNIVERSAL=1 would otherwise lipo).
+      # Full universal CLI is prepared again inside `npm run build:universal`.
+      - name: Build CLI and prepare externalBin (host)
+        env:
+          QUICKBAR_UNIVERSAL: ""
+        run: |
+          npm run build:cli
+          npm run prepare-cli-bin
 
       # Fast unit gate on the build runner too (shared cache with universal compile).
       - name: Cargo test (app lib)

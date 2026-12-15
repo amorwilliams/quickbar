@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
  * Copy the release CLI into src-tauri/binaries/quickbar-cli-<triple>
- * so Tauri externalBin embeds it as Contents/MacOS/quickbar-cli.
+ * so Tauri externalBin embeds it (macOS Contents/MacOS/quickbar-cli, Linux too).
  *
- * Set QUICKBAR_UNIVERSAL=1 to prepare aarch64 + x86_64 triples and lipo them
- * into `quickbar-cli-universal-apple-darwin` (required for
+ * Default: host triple from `rustc -vV` (e.g. aarch64-apple-darwin,
+ * x86_64-apple-darwin, x86_64-unknown-linux-gnu) — required before
+ * `cargo test`/`tauri build` so build.rs finds the resource.
+ *
+ * Set QUICKBAR_UNIVERSAL=1 to prepare aarch64 + x86_64 Darwin triples and lipo
+ * them into `quickbar-cli-universal-apple-darwin` (required for
  * `tauri build --target universal-apple-darwin`).
  */
 import { execSync } from "node:child_process";
