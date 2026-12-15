@@ -927,7 +927,7 @@ fn resolve_splash_binary(tool: &Tool) -> Result<String, SplashError> {
         }
     }
     Err(SplashError::Message(format!(
-        "找不到 `{name}` 可执行文件。请先安装 Splash，例如：brew install splash；并确认在 PATH 中（含 /opt/homebrew/bin）"
+        "未安装 splash（找不到 `{name}`）。可在设置里安装，或执行：brew install splash"
     )))
 }
 
@@ -1074,17 +1074,7 @@ fn read_log_tail(path: &str, lines: usize) -> String {
 }
 
 fn enriched_path() -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        parts.push(format!("{}/.local/bin", home.to_string_lossy()));
-        parts.push(format!("{}/.cargo/bin", home.to_string_lossy()));
-    }
-    parts.push("/opt/homebrew/bin".into());
-    parts.push("/usr/local/bin".into());
-    if let Ok(path) = std::env::var("PATH") {
-        parts.push(path);
-    }
-    parts.join(":")
+    crate::core::platform::enriched_path()
 }
 
 fn chrono_like_now() -> String {

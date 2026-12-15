@@ -207,6 +207,18 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             let key = req_str(&params, "key")?;
             ser(daemon.config_unset(key)?)
         }
+        "deps_status" => ser(daemon.deps_status()),
+        "doctor" => ser(daemon.doctor()),
+        "deps_install" => {
+            let pkg = params
+                .get("package")
+                .and_then(|p| p.as_str())
+                .unwrap_or("splash");
+            if pkg != "splash" {
+                return Err(format!("unsupported package `{pkg}` (only splash)"));
+            }
+            ser(daemon.install_splash())
+        }
         "autostart_get" => ser(daemon.get_autostart()?),
         "autostart_set" => {
             let enabled = params

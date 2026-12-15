@@ -25,6 +25,13 @@ const btnPickDraft = document.getElementById("btn-pick-draft");
 const btnClearModels = document.getElementById("btn-clear-models");
 const btnClearDraft = document.getElementById("btn-clear-draft");
 const btnCheckUpdate = document.getElementById("btn-check-update");
+const depSplashEl = document.getElementById("dep-splash");
+const depBrewEl = document.getElementById("dep-brew");
+const depBrewHintEl = document.getElementById("dep-brew-hint");
+const depStatusEl = document.getElementById("dep-status");
+const depOutputEl = document.getElementById("dep-output");
+const btnInstallSplash = document.getElementById("btn-install-splash");
+const btnRedetect = document.getElementById("btn-redeetect");
 
 function setStatus(text, isError = false) {
   if (!statusEl) return;
@@ -62,7 +69,62 @@ function applyConfig(cfg) {
   if (modelsSourceEl) modelsSourceEl.textContent = sourceLabel(models.source);
   if (draftSourceEl) draftSourceEl.textContent = sourceLabel(draft.source);
   if (cfg.binary_found === false) {
-    setStatus("未找到 splash 可执行文件，请先 brew install splash", true);
+    setStatus("未安装 splash，可在上方依赖区一键安装", true);
+  }
+}
+
+function formatProbe(probe, missingLabel) {
+  if (!probe || !probe.found) {
+    return { text: missingLabel || "未安装", ok: false };
+  }
+  const bits = [];
+  if (probe.path) bits.push(probe.path);
+  if (probe.version) bits.push(probe.version);
+  return { text: bits.join(" · ") || "已安装", ok: true };
+}
+
+function applyDeps(deps) {
+  if (!deps) return;
+  const splash = formatProbe(deps.splash, "未安装");
+  const brew = formatProbe(deps.brew, "未安装");
+  if (depSplashEl) {
+    depSplashEl.textContent = splash.text;
+    depSplashEl.classList.toggle("ok", splash.ok);
+    depSplashEl.classList.toggle("missing", !splash.ok);
+  }
+  if (depBrewEl) {
+    depBrewEl.textContent = brew.text;
+    depBrewEl.classList.toggle("ok", brew.ok);
+    depBrewEl.classList.toggle("missing", !brew.ok);
+  }
+  if (depBrewHintEl) {
+    if (!brew.ok) {
+      depBrewHintEl.hidden = false;
+      depBrewHintEl.textContent = `需要先安装 Homebrew：${deps.brewInstallUrl || "https://brew.sh"}`;
+    } else {
+      depBrewHintEl.hidden = true;
+      depBrewHintEl.textContent = "";
+    }
+  }
+  if (btnInstallSplash) {
+    btnInstallSplash.disabled = !brew.ok || splash.ok;
+    btnInstallSplash.textContent = splash.ok ? "已安装" : "安装 Splash";
+  }
+  if (depStatusEl) {
+    depStatusEl.textContent = splash.ok
+      ? "Splash 就绪"
+      : brew.ok
+        ? "可点击安装 Splash"
+        : "请先安装 Homebrew";
+  }
+}
+
+async function refreshDeps() {
+  try {
+    const deps = await invoke("get_deps_status");
+    applyDeps(deps);
+  } catch (err) {
+    if (depStatusEl) depStatusEl.textContent = `检测失败：${err}`;
   }
 }
 
@@ -222,12 +284,55 @@ if (btnCheckUpdate) {
   btnCheckUpdate.addEventListener("click", () => runUpdateCheck());
 }
 
+if (btnRedetect) {
+  btnRedetect.addEventListener("click", async () => {
+    if (depStatusEl) depStatusEl.textContent = "重新检测中…";
+    await refreshDeps();
+    await refreshConfig();
+    setStatus("依赖检测已刷新");
+  });
+}
+
+if (btnInstallSplash) {
+  btnInstallSplash.addEventListener("click", async () => {
+    btnInstallSplash.disabled = true;
+    btnInstallSplash.textContent = "安装中…";
+    if (depStatusEl) depStatusEl.textContent = "正在 brew install splash…";
+    if (depOutputEl) {
+      depOutputEl.hidden = true;
+      depOutputEl.textContent = "";
+    }
+    setStatus("正在安装 Splash，请稍候…");
+    try {
+      const result = await invoke("install_splash_dep");
+      if (result?.deps) applyDeps(result.deps);
+      if (result?.outputTail && depOutputEl) {
+        depOutputEl.hidden = false;
+        depOutputEl.textContent = result.outputTail;
+      }
+      if (result?.ok) {
+        setStatus(result.message || "Splash 安装成功");
+        await refreshConfig();
+      } else {
+        setStatus(result?.message || "安装失败", true);
+      }
+    } catch (err) {
+      setStatus(`安装失败：${err}`, true);
+      await refreshDeps();
+    } finally {
+      await refreshDeps();
+    }
+  });
+}
+
 async function boot() {
   await refreshVersion();
+  await refreshDeps();
   await refreshConfig();
   await refreshAutostart();
   await listen("tools-changed", () => {
     refreshConfig();
+    refreshDeps();
   });
   await listen("settings-check-update", () => {
     runUpdateCheck();
@@ -245,5 +350,7 @@ boot();
 window.__QUICKBAR_SETTINGS__ = {
   applyConfig,
   applyPickResult,
+  applyDeps,
+  formatProbe,
   sourceLabel,
 };

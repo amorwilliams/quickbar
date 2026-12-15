@@ -324,6 +324,31 @@ fn open_settings_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn get_deps_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::DepsStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.deps_status())).await
+}
+
+#[tauri::command]
+async fn get_doctor_report(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::DoctorReport, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.doctor())).await
+}
+
+#[tauri::command]
+async fn install_splash_dep(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::InstallResult, String> {
+    let daemon = state.daemon.clone();
+    // brew install can take minutes — run off the UI thread.
+    blocking(move || Ok(daemon.install_splash())).await
+}
+
+#[tauri::command]
 async fn reload_tools(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<ToolView>, String> {
@@ -586,6 +611,9 @@ pub fn run() {
             clear_splash_draft_dir,
             clear_splash_models_dir,
             open_settings_window,
+            get_deps_status,
+            get_doctor_report,
+            install_splash_dep,
             reload_tools,
             pin_tool,
             unpin_tool,

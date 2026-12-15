@@ -155,3 +155,52 @@
 .settings-status.error {
   color: var(--danger);
 }
+
+.dep-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.dep-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dep-info strong {
+  font-size: 12px;
+}
+
+.dep-detail {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+.dep-detail.ok {
+  color: var(--accent);
+}
+
+.dep-detail.missing {
+  color: var(--danger);
+}
+
+.dep-output {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

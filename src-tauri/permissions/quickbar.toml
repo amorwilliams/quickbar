@@ -64,3 +64,8 @@ commands.allow = [
 identifier = "allow-settings-window"
 description = "Allows opening the settings window"
 commands.allow = ["open_settings_window"]
+
+[[permission]]
+identifier = "allow-deps"
+description = "Allows dependency doctor checks and installing Splash via Homebrew"
+commands.allow = ["get_deps_status", "get_doctor_report", "install_splash_dep"]

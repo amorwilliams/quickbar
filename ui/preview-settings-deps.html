@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Quickbar settings deps preview</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body class="settings-body">
+    <div id="mount"></div>
+    <pre id="out"></pre>
+    <script>
+      // Minimal DOM stub matching settings.html deps + footer bits used by settings.js
+      document.getElementById("mount").innerHTML = `
+        <span id="settings-version"></span>
+        <span id="dep-splash" class="dep-detail"></span>
+        <span id="dep-brew" class="dep-detail"></span>
+        <p id="dep-brew-hint" class="settings-help" hidden></p>
+        <span id="dep-status" class="path-source"></span>
+        <pre id="dep-output" class="dep-output" hidden></pre>
+        <button id="btn-install-splash" type="button">安装 Splash</button>
+        <button id="btn-redeetect" type="button">重新检测</button>
+        <span id="models-path"></span>
+        <span id="draft-path"></span>
+        <span id="models-source"></span>
+        <span id="draft-source"></span>
+        <p id="settings-status"></p>
+        <span id="update-status"></span>
+        <input id="chk-autostart" type="checkbox" />
+        <button id="btn-pick-models" type="button"></button>
+        <button id="btn-pick-draft" type="button"></button>
+        <button id="btn-clear-models" type="button"></button>
+        <button id="btn-clear-draft" type="button"></button>
+        <button id="btn-check-update" type="button"></button>
+      `;
+
+      const fails = [];
+      let depsCalls = 0;
+      const missingSplash = {
+        splash: { found: false },
+        brew: { found: true, path: "/opt/homebrew/bin/brew", version: "Homebrew 4.x" },
+        brewInstallUrl: "https://brew.sh",
+        brewInstallCmd: "curl …",
+      };
+      const installed = {
+        splash: {
+          found: true,
+          path: "/opt/homebrew/bin/splash",
+          version: "splash 0.1",
+        },
+        brew: missingSplash.brew,
+        brewInstallUrl: "https://brew.sh",
+        brewInstallCmd: "curl …",
+      };
+
+      window.__TAURI__ = {
+        core: {
+          invoke: async (cmd) => {
+            if (cmd === "get_deps_status") {
+              depsCalls += 1;
+              return depsCalls === 1 ? missingSplash : installed;
+            }
+            if (cmd === "get_splash_config") {
+              return {
+                splash_models_root: { value: null, source: "unset" },
+                splash_draft_root: { value: null, source: "unset" },
+                binary_found: depsCalls <= 1 ? false : true,
+                binary: null,
+              };
+            }
+            if (cmd === "get_app_version") return "0.2.3";
+            if (cmd === "get_autostart") return { enabled: false };
+            if (cmd === "install_splash_dep") {
+              return {
+                ok: true,
+                message: "Splash 已安装：/opt/homebrew/bin/splash",
+                outputTail: "==> Pouring splash…",
+                deps: installed,
+              };
+            }
+            throw new Error("unexpected " + cmd);
+          },
+        },
+        event: { listen: async () => () => {} },
+      };
+    </script>
+    <script src="settings.js"></script>
+    <script>
+      window.__CHECK__ = { result: "RUNNING" };
+      (async () => {
+        const out = document.getElementById("out");
+        await new Promise((r) => setTimeout(r, 50));
+        const splash = document.getElementById("dep-splash");
+        const brew = document.getElementById("dep-brew");
+        const btn = document.getElementById("btn-install-splash");
+        const hint = document.getElementById("dep-brew-hint");
+        if (!splash.classList.contains("missing")) fails.push("splash should be missing");
+        if (!brew.classList.contains("ok")) fails.push("brew should be ok");
+        if (btn.disabled) fails.push("install should be enabled when brew ok + splash missing");
+        if (!hint.hidden) fails.push("brew hint should stay hidden when brew found");
+
+        btn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        if (!splash.classList.contains("ok")) fails.push("after install splash should be ok");
+        if (btn.textContent !== "已安装") fails.push("button should say 已安装");
+        if (!btn.disabled) fails.push("button should disable when installed");
+
+        document.getElementById("btn-redeetect").click();
+        await new Promise((r) => setTimeout(r, 40));
+
+        const result = fails.length ? "FAIL: " + fails.join("; ") : "OK";
+        out.textContent = result;
+        document.title = fails.length ? "FAIL" : "OK";
+        window.__CHECK__.result = result;
+      })();
+    </script>
+  </body>
+</html>

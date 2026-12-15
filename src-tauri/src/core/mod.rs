@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod autostart;
 pub mod daemon;
+pub mod deps;
 pub mod detach;
 pub mod icons;
 pub mod ipc;
@@ -25,5 +26,6 @@ pub use registry::{load_tools, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };
+pub use deps::{deps_status, doctor_report, install_splash_via_brew, DepsStatus, DoctorReport, InstallResult};
 pub use splash::{list_models as list_splash_models, ModelListing, SplashConfigView};
 pub use status::{probe_tool_status, ToolRuntimeStatus};

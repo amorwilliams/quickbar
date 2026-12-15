@@ -58,6 +58,13 @@ enum Commands {
         #[command(subcommand)]
         action: ConfigCmd,
     },
+    /// Diagnose Splash/Homebrew/paths/daemon
+    Doctor,
+    /// Dependency status / install
+    Deps {
+        #[command(subcommand)]
+        action: DepsCmd,
+    },
     Autostart {
         /// status | on | off
         action: String,
@@ -78,6 +85,17 @@ enum ConfigCmd {
     /// Clear a key so env/YAML defaults apply again
     Unset {
         key: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum DepsCmd {
+    /// Show Splash / Homebrew detection
+    Status,
+    /// Install a dependency (currently: splash via brew)
+    Install {
+        /// Package name (splash)
+        package: String,
     },
 }
 
@@ -243,6 +261,58 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 }
             }
         },
+        Commands::Doctor => {
+            let v = client.call("doctor", json!({}))?;
+            if cli.json {
+                println!("{}", pretty(&v));
+            } else {
+                print_doctor(&v);
+            }
+        }
+        Commands::Deps { action } => match action {
+            DepsCmd::Status => {
+                let v = client.call("deps_status", json!({}))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    print_deps(&v);
+                }
+            }
+            DepsCmd::Install { package } => {
+                if package != "splash" {
+                    return Err(ApiError::Message(format!(
+                        "unsupported package `{package}` (only splash)"
+                    )));
+                }
+                eprintln!("installing splash via brew…");
+                let v = client.call("deps_install", json!({ "package": "splash" }))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let msg = v
+                        .get("message")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(if ok { "ok" } else { "failed" });
+                    if ok {
+                        println!("{msg}");
+                    } else {
+                        eprintln!("error: {msg}");
+                    }
+                    if let Some(tail) = v.get("outputTail").and_then(|x| x.as_str()) {
+                        if !tail.is_empty() {
+                            eprintln!("--- brew output (tail) ---\n{tail}");
+                        }
+                    }
+                    if let Some(deps) = v.get("deps") {
+                        print_deps(deps);
+                    }
+                    if !ok {
+                        return Err(ApiError::Message(msg.to_string()));
+                    }
+                }
+            }
+        },
         Commands::Autostart { action } => {
             let st = match action.as_str() {
                 "status" => client.call("autostart_get", json!({}))?,
@@ -318,8 +388,99 @@ fn print_config(v: &Value) {
     println!(
         "splash binary       {}{}",
         bin,
-        if bin_ok { "" } else { "  ← brew install splash" }
+        if bin_ok { "" } else { "  ← 设置里安装 / brew install splash" }
     );
+}
+
+fn print_probe(label: &str, v: &Value) {
+    let found = v.get("found").and_then(|x| x.as_bool()).unwrap_or(false);
+    let path = v.get("path").and_then(|x| x.as_str()).unwrap_or("-");
+    let ver = v.get("version").and_then(|x| x.as_str()).unwrap_or("-");
+    if found {
+        println!("{label:<10} ok  path={path}  version={ver}");
+    } else {
+        println!("{label:<10} MISSING");
+    }
+}
+
+fn print_deps(v: &Value) {
+    if let Some(s) = v.get("splash") {
+        print_probe("splash", s);
+    }
+    if let Some(b) = v.get("brew") {
+        print_probe("brew", b);
+    }
+    if !v
+        .get("brew")
+        .and_then(|b| b.get("found"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        if let Some(url) = v.get("brewInstallUrl").and_then(|x| x.as_str()) {
+            println!("brew hint  install Homebrew: {url}");
+        }
+    }
+}
+
+fn print_doctor(v: &Value) {
+    if let Some(deps) = v.get("deps") {
+        println!("== deps ==");
+        print_deps(deps);
+    }
+    if let Some(paths) = v.get("paths") {
+        println!("== paths ==");
+        let mr = paths.get("modelsRoot");
+        let dr = paths.get("draftRoot");
+        let mv = mr
+            .and_then(|m| m.get("value"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("(unset)");
+        let ms = mr
+            .and_then(|m| m.get("source"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let m_ok = paths
+            .get("modelsRootExists")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        let dv = dr
+            .and_then(|m| m.get("value"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("(unset)");
+        let ds = dr
+            .and_then(|m| m.get("source"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let d_ok = paths
+            .get("draftRootExists")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
+        println!(
+            "models     {mv}  [{ms}]  {}",
+            if m_ok { "exists" } else { "missing" }
+        );
+        println!(
+            "draft      {dv}  [{ds}]  {}",
+            if d_ok { "exists" } else { "missing" }
+        );
+    }
+    if let Some(d) = v.get("daemon") {
+        let running = d.get("running").and_then(|x| x.as_bool()).unwrap_or(false);
+        let pid = d
+            .get("pid")
+            .and_then(|x| x.as_u64())
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "-".into());
+        let sock = d.get("socket").and_then(|x| x.as_str()).unwrap_or("-");
+        println!("== daemon ==");
+        println!(
+            "daemon     {}  pid={pid}  socket={sock}",
+            if running { "up" } else { "down" }
+        );
+    }
+    if let Some(p) = v.get("prefsPath").and_then(|x| x.as_str()) {
+        println!("prefs      {p}");
+    }
 }
 
 fn pretty(v: &Value) -> String {

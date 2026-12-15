@@ -7,6 +7,7 @@ use crate::core::autostart::{
 use crate::core::icons::tool_icon_data_url;
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::registry::{load_tools, Tool, ToolRegistry, ToolType};
+use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult};
 use crate::core::splash::{self, ModelListing, SplashConfigView};
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
 use parking_lot::RwLock;
@@ -188,6 +189,23 @@ impl Daemon {
         self.splash_config(None)
     }
 
+    pub fn deps_status(&self) -> DepsStatus {
+        deps::deps_status()
+    }
+
+    pub fn doctor(&self) -> DoctorReport {
+        let tool = self.registry.read().get("splash").cloned();
+        deps::doctor_report(tool.as_ref())
+    }
+
+    pub fn install_splash(&self) -> InstallResult {
+        let result = deps::install_splash_via_brew();
+        if result.ok {
+            self.bump();
+        }
+        result
+    }
+
     pub fn run(
         &self,
         tool_id: &str,
@@ -335,7 +353,7 @@ fn tool_view(
             let cfg = splash::splash_config_view(tool);
             if !cfg.binary_found {
                 models_hint = Some(
-                    "找不到 splash 可执行文件。请先安装：brew install splash".into(),
+                    "未安装 splash。请打开设置安装，或执行：brew install splash".into(),
                 );
             }
         }

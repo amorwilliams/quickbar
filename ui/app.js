@@ -213,10 +213,14 @@ function renderTools(tools) {
         })
         .join("");
 
-      const modelsHint =
-        tool.models_hint && !(tool.models || []).length
-          ? `<p class="models-hint">${escapeHtml(tool.models_hint)} <span class="hint-link" data-open-settings>打开设置选择模型目录</span></p>`
-          : "";
+      const modelsHint = (() => {
+        if (!tool.models_hint || (tool.models || []).length) return "";
+        const hint = String(tool.models_hint);
+        const linkLabel = /未安装\s*splash|找不到.*splash/i.test(hint)
+          ? "打开设置安装 Splash"
+          : "打开设置选择模型目录";
+        return `<p class="models-hint">${escapeHtml(hint)} <span class="hint-link" data-open-settings>${linkLabel}</span></p>`;
+      })();
 
       const otherActions = (tool.actions || [])
         .filter((a) => a.id !== "start")
