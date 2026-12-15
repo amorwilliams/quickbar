@@ -16,6 +16,8 @@ pub const BREW_INSTALL_CMD: &str =
 pub const SPLASH_BREW_FORMULA: &str = "incoai/tap/splash";
 pub const SPLASH_BREW_TAP: &str = "incoai/tap";
 pub const SPLASH_BREW_INSTALL_CMD: &str = "brew install incoai/tap/splash";
+/// Homebrew formula requires Apple silicon + macOS Tahoe (26)+.
+pub const SPLASH_BREW_MIN_MACOS_MAJOR: u32 = 26;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,19 @@ pub struct BinaryProbe {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostPlatform {
+    pub os: String,
+    pub arch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
+    /// Whether `brew install incoai/tap/splash` is expected to work on this host.
+    pub splash_brew_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub splash_brew_blocker: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DepsStatus {
     pub splash: BinaryProbe,
     pub brew: BinaryProbe,
@@ -36,6 +51,7 @@ pub struct DepsStatus {
     pub brew_install_cmd: String,
     /// Correct Homebrew install command for Splash (`brew install incoai/tap/splash`).
     pub splash_install_cmd: String,
+    pub platform: HostPlatform,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -145,6 +161,83 @@ pub fn probe_brew() -> BinaryProbe {
     }
 }
 
+fn macos_product_version() -> Option<String> {
+    let output = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let v = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+fn parse_major_version(ver: &str) -> Option<u32> {
+    ver.split('.').next()?.parse().ok()
+}
+
+pub fn probe_host_platform() -> HostPlatform {
+    let arch = std::env::consts::ARCH.to_string();
+    #[cfg(target_os = "macos")]
+    {
+        let os_version = macos_product_version();
+        let major = os_version.as_deref().and_then(parse_major_version);
+        let is_arm = arch == "aarch64" || arch == "arm64";
+        let (splash_brew_supported, splash_brew_blocker) = if !is_arm {
+            (
+                false,
+                Some(
+                    "Splash 的 Homebrew formula 仅支持 Apple silicon（arm64），当前架构无法用 brew 安装"
+                        .into(),
+                ),
+            )
+        } else if major.is_some_and(|m| m < SPLASH_BREW_MIN_MACOS_MAJOR) {
+            (
+                false,
+                Some(format!(
+                    "Splash 的 Homebrew formula 要求 macOS >= {SPLASH_BREW_MIN_MACOS_MAJOR}（当前 {}）；请升级系统，或从官网/源码手动安装 splash",
+                    os_version.as_deref().unwrap_or("未知")
+                )),
+            )
+        } else if major.is_none() {
+            (
+                true,
+                Some("未能读取 macOS 版本；若 brew 安装失败，请确认系统为 macOS 26+ / arm64".into()),
+            )
+        } else {
+            (true, None)
+        };
+        return HostPlatform {
+            os: "macos".into(),
+            arch: if is_arm {
+                "arm64".into()
+            } else {
+                arch
+            },
+            os_version,
+            splash_brew_supported,
+            splash_brew_blocker,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        HostPlatform {
+            os: std::env::consts::OS.into(),
+            arch,
+            os_version: None,
+            splash_brew_supported: false,
+            splash_brew_blocker: Some(
+                "Splash 的 Homebrew 安装目前仅支持 macOS Apple silicon".into(),
+            ),
+        }
+    }
+}
+
 pub fn deps_status() -> DepsStatus {
     DepsStatus {
         splash: probe_splash("splash"),
@@ -152,6 +245,7 @@ pub fn deps_status() -> DepsStatus {
         brew_install_url: BREW_INSTALL_URL.into(),
         brew_install_cmd: BREW_INSTALL_CMD.into(),
         splash_install_cmd: SPLASH_BREW_INSTALL_CMD.into(),
+        platform: probe_host_platform(),
     }
 }
 
@@ -255,20 +349,129 @@ fn looks_like_missing_formula(text: &str) -> bool {
         || lower.contains("no formulae found")
         || lower.contains("did you mean")
         || lower.contains("is not tapped")
-        || (lower.contains("error:") && lower.contains("formula"))
+        || (lower.contains("error:") && lower.contains("formula") && !lower.contains("incoai/tap"))
 }
 
-fn friendly_install_failure(exit: i32, combined: &str) -> String {
-    let hint = format!("请改用：{SPLASH_BREW_INSTALL_CMD}（Splash 在第三方 tap incoai/tap，不在 homebrew-core）");
-    if looks_like_missing_formula(combined) {
-        format!("找不到 Splash formula（exit {exit}）。{hint}")
-    } else {
-        format!("{SPLASH_BREW_INSTALL_CMD} 失败（exit {exit}）。{hint}")
+fn brew_error_lines(text: &str, max_lines: usize) -> String {
+    let mut hits: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter(|l| {
+            let lower = l.to_ascii_lowercase();
+            lower.starts_with("error:")
+                || lower.starts_with("warning:")
+                || lower.starts_with("fatal:")
+                || lower.contains("macos")
+                || lower.contains("requires")
+                || lower.contains("permission denied")
+                || lower.contains("could not resolve")
+                || lower.contains("failed to download")
+                || lower.contains("already installed")
+                || lower.contains("x86_64")
+                || lower.contains("arm64")
+        })
+        .collect();
+    if hits.is_empty() {
+        return tail_lines(text, max_lines.min(12));
     }
+    if hits.len() > max_lines {
+        hits = hits[hits.len() - max_lines..].to_vec();
+    }
+    hits.join("\n")
+}
+
+fn diagnose_brew_failure(combined: &str, platform: &HostPlatform) -> Option<String> {
+    let lower = combined.to_ascii_lowercase();
+    if !platform.splash_brew_supported {
+        return platform.splash_brew_blocker.clone();
+    }
+    if lower.contains("macos")
+        && (lower.contains(">= 26")
+            || lower.contains("greater than or equal")
+            || lower.contains("requires macos"))
+    {
+        return Some(format!(
+            "当前系统不满足 Splash formula 的 macOS >= {SPLASH_BREW_MIN_MACOS_MAJOR} 要求；请升级 macOS，或手动安装 splash"
+        ));
+    }
+    if (lower.contains("arm64") && (lower.contains("require") || lower.contains("only")))
+        || lower.contains("not supported on this architecture")
+        || (lower.contains("x86_64") && lower.contains("unsupported"))
+    {
+        return Some("当前架构不满足 Splash formula 的 arm64 要求".into());
+    }
+    if lower.contains("permission denied") || lower.contains("operation not permitted") {
+        return Some("权限不足：请检查 Homebrew 目录权限，或在「终端」中手动执行安装命令".into());
+    }
+    if lower.contains("could not resolve host")
+        || lower.contains("failed to download")
+        || lower.contains("curl:")
+        || lower.contains("proxy")
+        || lower.contains("connection refused")
+        || lower.contains("timed out")
+        || lower.contains("network is unreachable")
+    {
+        return Some("网络/代理异常：请检查网络后重试，或配置好 Homebrew 可用的代理".into());
+    }
+    if lower.contains("already installed") {
+        return Some(
+            "Homebrew 显示已安装，但 PATH 里找不到 splash；请确认 /opt/homebrew/bin 在 PATH，或重开 Quickbar"
+                .into(),
+        );
+    }
+    None
+}
+
+fn friendly_install_failure(exit: i32, combined: &str, platform: &HostPlatform) -> String {
+    let brew_bits = brew_error_lines(combined, 6);
+    let mut parts = vec![format!("{SPLASH_BREW_INSTALL_CMD} 失败（exit {exit}）")];
+    if !brew_bits.is_empty() {
+        parts.push(format!("brew：{}", brew_bits.replace('\n', " | ")));
+    }
+    if let Some(diag) = diagnose_brew_failure(combined, platform) {
+        parts.push(diag);
+    } else if looks_like_missing_formula(combined)
+        && !combined.to_ascii_lowercase().contains("incoai/tap/splash")
+    {
+        parts.push(format!(
+            "若你手动敲的是 `brew install splash`，请改用：{SPLASH_BREW_INSTALL_CMD}（第三方 tap）"
+        ));
+    }
+    parts.join("。")
 }
 
 pub fn install_splash_via_brew() -> InstallResult {
-    let brew = probe_brew();
+    let deps_now = deps_status();
+    if deps_now.splash.found {
+        return InstallResult {
+            ok: true,
+            message: format!(
+                "Splash 已安装：{}",
+                deps_now.splash.path.as_deref().unwrap_or("splash")
+            ),
+            output_tail: String::new(),
+            deps: deps_now,
+        };
+    }
+
+    let platform = deps_now.platform.clone();
+    if !platform.splash_brew_supported {
+        return InstallResult {
+            ok: false,
+            message: platform
+                .splash_brew_blocker
+                .clone()
+                .unwrap_or_else(|| "当前系统不支持通过 Homebrew 安装 Splash".into()),
+            output_tail: format!(
+                "要求：arm64 + macOS >= {SPLASH_BREW_MIN_MACOS_MAJOR}\n当前：{} / {:?}",
+                platform.arch, platform.os_version
+            ),
+            deps: deps_now,
+        };
+    }
+
+    let brew = deps_now.brew.clone();
     if !brew.found {
         return InstallResult {
             ok: false,
@@ -276,7 +479,7 @@ pub fn install_splash_via_brew() -> InstallResult {
                 "未找到 Homebrew，无法安装 Splash。请先安装 Homebrew：{BREW_INSTALL_URL}"
             ),
             output_tail: format!("提示命令：\n{BREW_INSTALL_CMD}\n然后：\n{SPLASH_BREW_INSTALL_CMD}"),
-            deps: deps_status(),
+            deps: deps_now,
         };
     }
     let brew_path = brew.path.clone().unwrap_or_else(|| "brew".into());
@@ -351,7 +554,7 @@ pub fn install_splash_via_brew() -> InstallResult {
     } else {
         InstallResult {
             ok: false,
-            message: friendly_install_failure(last_code, &combined),
+            message: friendly_install_failure(last_code, &combined, &platform),
             output_tail: tail,
             deps,
         }
@@ -413,12 +616,58 @@ mod tests {
     }
 
     #[test]
-    fn missing_formula_hint_mentions_tap() {
+    fn missing_formula_hint_mentions_tap_only_when_wrong_formula() {
+        let platform = HostPlatform {
+            os: "macos".into(),
+            arch: "arm64".into(),
+            os_version: Some("26.0".into()),
+            splash_brew_supported: true,
+            splash_brew_blocker: None,
+        };
         let msg = friendly_install_failure(
             1,
             "Error: No available formula with the name \"splash\". Did you mean espflash?",
+            &platform,
         );
         assert!(msg.contains("incoai/tap/splash"));
-        assert!(msg.contains("找不到") || msg.contains("formula"));
+        assert!(msg.contains("请改用") || msg.contains("第三方"));
+    }
+
+    #[test]
+    fn correct_formula_failure_includes_brew_error_not_reuse_hint() {
+        let platform = HostPlatform {
+            os: "macos".into(),
+            arch: "arm64".into(),
+            os_version: Some("15.0".into()),
+            splash_brew_supported: false,
+            splash_brew_blocker: Some("macOS too old".into()),
+        };
+        let msg = friendly_install_failure(
+            1,
+            "Error: splash: unknown or unsupported macOS version: :15.0\nSplashmacos requires macOS >= 26",
+            &platform,
+        );
+        assert!(msg.contains("Error:") || msg.contains("macOS"));
+        assert!(!msg.contains("请改用"));
+        assert!(msg.contains("macOS") || msg.contains("升级"));
+    }
+
+    #[test]
+    fn already_installed_probe_short_circuits_install() {
+        let st = deps_status();
+        if !st.splash.found {
+            return;
+        }
+        let result = install_splash_via_brew();
+        assert!(result.ok);
+        assert!(result.message.contains("已安装"));
+        assert!(result.output_tail.is_empty() || result.deps.splash.found);
+    }
+
+    #[test]
+    fn platform_probe_reports_arch() {
+        let p = probe_host_platform();
+        assert!(!p.arch.is_empty());
+        assert!(!p.os.is_empty());
     }
 }

@@ -103,26 +103,40 @@ function applyDeps(deps) {
     depBrewEl.classList.toggle("ok", brew.ok);
     depBrewEl.classList.toggle("missing", !brew.ok);
   }
+  const platform = deps.platform || {};
+  const brewSupported = platform.splashBrewSupported !== false;
+  const blocker = platform.splashBrewBlocker || "";
   if (depBrewHintEl) {
     if (!brew.ok) {
       depBrewHintEl.hidden = false;
       depBrewHintEl.textContent = `需要先安装 Homebrew：${deps.brewInstallUrl || "https://brew.sh"}`;
+    } else if (!brewSupported && blocker) {
+      depBrewHintEl.hidden = false;
+      depBrewHintEl.textContent = blocker;
     } else {
       depBrewHintEl.hidden = true;
       depBrewHintEl.textContent = "";
     }
   }
   if (btnInstallSplash) {
-    btnInstallSplash.disabled = !brew.ok || splash.ok;
-    btnInstallSplash.textContent = splash.ok ? "已安装" : "安装 Splash";
+    const canInstall = brew.ok && !splash.ok && brewSupported;
+    btnInstallSplash.disabled = !canInstall;
+    btnInstallSplash.textContent = splash.ok
+      ? "已安装"
+      : !brewSupported
+        ? "无法用 brew 安装"
+        : "安装 Splash";
   }
   if (depStatusEl) {
     const installCmd = deps.splashInstallCmd || "brew install incoai/tap/splash";
+    const platBits = [platform.arch, platform.osVersion].filter(Boolean).join(" · ");
     depStatusEl.textContent = splash.ok
       ? "Splash 就绪"
-      : brew.ok
-        ? `可点击安装（${installCmd}）`
-        : "请先安装 Homebrew";
+      : !brew.ok
+        ? "请先安装 Homebrew"
+        : !brewSupported
+          ? blocker || "当前系统不支持 brew 安装 Splash"
+          : `可点击安装（${installCmd}${platBits ? ` · ${platBits}` : ""}）`;
   }
 }
 
@@ -411,9 +425,14 @@ if (btnInstallSplash) {
     try {
       const result = await invoke("install_splash_dep");
       if (result?.deps) applyDeps(result.deps);
-      if (result?.outputTail && depOutputEl) {
-        depOutputEl.hidden = false;
-        depOutputEl.textContent = result.outputTail;
+      if (depOutputEl) {
+        const chunks = [];
+        if (result?.message) chunks.push(result.message);
+        if (result?.outputTail) chunks.push(result.outputTail);
+        if (chunks.length) {
+          depOutputEl.hidden = false;
+          depOutputEl.textContent = chunks.join("\n\n");
+        }
       }
       if (result?.ok) {
         setStatus(result.message || "Splash 安装成功");
@@ -423,6 +442,10 @@ if (btnInstallSplash) {
       }
     } catch (err) {
       setStatus(`安装失败：${err}`, true);
+      if (depOutputEl) {
+        depOutputEl.hidden = false;
+        depOutputEl.textContent = String(err);
+      }
       await refreshDeps();
     } finally {
       await refreshDeps();

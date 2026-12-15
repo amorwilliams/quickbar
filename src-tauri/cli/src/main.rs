@@ -453,6 +453,21 @@ fn print_deps(v: &Value) {
             .unwrap_or("brew install incoai/tap/splash");
         println!("splash hint  {cmd}");
     }
+    if let Some(plat) = v.get("platform") {
+        let arch = plat.get("arch").and_then(|x| x.as_str()).unwrap_or("?");
+        let ver = plat
+            .get("osVersion")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let ok = plat
+            .get("splashBrewSupported")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(true);
+        println!("platform   {arch}  macos={ver}  brew_splash={}", if ok { "ok" } else { "unsupported" });
+        if let Some(b) = plat.get("splashBrewBlocker").and_then(|x| x.as_str()) {
+            println!("platform!  {b}");
+        }
+    }
     if !v
         .get("brew")
         .and_then(|b| b.get("found"))

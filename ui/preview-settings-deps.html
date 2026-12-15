@@ -35,11 +35,19 @@
 
       const fails = [];
       let depsCalls = 0;
+      const platformOk = {
+        os: "macos",
+        arch: "arm64",
+        osVersion: "26.5.1",
+        splashBrewSupported: true,
+      };
       const missingSplash = {
         splash: { found: false },
         brew: { found: true, path: "/opt/homebrew/bin/brew", version: "Homebrew 4.x" },
         brewInstallUrl: "https://brew.sh",
         brewInstallCmd: "curl …",
+        splashInstallCmd: "brew install incoai/tap/splash",
+        platform: platformOk,
       };
       const installed = {
         splash: {
@@ -50,6 +58,8 @@
         brew: missingSplash.brew,
         brewInstallUrl: "https://brew.sh",
         brewInstallCmd: "curl …",
+        splashInstallCmd: "brew install incoai/tap/splash",
+        platform: platformOk,
       };
 
       window.__TAURI__ = {
