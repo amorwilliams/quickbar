@@ -7,6 +7,8 @@
 #   - emoji：🔧
 id: my-tool
 name: 我的工具
+# 可选：面板分组标题；省略则归入「其他」
+group: 示例
 icon: ✨
 type: command
 actions:

@@ -48,6 +48,9 @@ pub struct Daemon {
 pub struct ToolView {
     pub id: String,
     pub name: String,
+    /// Panel group from YAML (`group`); omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
@@ -774,9 +777,15 @@ fn tool_view(
         .collect();
 
     let icon = resolve_tool_icon(tool, tools_dir);
+    let group = tool
+        .group
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let mut view = ToolView {
         id: tool.id.clone(),
         name: tool.name.clone(),
+        group,
         icon: tool.icon.clone(),
         icon_url: icon.url,
         icon_glyph: icon.glyph,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Headless checks: action keyboard focus, action search Enter, session order freeze.
+ * Headless checks: action keyboard focus, collapse/groups, session freeze, resize, scrollbars.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,11 +22,52 @@ assert(appJs.includes("sessionOrder"), "sessionOrder missing");
 assert(appJs.includes("kb-focused"), "kb-focused missing");
 assert(appJs.includes("collectActionMatches"), "collectActionMatches missing");
 assert(appJs.includes("forceReorder"), "forceReorder missing");
+assert(appJs.includes("groupToolsInOrder"), "groupToolsInOrder missing");
+assert(appJs.includes("setToolExpanded"), "setToolExpanded missing");
+assert(appJs.includes("schedulePanelResize"), "schedulePanelResize missing");
+assert(appJs.includes("resize_panel"), "resize_panel invoke missing");
+assert(appJs.includes("quickbar.toolExpanded"), "toolExpanded storage key missing");
 console.log("PASS app.js panel UX symbols");
 
 const styles = readFileSync(join(root, "ui/styles.css"), "utf8");
 assert(styles.includes(".kb-focused"), "styles missing kb-focused");
-console.log("PASS styles kb-focused");
+assert(styles.includes("scrollbar-width: thin"), "styles missing thin scrollbar");
+assert(styles.includes("::-webkit-scrollbar"), "styles missing webkit scrollbar");
+assert(styles.includes(".tool-group"), "styles missing tool-group");
+assert(styles.includes(".tool.collapsed"), "styles missing tool.collapsed");
+console.log("PASS styles collapse/groups/scrollbar");
+
+const settingsCss = readFileSync(join(root, "ui/settings.css"), "utf8");
+assert(
+  settingsCss.includes("scrollbar-width: thin") || styles.includes("scrollbar-width: thin"),
+  "settings/panel missing thin scrollbar"
+);
+console.log("PASS settings scrollbar");
+
+const indexHtml = readFileSync(join(root, "ui/index.html"), "utf8");
+assert(indexHtml.includes("btn-expand-toggle"), "index missing expand toggle");
+
+const rustLib = readFileSync(join(root, "src-tauri/src/lib.rs"), "utf8");
+assert(rustLib.includes("fn resize_panel"), "lib.rs missing resize_panel");
+assert(rustLib.includes("LogicalSize"), "lib.rs missing LogicalSize");
+
+const yamlFiles = [
+  ["tools/splash.yaml", "AI"],
+  ["tools/system/tool.yaml", "系统"],
+  ["tools/links/tool.yaml", "链接"],
+  ["tools/test/tool.yaml", "测试"],
+];
+for (const [rel, group] of yamlFiles) {
+  const y = readFileSync(join(root, rel), "utf8");
+  assert(y.includes(`group: ${group}`), `${rel} missing group: ${group}`);
+}
+console.log("PASS builtin tool groups");
+
+const registry = readFileSync(join(root, "src-tauri/src/core/registry.rs"), "utf8");
+assert(registry.includes("pub group:"), "Tool missing group field");
+const daemon = readFileSync(join(root, "src-tauri/src/core/daemon.rs"), "utf8");
+assert(daemon.includes("pub group:"), "ToolView missing group field");
+console.log("PASS Rust group field");
 
 async function domCheck() {
   let playwright;
@@ -86,7 +127,7 @@ async function domCheck() {
   await page.waitForFunction(
     () => window.__CHECK__?.result && window.__CHECK__.result !== "RUNNING",
     null,
-    { timeout: 10000 }
+    { timeout: 15000 }
   );
   const result = await page.evaluate(() => window.__CHECK__.result);
   await browser.close();

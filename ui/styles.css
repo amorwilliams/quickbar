@@ -19,6 +19,30 @@
   box-sizing: border-box;
 }
 
+/* Thin scrollbars (panel + shared) — do not inflate content padding. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(154, 163, 181, 0.45) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(154, 163, 181, 0.35);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(154, 163, 181, 0.55);
+}
+
 html,
 body {
   margin: 0;
@@ -208,6 +232,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
 }
 
 .empty {
@@ -215,6 +240,64 @@ body {
   font-size: 12px;
   text-align: center;
   margin: 16px 8px;
+}
+
+.tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.group-header:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.group-chevron {
+  width: 12px;
+  flex-shrink: 0;
+  font-size: 9px;
+  opacity: 0.8;
+}
+
+.group-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.group-count {
+  flex-shrink: 0;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-group.collapsed .group-body {
+  display: none;
+}
+
+.group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .tool {
@@ -229,7 +312,37 @@ body {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.tool:not(.collapsed) .tool-row {
   margin-bottom: 6px;
+}
+
+.tool.collapsed .tool-body {
+  display: none;
+}
+
+.collapse-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.collapse-btn:hover {
+  background: var(--btn);
+  color: var(--text);
+}
+
+.tool-header {
+  cursor: default;
 }
 
 .pin-btn,
@@ -297,6 +410,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 1.25;
+  cursor: pointer;
 }
 
 .tool.hidden-by-search {

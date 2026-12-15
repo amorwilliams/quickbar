@@ -1,11 +1,16 @@
 const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
 const settingsBtn = document.getElementById("btn-settings");
+const expandToggleBtn = document.getElementById("btn-expand-toggle");
 const footerNote = document.getElementById("footer-note");
 const appVersionEl = document.getElementById("app-version");
 const updateBtn = document.getElementById("btn-update");
 const searchInput = document.getElementById("search-input");
 const toastEl = document.getElementById("toast");
+
+const LS_TOOL_EXPANDED = "quickbar.toolExpanded";
+const LS_GROUP_COLLAPSED = "quickbar.groupCollapsed";
+const OTHER_GROUP = "其他";
 
 /** @type {{ available: boolean, version?: string } | null} */
 let pendingUpdate = null;
@@ -41,6 +46,85 @@ let sessionOrder = null;
 /** Allow next refresh() to adopt daemon sort (panel reopen / pin-move / set change). */
 let forceReorder = false;
 const FALLBACK_REFRESH_MS = 45000;
+
+/** toolId -> false means collapsed; missing/true = expanded (default). */
+let toolExpandedMap = loadJsonMap(LS_TOOL_EXPANDED);
+/** groupName -> true means collapsed. */
+let groupCollapsedMap = loadJsonMap(LS_GROUP_COLLAPSED);
+/** @type {ReturnType<typeof setTimeout> | null} */
+let resizeTimer = null;
+/** Last resize_panel args (for headless asserts). */
+let lastResizePanel = null;
+
+function loadJsonMap(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const o = JSON.parse(raw);
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveJsonMap(key, map) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function isToolExpanded(toolId) {
+  return toolExpandedMap[toolId] !== false;
+}
+
+function setToolExpanded(toolId, expanded) {
+  if (expanded) delete toolExpandedMap[toolId];
+  else toolExpandedMap[toolId] = false;
+  saveJsonMap(LS_TOOL_EXPANDED, toolExpandedMap);
+}
+
+function isGroupCollapsed(name) {
+  return !!groupCollapsedMap[name];
+}
+
+function setGroupCollapsed(name, collapsed) {
+  if (collapsed) groupCollapsedMap[name] = true;
+  else delete groupCollapsedMap[name];
+  saveJsonMap(LS_GROUP_COLLAPSED, groupCollapsedMap);
+}
+
+function toolGroupName(tool) {
+  const g = String(tool?.group || "").trim();
+  return g || OTHER_GROUP;
+}
+
+/**
+ * Group tools in session order. Group order = first appearance;「其他」always last.
+ * @param {any[]} tools
+ * @returns {{ name: string, tools: any[] }[]}
+ */
+function groupToolsInOrder(tools) {
+  /** @type {Map<string, any[]>} */
+  const map = new Map();
+  const other = [];
+  for (const t of tools) {
+    const name = toolGroupName(t);
+    if (name === OTHER_GROUP) {
+      other.push(t);
+      continue;
+    }
+    if (!map.has(name)) map.set(name, []);
+    map.get(name).push(t);
+  }
+  const groups = [...map.entries()].map(([name, items]) => ({
+    name,
+    tools: items,
+  }));
+  if (other.length) groups.push({ name: OTHER_GROUP, tools: other });
+  return groups;
+}
 
 function invoke(cmd, args = {}) {
   const api = window.__TAURI__;
@@ -165,28 +249,32 @@ function toolMatches(tool, q) {
 }
 
 /** Action / model buttons (+ optional log) for a tool, in display order. */
-function actionTargets(tool) {
+function actionTargets(tool, { visibleOnly = false } = {}) {
   /** @type {{ key: string, actionId: string, model?: string, kind: string, label: string }[]} */
   const out = [];
-  for (const m of tool.models || []) {
-    out.push({
-      key: `start:${m.id}`,
-      actionId: "start",
-      model: m.id,
-      kind: "model",
-      label: m.label || m.id,
-    });
+  const expanded = isToolExpanded(tool.id);
+  if (!visibleOnly || expanded) {
+    for (const m of tool.models || []) {
+      out.push({
+        key: `start:${m.id}`,
+        actionId: "start",
+        model: m.id,
+        kind: "model",
+        label: m.label || m.id,
+      });
+    }
+    for (const a of tool.actions || []) {
+      if (a.id === "start") continue;
+      out.push({
+        key: a.id,
+        actionId: a.id,
+        model: a.model || undefined,
+        kind: "action",
+        label: a.label || a.id,
+      });
+    }
   }
-  for (const a of tool.actions || []) {
-    if (a.id === "start") continue;
-    out.push({
-      key: a.id,
-      actionId: a.id,
-      model: a.model || undefined,
-      kind: "action",
-      label: a.label || a.id,
-    });
-  }
+  // Log stays on the title row when collapsed.
   if (tool.log_path) {
     out.push({
       key: "log",
@@ -196,6 +284,11 @@ function actionTargets(tool) {
     });
   }
   return out;
+}
+
+/** Keyboard-focusable targets for the current expand state. */
+function focusableActionTargets(tool) {
+  return actionTargets(tool, { visibleOnly: true });
 }
 
 /**
@@ -268,11 +361,18 @@ function syncSearchMode(opts = {}) {
       actionMatchIndex = 0;
     }
     const hit = actionMatchList[actionMatchIndex];
+    const tool = lastTools.find((t) => t.id === hit.toolId);
+    // Action search auto-expands the matched tool + its group.
+    if (tool) {
+      setGroupCollapsed(toolGroupName(tool), false);
+      setToolExpanded(hit.toolId, true);
+    } else {
+      setToolExpanded(hit.toolId, true);
+    }
     const visible = visibleTools();
     selectedIndex = visible.findIndex((t) => t.id === hit.toolId);
-    const tool = lastTools.find((t) => t.id === hit.toolId);
     if (tool) {
-      const targets = actionTargets(tool);
+      const targets = focusableActionTargets(tool);
       selectedActionIndex = targets.findIndex((t) => t.key === hit.key);
       if (selectedActionIndex < 0) selectedActionIndex = 0;
     }
@@ -290,7 +390,12 @@ function syncSearchMode(opts = {}) {
 
 function visibleTools() {
   const q = searchQuery.trim().toLowerCase();
-  return lastTools.filter((t) => toolMatches(t, q));
+  return lastTools.filter((t) => {
+    if (!toolMatches(t, q)) return false;
+    // Skip tools inside a collapsed group for keyboard nav.
+    if (isGroupCollapsed(toolGroupName(t))) return false;
+    return true;
+  });
 }
 
 function clampSelectedIndex() {
@@ -303,12 +408,18 @@ function clampSelectedIndex() {
   if (selectedIndex < 0) selectedIndex = 0;
   if (selectedIndex >= n) selectedIndex = n - 1;
   const tool = visibleTools()[selectedIndex];
-  const targets = actionTargets(tool);
+  const targets = focusableActionTargets(tool);
   if (!targets.length) {
     selectedActionIndex = -1;
     return;
   }
-  if (selectedActionIndex < 0) selectedActionIndex = defaultActionIndex(tool);
+  if (selectedActionIndex < 0) {
+    selectedActionIndex = isToolExpanded(tool.id)
+      ? defaultActionIndex(tool)
+      : targets.findIndex((t) => t.kind === "log") >= 0
+        ? targets.findIndex((t) => t.kind === "log")
+        : 0;
+  }
   if (selectedActionIndex >= targets.length) {
     selectedActionIndex = targets.length - 1;
   }
@@ -334,7 +445,9 @@ function moveSelection(delta) {
     selectedIndex = (selectedIndex + delta + n) % n;
   }
   const tool = visibleTools()[selectedIndex];
-  selectedActionIndex = defaultActionIndex(tool);
+  selectedActionIndex = isToolExpanded(tool.id)
+    ? defaultActionIndex(tool)
+    : 0;
   applySelectionHighlight();
   scrollSelectedIntoView();
 }
@@ -348,7 +461,13 @@ function moveActionSelection(delta) {
   if (!visible.length) return;
   clampSelectedIndex();
   const tool = visible[selectedIndex];
-  const targets = actionTargets(tool);
+  if (!isToolExpanded(tool.id) && delta > 0) {
+    setToolExpanded(tool.id, true);
+    selectedActionIndex = defaultActionIndex(tool);
+    renderTools(lastTools);
+    return;
+  }
+  const targets = focusableActionTargets(tool);
   if (!targets.length) return;
   if (selectedActionIndex < 0) selectedActionIndex = 0;
   selectedActionIndex =
@@ -364,9 +483,31 @@ function currentFocusKey() {
   const visible = visibleTools();
   if (!visible.length || selectedIndex < 0) return null;
   const tool = visible[selectedIndex];
-  const targets = actionTargets(tool);
+  const targets = focusableActionTargets(tool);
   if (selectedActionIndex < 0 || selectedActionIndex >= targets.length) return null;
   return targets[selectedActionIndex].key;
+}
+
+function toggleSelectedToolExpanded() {
+  const visible = visibleTools();
+  if (!visible.length || selectedIndex < 0) return;
+  const tool = visible[selectedIndex];
+  const next = !isToolExpanded(tool.id);
+  setToolExpanded(tool.id, next);
+  if (next) selectedActionIndex = defaultActionIndex(tool);
+  else selectedActionIndex = 0;
+  renderTools(lastTools);
+}
+
+function setAllToolsExpanded(expanded) {
+  for (const t of lastTools) {
+    setToolExpanded(t.id, expanded);
+  }
+  renderTools(lastTools);
+}
+
+function anyToolCollapsed() {
+  return lastTools.some((t) => !isToolExpanded(t.id));
 }
 
 function applySelectionHighlight() {
@@ -411,6 +552,7 @@ function runSelectedAction() {
   if (actionMatchList && actionMatchList.length) {
     const hit = actionMatchList[actionMatchIndex];
     if (!hit) return;
+    setToolExpanded(hit.toolId, true);
     onAction(hit.toolId, hit.actionId, hit.model);
     return;
   }
@@ -422,7 +564,23 @@ function runSelectedAction() {
       ? visible[selectedIndex]
       : visible[0];
   if (!tool) return;
-  const targets = actionTargets(tool);
+  // Collapsed: Enter runs the default action (does not force-expand).
+  if (!isToolExpanded(tool.id)) {
+    const targets = focusableActionTargets(tool);
+    const t =
+      selectedActionIndex >= 0 && selectedActionIndex < targets.length
+        ? targets[selectedActionIndex]
+        : null;
+    if (t?.kind === "log") {
+      openLog(tool.log_path);
+      return;
+    }
+    const def = defaultAction(tool);
+    if (!def) return;
+    onAction(tool.id, def.actionId, def.model);
+    return;
+  }
+  const targets = focusableActionTargets(tool);
   if (!targets.length) {
     const def = defaultAction(tool);
     if (!def) return;
@@ -478,6 +636,132 @@ function applySessionOrder(tools, { reset = false } = {}) {
   return ordered;
 }
 
+function renderToolCard(tool, { hide, selectedId, focusKey }) {
+  const busy = tool.busy || loading.has(tool.id);
+  const activeKey = loading.get(tool.id);
+  const progress = progressStatus(tool, activeKey);
+  const statusText = progress ? progress.text : shortStatus(tool);
+  const statusTitle = progress
+    ? progress.title
+    : statusTooltip(tool, statusText);
+  const dotKind = progress ? progress.kind : tool.status?.kind;
+  const dotClass = statusClass(dotKind, progress ? null : tool.status);
+  const errText = errors.get(tool.id) || "";
+  const pinned = !!tool.pinned;
+  const expanded = isToolExpanded(tool.id);
+  const kb =
+    !hide && selectedId && tool.id === selectedId ? " kb-selected" : "";
+  const pinControls = pinned
+    ? `<span class="pin-controls">
+            <button type="button" class="pin-move" tabindex="-1" data-move="up" data-tool="${escapeAttr(
+              tool.id
+            )}" title="上移">↑</button>
+            <button type="button" class="pin-move" tabindex="-1" data-move="down" data-tool="${escapeAttr(
+              tool.id
+            )}" title="下移">↓</button>
+          </span>`
+    : "";
+
+  const modelBtns = (tool.models || [])
+    .map((m) => {
+      const key = `start:${m.id}`;
+      const isLoading = busy && activeKey === key;
+      const active = m.active ? " active" : "";
+      const disabled = busy ? "disabled" : "";
+      const focused =
+        !hide && selectedId === tool.id && focusKey === key
+          ? " kb-focused"
+          : "";
+      const cls = `action-btn model-btn${active}${isLoading ? " loading" : ""}${focused}`;
+      const short = shortModelLabel(m.label);
+      const label = isLoading ? `${short}…` : m.active ? `● ${short}` : short;
+      return `<button class="${cls}" tabindex="-1" data-tool="${escapeAttr(
+        tool.id
+      )}" data-action="start" data-model="${escapeAttr(
+        m.id
+      )}" ${disabled} type="button" title="${escapeAttr(
+        `${m.label} (${m.model})`
+      )}">${escapeHtml(label)}</button>`;
+    })
+    .join("");
+
+  const modelsHint = (() => {
+    if (!tool.models_hint || (tool.models || []).length) return "";
+    const hint = String(tool.models_hint);
+    const linkLabel = /未安装\s*splash|找不到.*splash/i.test(hint)
+      ? "打开设置安装 Splash"
+      : "打开设置选择模型目录";
+    return `<p class="models-hint">${escapeHtml(hint)} <span class="hint-link" data-open-settings>${linkLabel}</span></p>`;
+  })();
+
+  const otherActions = (tool.actions || [])
+    .filter((a) => a.id !== "start")
+    .map((action) => {
+      const key = action.id;
+      const isLoading = busy && activeKey === key;
+      const disabled = busy ? "disabled" : "";
+      const stopCls = action.id === "stop" ? " stop" : "";
+      const focused =
+        !hide && selectedId === tool.id && focusKey === key
+          ? " kb-focused"
+          : "";
+      const cls = `action-btn${stopCls}${isLoading ? " loading" : ""}${focused}`;
+      const label = isLoading ? `${action.label}…` : action.label;
+      return `<button class="${cls}" tabindex="-1" data-tool="${escapeAttr(
+        tool.id
+      )}" data-action="${escapeAttr(action.id)}" ${disabled} type="button">${escapeHtml(
+        label
+      )}</button>`;
+    })
+    .join("");
+
+  const logFocused =
+    !hide && selectedId === tool.id && focusKey === "log" ? " kb-focused" : "";
+  const logBtn = tool.log_path
+    ? `<button type="button" class="log-btn${logFocused}" tabindex="-1" data-tool="${escapeAttr(
+        tool.id
+      )}" data-log="${escapeAttr(
+        tool.log_path
+      )}" title="${escapeAttr(tool.log_path)}">日志</button>`
+    : "";
+
+  const chevron = expanded ? "▾" : "▸";
+  return `
+        <section class="tool${expanded ? "" : " collapsed"}${
+          hide ? " hidden-by-search" : ""
+        }${kb}" data-tool-id="${escapeAttr(tool.id)}" data-group="${escapeAttr(
+          toolGroupName(tool)
+        )}">
+          <div class="tool-row tool-header">
+            <button type="button" class="collapse-btn" tabindex="-1" data-collapse-tool="${escapeAttr(
+              tool.id
+            )}" title="${expanded ? "收起" : "展开"}" aria-expanded="${
+              expanded ? "true" : "false"
+            }">${chevron}</button>
+            <button type="button" class="pin-btn${pinned ? " pinned" : ""}" tabindex="-1" data-tool="${escapeAttr(
+              tool.id
+            )}" title="${pinned ? "取消收藏" : "收藏"}">${pinned ? "★" : "☆"}</button>
+            ${pinControls}
+            ${toolIconHtml(tool)}
+            <div class="tool-name" data-collapse-tool="${escapeAttr(
+              tool.id
+            )}" title="${escapeAttr(tool.name)}">${escapeHtml(tool.name)}</div>
+            <div class="status${progress ? " pending" : ""}${
+              !progress && tool.status?.weights_released ? " dormant" : ""
+            }" title="${escapeAttr(statusTitle)}">
+              <span class="dot ${dotClass}"></span>
+              <span class="status-text">${escapeHtml(statusText)}</span>
+            </div>
+            ${logBtn}
+          </div>
+          <div class="tool-body">
+            <div class="actions">${modelBtns}${otherActions}</div>
+            ${modelsHint}
+            <div class="error" ${errText ? "" : "hidden"}>${escapeHtml(errText)}</div>
+          </div>
+        </section>`;
+}
+
 function renderTools(tools, { reorder = false } = {}) {
   const incoming = tools || [];
   if (reorder) forceReorder = true;
@@ -490,6 +774,7 @@ function renderTools(tools, { reorder = false } = {}) {
     listEl.innerHTML = `<p class="empty">tools/ 里还没有工具清单</p>`;
     selectedIndex = -1;
     selectedActionIndex = -1;
+    schedulePanelResize();
     return;
   }
 
@@ -500,6 +785,7 @@ function renderTools(tools, { reorder = false } = {}) {
     listEl.innerHTML = `<p class="empty">无匹配「${escapeHtml(searchQuery.trim())}」</p>`;
     selectedIndex = -1;
     selectedActionIndex = -1;
+    schedulePanelResize();
     return;
   }
 
@@ -511,121 +797,35 @@ function renderTools(tools, { reorder = false } = {}) {
       : null;
   const focusKey = currentFocusKey();
 
-  listEl.innerHTML = lastTools
-    .map((tool) => {
-      const hide = q && !toolMatches(tool, q);
-      const busy = tool.busy || loading.has(tool.id);
-      const activeKey = loading.get(tool.id);
-      const progress = progressStatus(tool, activeKey);
-      const statusText = progress ? progress.text : shortStatus(tool);
-      const statusTitle = progress
-        ? progress.title
-        : statusTooltip(tool, statusText);
-      const dotKind = progress ? progress.kind : tool.status?.kind;
-      const dotClass = statusClass(dotKind, progress ? null : tool.status);
-      const errText = errors.get(tool.id) || "";
-      const pinned = !!tool.pinned;
-      const kb =
-        !hide && selectedId && tool.id === selectedId ? " kb-selected" : "";
-      const pinControls = pinned
-        ? `<span class="pin-controls">
-            <button type="button" class="pin-move" tabindex="-1" data-move="up" data-tool="${escapeAttr(
-              tool.id
-            )}" title="上移">↑</button>
-            <button type="button" class="pin-move" tabindex="-1" data-move="down" data-tool="${escapeAttr(
-              tool.id
-            )}" title="下移">↓</button>
-          </span>`
-        : "";
+  // Search: only groups that still have a visible tool; base order unchanged.
+  const toolsForGroups = q ? matched : lastTools;
+  const groups = groupToolsInOrder(toolsForGroups);
 
-      const modelBtns = (tool.models || [])
-        .map((m) => {
-          const key = `start:${m.id}`;
-          const isLoading = busy && activeKey === key;
-          const active = m.active ? " active" : "";
-          const disabled = busy ? "disabled" : "";
-          const focused =
-            !hide && selectedId === tool.id && focusKey === key
-              ? " kb-focused"
-              : "";
-          const cls = `action-btn model-btn${active}${isLoading ? " loading" : ""}${focused}`;
-          const short = shortModelLabel(m.label);
-          const label = isLoading ? `${short}…` : m.active ? `● ${short}` : short;
-          return `<button class="${cls}" tabindex="-1" data-tool="${escapeAttr(
-            tool.id
-          )}" data-action="start" data-model="${escapeAttr(
-            m.id
-          )}" ${disabled} type="button" title="${escapeAttr(
-            `${m.label} (${m.model})`
-          )}">${escapeHtml(label)}</button>`;
-        })
+  listEl.innerHTML = groups
+    .map((g) => {
+      const collapsed = isGroupCollapsed(g.name);
+      const count = g.tools.length;
+      const body = g.tools
+        .map((tool) =>
+          renderToolCard(tool, {
+            hide: false,
+            selectedId,
+            focusKey,
+          })
+        )
         .join("");
-
-      const modelsHint = (() => {
-        if (!tool.models_hint || (tool.models || []).length) return "";
-        const hint = String(tool.models_hint);
-        const linkLabel = /未安装\s*splash|找不到.*splash/i.test(hint)
-          ? "打开设置安装 Splash"
-          : "打开设置选择模型目录";
-        return `<p class="models-hint">${escapeHtml(hint)} <span class="hint-link" data-open-settings>${linkLabel}</span></p>`;
-      })();
-
-      const otherActions = (tool.actions || [])
-        .filter((a) => a.id !== "start")
-        .map((action) => {
-          const key = action.id;
-          const isLoading = busy && activeKey === key;
-          const disabled = busy ? "disabled" : "";
-          const stopCls = action.id === "stop" ? " stop" : "";
-          const focused =
-            !hide && selectedId === tool.id && focusKey === key
-              ? " kb-focused"
-              : "";
-          const cls = `action-btn${stopCls}${isLoading ? " loading" : ""}${focused}`;
-          const label = isLoading ? `${action.label}…` : action.label;
-          return `<button class="${cls}" tabindex="-1" data-tool="${escapeAttr(
-            tool.id
-          )}" data-action="${escapeAttr(action.id)}" ${disabled} type="button">${escapeHtml(
-            label
-          )}</button>`;
-        })
-        .join("");
-
-      const logFocused =
-        !hide && selectedId === tool.id && focusKey === "log" ? " kb-focused" : "";
-      const logBtn = tool.log_path
-        ? `<button type="button" class="log-btn${logFocused}" tabindex="-1" data-tool="${escapeAttr(
-            tool.id
-          )}" data-log="${escapeAttr(
-            tool.log_path
-          )}" title="${escapeAttr(tool.log_path)}">日志</button>`
-        : "";
-
-      return `
-        <section class="tool${hide ? " hidden-by-search" : ""}${kb}" data-tool-id="${escapeAttr(
-          tool.id
-        )}">
-          <div class="tool-row">
-            <button type="button" class="pin-btn${pinned ? " pinned" : ""}" tabindex="-1" data-tool="${escapeAttr(
-              tool.id
-            )}" title="${pinned ? "取消收藏" : "收藏"}">${pinned ? "★" : "☆"}</button>
-            ${pinControls}
-            ${toolIconHtml(tool)}
-            <div class="tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(
-              tool.name
-            )}</div>
-            <div class="status${progress ? " pending" : ""}${
-              !progress && tool.status?.weights_released ? " dormant" : ""
-            }" title="${escapeAttr(statusTitle)}">
-              <span class="dot ${dotClass}"></span>
-              <span class="status-text">${escapeHtml(statusText)}</span>
-            </div>
-            ${logBtn}
-          </div>
-          <div class="actions">${modelBtns}${otherActions}</div>
-          ${modelsHint}
-          <div class="error" ${errText ? "" : "hidden"}>${escapeHtml(errText)}</div>
-        </section>`;
+      return `<div class="tool-group${collapsed ? " collapsed" : ""}" data-group="${escapeAttr(
+        g.name
+      )}">
+          <button type="button" class="group-header" tabindex="-1" data-toggle-group="${escapeAttr(
+            g.name
+          )}" aria-expanded="${collapsed ? "false" : "true"}">
+            <span class="group-chevron">${collapsed ? "▸" : "▾"}</span>
+            <span class="group-name">${escapeHtml(g.name)}</span>
+            <span class="group-count">${count}</span>
+          </button>
+          <div class="group-body">${body}</div>
+        </div>`;
     })
     .join("");
 
@@ -646,6 +846,85 @@ function renderTools(tools, { reorder = false } = {}) {
   listEl.querySelectorAll(".log-btn").forEach((btn) => {
     btn.addEventListener("click", () => openLog(btn.dataset.log));
   });
+  listEl.querySelectorAll("[data-collapse-tool]").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const id = el.getAttribute("data-collapse-tool");
+      if (!id) return;
+      setToolExpanded(id, !isToolExpanded(id));
+      renderTools(lastTools);
+    });
+  });
+  listEl.querySelectorAll("[data-toggle-group]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const name = el.getAttribute("data-toggle-group");
+      if (!name) return;
+      setGroupCollapsed(name, !isGroupCollapsed(name));
+      renderTools(lastTools);
+    });
+  });
+
+  if (expandToggleBtn) {
+    expandToggleBtn.title = anyToolCollapsed() ? "全部展开" : "全部收起";
+  }
+  schedulePanelResize();
+}
+
+function measureListContentHeight() {
+  if (!listEl) return 0;
+  const style = getComputedStyle(listEl);
+  const pad =
+    (parseFloat(style.paddingTop) || 0) +
+    (parseFloat(style.paddingBottom) || 0);
+  const gap = parseFloat(style.rowGap || style.gap) || 0;
+  const kids = [...listEl.children].filter((el) => {
+    const cs = getComputedStyle(el);
+    return cs.display !== "none";
+  });
+  let h = pad;
+  kids.forEach((el, i) => {
+    h += el.offsetHeight;
+    if (i > 0) h += gap;
+  });
+  return Math.ceil(h);
+}
+
+function measurePanelHeight() {
+  const titlebar = document.querySelector(".titlebar");
+  const search = document.querySelector(".search-row");
+  const footer = document.querySelector(".footer");
+  const chrome =
+    (titlebar?.getBoundingClientRect().height || 0) +
+    (search?.getBoundingClientRect().height || 0) +
+    (footer?.getBoundingClientRect().height || 0);
+  return Math.ceil(chrome + measureListContentHeight());
+}
+
+function applyPanelResize() {
+  const height = measurePanelHeight();
+  lastResizePanel = { height };
+  try {
+    if (typeof window.__QUICKBAR_ON_RESIZE_PANEL__ === "function") {
+      window.__QUICKBAR_ON_RESIZE_PANEL__(lastResizePanel);
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (window.__TAURI__?.core?.invoke) {
+      invoke("resize_panel", { height }).catch(() => {});
+    }
+  } catch {
+    /* headless / no window API */
+  }
+}
+
+function schedulePanelResize() {
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeTimer = null;
+    applyPanelResize();
+  }, 16);
 }
 
 async function openLog(path) {
@@ -708,11 +987,13 @@ function showToast(message, { error = false, ms = 2800 } = {}) {
   toastEl.hidden = false;
   toastEl.textContent = text.length > 120 ? `${text.slice(0, 117)}…` : text;
   toastEl.classList.toggle("error", !!error);
+  schedulePanelResize();
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.hidden = true;
     toastEl.classList.remove("error");
     toastTimer = null;
+    schedulePanelResize();
   }, ms);
 }
 
@@ -846,6 +1127,14 @@ function onPanelKeydown(ev) {
     moveSelection(-1);
     return;
   }
+  if (ev.key === " " || ev.code === "Space") {
+    if (onNativeControl) return;
+    // Space toggles expand/collapse of the selected tool (not typing in search).
+    if (inSearch && searchInput?.value) return;
+    ev.preventDefault();
+    toggleSelectedToolExpanded();
+    return;
+  }
   if (ev.key === "ArrowRight" || (ev.key === "Tab" && !ev.shiftKey)) {
     ev.preventDefault();
     moveActionSelection(1);
@@ -853,6 +1142,21 @@ function onPanelKeydown(ev) {
   }
   if (ev.key === "ArrowLeft" || (ev.key === "Tab" && ev.shiftKey)) {
     ev.preventDefault();
+    // ← on expanded tool at first action collapses; otherwise move actions.
+    if (
+      !actionMatchList?.length &&
+      ev.key === "ArrowLeft" &&
+      !ev.shiftKey
+    ) {
+      const visible = visibleTools();
+      const tool = visible[selectedIndex];
+      if (tool && isToolExpanded(tool.id) && selectedActionIndex <= 0) {
+        setToolExpanded(tool.id, false);
+        selectedActionIndex = 0;
+        renderTools(lastTools);
+        return;
+      }
+    }
     moveActionSelection(-1);
     return;
   }
@@ -911,6 +1215,12 @@ async function openSettings() {
 if (settingsBtn) {
   settingsBtn.addEventListener("click", () => {
     openSettings();
+  });
+}
+
+if (expandToggleBtn) {
+  expandToggleBtn.addEventListener("click", () => {
+    setAllToolsExpanded(anyToolCollapsed());
   });
 }
 
@@ -1068,6 +1378,7 @@ window.__QUICKBAR_UI__ = {
   toolNameMatches,
   defaultAction,
   actionTargets,
+  focusableActionTargets,
   collectActionMatches,
   visibleTools,
   moveSelection,
@@ -1075,6 +1386,17 @@ window.__QUICKBAR_UI__ = {
   runSelectedAction,
   onPanelKeydown,
   applySessionOrder,
+  groupToolsInOrder,
+  toolGroupName,
+  isToolExpanded,
+  setToolExpanded,
+  isGroupCollapsed,
+  setGroupCollapsed,
+  toggleSelectedToolExpanded,
+  setAllToolsExpanded,
+  measurePanelHeight,
+  applyPanelResize,
+  schedulePanelResize,
   get selectedIndex() {
     return selectedIndex;
   },
@@ -1104,6 +1426,9 @@ window.__QUICKBAR_UI__ = {
   },
   get lastTools() {
     return lastTools;
+  },
+  get lastResizePanel() {
+    return lastResizePanel;
   },
   get fallbackRefreshMs() {
     return FALLBACK_REFRESH_MS;

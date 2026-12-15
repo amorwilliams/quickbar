@@ -1287,6 +1287,7 @@ mod discover_cache_tests {
         Tool {
             id: "splash".into(),
             name: "Splash".into(),
+            group: None,
             icon: None,
             tool_type: ToolType::Builtin,
             plugin: Some("splash".into()),

@@ -82,6 +82,7 @@ YAML **只声明插件能力**，实现放在同目录独立文件；由 host **
 
 | 字段 | 说明 |
 |---|---|
+| `group` | 可选字符串；面板按组显示标题（无则归入「其他」）。内置：splash→AI、system→系统、links→链接、test→测试 |
 | `runtime` | 脚本运行时：`bash` \| `node` \| `deno` |
 | `entry` | 相对 YAML 目录，如 `./run.sh`；若为目录则尝试 `run.sh` / `index.js` / `main.ts` 等 |
 | `timeout` | 默认 30s（可被 action.timeout 覆盖） |
@@ -110,7 +111,9 @@ quickbar run hello-bash run --yes
 ### 面板交互
 
 - **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
-- **键盘导航**：打开面板自动聚焦搜索框；`↑/↓` 移动选中项，`Enter` 执行当前选中（无选中时仍执行第一个匹配），`Esc` 先清空搜索再隐藏面板。
+- **窗口高度**：宽度固定 300；高度按 titlebar + 搜索 + 列表内容 + footer 自适应（约 160–640，且不超过屏幕可用高度 − 80），超出才滚动；resize 后仍贴托盘下方。
+- **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化），收起后只留标题行（星标/图标/名称/状态/日志）；标题栏 ⇅ 全部展开/收起。
+- **键盘导航**：打开面板自动聚焦搜索框；`↑/↓` 工具（或搜索命中的动作列表），`←/→` / `Tab` 在展开的动作间切换（`kb-focused`），`Space` 折叠/展开当前工具，折叠时 `Enter` 仍执行默认动作；搜索命中动作名时自动展开并高亮该动作；`Esc` 先清空搜索再隐藏面板。
 - **状态刷新**：工具列表/偏好/动作完成后通过 `tools-changed` 事件推送刷新；打开面板时刷新；另有约 45s 慢速兜底。Splash 模型目录扫描按目录 mtime 缓存，设置变更时清缓存。
 - **Splash 日志**：面板 Splash 卡片在有日志时显示「日志」；设置窗口也可打开。路径形如 `/tmp/splash-<slug>.log`。CLI：`quickbar logs splash`（`--open` 打开最新一份）。
 
@@ -278,7 +281,7 @@ quickbar run my-tool run --yes
 
 ## 自组织 / Splash / 测试工具
 
-见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒）。面板键盘：`↑/↓` 工具（或搜索命中的动作列表）、`←/→` / `Tab` 切换当前工具的动作按钮（`kb-focused`），`Enter` 执行高亮动作；搜索命中动作名时直接对准该动作。面板打开期间**冻结卡片顺序**（点动作不跳位），关闭再开或 pin/move/工具集合变化后按 daemon 排序重排。设置窗口按「通用 / Splash / 工具与目录 / 依赖 / Pi / 维护」分页。  
+见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒）。面板按 `group` 分组（组序随工具排序首次出现上浮，「其他」置底）；打开期间**冻结卡片顺序**（点动作不跳位），关闭再开或 pin/move/工具集合变化后按 daemon 排序重排。设置窗口按「通用 / Splash / 工具与目录 / 依赖 / Pi / 维护」分页。  
 Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。测试工具：内置/seed 的 `tools/test/`（`type: script`）。
 
 ### Splash 新旧模型名

@@ -39,6 +39,11 @@ description = "Allows hiding the panel window"
 commands.allow = ["hide_panel"]
 
 [[permission]]
+identifier = "allow-resize-panel"
+description = "Allows resizing the panel window height to fit content"
+commands.allow = ["resize_panel"]
+
+[[permission]]
 identifier = "allow-autostart"
 description = "Allows reading and changing login autostart"
 commands.allow = ["get_autostart", "set_autostart"]

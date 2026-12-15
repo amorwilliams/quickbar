@@ -1159,8 +1159,13 @@ fn print_tools(v: &Value) {
             .and_then(|x| x.as_str())
             .map(|d| format!(" · {d}"))
             .unwrap_or_default();
+        let group = t
+            .get("group")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty());
+        let group_s = group.map(|g| format!(" [{g}]")).unwrap_or_default();
         let pin = if pinned { "★" } else { " " };
-        println!("{pin} {id}  {name}  [{ty}]  score={score:.2}  {label}{detail}");
+        println!("{pin} {id}  {name}  [{ty}]{group_s}  score={score:.2}  {label}{detail}");
         if let Some(actions) = t.get("actions").and_then(|a| a.as_array()) {
             for a in actions {
                 let aid = a.get("id").and_then(|x| x.as_str()).unwrap_or("?");

@@ -1,6 +1,7 @@
 # Built-in system helpers — safe, no lock/sleep/shutdown.
 id: system
 name: 系统工具
+group: 系统
 icon: 🖥️
 type: script
 runtime: bash

@@ -173,6 +173,7 @@ mod tests {
         Tool {
             id: "t".into(),
             name: "T".into(),
+            group: None,
             icon: icon.map(|s| s.to_string()),
             tool_type: ToolType::Command,
             plugin: None,

@@ -28,6 +28,7 @@
     "allow-pin-tools",
     "allow-usage-stats",
     "allow-hide-panel",
+    "allow-resize-panel",
     "allow-autostart",
     "allow-updater-cmds",
     "allow-splash-config",

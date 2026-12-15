@@ -510,6 +510,7 @@ mod tests {
         Tool {
             id: "demo".into(),
             name: "Demo".into(),
+            group: None,
             icon: None,
             tool_type: ToolType::Script,
             plugin: None,

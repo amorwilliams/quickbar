@@ -363,6 +363,7 @@ mod tests {
         Tool {
             id: id.into(),
             name: id.into(),
+            group: None,
             icon: None,
             tool_type: ToolType::Command,
             plugin: None,

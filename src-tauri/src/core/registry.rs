@@ -99,6 +99,9 @@ pub struct StatusSpec {
 pub struct Tool {
     pub id: String,
     pub name: String,
+    /// Optional panel group label (empty / missing → UI shows「其他」).
+    #[serde(default)]
+    pub group: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(rename = "type")]

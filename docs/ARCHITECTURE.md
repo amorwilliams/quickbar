@@ -86,6 +86,7 @@ Splash 是第一个**内置 Rust 插件**；`type: script` 工具是**脚本插�
 ```yaml
 # tools/examples/hello-node/tool.yaml  —— 插件清单
 id: hello-node
+group: 示例            # 可选；面板分组，缺省归入「其他」
 type: script
 runtime: node          # ← 脚本运行时，不是插件名
 entry: ./run.mjs       # ← 插件实现（外部文件）

@@ -1,5 +1,6 @@
 id: splash
 name: Splash 本地 AI
+group: AI
 icon: splash.svg
 type: builtin
 plugin: splash

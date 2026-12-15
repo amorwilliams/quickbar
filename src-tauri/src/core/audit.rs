@@ -235,6 +235,7 @@ mod tests {
         let tool = Tool {
             id: "t1".into(),
             name: "T1".into(),
+            group: None,
             icon: None,
             tool_type: ToolType::Script,
             plugin: None,

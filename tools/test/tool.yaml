@@ -1,5 +1,6 @@
 id: test
 name: 测试工具
+group: 测试
 icon: 🧪
 type: script
 runtime: bash

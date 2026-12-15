@@ -1,5 +1,6 @@
 id: links
 name: 常用网址
+group: 链接
 icon: 🔗
 type: script
 runtime: bash
