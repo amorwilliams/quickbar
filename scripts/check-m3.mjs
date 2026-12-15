@@ -15,6 +15,8 @@ function assert(cond, msg) {
 const appJs = readFileSync(join(root, "ui/app.js"), "utf8");
 assert(appJs.includes("function toolMatches"), "toolMatches missing");
 assert(appJs.includes("function defaultAction"), "defaultAction missing");
+assert(appJs.includes("function actionTargets"), "actionTargets missing");
+assert(appJs.includes("function applySessionOrder"), "applySessionOrder missing");
 assert(appJs.includes('key === "Enter"'), "Enter handler missing");
 assert(appJs.includes('key === "Escape"'), "Escape handler missing");
 assert(appJs.includes("pin_tool"), "pin_tool invoke missing");

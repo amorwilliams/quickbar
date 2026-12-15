@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Quickbar panel UX check</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="titlebar">
+      <div class="brand">
+        <span class="logo"></span>
+        <span class="title">Quickbar</span>
+      </div>
+      <button id="btn-reload" class="icon-btn" type="button">↻</button>
+    </header>
+    <div class="search-row">
+      <input id="search-input" class="search-input" type="search" autocomplete="off" />
+    </div>
+    <main id="tool-list" class="tool-list"></main>
+    <footer class="footer"><span id="footer-note">ux check</span></footer>
+    <div id="toast" hidden></div>
+    <script>
+      window.__CHECK__ = { result: "RUNNING" };
+      let tools = [
+        {
+          id: "system",
+          name: "系统工具",
+          busy: false,
+          pinned: false,
+          usage_score: 0.1,
+          status: { kind: "unknown", label: "无状态" },
+          models: [],
+          actions: [
+            { id: "mute", label: "静音" },
+            { id: "unmute", label: "取消静音" },
+            { id: "terminal", label: "打开终端" },
+          ],
+        },
+        {
+          id: "links",
+          name: "常用网址",
+          busy: false,
+          pinned: false,
+          usage_score: 0.9,
+          status: { kind: "unknown", label: "无状态" },
+          models: [],
+          actions: [
+            { id: "github", label: "GitHub" },
+            { id: "brew", label: "Homebrew" },
+          ],
+        },
+      ];
+      // Daemon-like sort: higher usage first → links, system
+      tools = [tools[1], tools[0]];
+
+      window.__QUICKBAR_MOCK_INVOKE__ = async function (cmd, args) {
+        if (cmd === "list_tools") {
+          // Simulate usage bump moving system first in daemon sort
+          const copy = JSON.parse(JSON.stringify(tools));
+          if (window.__bumpUsage) {
+            copy.sort((a, b) => (b.usage_score || 0) - (a.usage_score || 0));
+            const sys = copy.find((t) => t.id === "system");
+            if (sys) sys.usage_score = 9;
+            copy.sort((a, b) => (b.usage_score || 0) - (a.usage_score || 0));
+          }
+          return copy;
+        }
+        if (cmd === "run_tool_action") {
+          window.__lastRun = { ...args };
+          window.__bumpUsage = true;
+          const t = tools.find((x) => x.id === args.toolId);
+          if (t) t.usage_score = (t.usage_score || 0) + 5;
+          return { ok: true, message: "ok" };
+        }
+        if (cmd === "pin_tool") {
+          const t = tools.find((x) => x.id === args.toolId);
+          if (t) t.pinned = true;
+          tools = [...tools].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+          return JSON.parse(JSON.stringify(tools));
+        }
+        if (cmd === "unpin_tool") {
+          const t = tools.find((x) => x.id === args.toolId);
+          if (t) t.pinned = false;
+          return JSON.parse(JSON.stringify(tools));
+        }
+        if (cmd === "move_pinned_tool") return JSON.parse(JSON.stringify(tools));
+        if (cmd === "hide_panel") return null;
+        if (cmd === "reload_tools") return JSON.parse(JSON.stringify(tools));
+        return null;
+      };
+    </script>
+    <script src="app.js"></script>
+    <script>
+      setTimeout(async () => {
+        const fails = [];
+        const ui = window.__QUICKBAR_UI__;
+        const order = () =>
+          [...document.querySelectorAll("[data-tool-id]")].map((el) =>
+            el.getAttribute("data-tool-id")
+          );
+
+        if (order()[0] !== "links") fails.push("initial order expected links first");
+
+        // ArrowRight should focus second action on selected tool (links → brew)
+        ui.selectedIndex = 0;
+        ui.selectedActionIndex = 0;
+        ui.moveActionSelection(1);
+        ui.renderTools(ui.lastTools);
+        const focused = document.querySelector(".kb-focused");
+        if (!focused || focused.dataset.action !== "brew") {
+          fails.push("ArrowRight should focus brew got " + focused?.dataset.action);
+        }
+
+        // Search action label → Enter runs unmute
+        ui.setSearch("取消静音");
+        await new Promise((r) => setTimeout(r, 20));
+        if (!ui.actionMatchList?.length) fails.push("action search should match 取消静音");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 60));
+        if (
+          !window.__lastRun ||
+          window.__lastRun.toolId !== "system" ||
+          window.__lastRun.actionId !== "unmute"
+        ) {
+          fails.push("Enter after action search expected system/unmute got " + JSON.stringify(window.__lastRun));
+        }
+
+        // Freeze: after action, refresh keeps session order (links still first)
+        await ui.renderTools; // noop
+        const after = order();
+        if (after[0] !== "links") {
+          fails.push("order should stay frozen with links first got " + after);
+        }
+
+        // Reopen: forceReorder
+        ui.forceReorder = true;
+        ui.sessionOrder = null;
+        const resorted = [
+          { ...tools.find((t) => t.id === "system"), usage_score: 99, pinned: false },
+          { ...tools.find((t) => t.id === "links"), usage_score: 0.1, pinned: false },
+        ];
+        ui.renderTools(resorted, { reorder: true });
+        if (order()[0] !== "system") {
+          fails.push("reorder on reopen expected system first got " + order());
+        }
+
+        // Pin should reorder immediately
+        tools = order().map((id) => ui.lastTools.find((t) => t.id === id));
+        const pinBtn = document.querySelector('.pin-btn[data-tool="links"]');
+        pinBtn?.click();
+        await new Promise((r) => setTimeout(r, 40));
+        if (order()[0] !== "links") {
+          fails.push("pin links should move to front got " + order());
+        }
+
+        window.__CHECK__.result = fails.length
+          ? "FAIL " + fails.join("; ")
+          : "PASS action-nav+freeze+pin";
+        document.title = window.__CHECK__.result;
+      }, 350);
+    </script>
+  </body>
+</html>

@@ -72,6 +72,48 @@
   border-color: #6ee7b7;
 }
 
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg, #111);
+}
+
+.settings-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: var(--text);
+  background: var(--bg-elev);
+}
+
+.settings-tab.active {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--bg-elev);
+}
+
+.settings-panel[hidden] {
+  display: none !important;
+}
+
+.settings-panel.active {
+  display: block;
+}
+
 .path-value {
   flex: 1;
   min-width: 0;

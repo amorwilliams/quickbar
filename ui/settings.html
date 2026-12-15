@@ -16,251 +16,290 @@
       <span id="settings-version" class="settings-version">…</span>
     </header>
 
+    <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+      <button type="button" class="settings-tab active" role="tab" aria-selected="true" data-tab="general">
+        通用
+      </button>
+      <button type="button" class="settings-tab" role="tab" aria-selected="false" data-tab="splash">
+        Splash
+      </button>
+      <button type="button" class="settings-tab" role="tab" aria-selected="false" data-tab="tools">
+        工具与目录
+      </button>
+      <button type="button" class="settings-tab" role="tab" aria-selected="false" data-tab="deps">
+        依赖
+      </button>
+      <button type="button" class="settings-tab" role="tab" aria-selected="false" data-tab="pi">
+        Pi
+      </button>
+      <button type="button" class="settings-tab" role="tab" aria-selected="false" data-tab="maintain">
+        维护
+      </button>
+    </nav>
+
     <main class="settings-main">
-      <section class="settings-section">
-        <h2 class="settings-h">用户工具</h2>
-        <p class="settings-help">
-          放入 <code>*.yaml</code> 即可新增/覆盖工具（热重载）。优先级：内置 &lt;
-          数据目录 &lt; 家目录（同 <code>id</code> 高优先级覆盖）。
-        </p>
-        <div class="path-row">
-          <code id="home-tools-path" class="path-value" title="">~/.quickbar/tools</code>
-          <button id="btn-open-home-tools" class="settings-btn primary" type="button">
-            打开家目录
-          </button>
-        </div>
-        <div class="path-meta-row">
-          <span id="home-tools-meta" class="path-source">最高优先级</span>
-        </div>
-        <div class="path-row" style="margin-top: 8px">
-          <code id="data-tools-path" class="path-value" title="">…/tools</code>
-          <button id="btn-open-data-tools" class="settings-btn" type="button">
-            打开数据目录
-          </button>
-        </div>
-        <div class="path-meta-row">
-          <span id="data-tools-meta" class="path-source">低于家目录</span>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="settings-h">依赖</h2>
-        <p class="settings-help">Quickbar 需要本机安装 Splash；推荐 <code>brew install incoai/tap/splash</code>（第三方 tap）。</p>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>Splash</strong>
-            <span id="dep-splash" class="dep-detail">检测中…</span>
+      <!-- 通用 -->
+      <div class="settings-panel active" data-panel="general" role="tabpanel">
+        <section class="settings-section">
+          <h2 class="settings-h">全局快捷键</h2>
+          <p class="settings-help">
+            呼出/隐藏托盘面板（即使面板失焦隐藏也可呼出）。默认
+            <code>Cmd/Ctrl+Shift+Space</code>。注册失败不会影响启动。
+          </p>
+          <div class="path-row">
+            <input
+              id="shortcut-input"
+              class="path-value shortcut-input"
+              type="text"
+              spellcheck="false"
+              placeholder="CommandOrControl+Shift+Space"
+            />
+            <button id="btn-save-shortcut" class="settings-btn primary" type="button">
+              保存
+            </button>
           </div>
-          <button id="btn-install-splash" class="settings-btn primary" type="button">
-            安装 Splash
-          </button>
-        </div>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>Homebrew</strong>
-            <span id="dep-brew" class="dep-detail">检测中…</span>
+          <div class="path-meta-row">
+            <span id="shortcut-status" class="path-source">检测中…</span>
+            <button id="btn-clear-shortcut" class="settings-btn ghost" type="button">
+              清空
+            </button>
+            <button id="btn-default-shortcut" class="settings-btn ghost" type="button">
+              恢复默认
+            </button>
           </div>
-        </div>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>Node</strong>
-            <span id="dep-node" class="dep-detail">检测中…</span>
+        </section>
+
+        <section class="settings-section">
+          <h2 class="settings-h">开机自启</h2>
+          <label class="toggle-row">
+            <input id="chk-autostart" type="checkbox" />
+            <span>登录时自动启动 Quickbar（默认关）</span>
+          </label>
+        </section>
+
+        <section class="settings-section">
+          <h2 class="settings-h">更新</h2>
+          <div class="update-row">
+            <span id="update-status" class="update-status">当前版本加载中…</span>
+            <button id="btn-check-update" class="settings-btn" type="button">检查更新</button>
           </div>
-        </div>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>Deno</strong>
-            <span id="dep-deno" class="dep-detail">检测中…</span>
+        </section>
+      </div>
+
+      <!-- Splash -->
+      <div class="settings-panel" data-panel="splash" role="tabpanel" hidden>
+        <section class="settings-section">
+          <h2 class="settings-h">Splash 模型目录</h2>
+          <p class="settings-help">选择包含模型子目录的文件夹（每个子目录含 .gguf）。</p>
+          <div class="path-row">
+            <code id="models-path" class="path-value" title="">（未设置）</code>
+            <button id="btn-pick-models" class="settings-btn primary" type="button">
+              选择目录…
+            </button>
           </div>
-        </div>
-        <p id="dep-brew-hint" class="settings-help" hidden></p>
-        <p id="dep-script-hint" class="settings-help" hidden></p>
-        <div class="path-meta-row">
-          <span id="dep-status" class="path-source"></span>
-          <button id="btn-redeetect" class="settings-btn ghost" type="button">重新检测</button>
-        </div>
-        <pre id="dep-output" class="dep-output" hidden></pre>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="settings-h">Pi 集成</h2>
-        <p class="settings-help">
-          把当前 Splash 模型写入 pi 的
-          <code>models.json</code>（providers.splash；会备份为
-          <code>models.json.quickbar.bak</code>）。
-        </p>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>pi</strong>
-            <span id="pi-binary" class="dep-detail">检测中…</span>
+          <div class="path-meta-row">
+            <span id="models-source" class="path-source"></span>
+            <button id="btn-clear-models" class="settings-btn ghost" type="button">恢复默认</button>
           </div>
-          <button id="btn-configure-pi" class="settings-btn primary" type="button">
-            配置 Pi
-          </button>
-        </div>
-        <div class="dep-row">
-          <div class="dep-info">
-            <strong>models.json</strong>
-            <span id="pi-models" class="dep-detail">检测中…</span>
+        </section>
+
+        <section class="settings-section">
+          <h2 class="settings-h">Splash Draft 目录</h2>
+          <p class="settings-help">可选：Hugging Face hub 缓存（DFlash draft）。</p>
+          <div class="path-row">
+            <code id="draft-path" class="path-value" title="">（未设置）</code>
+            <button id="btn-pick-draft" class="settings-btn primary" type="button">
+              选择目录…
+            </button>
           </div>
-        </div>
-        <div class="path-meta-row">
-          <span id="pi-status" class="path-source"></span>
-          <button id="btn-redeetect-pi" class="settings-btn ghost" type="button">
-            重新检测
-          </button>
-        </div>
-        <pre id="pi-output" class="dep-output" hidden></pre>
-      </section>
+          <div class="path-meta-row">
+            <span id="draft-source" class="path-source"></span>
+            <button id="btn-clear-draft" class="settings-btn ghost" type="button">清除</button>
+          </div>
+        </section>
 
-      <section class="settings-section">
-        <h2 class="settings-h">Splash 模型目录</h2>
-        <p class="settings-help">选择包含模型子目录的文件夹（每个子目录含 .gguf）。</p>
-        <div class="path-row">
-          <code id="models-path" class="path-value" title="">（未设置）</code>
-          <button id="btn-pick-models" class="settings-btn primary" type="button">
-            选择目录…
-          </button>
-        </div>
-        <div class="path-meta-row">
-          <span id="models-source" class="path-source"></span>
-          <button id="btn-clear-models" class="settings-btn ghost" type="button">恢复默认</button>
-        </div>
-      </section>
+        <section class="settings-section">
+          <h2 class="settings-h">Splash 日志</h2>
+          <p class="settings-help">
+            启动/切换模型时写入 <code>/tmp/splash-&lt;slug&gt;.log</code>。面板卡片在有日志时也有「日志」按钮。
+          </p>
+          <div class="path-row">
+            <code id="splash-log-path" class="path-value" title="">（暂无日志）</code>
+            <button id="btn-open-splash-log" class="settings-btn" type="button" disabled>
+              打开日志
+            </button>
+          </div>
+        </section>
+      </div>
 
-      <section class="settings-section">
-        <h2 class="settings-h">Splash Draft 目录</h2>
-        <p class="settings-help">可选：Hugging Face hub 缓存（DFlash draft）。</p>
-        <div class="path-row">
-          <code id="draft-path" class="path-value" title="">（未设置）</code>
-          <button id="btn-pick-draft" class="settings-btn primary" type="button">
-            选择目录…
-          </button>
-        </div>
-        <div class="path-meta-row">
-          <span id="draft-source" class="path-source"></span>
-          <button id="btn-clear-draft" class="settings-btn ghost" type="button">清除</button>
-        </div>
-      </section>
+      <!-- 工具与目录 -->
+      <div class="settings-panel" data-panel="tools" role="tabpanel" hidden>
+        <section class="settings-section">
+          <h2 class="settings-h">用户工具</h2>
+          <p class="settings-help">
+            放入 <code>*.yaml</code> 即可新增/覆盖工具（热重载）。优先级：内置 &lt;
+            数据目录 &lt; 家目录（同 <code>id</code> 高优先级覆盖）。
+          </p>
+          <div class="path-row">
+            <code id="home-tools-path" class="path-value" title="">~/.quickbar/tools</code>
+            <button id="btn-open-home-tools" class="settings-btn primary" type="button">
+              打开家目录
+            </button>
+          </div>
+          <div class="path-meta-row">
+            <span id="home-tools-meta" class="path-source">最高优先级</span>
+          </div>
+          <div class="path-row" style="margin-top: 8px">
+            <code id="data-tools-path" class="path-value" title="">…/tools</code>
+            <button id="btn-open-data-tools" class="settings-btn" type="button">
+              打开数据目录
+            </button>
+          </div>
+          <div class="path-meta-row">
+            <span id="data-tools-meta" class="path-source">低于家目录</span>
+          </div>
+        </section>
+      </div>
 
-      <section class="settings-section">
-        <h2 class="settings-h">全局快捷键</h2>
-        <p class="settings-help">
-          呼出/隐藏托盘面板（即使面板失焦隐藏也可呼出）。默认
-          <code>Cmd/Ctrl+Shift+Space</code>。注册失败不会影响启动。
-        </p>
-        <div class="path-row">
-          <input
-            id="shortcut-input"
-            class="path-value shortcut-input"
-            type="text"
-            spellcheck="false"
-            placeholder="CommandOrControl+Shift+Space"
-          />
-          <button id="btn-save-shortcut" class="settings-btn primary" type="button">
-            保存
-          </button>
-        </div>
-        <div class="path-meta-row">
-          <span id="shortcut-status" class="path-source">检测中…</span>
-          <button id="btn-clear-shortcut" class="settings-btn ghost" type="button">
-            清空
-          </button>
-          <button id="btn-default-shortcut" class="settings-btn ghost" type="button">
-            恢复默认
-          </button>
-        </div>
-      </section>
+      <!-- 依赖 -->
+      <div class="settings-panel" data-panel="deps" role="tabpanel" hidden>
+        <section class="settings-section">
+          <h2 class="settings-h">依赖</h2>
+          <p class="settings-help">Quickbar 需要本机安装 Splash；推荐 <code>brew install incoai/tap/splash</code>（第三方 tap）。</p>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>Splash</strong>
+              <span id="dep-splash" class="dep-detail">检测中…</span>
+            </div>
+            <button id="btn-install-splash" class="settings-btn primary" type="button">
+              安装 Splash
+            </button>
+          </div>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>Homebrew</strong>
+              <span id="dep-brew" class="dep-detail">检测中…</span>
+            </div>
+          </div>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>Node</strong>
+              <span id="dep-node" class="dep-detail">检测中…</span>
+            </div>
+          </div>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>Deno</strong>
+              <span id="dep-deno" class="dep-detail">检测中…</span>
+            </div>
+          </div>
+          <p id="dep-brew-hint" class="settings-help" hidden></p>
+          <p id="dep-script-hint" class="settings-help" hidden></p>
+          <div class="path-meta-row">
+            <span id="dep-status" class="path-source"></span>
+            <button id="btn-redeetect" class="settings-btn ghost" type="button">重新检测</button>
+          </div>
+          <pre id="dep-output" class="dep-output" hidden></pre>
+        </section>
+      </div>
 
-      <section class="settings-section">
-        <h2 class="settings-h">Splash 日志</h2>
-        <p class="settings-help">
-          启动/切换模型时写入 <code>/tmp/splash-&lt;slug&gt;.log</code>。面板卡片在有日志时也有「日志」按钮。
-        </p>
-        <div class="path-row">
-          <code id="splash-log-path" class="path-value" title="">（暂无日志）</code>
-          <button id="btn-open-splash-log" class="settings-btn" type="button" disabled>
-            打开日志
-          </button>
-        </div>
-      </section>
+      <!-- Pi -->
+      <div class="settings-panel" data-panel="pi" role="tabpanel" hidden>
+        <section class="settings-section">
+          <h2 class="settings-h">Pi 集成</h2>
+          <p class="settings-help">
+            把当前 Splash 模型写入 pi 的
+            <code>models.json</code>（providers.splash；会备份为
+            <code>models.json.quickbar.bak</code>）。
+          </p>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>pi</strong>
+              <span id="pi-binary" class="dep-detail">检测中…</span>
+            </div>
+            <button id="btn-configure-pi" class="settings-btn primary" type="button">
+              配置 Pi
+            </button>
+          </div>
+          <div class="dep-row">
+            <div class="dep-info">
+              <strong>models.json</strong>
+              <span id="pi-models" class="dep-detail">检测中…</span>
+            </div>
+          </div>
+          <div class="path-meta-row">
+            <span id="pi-status" class="path-source"></span>
+            <button id="btn-redeetect-pi" class="settings-btn ghost" type="button">
+              重新检测
+            </button>
+          </div>
+          <pre id="pi-output" class="dep-output" hidden></pre>
+        </section>
+      </div>
 
-      <section class="settings-section">
-        <h2 class="settings-h">权限 / 审计 / 日志</h2>
-        <p class="settings-help">
-          脚本工具声明的 Deno 权限与确认策略由 daemon 统一执行；动作写入
-          <code>audit.jsonl</code>，daemon 日志在 <code>logs/daemon.log</code>（均 5MB×3
-          轮转）。危险权限（allow_all / write / run）首次运行需确认。
-        </p>
-        <pre id="permissions-box" class="settings-pre" style="max-height: 140px; overflow: auto">
+      <!-- 维护 -->
+      <div class="settings-panel" data-panel="maintain" role="tabpanel" hidden>
+        <section class="settings-section">
+          <h2 class="settings-h">权限 / 审计 / 日志</h2>
+          <p class="settings-help">
+            脚本工具声明的 Deno 权限与确认策略由 daemon 统一执行；动作写入
+            <code>audit.jsonl</code>，daemon 日志在 <code>logs/daemon.log</code>（均 5MB×3
+            轮转）。危险权限（allow_all / write / run）首次运行需确认。
+          </p>
+          <pre id="permissions-box" class="settings-pre" style="max-height: 140px; overflow: auto">
 加载权限…</pre>
-        <pre id="audit-box" class="settings-pre" style="max-height: 160px; overflow: auto; margin-top: 8px">
+          <pre id="audit-box" class="settings-pre" style="max-height: 160px; overflow: auto; margin-top: 8px">
 加载审计…</pre>
-        <pre id="metrics-box" class="settings-pre" style="max-height: 100px; overflow: auto; margin-top: 8px">
+          <pre id="metrics-box" class="settings-pre" style="max-height: 100px; overflow: auto; margin-top: 8px">
 加载指标…</pre>
-        <div class="path-meta-row" style="margin-top: 8px">
-          <button id="btn-refresh-observe" class="settings-btn" type="button">刷新</button>
-          <button id="btn-open-audit" class="settings-btn ghost" type="button">打开审计日志</button>
-          <button id="btn-open-daemon-log" class="settings-btn ghost" type="button">
-            打开 daemon 日志
-          </button>
-        </div>
-      </section>
+          <div class="path-meta-row" style="margin-top: 8px">
+            <button id="btn-refresh-observe" class="settings-btn" type="button">刷新</button>
+            <button id="btn-open-audit" class="settings-btn ghost" type="button">打开审计日志</button>
+            <button id="btn-open-daemon-log" class="settings-btn ghost" type="button">
+              打开 daemon 日志
+            </button>
+          </div>
+        </section>
 
-      <section class="settings-section">
-        <h2 class="settings-h">诊断 / 维护</h2>
-        <p class="settings-help">
-          导出不含密钥的诊断文本（含 audit / daemon log / metrics 摘要）；重置偏好只清
-          Quickbar 本地设置（收藏/统计/Splash 路径覆盖/快捷键/危险权限确认），不动
-          pi、工具 YAML、也不会停止 Splash。
-        </p>
-        <div class="path-row">
-          <code id="diag-data-dir" class="path-value" title="">数据目录…</code>
-          <button id="btn-open-data-dir" class="settings-btn" type="button">打开</button>
-        </div>
-        <div class="path-row" style="margin-top: 6px">
-          <code id="diag-home-tools" class="path-value" title="">家目录 tools…</code>
-          <button id="btn-diag-open-home-tools" class="settings-btn ghost" type="button">
-            打开
-          </button>
-        </div>
-        <div class="path-row" style="margin-top: 6px">
-          <code id="diag-data-tools" class="path-value" title="">数据目录 tools…</code>
-          <button id="btn-diag-open-data-tools" class="settings-btn ghost" type="button">
-            打开
-          </button>
-        </div>
-        <div class="path-row" style="margin-top: 6px">
-          <code id="diag-splash-log" class="path-value" title="">Splash 日志…</code>
-          <button id="btn-diag-open-log" class="settings-btn ghost" type="button" disabled>
-            打开日志
-          </button>
-        </div>
-        <div class="path-meta-row" style="margin-top: 8px">
-          <button id="btn-export-diag" class="settings-btn primary" type="button">
-            导出诊断信息
-          </button>
-          <button id="btn-reset-prefs" class="settings-btn ghost" type="button">
-            重置偏好…
-          </button>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="settings-h">开机自启</h2>
-        <label class="toggle-row">
-          <input id="chk-autostart" type="checkbox" />
-          <span>登录时自动启动 Quickbar（默认关）</span>
-        </label>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="settings-h">更新</h2>
-        <div class="update-row">
-          <span id="update-status" class="update-status">当前版本加载中…</span>
-          <button id="btn-check-update" class="settings-btn" type="button">检查更新</button>
-        </div>
-      </section>
+        <section class="settings-section">
+          <h2 class="settings-h">诊断 / 维护</h2>
+          <p class="settings-help">
+            导出不含密钥的诊断文本（含 audit / daemon log / metrics 摘要）；重置偏好只清
+            Quickbar 本地设置（收藏/统计/Splash 路径覆盖/快捷键/危险权限确认），不动
+            pi、工具 YAML、也不会停止 Splash。
+          </p>
+          <div class="path-row">
+            <code id="diag-data-dir" class="path-value" title="">数据目录…</code>
+            <button id="btn-open-data-dir" class="settings-btn" type="button">打开</button>
+          </div>
+          <div class="path-row" style="margin-top: 6px">
+            <code id="diag-home-tools" class="path-value" title="">家目录 tools…</code>
+            <button id="btn-diag-open-home-tools" class="settings-btn ghost" type="button">
+              打开
+            </button>
+          </div>
+          <div class="path-row" style="margin-top: 6px">
+            <code id="diag-data-tools" class="path-value" title="">数据目录 tools…</code>
+            <button id="btn-diag-open-data-tools" class="settings-btn ghost" type="button">
+              打开
+            </button>
+          </div>
+          <div class="path-row" style="margin-top: 6px">
+            <code id="diag-splash-log" class="path-value" title="">Splash 日志…</code>
+            <button id="btn-diag-open-log" class="settings-btn ghost" type="button" disabled>
+              打开日志
+            </button>
+          </div>
+          <div class="path-meta-row" style="margin-top: 8px">
+            <button id="btn-export-diag" class="settings-btn primary" type="button">
+              导出诊断信息
+            </button>
+            <button id="btn-reset-prefs" class="settings-btn ghost" type="button">
+              重置偏好…
+            </button>
+          </div>
+        </section>
+      </div>
 
       <p id="settings-status" class="settings-status" role="status"></p>
     </main>

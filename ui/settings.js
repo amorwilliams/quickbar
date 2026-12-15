@@ -911,7 +911,35 @@ if (btnOpenDaemonLog) {
   });
 }
 
+function switchSettingsTab(tabId) {
+  const id = tabId || "general";
+  document.querySelectorAll(".settings-tab").forEach((btn) => {
+    const on = btn.dataset.tab === id;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".settings-panel").forEach((panel) => {
+    const on = panel.dataset.panel === id;
+    panel.classList.toggle("active", on);
+    if (on) panel.removeAttribute("hidden");
+    else panel.setAttribute("hidden", "");
+  });
+  if (id === "maintain") refreshObserve();
+  if (id === "deps") refreshDeps();
+  if (id === "pi") refreshPi();
+  if (id === "splash") {
+    refreshConfig();
+    refreshSplashLog();
+  }
+  if (id === "tools") refreshToolsDirs();
+}
+
+document.querySelectorAll(".settings-tab").forEach((btn) => {
+  btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+});
+
 async function boot() {
+  switchSettingsTab("general");
   await refreshVersion();
   await refreshToolsDirs();
   await refreshDeps();
@@ -954,4 +982,5 @@ window.__QUICKBAR_SETTINGS__ = {
   applyShortcutStatus,
   formatProbe,
   sourceLabel,
+  switchSettingsTab,
 };

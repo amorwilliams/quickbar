@@ -25,11 +25,22 @@ assert(html.includes("btn-configure-pi"), "configure pi button missing");
 assert(html.includes("权限 / 审计 / 日志"), "settings.html missing observe section");
 assert(html.includes("btn-open-audit"), "open audit button missing");
 assert(html.includes("btn-open-daemon-log"), "open daemon log button missing");
+assert(html.includes("settings-tabs"), "settings.html missing tab nav");
+assert(html.includes('data-tab="general"'), "settings.html missing general tab");
+assert(html.includes('data-tab="maintain"'), "settings.html missing maintain tab");
+assert(html.includes('data-panel="splash"'), "settings.html missing splash panel");
 assert(js.includes("get_audit_tail"), "settings.js missing get_audit_tail");
 assert(js.includes("get_metrics"), "settings.js missing get_metrics");
 assert(js.includes("get_permissions_report"), "settings.js missing get_permissions_report");
 assert(js.includes("refreshObserve"), "settings.js missing refreshObserve");
+assert(js.includes("switchSettingsTab"), "settings.js missing switchSettingsTab");
 assert(js.includes("get_tools_dirs"), "settings.js missing get_tools_dirs");
+assert(
+  ["btn-open-home-tools", "btn-install-splash", "btn-configure-pi", "btn-export-diag", "shortcut-input", "chk-autostart"].every(
+    (id) => html.includes(`id="${id}"`)
+  ),
+  "settings.html lost required control ids"
+);
 assert(js.includes("open_user_tools_dir"), "settings.js missing open_user_tools_dir");
 assert(js.includes("open_data_tools_dir"), "settings.js missing open_data_tools_dir");
 assert(js.includes("get_deps_status"), "settings.js missing get_deps_status");
