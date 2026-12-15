@@ -1,6 +1,6 @@
 # Quickbar
 
-个人工具托盘（Tauri 2 + 纯 HTML/CSS/JS）。**托盘应用是 daemon**，通过 Unix domain socket IPC 持有全部状态；`quickbar` CLI 是薄壳客户端（类比 Orca：桌面 app 用本地 socket，CLI 是壳）。
+个人工具托盘（Tauri 2 + **Svelte 5 / Vite** 多页前端）。**托盘应用是 daemon**，通过 Unix domain socket IPC 持有全部状态；`quickbar` CLI 是薄壳客户端（类比 Orca：桌面 app 用本地 socket，CLI 是壳）。
 
 > 第一优先：**macOS**。Windows/Linux 封装已集中，实测待办。Windows 未来可用 named pipe，当前未实现。
 
@@ -142,12 +142,37 @@ quickbar models
 
 优先级：**环境变量 > preferences.json 用户设置 > tools/splash.yaml 默认值**（支持 `~`）。设置写入数据目录的 `preferences.json`，运行中的 daemon 立即生效。
 
+## 前端（`web/`）
+
+面板与设置是 **Svelte 5 + Vite** 多页面应用（无 CDN / 无重型 UI 库），构建产物写入 `web/dist/`，Tauri `frontendDist` 指向该目录；窗口 URL 仍为 `index.html` / `settings.html`。
+
+```
+web/
+  index.html              # 面板入口
+  settings.html           # 设置入口
+  src/
+    shared/               # tokens.css、tauri invoke 封装、类型
+    panel/                # 面板 store + Titlebar/SearchBar/GroupSection/ToolCard/Footer/Toast
+    settings/             # 设置 store + 分页 tabs（通用/Splash/工具与目录/依赖/Pi/维护）
+```
+
+样式用 `web/src/shared/tokens.css` 统一 design tokens；组件用 scoped CSS。
+
+```bash
+npm run dev:web           # 仅 Vite（http://127.0.0.1:1420）
+npm run build:web         # 产出 web/dist/
+npm run check:web         # svelte-check
+```
+
+`npm run dev` / `npm run build` 会经 Tauri `beforeDevCommand` / `beforeBuildCommand` 自动跑 Vite。  
+静态校验：`node scripts/check-*.mjs`（部分 DOM 用例依赖已构建的 `web/dist`）。
+
 ## 开发运行
 
 ```bash
 npm install
 
-# 托盘 daemon
+# 托盘 daemon（先起 Vite，再起 Tauri）
 npm run dev
 # 或
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app
@@ -162,8 +187,9 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 当前版本：**0.2.5**。
 
 ```bash
-# 本机架构（通常 arm64）：编译 CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater
+# 本机架构（通常 arm64）：Vite 前端 → CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater
 npm run build
+# → web/dist/（面板 + 设置）
 # → src-tauri/target/release/bundle/macos/Quickbar.app
 # → src-tauri/target/release/bundle/dmg/*.dmg
 

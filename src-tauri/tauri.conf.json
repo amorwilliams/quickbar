@@ -4,8 +4,10 @@
   "version": "0.2.5",
   "identifier": "com.quickbar.desktop",
   "build": {
-    "frontendDist": "../ui",
-    "beforeBuildCommand": "npm run build:cli && npm run prepare-cli-bin"
+    "frontendDist": "../web/dist",
+    "beforeBuildCommand": "npm run build:web && npm run build:cli && npm run prepare-cli-bin",
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://127.0.0.1:1420"
   },
   "app": {
     "withGlobalTauri": true,
@@ -43,7 +45,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob: https: http:;"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' asset: data: blob: https: http:;"
     }
   },
   "bundle": {

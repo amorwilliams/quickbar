@@ -1,0 +1,867 @@
+import { invoke, listen, installMockInvokeIfNeeded } from "../shared/tauri";
+import type { ActionMatch, Tool, ToolGroup } from "../shared/types";
+import {
+  FALLBACK_REFRESH_MS,
+  LS_GROUP_COLLAPSED,
+  LS_TOOL_EXPANDED,
+  actionTargets,
+  applySessionOrder,
+  collectActionMatches,
+  defaultAction,
+  defaultActionIndex,
+  groupToolsInOrder,
+  loadJsonMap,
+  progressStatus,
+  sameIdSet,
+  saveJsonMap,
+  shortModelLabel,
+  shortStatus,
+  statusClass,
+  statusTooltip,
+  toolGroupName,
+  toolInitial,
+  toolMatches,
+  toolNameMatches,
+} from "./lib/helpers";
+
+type ToastState = { message: string; error: boolean } | null;
+type UpdateState = { available: boolean; version?: string; notes?: string } | null;
+
+function focusableActionTargets(tool: Tool) {
+  return actionTargets(tool, (id) => panel.isToolExpanded(id), {
+    visibleOnly: true,
+  });
+}
+
+class PanelStore {
+  tools: Tool[] = $state([]);
+  searchQuery = $state("");
+  selectedIndex = $state(0);
+  selectedActionIndex = $state(0);
+  actionMatchList: ActionMatch[] | null = $state(null);
+  actionMatchIndex = $state(0);
+  sessionOrder: string[] | null = $state(null);
+  forceReorder = $state(false);
+  loading = $state(new Map<string, string>());
+  errors = $state(new Map<string, string>());
+  footerNote = $state("点击动作运行 · 清单改动自动重载");
+  appVersion = $state("");
+  pendingUpdate: UpdateState = $state(null);
+  updateBusy = $state(false);
+  toast: ToastState = $state(null);
+  lastResizePanel: { height: number } | null = $state(null);
+  tick = $state(0);
+
+  toolExpandedMap: Record<string, unknown> = loadJsonMap(LS_TOOL_EXPANDED);
+  groupCollapsedMap: Record<string, unknown> = loadJsonMap(LS_GROUP_COLLAPSED);
+
+  #refreshInFlight: Promise<void> | null = null;
+  #toastTimer: ReturnType<typeof setTimeout> | null = null;
+  #resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  #listEl: HTMLElement | null = null;
+  #searchEl: HTMLInputElement | null = null;
+
+  bump() {
+    this.tick++;
+  }
+
+  bindElements(listEl: HTMLElement | null, searchEl: HTMLInputElement | null) {
+    this.#listEl = listEl;
+    this.#searchEl = searchEl;
+  }
+
+  isToolExpanded(toolId: string): boolean {
+    return this.toolExpandedMap[toolId] !== false;
+  }
+
+  setToolExpanded(toolId: string, expanded: boolean) {
+    if (expanded) delete this.toolExpandedMap[toolId];
+    else this.toolExpandedMap[toolId] = false;
+    saveJsonMap(LS_TOOL_EXPANDED, this.toolExpandedMap);
+    this.toolExpandedMap = { ...this.toolExpandedMap };
+    this.bump();
+  }
+
+  isGroupCollapsed(name: string): boolean {
+    return !!this.groupCollapsedMap[name];
+  }
+
+  setGroupCollapsed(name: string, collapsed: boolean) {
+    if (collapsed) this.groupCollapsedMap[name] = true;
+    else delete this.groupCollapsedMap[name];
+    saveJsonMap(LS_GROUP_COLLAPSED, this.groupCollapsedMap);
+    this.bump();
+  }
+
+  anyToolCollapsed(): boolean {
+    return this.tools.some((t) => !this.isToolExpanded(t.id));
+  }
+
+  setAllToolsExpanded(expanded: boolean) {
+    for (const t of this.tools) this.setToolExpanded(t.id, expanded);
+  }
+
+  visibleTools(): Tool[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    return this.tools.filter((t) => {
+      if (!toolMatches(t, q)) return false;
+      if (this.isGroupCollapsed(toolGroupName(t))) return false;
+      return true;
+    });
+  }
+
+  displayGroups(): ToolGroup[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    const matched = this.tools.filter((t) => toolMatches(t, q));
+    if (q && matched.length === 0) return [];
+    return groupToolsInOrder(q ? matched : this.tools);
+  }
+
+  selectedToolId(): string | null {
+    const visible = this.visibleTools();
+    if (this.selectedIndex < 0 || this.selectedIndex >= visible.length) return null;
+    return visible[this.selectedIndex].id;
+  }
+
+  currentFocusKey(): string | null {
+    if (this.actionMatchList?.length) {
+      return this.actionMatchList[this.actionMatchIndex]?.key || null;
+    }
+    const visible = this.visibleTools();
+    if (!visible.length || this.selectedIndex < 0) return null;
+    const tool = visible[this.selectedIndex];
+    const targets = focusableActionTargets(tool);
+    if (
+      this.selectedActionIndex < 0 ||
+      this.selectedActionIndex >= targets.length
+    ) {
+      return null;
+    }
+    return targets[this.selectedActionIndex].key;
+  }
+
+  syncSearchMode(opts: { resetAction?: boolean } = {}) {
+    const q = this.searchQuery.trim().toLowerCase();
+    const prevActionMode = !!(this.actionMatchList && this.actionMatchList.length);
+    this.actionMatchList = collectActionMatches(this.tools, q, (id) =>
+      this.isToolExpanded(id)
+    );
+    if (this.actionMatchList?.length) {
+      if (
+        this.actionMatchIndex < 0 ||
+        this.actionMatchIndex >= this.actionMatchList.length
+      ) {
+        this.actionMatchIndex = 0;
+      }
+      const hit = this.actionMatchList[this.actionMatchIndex];
+      const tool = this.tools.find((t) => t.id === hit.toolId);
+      if (tool) {
+        this.setGroupCollapsed(toolGroupName(tool), false);
+        this.setToolExpanded(hit.toolId, true);
+      } else {
+        this.setToolExpanded(hit.toolId, true);
+      }
+      const visible = this.visibleTools();
+      this.selectedIndex = visible.findIndex((t) => t.id === hit.toolId);
+      if (tool) {
+        const targets = focusableActionTargets(tool);
+        this.selectedActionIndex = targets.findIndex((t) => t.key === hit.key);
+        if (this.selectedActionIndex < 0) this.selectedActionIndex = 0;
+      }
+    } else {
+      this.actionMatchList = null;
+      if (opts.resetAction || prevActionMode) {
+        const visible = this.visibleTools();
+        if (visible.length) {
+          if (this.selectedIndex < 0 || this.selectedIndex >= visible.length) {
+            this.selectedIndex = 0;
+          }
+          this.selectedActionIndex = defaultActionIndex(
+            visible[this.selectedIndex],
+            (id) => this.isToolExpanded(id)
+          );
+        }
+      }
+    }
+  }
+
+  clampSelectedIndex() {
+    const n = this.visibleTools().length;
+    if (n === 0) {
+      this.selectedIndex = -1;
+      this.selectedActionIndex = -1;
+      return;
+    }
+    if (this.selectedIndex < 0) this.selectedIndex = 0;
+    if (this.selectedIndex >= n) this.selectedIndex = n - 1;
+    const tool = this.visibleTools()[this.selectedIndex];
+    const targets = focusableActionTargets(tool);
+    if (!targets.length) {
+      this.selectedActionIndex = -1;
+      return;
+    }
+    if (this.selectedActionIndex < 0) {
+      this.selectedActionIndex = this.isToolExpanded(tool.id)
+        ? defaultActionIndex(tool, (id) => this.isToolExpanded(id))
+        : Math.max(
+            0,
+            targets.findIndex((t) => t.kind === "log")
+          );
+    }
+    if (this.selectedActionIndex >= targets.length) {
+      this.selectedActionIndex = targets.length - 1;
+    }
+  }
+
+  applyTools(incoming: Tool[], { reorder = false }: { reorder?: boolean } = {}) {
+    if (reorder) this.forceReorder = true;
+    if (
+      this.sessionOrder &&
+      this.tools.length &&
+      !sameIdSet(this.tools, incoming)
+    ) {
+      this.forceReorder = true;
+    }
+    const result = applySessionOrder(
+      incoming,
+      this.sessionOrder,
+      this.forceReorder,
+      reorder
+    );
+    this.tools = result.ordered;
+    this.sessionOrder = result.sessionOrder;
+    this.forceReorder = result.forceReorder;
+    this.syncSearchMode();
+    this.clampSelectedIndex();
+    this.bump();
+    this.schedulePanelResize();
+  }
+
+  moveSelection(delta: number) {
+    if (this.actionMatchList?.length) {
+      const n = this.actionMatchList.length;
+      this.actionMatchIndex = (this.actionMatchIndex + delta + n) % n;
+      this.syncSearchMode();
+      this.bump();
+      queueMicrotask(() => this.scrollSelectedIntoView());
+      return;
+    }
+    const n = this.visibleTools().length;
+    if (n === 0) {
+      this.selectedIndex = -1;
+      return;
+    }
+    if (this.selectedIndex < 0) {
+      this.selectedIndex = delta > 0 ? 0 : n - 1;
+    } else {
+      this.selectedIndex = (this.selectedIndex + delta + n) % n;
+    }
+    const tool = this.visibleTools()[this.selectedIndex];
+    this.selectedActionIndex = this.isToolExpanded(tool.id)
+      ? defaultActionIndex(tool, (id) => this.isToolExpanded(id))
+      : 0;
+    this.bump();
+    queueMicrotask(() => this.scrollSelectedIntoView());
+  }
+
+  moveActionSelection(delta: number) {
+    if (this.actionMatchList?.length) {
+      this.moveSelection(delta);
+      return;
+    }
+    const visible = this.visibleTools();
+    if (!visible.length) return;
+    this.clampSelectedIndex();
+    const tool = visible[this.selectedIndex];
+    if (!this.isToolExpanded(tool.id) && delta > 0) {
+      this.setToolExpanded(tool.id, true);
+      this.selectedActionIndex = defaultActionIndex(tool, (id) =>
+        this.isToolExpanded(id)
+      );
+      this.bump();
+      return;
+    }
+    const targets = focusableActionTargets(tool);
+    if (!targets.length) return;
+    if (this.selectedActionIndex < 0) this.selectedActionIndex = 0;
+    this.selectedActionIndex =
+      (this.selectedActionIndex + delta + targets.length) % targets.length;
+    this.bump();
+    queueMicrotask(() => this.scrollSelectedIntoView());
+  }
+
+  toggleSelectedToolExpanded() {
+    const visible = this.visibleTools();
+    if (!visible.length || this.selectedIndex < 0) return;
+    const tool = visible[this.selectedIndex];
+    const next = !this.isToolExpanded(tool.id);
+    this.setToolExpanded(tool.id, next);
+    this.selectedActionIndex = next
+      ? defaultActionIndex(tool, (id) => this.isToolExpanded(id))
+      : 0;
+  }
+
+  scrollSelectedIntoView() {
+    const root = this.#listEl;
+    if (!root) return;
+    const focused =
+      root.querySelector(".kb-focused") || root.querySelector(".tool.kb-selected");
+    if (focused && "scrollIntoView" in focused) {
+      (focused as HTMLElement).scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  setSearch(q: string) {
+    this.searchQuery = q;
+    this.selectedIndex = 0;
+    this.actionMatchIndex = 0;
+    if (this.#searchEl) this.#searchEl.value = q;
+    this.syncSearchMode({ resetAction: true });
+    this.bump();
+    this.schedulePanelResize();
+  }
+
+  async refresh() {
+    if (this.#refreshInFlight) return this.#refreshInFlight;
+    this.#refreshInFlight = (async () => {
+      try {
+        const tools = (await invoke<Tool[]>("list_tools")) || [];
+        for (const tool of tools) {
+          if (this.loading.has(tool.id)) tool.busy = true;
+        }
+        this.applyTools(tools);
+        const modelCount = tools.reduce((n, t) => n + (t.models?.length || 0), 0);
+        const pinnedN = tools.filter((t) => t.pinned).length;
+        const busyN = this.loading.size;
+        const filterNote = this.searchQuery.trim()
+          ? ` · 过滤 ${this.visibleTools().length}/${tools.length}`
+          : "";
+        this.footerNote =
+          busyN > 0
+            ? `${tools.length} 工具 · ${pinnedN} 收藏 · 执行中…${filterNote}`
+            : `${tools.length} 工具 · ${pinnedN} 收藏 · ${modelCount} 模型${filterNote}`;
+      } catch (err) {
+        if (!this.tools.length) {
+          this.footerNote = `加载失败：${err}`;
+        }
+      } finally {
+        this.#refreshInFlight = null;
+      }
+    })();
+    return this.#refreshInFlight;
+  }
+
+  showToast(message: string, { error = false, ms = 2800 } = {}) {
+    const text = String(message || "").trim();
+    if (!text) return;
+    this.toast = {
+      message: text.length > 120 ? `${text.slice(0, 117)}…` : text,
+      error,
+    };
+    this.schedulePanelResize();
+    if (this.#toastTimer) clearTimeout(this.#toastTimer);
+    this.#toastTimer = setTimeout(() => {
+      this.toast = null;
+      this.#toastTimer = null;
+      this.schedulePanelResize();
+    }, ms);
+  }
+
+  shortActionLabel(toolId: string, actionId: string, model?: string) {
+    const tool = this.tools.find((t) => t.id === toolId);
+    if (model) {
+      const m = (tool?.models || []).find((x) => x.id === model);
+      return m?.label || model;
+    }
+    const action = (tool?.actions || []).find((a) => a.id === actionId);
+    return action?.label || actionId;
+  }
+
+  actionNeedsConfirm(toolId: string, actionId: string, model?: string) {
+    const tool = this.tools.find((t) => t.id === toolId);
+    const action = (tool?.actions || []).find((a) => a.id === actionId);
+    if (action?.requires_confirm || action?.confirm) return true;
+    if (model) return false;
+    if (tool?.dangerous_permissions && !tool?.permissions_acked) return true;
+    return false;
+  }
+
+  async openLog(path: string | null | undefined) {
+    if (!path) return;
+    try {
+      await invoke("open_path", { path });
+    } catch (err) {
+      this.footerNote = `打开日志失败：${err}`;
+    }
+  }
+
+  async onAction(toolId: string, actionId: string, model?: string) {
+    if (this.loading.has(toolId)) return;
+    let confirmed = false;
+    if (!model && this.actionNeedsConfirm(toolId, actionId, model)) {
+      const tool = this.tools.find((t) => t.id === toolId);
+      const label = this.shortActionLabel(toolId, actionId, model);
+      const perms = (tool?.permissions || []).join(", ");
+      const danger =
+        tool?.dangerous_permissions && !tool?.permissions_acked
+          ? `\n\n此脚本声明了危险权限：${perms || "allow_all/write/run"}`
+          : "";
+      const ok = window.confirm(`确认执行「${label}」？${danger}`);
+      if (!ok) return;
+      confirmed = true;
+    } else {
+      confirmed = true;
+    }
+    const key = model ? `start:${model}` : actionId;
+    const nextLoading = new Map(this.loading);
+    nextLoading.set(toolId, key);
+    this.loading = nextLoading;
+    const nextErrors = new Map(this.errors);
+    nextErrors.delete(toolId);
+    this.errors = nextErrors;
+    if (this.tools.length) {
+      this.applyTools(
+        this.tools.map((t) =>
+          t.id === toolId ? { ...t, busy: true } : { ...t }
+        )
+      );
+    }
+    this.refresh();
+    try {
+      const args: Record<string, unknown> = { toolId, actionId, confirmed };
+      if (model) args.model = model;
+      const result = (await invoke("run_tool_action", args)) as {
+        message?: string;
+      };
+      const errs = new Map(this.errors);
+      errs.delete(toolId);
+      this.errors = errs;
+      const label = this.shortActionLabel(toolId, actionId, model);
+      const msg =
+        (result?.message && String(result.message).trim()) || `已执行：${label}`;
+      const toastMsg =
+        msg === "ok" || msg.length > 80 ? `已执行：${label}` : msg;
+      this.showToast(toastMsg, { error: false });
+    } catch (err) {
+      const errs = new Map(this.errors);
+      errs.set(toolId, String(err));
+      this.errors = errs;
+      this.showToast(String(err), { error: true, ms: 4500 });
+    } finally {
+      const next = new Map(this.loading);
+      next.delete(toolId);
+      this.loading = next;
+      await this.refresh();
+    }
+  }
+
+  async onTogglePin(toolId: string) {
+    const tool = this.tools.find((t) => t.id === toolId);
+    try {
+      const tools = tool?.pinned
+        ? await invoke<Tool[]>("unpin_tool", { toolId })
+        : await invoke<Tool[]>("pin_tool", { toolId });
+      for (const t of tools) {
+        if (this.loading.has(t.id)) t.busy = true;
+      }
+      this.applyTools(tools, { reorder: true });
+    } catch (err) {
+      const errs = new Map(this.errors);
+      errs.set(toolId, String(err));
+      this.errors = errs;
+      this.bump();
+    }
+  }
+
+  async onMovePin(toolId: string, direction: string) {
+    try {
+      const tools = await invoke<Tool[]>("move_pinned_tool", {
+        toolId,
+        direction,
+      });
+      for (const t of tools) {
+        if (this.loading.has(t.id)) t.busy = true;
+      }
+      this.applyTools(tools, { reorder: true });
+    } catch (err) {
+      const errs = new Map(this.errors);
+      errs.set(toolId, String(err));
+      this.errors = errs;
+      this.bump();
+    }
+  }
+
+  runSelectedAction() {
+    if (this.actionMatchList?.length) {
+      const hit = this.actionMatchList[this.actionMatchIndex];
+      if (!hit) return;
+      this.setToolExpanded(hit.toolId, true);
+      void this.onAction(hit.toolId, hit.actionId, hit.model);
+      return;
+    }
+    const visible = this.visibleTools();
+    if (!visible.length) return;
+    this.clampSelectedIndex();
+    const tool =
+      this.selectedIndex >= 0 && this.selectedIndex < visible.length
+        ? visible[this.selectedIndex]
+        : visible[0];
+    if (!tool) return;
+    if (!this.isToolExpanded(tool.id)) {
+      const targets = focusableActionTargets(tool);
+      const t =
+        this.selectedActionIndex >= 0 &&
+        this.selectedActionIndex < targets.length
+          ? targets[this.selectedActionIndex]
+          : null;
+      if (t?.kind === "log") {
+        void this.openLog(tool.log_path);
+        return;
+      }
+      const def = defaultAction(tool);
+      if (!def) return;
+      void this.onAction(tool.id, def.actionId, def.model);
+      return;
+    }
+    const targets = focusableActionTargets(tool);
+    if (!targets.length) {
+      const def = defaultAction(tool);
+      if (!def) return;
+      void this.onAction(tool.id, def.actionId, def.model);
+      return;
+    }
+    const idx =
+      this.selectedActionIndex >= 0 &&
+      this.selectedActionIndex < targets.length
+        ? this.selectedActionIndex
+        : defaultActionIndex(tool, (id) => this.isToolExpanded(id));
+    const t = targets[idx];
+    if (!t) return;
+    if (t.kind === "log") {
+      void this.openLog(tool.log_path);
+      return;
+    }
+    void this.onAction(tool.id, t.actionId, t.model);
+  }
+
+  onPanelKeydown(ev: KeyboardEvent) {
+    const searchInput = this.#searchEl;
+    const inSearch =
+      !!searchInput &&
+      (document.activeElement === searchInput || ev.target === searchInput);
+    const onNativeControl =
+      !inSearch &&
+      ev.target instanceof HTMLElement &&
+      (ev.target.tagName === "BUTTON" || ev.target.tagName === "A");
+
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      this.moveSelection(1);
+      return;
+    }
+    if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      this.moveSelection(-1);
+      return;
+    }
+    if (ev.key === " " || ev.code === "Space") {
+      if (onNativeControl) return;
+      if (inSearch) return;
+      ev.preventDefault();
+      this.toggleSelectedToolExpanded();
+      return;
+    }
+    if (ev.key === "ArrowRight") {
+      if (inSearch) return;
+      ev.preventDefault();
+      this.moveActionSelection(1);
+      return;
+    }
+    if (ev.key === "ArrowLeft") {
+      if (inSearch) return;
+      ev.preventDefault();
+      this.moveActionSelection(-1);
+      return;
+    }
+    if (ev.key === "Tab" && !ev.shiftKey) {
+      ev.preventDefault();
+      this.moveActionSelection(1);
+      return;
+    }
+    if (ev.key === "Tab" && ev.shiftKey) {
+      ev.preventDefault();
+      this.moveActionSelection(-1);
+      return;
+    }
+    if (ev.key === "Enter") {
+      if (onNativeControl) return;
+      ev.preventDefault();
+      this.runSelectedAction();
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      if (searchInput?.value) {
+        searchInput.value = "";
+        this.searchQuery = "";
+        this.actionMatchList = null;
+        this.selectedIndex = 0;
+        this.selectedActionIndex = 0;
+        this.bump();
+        this.schedulePanelResize();
+      } else if (typeof window.__TAURI__?.core?.invoke === "function") {
+        this.sessionOrder = null;
+        this.forceReorder = true;
+        invoke("hide_panel").catch(() => {});
+      }
+    }
+  }
+
+  measurePanelHeight(): number {
+    const titlebar = document.querySelector(".titlebar") as HTMLElement | null;
+    const search = document.querySelector(".search-row") as HTMLElement | null;
+    const footer = document.querySelector(".footer") as HTMLElement | null;
+    const list = this.#listEl;
+    const chrome =
+      (titlebar?.getBoundingClientRect().height || 0) +
+      (search?.getBoundingClientRect().height || 0) +
+      (footer?.getBoundingClientRect().height || 0);
+    let listH = 0;
+    if (list) {
+      const style = getComputedStyle(list);
+      const pad =
+        (parseFloat(style.paddingTop) || 0) +
+        (parseFloat(style.paddingBottom) || 0);
+      const gap = parseFloat(style.rowGap || style.gap) || 0;
+      const kids = [...list.children].filter((el) => {
+        return getComputedStyle(el).display !== "none";
+      }) as HTMLElement[];
+      listH = pad;
+      kids.forEach((el, i) => {
+        listH += el.offsetHeight;
+        if (i > 0) listH += gap;
+      });
+    }
+    return Math.ceil(chrome + listH);
+  }
+
+  applyPanelResize() {
+    const height = this.measurePanelHeight();
+    this.lastResizePanel = { height };
+    try {
+      window.__QUICKBAR_ON_RESIZE_PANEL__?.(this.lastResizePanel);
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (window.__TAURI__?.core?.invoke) {
+        invoke("resize_panel", { height }).catch(() => {});
+      }
+    } catch {
+      /* headless */
+    }
+  }
+
+  schedulePanelResize() {
+    if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
+    this.#resizeTimer = setTimeout(() => {
+      this.#resizeTimer = null;
+      this.applyPanelResize();
+    }, 16);
+  }
+
+  focusSearch() {
+    const el = this.#searchEl;
+    if (!el) return;
+    el.focus();
+    el.select();
+    this.clampSelectedIndex();
+    this.bump();
+  }
+
+  async openSettings() {
+    try {
+      await invoke("open_settings_window");
+    } catch (err) {
+      this.footerNote = `打开设置失败：${err}`;
+    }
+  }
+
+  async runUpdateCheck({ installIfAvailable = false } = {}) {
+    if (this.updateBusy) return;
+    this.updateBusy = true;
+    try {
+      const result = (await invoke("check_update")) as {
+        available?: boolean;
+        version?: string;
+        currentVersion?: string;
+        notes?: string;
+      };
+      if (result?.available && result.version) {
+        this.pendingUpdate = result;
+        this.footerNote = `发现新版本 ${result.version}`;
+        if (installIfAvailable) await this.runInstallUpdate();
+      } else {
+        this.pendingUpdate = null;
+        this.footerNote = `已是最新 · v${result?.currentVersion || "?"}`;
+      }
+    } catch (err) {
+      this.pendingUpdate = null;
+      this.footerNote = `检查更新失败：${err}`;
+    } finally {
+      this.updateBusy = false;
+    }
+  }
+
+  async runInstallUpdate() {
+    if (this.updateBusy) return;
+    this.updateBusy = true;
+    this.footerNote = "正在下载并安装更新…";
+    try {
+      await invoke("install_update");
+      this.footerNote = "更新完成，正在重启…";
+    } catch (err) {
+      this.footerNote = `安装失败：${err}`;
+      this.updateBusy = false;
+    }
+  }
+
+  async boot() {
+    installMockInvokeIfNeeded();
+    if (Array.isArray(window.__QUICKBAR_MOCK_TOOLS__)) {
+      this.applyTools(window.__QUICKBAR_MOCK_TOOLS__ as Tool[]);
+      this.footerNote = "预览 · mock 数据";
+      this.exposeUi();
+      return;
+    }
+    await this.refresh();
+    try {
+      const ver = await invoke<string>("get_app_version");
+      if (ver) this.appVersion = `v${ver}`;
+    } catch {
+      /* ignore */
+    }
+    await listen("tools-changed", () => {
+      this.refresh();
+    });
+    await listen("panel-shown", () => {
+      this.selectedIndex = 0;
+      this.selectedActionIndex = 0;
+      this.actionMatchList = null;
+      this.forceReorder = true;
+      this.sessionOrder = null;
+      this.refresh().then(() => this.focusSearch());
+    });
+    await listen("update-available", (event) => {
+      this.pendingUpdate = (event?.payload || event) as UpdateState;
+    });
+    await listen("update-check-result", (event) => {
+      const payload = (event?.payload || event) as {
+        available?: boolean;
+        version?: string;
+        currentVersion?: string;
+        notes?: string;
+      };
+      if (payload?.available) {
+        this.pendingUpdate = payload;
+      } else if (payload?.notes) {
+        this.pendingUpdate = null;
+        this.footerNote = payload.notes;
+      } else {
+        this.pendingUpdate = null;
+        this.footerNote = `已是最新 · v${payload?.currentVersion || "?"}`;
+      }
+    });
+    setInterval(() => this.refresh(), FALLBACK_REFRESH_MS);
+    this.focusSearch();
+    this.exposeUi();
+  }
+
+  exposeUi() {
+    const self = this;
+    window.__QUICKBAR_UI__ = {
+      toolMatches,
+      toolNameMatches,
+      defaultAction,
+      actionTargets: (tool: Tool, opts?: { visibleOnly?: boolean }) =>
+        actionTargets(tool, (id) => self.isToolExpanded(id), opts),
+      focusableActionTargets,
+      collectActionMatches: (q: string) =>
+        collectActionMatches(self.tools, q, (id) => self.isToolExpanded(id)),
+      visibleTools: () => self.visibleTools(),
+      moveSelection: (d: number) => self.moveSelection(d),
+      moveActionSelection: (d: number) => self.moveActionSelection(d),
+      runSelectedAction: () => self.runSelectedAction(),
+      onPanelKeydown: (ev: KeyboardEvent) => self.onPanelKeydown(ev),
+      applySessionOrder: (tools: Tool[], opts?: { reset?: boolean }) => {
+        const r = applySessionOrder(
+          tools,
+          self.sessionOrder,
+          self.forceReorder,
+          opts?.reset
+        );
+        self.sessionOrder = r.sessionOrder;
+        self.forceReorder = r.forceReorder;
+        return r.ordered;
+      },
+      groupToolsInOrder,
+      toolGroupName,
+      isToolExpanded: (id: string) => self.isToolExpanded(id),
+      setToolExpanded: (id: string, e: boolean) => self.setToolExpanded(id, e),
+      isGroupCollapsed: (n: string) => self.isGroupCollapsed(n),
+      setGroupCollapsed: (n: string, c: boolean) => self.setGroupCollapsed(n, c),
+      toggleSelectedToolExpanded: () => self.toggleSelectedToolExpanded(),
+      setAllToolsExpanded: (e: boolean) => self.setAllToolsExpanded(e),
+      measurePanelHeight: () => self.measurePanelHeight(),
+      applyPanelResize: () => self.applyPanelResize(),
+      schedulePanelResize: () => self.schedulePanelResize(),
+      get selectedIndex() {
+        return self.selectedIndex;
+      },
+      set selectedIndex(v: number) {
+        self.selectedIndex = v;
+      },
+      get selectedActionIndex() {
+        return self.selectedActionIndex;
+      },
+      set selectedActionIndex(v: number) {
+        self.selectedActionIndex = v;
+      },
+      get actionMatchList() {
+        return self.actionMatchList;
+      },
+      get sessionOrder() {
+        return self.sessionOrder;
+      },
+      set sessionOrder(v: string[] | null) {
+        self.sessionOrder = v;
+      },
+      get forceReorder() {
+        return self.forceReorder;
+      },
+      set forceReorder(v: boolean) {
+        self.forceReorder = !!v;
+      },
+      get lastTools() {
+        return self.tools;
+      },
+      get lastResizePanel() {
+        return self.lastResizePanel;
+      },
+      get fallbackRefreshMs() {
+        return FALLBACK_REFRESH_MS;
+      },
+      setSearch: (q: string) => self.setSearch(q),
+      renderTools: (tools: Tool[], opts?: { reorder?: boolean }) =>
+        self.applyTools(tools, opts),
+      progressStatus,
+      shortStatus,
+      statusTooltip,
+      statusClass,
+      shortModelLabel,
+      toolInitial,
+    };
+  }
+}
+
+export const panel = new PanelStore();

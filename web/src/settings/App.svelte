@@ -1,0 +1,792 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { invoke } from "../shared/tauri";
+  import { settings, type TabId } from "./store.svelte";
+
+  const tabs: { id: TabId; label: string }[] = [
+    { id: "general", label: "通用" },
+    { id: "splash", label: "Splash" },
+    { id: "tools", label: "工具与目录" },
+    { id: "deps", label: "依赖" },
+    { id: "pi", label: "Pi" },
+    { id: "maintain", label: "维护" },
+  ];
+
+  onMount(() => {
+    void settings.boot();
+  });
+
+  async function pickModels() {
+    settings.setStatus("选择文件夹…");
+    try {
+      const result = (await invoke("pick_splash_models_dir")) as {
+        cancelled?: boolean;
+        config?: unknown;
+        models_error?: string;
+        models_count?: number;
+      };
+      if (result?.cancelled) return settings.setStatus("已取消");
+      settings.applyConfig(result.config as never);
+      if (result.models_error) return settings.setStatus(result.models_error, true);
+      settings.setStatus(
+        typeof result.models_count === "number"
+          ? `已保存模型目录，扫描到 ${result.models_count} 个模型`
+          : "已保存"
+      );
+    } catch (err) {
+      settings.setStatus(`选择失败：${err}`, true);
+    }
+  }
+
+  async function pickDraft() {
+    settings.setStatus("选择文件夹…");
+    try {
+      const result = (await invoke("pick_splash_draft_dir")) as {
+        cancelled?: boolean;
+        config?: unknown;
+        models_error?: string;
+        models_count?: number;
+      };
+      if (result?.cancelled) return settings.setStatus("已取消");
+      settings.applyConfig(result.config as never);
+      if (result.models_error) return settings.setStatus(result.models_error, true);
+      settings.setStatus(
+        typeof result.models_count === "number"
+          ? `已保存 draft 目录（当前可扫到 ${result.models_count} 个模型）`
+          : "已保存 draft 目录"
+      );
+    } catch (err) {
+      settings.setStatus(`选择失败：${err}`, true);
+    }
+  }
+</script>
+
+<header class="settings-header" data-testid="settings-header">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <span class="title">Quickbar 设置</span>
+  </div>
+  <span class="settings-version" data-testid="settings-version">{settings.version}</span>
+</header>
+
+<nav class="settings-tabs" role="tablist" aria-label="设置分类" data-testid="settings-tabs">
+  {#each tabs as t}
+    <button
+      type="button"
+      class="settings-tab"
+      class:active={settings.tab === t.id}
+      role="tab"
+      aria-selected={settings.tab === t.id}
+      data-tab={t.id}
+      data-testid={`tab-${t.id}`}
+      onclick={() => settings.setTab(t.id)}
+    >
+      {t.label}
+    </button>
+  {/each}
+</nav>
+
+<main class="settings-main" data-testid="settings-main">
+  {#if settings.tab === "general"}
+    <section class="card" data-testid="panel-general">
+      <h2>全局快捷键</h2>
+      <p class="help">
+        呼出/隐藏托盘面板。默认 <code>Cmd/Ctrl+Shift+Space</code>。
+      </p>
+      <div class="row">
+        <input
+          class="input"
+          type="text"
+          spellcheck="false"
+          placeholder={settings.shortcutPlaceholder}
+          bind:value={settings.shortcut}
+          data-testid="shortcut-input"
+        />
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-save-shortcut"
+          onclick={async () => {
+            try {
+              const st = (await invoke("set_global_shortcut", {
+                accelerator: settings.shortcut.trim(),
+                clear: false,
+                restoreDefault: false,
+              })) as Record<string, unknown>;
+              settings.applyShortcutStatus(st);
+              settings.setStatus(
+                st.registered
+                  ? `快捷键已保存并注册：${st.accelerator}`
+                  : "快捷键已保存"
+              );
+            } catch (err) {
+              settings.setStatus(`保存失败：${err}`, true);
+            }
+          }}>保存</button
+        >
+      </div>
+      <div class="meta">
+        <span
+          class="meta-text"
+          class:ok={settings.shortcutOk}
+          class:missing={settings.shortcutMissing}
+          data-testid="shortcut-status">{settings.shortcutStatus}</span
+        >
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-clear-shortcut"
+          onclick={async () => {
+            const st = (await invoke("set_global_shortcut", {
+              clear: true,
+            })) as Record<string, unknown>;
+            settings.applyShortcutStatus(st);
+            settings.setStatus("已清空快捷键");
+          }}>清空</button
+        >
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-default-shortcut"
+          onclick={async () => {
+            const st = (await invoke("set_global_shortcut", {
+              restoreDefault: true,
+            })) as Record<string, unknown>;
+            settings.applyShortcutStatus(st);
+            settings.setStatus("已恢复默认快捷键");
+          }}>恢复默认</button
+        >
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>开机自启</h2>
+      <label class="toggle">
+        <input
+          type="checkbox"
+          bind:checked={settings.autostart}
+          disabled={settings.autostartDisabled}
+          data-testid="chk-autostart"
+          onchange={async () => {
+            const want = settings.autostart;
+            try {
+              const st = (await invoke("set_autostart", {
+                enabled: want,
+              })) as { enabled?: boolean };
+              settings.autostart = !!st?.enabled;
+              settings.setStatus(st?.enabled ? "已开启开机自启" : "已关闭开机自启");
+            } catch (err) {
+              settings.autostart = !want;
+              settings.setStatus(`自启设置失败：${err}`, true);
+            }
+          }}
+        />
+        <span>登录时自动启动 Quickbar（默认关）</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>更新</h2>
+      <div class="row">
+        <span class="meta-text" data-testid="update-status">{settings.updateStatus}</span>
+        <button
+          class="btn"
+          type="button"
+          data-testid="btn-check-update"
+          onclick={async () => {
+            try {
+              const r = (await invoke("check_update")) as {
+                available?: boolean;
+                version?: string;
+                currentVersion?: string;
+              };
+              if (r?.available) {
+                settings.updateStatus = `有新版本 ${r.version}`;
+                settings.setStatus(`发现新版本 ${r.version}`);
+              } else {
+                settings.updateStatus = `已是最新 · v${r?.currentVersion || "?"}`;
+                settings.setStatus("已是最新");
+              }
+            } catch (err) {
+              settings.setStatus(`检查更新失败：${err}`, true);
+            }
+          }}>检查更新</button
+        >
+      </div>
+    </section>
+  {:else if settings.tab === "splash"}
+    <section class="card" data-testid="panel-splash">
+      <h2>Splash 模型目录</h2>
+      <p class="help">选择包含模型子目录的文件夹（每个子目录含 .gguf）。</p>
+      <div class="row">
+        <code class="path" title={settings.modelsPath} data-testid="models-path"
+          >{settings.modelsPath}</code
+        >
+        <button class="btn primary" type="button" data-testid="btn-pick-models" onclick={pickModels}
+          >选择目录…</button
+        >
+      </div>
+      <div class="meta">
+        <span class="meta-text" data-testid="models-source">{settings.modelsSource}</span>
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-clear-models"
+          onclick={async () => {
+            try {
+              const result = (await invoke("clear_splash_models_dir")) as {
+                config?: unknown;
+                models_count?: number;
+              };
+              settings.applyConfig(result.config as never);
+              settings.setStatus(
+                typeof result.models_count === "number"
+                  ? `已恢复默认模型路径（当前 ${result.models_count} 个模型）`
+                  : "已恢复默认模型路径"
+              );
+            } catch (err) {
+              settings.setStatus(`恢复失败：${err}`, true);
+            }
+          }}>恢复默认</button
+        >
+      </div>
+    </section>
+    <section class="card">
+      <h2>Splash Draft 目录</h2>
+      <p class="help">可选：Hugging Face hub 缓存（DFlash draft）。</p>
+      <div class="row">
+        <code class="path" title={settings.draftPath} data-testid="draft-path"
+          >{settings.draftPath}</code
+        >
+        <button class="btn primary" type="button" data-testid="btn-pick-draft" onclick={pickDraft}
+          >选择目录…</button
+        >
+      </div>
+      <div class="meta">
+        <span class="meta-text">{settings.draftSource}</span>
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-clear-draft"
+          onclick={async () => {
+            try {
+              const result = (await invoke("clear_splash_draft_dir")) as {
+                config?: unknown;
+              };
+              settings.applyConfig(result.config as never);
+              settings.setStatus("已清除 draft 目录覆盖");
+            } catch (err) {
+              settings.setStatus(`清除失败：${err}`, true);
+            }
+          }}>清除</button
+        >
+      </div>
+    </section>
+    <section class="card">
+      <h2>Splash 日志</h2>
+      <p class="help">路径形如 <code>/tmp/splash-&lt;slug&gt;.log</code>。</p>
+      <div class="row">
+        <code class="path" title={settings.splashLogPath} data-testid="splash-log-path"
+          >{settings.splashLogPath}</code
+        >
+        <button
+          class="btn"
+          type="button"
+          disabled={!settings.splashLogReady}
+          data-testid="btn-open-splash-log"
+          onclick={async () => {
+            if (!settings.diagLogPath && settings.splashLogPath.startsWith("/")) {
+              await invoke("open_path", { path: settings.splashLogPath });
+            } else if (settings.diagLogPath) {
+              await invoke("open_path", { path: settings.diagLogPath });
+            }
+          }}>打开日志</button
+        >
+      </div>
+    </section>
+  {:else if settings.tab === "tools"}
+    <section class="card" data-testid="panel-tools">
+      <h2>用户工具</h2>
+      <p class="help">
+        优先级：内置 &lt; 数据目录 &lt; 家目录（同 <code>id</code> 高优先级覆盖）。
+      </p>
+      <div class="row">
+        <code class="path" title={settings.homeToolsPath} data-testid="home-tools-path"
+          >{settings.homeToolsPath}</code
+        >
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-open-home-tools"
+          onclick={async () => {
+            try {
+              await invoke("open_user_tools_dir");
+            } catch (err) {
+              settings.setStatus(String(err), true);
+            }
+          }}>打开家目录</button
+        >
+      </div>
+      <p class="meta-text" data-testid="home-tools-meta">{settings.homeToolsMeta}</p>
+      <div class="row" style="margin-top: 8px">
+        <code class="path" title={settings.dataToolsPath} data-testid="data-tools-path"
+          >{settings.dataToolsPath}</code
+        >
+        <button
+          class="btn"
+          type="button"
+          data-testid="btn-open-data-tools"
+          onclick={async () => {
+            try {
+              await invoke("open_data_tools_dir");
+            } catch (err) {
+              settings.setStatus(String(err), true);
+            }
+          }}>打开数据目录</button
+        >
+      </div>
+      <p class="meta-text" data-testid="data-tools-meta">{settings.dataToolsMeta}</p>
+    </section>
+  {:else if settings.tab === "deps"}
+    <section class="card" data-testid="panel-deps">
+      <h2>依赖</h2>
+      <p class="help">推荐 <code>brew install incoai/tap/splash</code>。</p>
+      <div class="dep">
+        <div>
+          <strong>Splash</strong>
+          <span class="dep-detail" class:ok={settings.depSplashOk} class:missing={!settings.depSplashOk} data-testid="dep-splash"
+            >{settings.depSplash}</span
+          >
+        </div>
+        <button
+          class="btn primary"
+          type="button"
+          disabled={settings.installDisabled}
+          data-testid="btn-install-splash"
+          onclick={async () => {
+            settings.depOutput = "安装中…";
+            try {
+              const out = await invoke("install_splash_dep");
+              settings.depOutput = typeof out === "string" ? out : JSON.stringify(out, null, 2);
+              await settings.refreshDeps();
+              settings.setStatus("安装完成");
+            } catch (err) {
+              settings.depOutput = String(err);
+              settings.setStatus(`安装失败：${err}`, true);
+            }
+          }}>{settings.installLabel}</button
+        >
+      </div>
+      <div class="dep">
+        <div>
+          <strong>Homebrew</strong>
+          <span class="dep-detail" class:ok={settings.depBrewOk} class:missing={!settings.depBrewOk} data-testid="dep-brew"
+            >{settings.depBrew}</span
+          >
+        </div>
+      </div>
+      <div class="dep">
+        <div>
+          <strong>Node</strong>
+          <span class="dep-detail" class:ok={settings.depNodeOk} class:missing={!settings.depNodeOk} data-testid="dep-node"
+            >{settings.depNode}</span
+          >
+        </div>
+      </div>
+      <div class="dep">
+        <div>
+          <strong>Deno</strong>
+          <span class="dep-detail" class:ok={settings.depDenoOk} class:missing={!settings.depDenoOk} data-testid="dep-deno"
+            >{settings.depDeno}</span
+          >
+        </div>
+      </div>
+      {#if settings.depBrewHint}<p class="help" data-testid="dep-brew-hint">{settings.depBrewHint}</p>{/if}
+      {#if settings.depScriptHint}<p class="help">{settings.depScriptHint}</p>{/if}
+      <div class="meta">
+        <span class="meta-text" data-testid="dep-status">{settings.depStatus}</span>
+        <button class="btn ghost" type="button" data-testid="btn-redeetect" onclick={() => settings.refreshDeps()}
+          >重新检测</button
+        >
+      </div>
+      {#if settings.depOutput}<pre class="pre" data-testid="dep-output">{settings.depOutput}</pre>{/if}
+    </section>
+  {:else if settings.tab === "pi"}
+    <section class="card" data-testid="panel-pi">
+      <h2>Pi 集成</h2>
+      <p class="help">写入 pi 的 <code>models.json</code>（providers.splash）。</p>
+      <div class="dep">
+        <div>
+          <strong>pi</strong>
+          <span class="dep-detail" class:ok={settings.piBinaryOk} class:missing={!settings.piBinaryOk} data-testid="pi-binary"
+            >{settings.piBinary}</span
+          >
+        </div>
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-configure-pi"
+          onclick={async () => {
+            try {
+              const out = await invoke("configure_pi");
+              settings.piOutput =
+                typeof out === "string" ? out : JSON.stringify(out, null, 2);
+              await settings.refreshPi();
+              settings.setStatus("Pi 配置完成");
+            } catch (err) {
+              settings.piOutput = String(err);
+              settings.setStatus(`配置失败：${err}`, true);
+            }
+          }}>配置 Pi</button
+        >
+      </div>
+      <div class="dep">
+        <div>
+          <strong>models.json</strong>
+          <span class="dep-detail" class:ok={settings.piModelsOk} class:missing={!settings.piModelsOk} data-testid="pi-models"
+            >{settings.piModels}</span
+          >
+        </div>
+      </div>
+      <div class="meta">
+        <span class="meta-text" data-testid="pi-status">{settings.piStatus}</span>
+        <button class="btn ghost" type="button" data-testid="btn-redeetect-pi" onclick={() => settings.refreshPi()}
+          >重新检测</button
+        >
+      </div>
+      {#if settings.piOutput}<pre class="pre">{settings.piOutput}</pre>{/if}
+    </section>
+  {:else}
+    <section class="card" data-testid="panel-maintain">
+      <h2>权限 / 审计 / 日志</h2>
+      <p class="help">动作写入 <code>audit.jsonl</code>；daemon 日志在 <code>logs/daemon.log</code>。</p>
+      <pre class="pre" data-testid="permissions-box">{settings.permissionsText}</pre>
+      <pre class="pre" data-testid="audit-box">{settings.auditText}</pre>
+      <pre class="pre" data-testid="metrics-box">{settings.metricsText}</pre>
+      <div class="meta">
+        <button class="btn" type="button" data-testid="btn-refresh-observe" onclick={() => settings.refreshObserve()}
+          >刷新</button
+        >
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-open-audit"
+          onclick={async () => {
+            try {
+              const p = await invoke<string>("open_audit_log");
+              settings.setStatus(`已打开：${p}`);
+            } catch (err) {
+              settings.setStatus(`打开审计日志失败：${err}`, true);
+            }
+          }}>打开审计日志</button
+        >
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-open-daemon-log"
+          onclick={async () => {
+            try {
+              const p = await invoke<string>("open_daemon_log");
+              settings.setStatus(`已打开：${p}`);
+            } catch (err) {
+              settings.setStatus(`打开 daemon 日志失败：${err}`, true);
+            }
+          }}>打开 daemon 日志</button
+        >
+      </div>
+    </section>
+    <section class="card">
+      <h2>诊断 / 维护</h2>
+      <div class="row">
+        <code class="path" data-testid="diag-data-dir">{settings.diagDataDir}</code>
+        <button
+          class="btn"
+          type="button"
+          data-testid="btn-open-data-dir"
+          onclick={async () => {
+            try {
+              await invoke("open_data_dir");
+            } catch (err) {
+              settings.setStatus(String(err), true);
+            }
+          }}>打开</button
+        >
+      </div>
+      <div class="row" style="margin-top: 6px">
+        <code class="path">{settings.diagHomeTools}</code>
+        <button class="btn ghost" type="button" onclick={() => invoke("open_user_tools_dir")}>打开</button>
+      </div>
+      <div class="row" style="margin-top: 6px">
+        <code class="path">{settings.diagDataTools}</code>
+        <button class="btn ghost" type="button" onclick={() => invoke("open_data_tools_dir")}>打开</button>
+      </div>
+      <div class="row" style="margin-top: 6px">
+        <code class="path">{settings.diagSplashLog}</code>
+        <button
+          class="btn ghost"
+          type="button"
+          disabled={!settings.diagLogReady}
+          onclick={async () => {
+            if (settings.diagLogPath) await invoke("open_path", { path: settings.diagLogPath });
+          }}>打开日志</button
+        >
+      </div>
+      <div class="meta" style="margin-top: 8px">
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-export-diag"
+          onclick={async () => {
+            try {
+              const p = await invoke<string>("export_diagnostics");
+              settings.setStatus(`已导出：${p}`);
+            } catch (err) {
+              settings.setStatus(`导出失败：${err}`, true);
+            }
+          }}>导出诊断信息</button
+        >
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-reset-prefs"
+          onclick={async () => {
+            if (!window.confirm("确定重置 Quickbar 偏好？")) return;
+            try {
+              await invoke("reset_prefs");
+              await settings.refreshAll();
+              settings.setStatus("已重置偏好");
+            } catch (err) {
+              settings.setStatus(`重置失败：${err}`, true);
+            }
+          }}>重置偏好…</button
+        >
+      </div>
+    </section>
+  {/if}
+
+  {#if settings.status}
+    <p class="status" class:error={settings.statusError} role="status" data-testid="settings-status">
+      {settings.status}
+    </p>
+  {/if}
+</main>
+
+<style>
+  :global(body.settings-body) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    user-select: text;
+  }
+  .settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #161922, var(--bg));
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .logo {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    background: linear-gradient(135deg, #5b8cff, #8b5cf6);
+  }
+  .title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .settings-version {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .settings-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 8px 10px 0;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+  .settings-tab {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    padding: 6px 10px;
+    border-radius: 6px 6px 0 0;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .settings-tab:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .settings-tab.active {
+    color: var(--text);
+    background: var(--bg-elev);
+    box-shadow: inset 0 -1px 0 var(--accent-dim);
+  }
+  .settings-main {
+    flex: 1;
+    overflow: auto;
+    padding: 12px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card {
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .help {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .meta-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .meta-text.ok {
+    color: var(--accent);
+  }
+  .meta-text.missing {
+    color: var(--danger);
+  }
+  .path {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 5px 8px;
+  }
+  .input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 4px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 11px;
+  }
+  .btn {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 10px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .btn.primary {
+    background: var(--btn);
+    border-color: var(--accent-dim);
+  }
+  .btn.ghost {
+    color: var(--muted);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--btn-hover);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .dep {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(42, 47, 58, 0.6);
+  }
+  .dep:last-of-type {
+    border-bottom: 0;
+  }
+  .dep strong {
+    display: block;
+    font-size: 11px;
+  }
+  .dep-detail {
+    display: block;
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 2px;
+    word-break: break-all;
+  }
+  .dep-detail.ok {
+    color: var(--accent);
+  }
+  .dep-detail.missing {
+    color: var(--danger);
+  }
+  .pre {
+    margin: 0;
+    max-height: 140px;
+    overflow: auto;
+    font-size: 10px;
+    line-height: 1.35;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .status {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .status.error {
+    color: var(--danger);
+  }
+</style>

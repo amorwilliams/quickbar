@@ -1,0 +1,449 @@
+<script lang="ts">
+  import type { Tool } from "../../shared/types";
+  import { panel } from "../store.svelte";
+  import {
+    progressStatus,
+    shortModelLabel,
+    shortStatus,
+    statusClass,
+    statusTooltip,
+    toolGroupName,
+    toolInitial,
+  } from "../lib/helpers";
+
+  let {
+    tool,
+  }: {
+    tool: Tool;
+  } = $props();
+
+  const busy = $derived.by(() => {
+    void panel.tick;
+    return !!(tool.busy || panel.loading.has(tool.id));
+  });
+  const activeKey = $derived.by(() => {
+    void panel.tick;
+    return panel.loading.get(tool.id);
+  });
+  const progress = $derived(progressStatus(tool, activeKey));
+  const statusText = $derived(progress ? progress.text : shortStatus(tool));
+  const statusTitle = $derived(
+    progress ? progress.title : statusTooltip(tool, statusText)
+  );
+  const dotKind = $derived(progress ? progress.kind : tool.status?.kind);
+  const dotClass = $derived(statusClass(dotKind, progress ? null : tool.status));
+  const errText = $derived.by(() => {
+    void panel.tick;
+    return panel.errors.get(tool.id) || "";
+  });
+  const expanded = $derived.by(() => {
+    void panel.tick;
+    return panel.isToolExpanded(tool.id);
+  });
+  const selected = $derived.by(() => {
+    void panel.tick;
+    return panel.selectedToolId() === tool.id;
+  });
+  const focusKey = $derived.by(() => {
+    void panel.tick;
+    return panel.currentFocusKey();
+  });
+  const pinned = $derived(!!tool.pinned);
+
+  function iconFallback() {
+    return tool.icon_glyph || toolInitial(tool);
+  }
+
+  function modelsHintLink(hint: string): string {
+    return /未安装\s*splash|找不到.*splash/i.test(hint)
+      ? "打开设置安装 Splash"
+      : "打开设置选择模型目录";
+  }
+</script>
+
+<section
+  class="tool"
+  class:collapsed={!expanded}
+  class:kb-selected={selected}
+  data-tool-id={tool.id}
+  data-group={toolGroupName(tool)}
+  data-testid={`tool-${tool.id}`}
+>
+  <div class="tool-row tool-header">
+    <button
+      type="button"
+      class="collapse-btn"
+      tabindex="-1"
+      title={expanded ? "收起" : "展开"}
+      aria-expanded={expanded}
+      data-testid={`collapse-${tool.id}`}
+      onclick={() => panel.setToolExpanded(tool.id, !expanded)}
+    >
+      {expanded ? "▾" : "▸"}
+    </button>
+    <button
+      type="button"
+      class="pin-btn"
+      class:pinned
+      tabindex="-1"
+      title={pinned ? "取消收藏" : "收藏"}
+      data-testid={`pin-${tool.id}`}
+      onclick={() => panel.onTogglePin(tool.id)}
+    >
+      {pinned ? "★" : "☆"}
+    </button>
+    {#if tool.icon_url}
+      <img
+        class="tool-icon"
+        src={tool.icon_url}
+        alt=""
+        width="16"
+        height="16"
+        onerror={(e) => {
+          const el = e.currentTarget as HTMLImageElement;
+          const s = document.createElement("span");
+          s.className = "tool-icon-fallback";
+          s.textContent = iconFallback();
+          el.replaceWith(s);
+        }}
+      />
+    {:else if tool.icon_glyph}
+      <span class="tool-icon-fallback glyph" aria-hidden="true">{tool.icon_glyph}</span>
+    {:else}
+      <span class="tool-icon-fallback" aria-hidden="true">{toolInitial(tool)}</span>
+    {/if}
+    <div
+      class="tool-name"
+      title={tool.name}
+      role="button"
+      tabindex="-1"
+      onclick={() => panel.setToolExpanded(tool.id, !expanded)}
+    >
+      {tool.name}
+    </div>
+    <div
+      class="status"
+      class:pending={!!progress}
+      class:dormant={!progress && !!tool.status?.weights_released}
+      title={statusTitle}
+    >
+      <span class="dot {dotClass}"></span>
+      <span class="status-text">{statusText}</span>
+    </div>
+    {#if tool.log_path}
+      <button
+        type="button"
+        class="log-btn"
+        class:kb-focused={selected && focusKey === "log"}
+        tabindex="-1"
+        title={tool.log_path}
+        data-tool={tool.id}
+        data-testid={`log-${tool.id}`}
+        onclick={() => panel.openLog(tool.log_path)}
+      >
+        日志
+      </button>
+    {/if}
+  </div>
+  <div class="tool-body">
+    <div class="actions">
+      {#if pinned}
+        <span class="pin-controls">
+          <button
+            type="button"
+            class="pin-move"
+            tabindex="-1"
+            title="上移"
+            data-testid={`pin-up-${tool.id}`}
+            onclick={() => panel.onMovePin(tool.id, "up")}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            class="pin-move"
+            tabindex="-1"
+            title="下移"
+            data-testid={`pin-down-${tool.id}`}
+            onclick={() => panel.onMovePin(tool.id, "down")}
+          >
+            ↓
+          </button>
+        </span>
+      {/if}
+      {#each tool.models || [] as m (m.id)}
+        {@const key = `start:${m.id}`}
+        {@const isLoading = busy && activeKey === key}
+        {@const short = shortModelLabel(m.label)}
+        <button
+          type="button"
+          class="action-btn model-btn"
+          class:active={!!m.active}
+          class:loading={isLoading}
+          class:kb-focused={selected && focusKey === key}
+          tabindex="-1"
+          disabled={busy}
+          data-tool={tool.id}
+          data-action="start"
+          data-model={m.id}
+          title={`${m.label} (${m.model || m.id})`}
+          data-testid={`action-${tool.id}-start-${m.id}`}
+          onclick={() => panel.onAction(tool.id, "start", m.id)}
+        >
+          {isLoading ? `${short}…` : m.active ? `● ${short}` : short}
+        </button>
+      {/each}
+      {#each (tool.actions || []).filter((a) => a.id !== "start") as action (action.id)}
+        {@const isLoading = busy && activeKey === action.id}
+        <button
+          type="button"
+          class="action-btn"
+          class:stop={action.id === "stop"}
+          class:loading={isLoading}
+          class:kb-focused={selected && focusKey === action.id}
+          tabindex="-1"
+          disabled={busy}
+          data-tool={tool.id}
+          data-action={action.id}
+          data-testid={`action-${tool.id}-${action.id}`}
+          onclick={() => panel.onAction(tool.id, action.id)}
+        >
+          {isLoading ? `${action.label}…` : action.label}
+        </button>
+      {/each}
+    </div>
+    {#if tool.models_hint && !(tool.models || []).length}
+      <p class="models-hint">
+        {tool.models_hint}
+        <span class="hint-link" role="button" tabindex="-1" onclick={() => panel.openSettings()}>
+          {modelsHintLink(tool.models_hint)}
+        </span>
+      </p>
+    {/if}
+    {#if errText}
+      <div class="error">{errText}</div>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .tool {
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+  }
+  .tool.kb-selected {
+    border-color: rgba(154, 163, 181, 0.55);
+    box-shadow: none;
+    background: rgba(255, 255, 255, 0.035);
+  }
+  .tool-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .tool:not(.collapsed) .tool-row {
+    margin-bottom: 6px;
+  }
+  .tool.collapsed .tool-body {
+    display: none;
+  }
+  .collapse-btn,
+  .pin-btn,
+  .pin-move {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .collapse-btn:hover,
+  .pin-btn:hover,
+  .pin-move:hover {
+    background: var(--btn);
+    color: var(--text);
+  }
+  .pin-btn.pinned {
+    color: #fbbf24;
+  }
+  .pin-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    flex-shrink: 0;
+    margin-right: 2px;
+  }
+  .tool-icon,
+  .tool-icon-fallback {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .tool-icon {
+    object-fit: cover;
+  }
+  .tool-icon-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--text);
+    background: linear-gradient(135deg, #3b4558, #2a3140);
+    border: 1px solid var(--line);
+  }
+  .tool-icon-fallback.glyph {
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+    border: 0;
+  }
+  .tool-name {
+    flex: 1 1 auto;
+    min-width: 3.5em;
+    font-size: var(--fs-base);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+    cursor: pointer;
+  }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 28%;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    line-height: 1.25;
+  }
+  .status-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #64748b;
+    flex-shrink: 0;
+  }
+  .dot.running {
+    background: var(--accent);
+    box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.18);
+  }
+  .dot.dormant {
+    background: transparent;
+    border: 1.5px solid #eab308;
+    box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.18);
+    box-sizing: border-box;
+  }
+  .status.dormant .status-text {
+    color: #eab308;
+  }
+  .dot.pending {
+    background: #fbbf24;
+    animation: pulse 1s ease-in-out infinite;
+  }
+  .status.pending .status-text {
+    color: #fbbf24;
+  }
+  @keyframes pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
+    }
+  }
+  .log-btn {
+    flex-shrink: 0;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    line-height: 1;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .log-btn:hover {
+    color: var(--text);
+    background: var(--btn);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .action-btn {
+    border: 1px solid var(--line);
+    background: var(--btn);
+    color: var(--text);
+    border-radius: 6px;
+    height: 24px;
+    padding: 0 8px;
+    font-size: var(--fs-md);
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .action-btn:hover:not(:disabled) {
+    background: var(--btn-hover);
+  }
+  .action-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .action-btn.loading,
+  .model-btn.active {
+    border-color: var(--accent-dim);
+    color: var(--accent);
+  }
+  .action-btn.stop {
+    margin-left: auto;
+  }
+  .action-btn.kb-focused,
+  .log-btn.kb-focused {
+    outline: none;
+    background: rgba(110, 231, 183, 0.14);
+    border-color: rgba(110, 231, 183, 0.4);
+    color: var(--text);
+    box-shadow: none;
+  }
+  .models-hint {
+    margin: 4px 0 0;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    line-height: 1.35;
+  }
+  .hint-link {
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .error {
+    margin-top: 4px;
+    color: var(--danger);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>

@@ -24,13 +24,19 @@ assert(script.includes("deno_allow_flags"), "deno flags missing");
 assert(script.includes("QUICKBAR_TOOL_ID"), "env injection missing");
 assert(script.includes("--no-prompt"), "deno --no-prompt missing");
 
-const app = read("ui/app.js");
-assert(app.includes("actionNeedsConfirm"), "panel confirm missing");
-assert(app.includes("window.confirm"), "confirm dialog missing");
+const panelStore = read("web/src/panel/store.svelte.ts");
+assert(panelStore.includes("actionNeedsConfirm"), "panel confirm missing");
+assert(panelStore.includes("window.confirm"), "confirm dialog missing");
 
-const settings = read("ui/settings.html");
-assert(settings.includes("dep-node"), "settings node probe missing");
-assert(settings.includes("dep-deno"), "settings deno probe missing");
+const settingsApp = read("web/src/settings/App.svelte");
+assert(
+  settingsApp.includes("dep-node") || settingsApp.includes('id: "node"'),
+  "settings node probe missing"
+);
+assert(
+  settingsApp.includes("dep-deno") || settingsApp.includes('id: "deno"'),
+  "settings deno probe missing"
+);
 
 const readme = read("README.md");
 assert(readme.includes("type: script"), "README script docs missing");

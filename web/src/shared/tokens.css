@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  --bg: #111318;
+  --bg-elev: #1a1d25;
+  --line: #2a2f3a;
+  --text: #eef1f7;
+  --muted: #9aa3b5;
+  --accent: #6ee7b7;
+  --accent-dim: #2f6f57;
+  --danger: #f87171;
+  --btn: #252a35;
+  --btn-hover: #303746;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  --radius: 8px;
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --font: "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --fs-xs: 9px;
+  --fs-sm: 10px;
+  --fs-md: 11px;
+  --fs-base: 12px;
+  --fs-lg: 13px;
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(154, 163, 181, 0.45) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(154, 163, 181, 0.35);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(154, 163, 181, 0.55);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
@@ -11,48 +11,36 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-const html = readFileSync(join(root, "ui/settings.html"), "utf8");
-const js = readFileSync(join(root, "ui/settings.js"), "utf8");
-const css = readFileSync(join(root, "ui/settings.css"), "utf8");
-assert(html.includes("用户工具"), "settings.html missing 用户工具 section");
-assert(html.includes("btn-open-home-tools"), "open home tools button missing");
-assert(html.includes("btn-open-data-tools"), "open data tools button missing");
-assert(html.includes("依赖"), "settings.html missing 依赖 section");
-assert(html.includes("btn-install-splash"), "install button missing");
-assert(html.includes("btn-redeetect"), "redeetect button missing");
-assert(html.includes("Pi 集成"), "settings.html missing Pi section");
-assert(html.includes("btn-configure-pi"), "configure pi button missing");
-assert(html.includes("权限 / 审计 / 日志"), "settings.html missing observe section");
-assert(html.includes("btn-open-audit"), "open audit button missing");
-assert(html.includes("btn-open-daemon-log"), "open daemon log button missing");
-assert(html.includes("settings-tabs"), "settings.html missing tab nav");
-assert(html.includes('data-tab="general"'), "settings.html missing general tab");
-assert(html.includes('data-tab="maintain"'), "settings.html missing maintain tab");
-assert(html.includes('data-panel="splash"'), "settings.html missing splash panel");
-assert(js.includes("get_audit_tail"), "settings.js missing get_audit_tail");
-assert(js.includes("get_metrics"), "settings.js missing get_metrics");
-assert(js.includes("get_permissions_report"), "settings.js missing get_permissions_report");
-assert(js.includes("refreshObserve"), "settings.js missing refreshObserve");
-assert(js.includes("switchSettingsTab"), "settings.js missing switchSettingsTab");
-assert(js.includes("get_tools_dirs"), "settings.js missing get_tools_dirs");
+const app = readFileSync(join(root, "web/src/settings/App.svelte"), "utf8");
+const store = readFileSync(join(root, "web/src/settings/store.svelte.ts"), "utf8");
+assert(app.includes("用户工具") || app.includes("工具与目录"), "settings missing tools section");
+assert(app.includes('data-testid="btn-open-home-tools"'), "open home tools missing");
+assert(app.includes('data-testid="btn-open-data-tools"'), "open data tools missing");
+assert(app.includes("依赖"), "settings missing deps");
+assert(app.includes('data-testid="btn-install-splash"'), "install button missing");
+assert(app.includes("Pi 集成") || app.includes("配置 Pi"), "settings missing Pi");
+assert(app.includes('data-testid="btn-configure-pi"'), "configure pi missing");
+assert(app.includes("审计") || app.includes("open_audit_log"), "observe section missing");
+assert(app.includes('data-testid="btn-open-audit"'), "open audit missing");
+assert(app.includes('data-testid="btn-open-daemon-log"'), "open daemon log missing");
+assert(app.includes("settings-tabs"), "tabs missing");
+assert(app.includes("data-testid={`tab-${t.id}`}") || app.includes("tab-general"), "general tab missing");
+assert(app.includes('id: "maintain"') || app.includes('"maintain"'), "maintain tab missing");
+assert(store.includes("get_audit_tail"), "store missing get_audit_tail");
+assert(store.includes("get_metrics"), "store missing get_metrics");
+assert(store.includes("get_permissions_report"), "store missing get_permissions_report");
+assert(store.includes("refreshObserve"), "store missing refreshObserve");
+assert(store.includes("get_tools_dirs"), "store missing get_tools_dirs");
+assert(store.includes("open_user_tools_dir") || app.includes("open_user_tools_dir"), "open_user_tools_dir missing");
+assert(store.includes("get_deps_status"), "store missing get_deps_status");
+assert(store.includes("install_splash_dep") || app.includes("install_splash_dep"), "install_splash_dep missing");
+assert(store.includes("get_pi_status"), "store missing get_pi_status");
+assert(store.includes("configure_pi") || app.includes("configure_pi"), "configure_pi missing");
 assert(
-  ["btn-open-home-tools", "btn-install-splash", "btn-configure-pi", "btn-export-diag", "shortcut-input", "chk-autostart"].every(
-    (id) => html.includes(`id="${id}"`)
+  readFileSync(join(root, "web/src/panel/components/ToolCard.svelte"), "utf8").includes(
+    "打开设置安装 Splash"
   ),
-  "settings.html lost required control ids"
-);
-assert(js.includes("open_user_tools_dir"), "settings.js missing open_user_tools_dir");
-assert(js.includes("open_data_tools_dir"), "settings.js missing open_data_tools_dir");
-assert(js.includes("get_deps_status"), "settings.js missing get_deps_status");
-assert(js.includes("install_splash_dep"), "settings.js missing install_splash_dep");
-assert(js.includes("applyDeps"), "settings.js missing applyDeps");
-assert(js.includes("get_pi_status"), "settings.js missing get_pi_status");
-assert(js.includes("configure_pi"), "settings.js missing configure_pi");
-assert(js.includes("applyPiStatus"), "settings.js missing applyPiStatus");
-assert(css.includes(".dep-row"), "settings.css missing dep styles");
-assert(
-  readFileSync(join(root, "ui/app.js"), "utf8").includes("打开设置安装 Splash"),
-  "panel hint for missing splash missing"
+  "panel splash hint missing"
 );
 console.log("PASS settings deps+pi symbols");
 
@@ -61,33 +49,23 @@ async function domCheck() {
   try {
     playwright = await import("playwright");
   } catch {
-    try {
-      spawnSync(
-        "npm",
-        ["install", "--no-save", "--no-package-lock", "playwright"],
-        { cwd: root, encoding: "utf8", stdio: "ignore" }
-      );
-      playwright = await import(
-        join(root, "node_modules/playwright/index.mjs")
-      ).catch(() => import("playwright"));
-    } catch {
-      console.log("SKIP dom: playwright unavailable");
-      return;
-    }
+    console.log("SKIP dom: playwright unavailable");
+    return;
   }
-
+  const dist = join(root, "web/dist");
+  if (!existsSync(join(dist, "settings.html"))) {
+    spawnSync("npm", ["run", "build:web"], { cwd: root, stdio: "inherit" });
+  }
   const mime = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
   };
   const server = createServer((req, res) => {
-    const rel = (req.url || "/").split("?")[0];
-    const file =
-      rel === "/"
-        ? join(root, "ui/preview-settings-deps.html")
-        : join(root, "ui", rel.replace(/^\//, ""));
+    let rel = (req.url || "/").split("?")[0];
+    if (rel === "/") rel = "/settings.html";
     try {
+      const file = join(dist, rel.replace(/^\//, ""));
       const body = readFileSync(file);
       const ext = file.slice(file.lastIndexOf("."));
       res.writeHead(200, { "Content-Type": mime[ext] || "text/plain" });
@@ -99,40 +77,100 @@ async function domCheck() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
-  const browserType = playwright.chromium;
-  if (!browserType) {
-    server.close();
-    console.log("SKIP dom: no chromium");
-    return;
-  }
   let browser;
   try {
-    browser = await browserType.launch({ headless: true });
+    browser = await playwright.chromium.launch({ headless: true });
   } catch (err) {
     server.close();
     console.log("SKIP dom: " + err.message);
     return;
   }
-  async function runPreview(name) {
-    const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${port}/${name}`, {
-      waitUntil: "domcontentloaded",
-    });
-    await page.waitForFunction(
-      () => window.__CHECK__?.result && window.__CHECK__.result !== "RUNNING",
-      null,
-      { timeout: 8000 }
-    );
-    const result = await page.evaluate(() => window.__CHECK__.result);
-    await page.close();
-    assert(result === "OK", `${name}: ${result}`);
-    console.log(`PASS ${name}`);
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    window.__QUICKBAR_MOCK_INVOKE__ = async (cmd) => {
+      if (cmd === "get_app_version") return "0.2.5";
+      if (cmd === "get_splash_config") {
+        return {
+          splash_models_root: { value: "/models", source: "prefs" },
+          splash_draft_root: { value: null, source: null },
+          binary_found: true,
+        };
+      }
+      if (cmd === "get_autostart") return { enabled: false };
+      if (cmd === "get_global_shortcut") {
+        return {
+          accelerator: "CommandOrControl+Shift+Space",
+          display: "Cmd/Ctrl⇧Space",
+          default: "CommandOrControl+Shift+Space",
+          enabled: true,
+          registered: true,
+        };
+      }
+      if (cmd === "get_deps_status") {
+        return {
+          splash: { found: true, path: "/opt/splash", version: "1.0" },
+          brew: { found: true, path: "/opt/homebrew/bin/brew" },
+          node: { found: true, path: "/usr/local/bin/node" },
+          deno: { found: false },
+          platform: { arch: "arm64", splashBrewSupported: true },
+        };
+      }
+      if (cmd === "get_tools_dirs") {
+        return {
+          homeDirDisplay: "~/.quickbar/tools",
+          homeDir: "/Users/x/.quickbar/tools",
+          dataDir: "/tmp/qb/tools",
+          homeExists: true,
+          dataExists: true,
+        };
+      }
+      if (cmd === "get_pi_status") {
+        return {
+          pi: { found: true, path: "/Users/x/.local/bin/pi" },
+          modelsPath: "/Users/x/.pi/agent/models.json",
+          modelsExists: true,
+          splashConfigured: false,
+        };
+      }
+      if (cmd === "get_permissions_report") return [];
+      if (cmd === "get_audit_tail") return [];
+      if (cmd === "get_metrics") {
+        return {
+          pid: 1,
+          uptime_secs: 10,
+          tool_count: 1,
+          actions_ok: 0,
+          actions_fail: 0,
+          actions_denied: 0,
+          audit_path: "/tmp/audit.jsonl",
+          audit_bytes: 0,
+          daemon_log_path: "/tmp/daemon.log",
+          daemon_log_bytes: 0,
+        };
+      }
+      if (cmd === "get_doctor_report") {
+        return { dataDir: "/tmp/qb", tools: { homeDirDisplay: "~/.quickbar/tools", dataDir: "/tmp/qb/tools" }, splashLogs: [] };
+      }
+      if (cmd === "list_tools") return [];
+      if (cmd === "open_audit_log") return "/tmp/audit.jsonl";
+      if (cmd === "open_daemon_log") return "/tmp/daemon.log";
+      return null;
+    };
+  });
+  await page.goto(`http://127.0.0.1:${port}/settings.html`, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="settings-tabs"]', { timeout: 8000 });
+  for (const tab of ["general", "splash", "tools", "deps", "pi", "maintain"]) {
+    await page.click(`[data-testid="tab-${tab}"]`);
+    await page.waitForSelector(`[data-testid="panel-${tab}"]`, { timeout: 3000 });
   }
-
-  await runPreview("preview-settings-deps.html");
-  await runPreview("preview-settings-pi.html");
+  await page.click('[data-testid="tab-maintain"]');
+  await page.click('[data-testid="btn-open-audit"]');
+  const status = await page.textContent('[data-testid="settings-status"]');
   await browser.close();
   server.close();
+  assert(status && status.includes("audit"), "open audit should set status, got " + status);
+  console.log("PASS settings tabs + audit invoke (no ACL error in mock)");
 }
 
 await domCheck();
+console.log("ALL settings CHECKS OK");

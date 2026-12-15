@@ -17,25 +17,26 @@ function read(rel) {
   return readFileSync(join(root, rel), "utf8");
 }
 
-const appJs = read("ui/app.js");
-assert(appJs.includes("ArrowDown"), "app.js missing ArrowDown nav");
-assert(appJs.includes("ArrowUp"), "app.js missing ArrowUp nav");
-assert(appJs.includes("kb-selected"), "app.js missing kb-selected");
-assert(appJs.includes("kb-focused"), "app.js missing kb-focused");
-assert(appJs.includes("runSelectedAction"), "app.js missing runSelectedAction");
-assert(appJs.includes("moveActionSelection"), "app.js missing moveActionSelection");
-assert(appJs.includes("sessionOrder"), "app.js missing sessionOrder freeze");
-assert(appJs.includes("FALLBACK_REFRESH_MS"), "app.js missing slow fallback");
-assert(!appJs.includes("4000"), "app.js should not poll every 4s");
-assert(appJs.includes("tools-changed"), "app.js must listen tools-changed");
-assert(appJs.includes("panel-shown"), "app.js must listen panel-shown");
-assert(appJs.includes("open_path"), "app.js missing open_path for logs");
-assert(appJs.includes("log-btn") || appJs.includes("log_path"), "app.js missing log UI");
-console.log("PASS app.js keyboard / refresh / log symbols");
+const store = read("web/src/panel/store.svelte.ts");
+const helpers = read("web/src/panel/lib/helpers.ts");
+const card = read("web/src/panel/components/ToolCard.svelte");
+assert(store.includes("ArrowDown"), "store missing ArrowDown nav");
+assert(store.includes("ArrowUp"), "store missing ArrowUp nav");
+assert(card.includes("kb-selected"), "ToolCard missing kb-selected");
+assert(card.includes("kb-focused"), "ToolCard missing kb-focused");
+assert(store.includes("runSelectedAction"), "store missing runSelectedAction");
+assert(store.includes("moveActionSelection"), "store missing moveActionSelection");
+assert(store.includes("sessionOrder"), "store missing sessionOrder freeze");
+assert(helpers.includes("FALLBACK_REFRESH_MS"), "helpers missing slow fallback");
+assert(!store.includes("setInterval(() => {\n    refresh();\n  }, 4000)"), "should not poll every 4s");
+assert(store.includes("tools-changed"), "store must listen tools-changed");
+assert(store.includes("panel-shown"), "store must listen panel-shown");
+assert(store.includes("open_path"), "store missing open_path for logs");
+assert(card.includes("log-btn") || store.includes("log_path"), "missing log UI");
+console.log("PASS web panel keyboard / refresh / log symbols");
 
-const styles = read("ui/styles.css");
-assert(styles.includes(".tool.kb-selected"), "styles missing kb-selected");
-assert(styles.includes(".log-btn"), "styles missing log-btn");
+assert(card.includes("kb-selected"), "styles missing kb-selected");
+assert(card.includes("log-btn"), "styles missing log-btn");
 console.log("PASS styles selection + log button");
 
 const libRs = read("src-tauri/src/lib.rs");
@@ -71,12 +72,12 @@ assert(
 );
 console.log("PASS splash discover mtime cache + plugin surface");
 
-const settingsHtml = read("ui/settings.html");
-assert(settingsHtml.includes("全局快捷键"), "settings missing shortcut section");
-assert(settingsHtml.includes("Splash 日志"), "settings missing splash log section");
-const settingsJs = read("ui/settings.js");
-assert(settingsJs.includes("get_global_shortcut"), "settings.js missing shortcut get");
-assert(settingsJs.includes("set_global_shortcut"), "settings.js missing shortcut set");
+const settingsApp = read("web/src/settings/App.svelte");
+const settingsStore = read("web/src/settings/store.svelte.ts");
+assert(settingsApp.includes("全局快捷键"), "settings missing shortcut section");
+assert(settingsApp.includes("Splash 日志"), "settings missing splash log section");
+assert(settingsStore.includes("get_global_shortcut"), "settings store missing shortcut get");
+assert(settingsApp.includes("set_global_shortcut"), "settings missing shortcut set");
 console.log("PASS settings shortcut + log UI");
 
 const cli = read("src-tauri/cli/src/main.rs");

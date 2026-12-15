@@ -1,0 +1,86 @@
+<script lang="ts">
+  import { panel } from "../store.svelte";
+
+  async function onUpdateClick() {
+    if (panel.pendingUpdate?.available) {
+      await panel.runInstallUpdate();
+    } else {
+      await panel.runUpdateCheck();
+    }
+  }
+</script>
+
+<footer class="footer" data-testid="footer">
+  <span id="footer-note" data-testid="footer-note">{panel.footerNote}</span>
+  {#if panel.appVersion}
+    <span class="app-version" title="当前版本" data-testid="app-version"
+      >{panel.appVersion}</span
+    >
+  {/if}
+  <button
+    id="btn-update"
+    class="update-btn"
+    class:available={!!panel.pendingUpdate?.available}
+    type="button"
+    title={panel.pendingUpdate?.notes || "检查更新"}
+    disabled={panel.updateBusy}
+    data-testid="btn-update"
+    onclick={onUpdateClick}
+  >
+    {#if panel.updateBusy}
+      检查中…
+    {:else if panel.pendingUpdate?.available}
+      更新到 {panel.pendingUpdate.version}
+    {:else}
+      检查更新
+    {/if}
+  </button>
+</footer>
+
+<style>
+  .footer {
+    border-top: 1px solid var(--line);
+    padding: 5px 10px 6px;
+    color: var(--muted);
+    font-size: var(--fs-sm);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  #footer-note {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-version {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.9;
+  }
+  .update-btn {
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-sm);
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .update-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .update-btn.available {
+    border-color: #c9a227;
+    color: #e8c547;
+  }
+  .update-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+</style>
