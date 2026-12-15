@@ -20,17 +20,26 @@
       <section class="settings-section">
         <h2 class="settings-h">用户工具</h2>
         <p class="settings-help">
-          在此目录放入 <code>*.yaml</code> 即可新增工具；与内置同
-          <code>id</code> 时用户覆盖内置。改完自动热重载。
+          放入 <code>*.yaml</code> 即可新增/覆盖工具（热重载）。优先级：内置 &lt;
+          数据目录 &lt; 家目录（同 <code>id</code> 高优先级覆盖）。
         </p>
         <div class="path-row">
-          <code id="user-tools-path" class="path-value" title="">~/.quickbar/tools</code>
-          <button id="btn-open-user-tools" class="settings-btn primary" type="button">
-            打开工具目录
+          <code id="home-tools-path" class="path-value" title="">~/.quickbar/tools</code>
+          <button id="btn-open-home-tools" class="settings-btn primary" type="button">
+            打开家目录
           </button>
         </div>
         <div class="path-meta-row">
-          <span id="user-tools-meta" class="path-source"></span>
+          <span id="home-tools-meta" class="path-source">最高优先级</span>
+        </div>
+        <div class="path-row" style="margin-top: 8px">
+          <code id="data-tools-path" class="path-value" title="">…/tools</code>
+          <button id="btn-open-data-tools" class="settings-btn" type="button">
+            打开数据目录
+          </button>
+        </div>
+        <div class="path-meta-row">
+          <span id="data-tools-meta" class="path-source">低于家目录</span>
         </div>
       </section>
 

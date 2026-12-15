@@ -11,9 +11,12 @@
     <script>
       document.getElementById("mount").innerHTML = `
         <span id="settings-version"></span>
-        <code id="user-tools-path"></code>
-        <span id="user-tools-meta"></span>
-        <button id="btn-open-user-tools" type="button"></button>
+        <code id="home-tools-path"></code>
+        <span id="home-tools-meta"></span>
+        <button id="btn-open-home-tools" type="button"></button>
+        <code id="data-tools-path"></code>
+        <span id="data-tools-meta"></span>
+        <button id="btn-open-data-tools" type="button"></button>
         <span id="dep-splash" class="dep-detail"></span>
         <span id="dep-brew" class="dep-detail"></span>
         <p id="dep-brew-hint" class="settings-help" hidden></p>
@@ -98,14 +101,20 @@
                 binary_found: true,
               };
             }
-            if (cmd === "get_app_version") return "0.2.6";
+            if (cmd === "get_app_version") return "0.2.5";
             if (cmd === "get_autostart") return { enabled: false };
             if (cmd === "get_tools_dirs") {
               return {
+                homeDirDisplay: "~/.quickbar/tools",
+                homeDir: "/tmp/tools",
+                homeExists: true,
+                dataDir: "/tmp/data/tools",
+                dataExists: true,
                 userDirDisplay: "~/.quickbar/tools",
                 userDir: "/tmp/tools",
                 userExists: true,
                 overrideOnly: false,
+                priority: "builtin < data < home",
               };
             }
             throw new Error("unexpected " + cmd);

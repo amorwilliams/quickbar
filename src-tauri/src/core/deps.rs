@@ -1,6 +1,6 @@
 //! Detect and install Quickbar runtime dependencies (Splash / Homebrew).
 
-use crate::core::paths::{ToolsPaths, DEFAULT_USER_TOOLS_DISPLAY};
+use crate::core::paths::{ToolsPaths, DEFAULT_HOME_TOOLS_DISPLAY};
 use crate::core::platform::enriched_path;
 use crate::core::prefs::Prefs;
 use crate::core::runtime::{daemon_reachable, read_runtime};
@@ -71,27 +71,43 @@ pub struct DoctorTools {
     pub builtin_dir: String,
     pub builtin_exists: bool,
     pub builtin_yaml_count: usize,
+    pub data_dir: String,
+    pub data_exists: bool,
+    pub data_yaml_count: usize,
+    /// Home extension dir (`~/.quickbar/tools`); highest priority.
     pub user_dir: String,
     pub user_dir_display: String,
     pub user_dir_source: String,
     pub user_exists: bool,
     pub user_yaml_count: usize,
+    /// Alias fields for clarity in JSON clients.
+    pub home_dir: String,
+    pub home_dir_display: String,
+    pub home_exists: bool,
+    pub home_yaml_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub override_dir: Option<String>,
     pub override_only: bool,
+    pub priority: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsDirsView {
     pub builtin_dir: String,
+    pub data_dir: String,
+    pub data_exists: bool,
     pub user_dir: String,
     pub user_dir_display: String,
     pub user_dir_source: String,
     pub user_exists: bool,
+    pub home_dir: String,
+    pub home_dir_display: String,
+    pub home_exists: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub override_dir: Option<String>,
     pub override_only: bool,
+    pub priority: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -313,37 +329,54 @@ fn count_yaml(dir: &Path) -> usize {
 }
 
 pub fn tools_dirs_view(paths: &ToolsPaths) -> ToolsDirsView {
+    let home = paths.home_dir.to_string_lossy().into_owned();
+    let home_display = if paths.home_dir_source == "env" {
+        home.clone()
+    } else {
+        DEFAULT_HOME_TOOLS_DISPLAY.into()
+    };
+    let data = paths.data_dir.to_string_lossy().into_owned();
     ToolsDirsView {
         builtin_dir: paths.builtin_dir.to_string_lossy().into_owned(),
-        user_dir: paths.user_dir.to_string_lossy().into_owned(),
-        user_dir_display: if paths.user_dir_source == "env" {
-            paths.user_dir.to_string_lossy().into_owned()
-        } else {
-            DEFAULT_USER_TOOLS_DISPLAY.into()
-        },
-        user_dir_source: paths.user_dir_source.into(),
-        user_exists: paths.user_dir.is_dir(),
+        data_dir: data,
+        data_exists: paths.data_dir.is_dir(),
+        user_dir: home.clone(),
+        user_dir_display: home_display.clone(),
+        user_dir_source: paths.home_dir_source.into(),
+        user_exists: paths.home_dir.is_dir(),
+        home_dir: home,
+        home_dir_display: home_display,
+        home_exists: paths.home_dir.is_dir(),
         override_dir: paths
             .override_dir
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned()),
         override_only: paths.override_dir.is_some(),
+        priority: "builtin < data-dir/tools < ~/.quickbar/tools".into(),
     }
 }
 
 pub fn doctor_tools(paths: &ToolsPaths) -> DoctorTools {
     let view = tools_dirs_view(paths);
     DoctorTools {
-        builtin_dir: view.builtin_dir,
+        builtin_dir: view.builtin_dir.clone(),
         builtin_exists: paths.builtin_dir.is_dir(),
         builtin_yaml_count: count_yaml(&paths.builtin_dir),
-        user_dir: view.user_dir,
-        user_dir_display: view.user_dir_display,
-        user_dir_source: view.user_dir_source,
+        data_dir: view.data_dir.clone(),
+        data_exists: view.data_exists,
+        data_yaml_count: count_yaml(&paths.data_dir),
+        user_dir: view.user_dir.clone(),
+        user_dir_display: view.user_dir_display.clone(),
+        user_dir_source: view.user_dir_source.clone(),
         user_exists: view.user_exists,
-        user_yaml_count: count_yaml(&paths.user_dir),
+        user_yaml_count: count_yaml(&paths.home_dir),
+        home_dir: view.home_dir,
+        home_dir_display: view.home_dir_display,
+        home_exists: view.home_exists,
+        home_yaml_count: count_yaml(&paths.home_dir),
         override_dir: view.override_dir,
         override_only: view.override_only,
+        priority: view.priority,
     }
 }
 

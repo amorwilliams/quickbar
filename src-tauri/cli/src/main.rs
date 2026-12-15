@@ -615,6 +615,9 @@ fn print_doctor(v: &Value) {
     }
     if let Some(t) = v.get("tools") {
         println!("== tools ==");
+        if let Some(p) = t.get("priority").and_then(|x| x.as_str()) {
+            println!("priority   {p}");
+        }
         let builtin = t.get("builtinDir").and_then(|x| x.as_str()).unwrap_or("-");
         let b_ok = t
             .get("builtinExists")
@@ -624,18 +627,31 @@ fn print_doctor(v: &Value) {
             .get("builtinYamlCount")
             .and_then(|x| x.as_u64())
             .unwrap_or(0);
-        let user = t
-            .get("userDirDisplay")
+        let data = t.get("dataDir").and_then(|x| x.as_str()).unwrap_or("-");
+        let d_ok = t.get("dataExists").and_then(|x| x.as_bool()).unwrap_or(false);
+        let d_n = t
+            .get("dataYamlCount")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let home = t
+            .get("homeDirDisplay")
+            .or_else(|| t.get("userDirDisplay"))
             .and_then(|x| x.as_str())
+            .or_else(|| t.get("homeDir").and_then(|x| x.as_str()))
             .or_else(|| t.get("userDir").and_then(|x| x.as_str()))
             .unwrap_or("-");
         let u_src = t
             .get("userDirSource")
             .and_then(|x| x.as_str())
             .unwrap_or("?");
-        let u_ok = t.get("userExists").and_then(|x| x.as_bool()).unwrap_or(false);
+        let u_ok = t
+            .get("homeExists")
+            .or_else(|| t.get("userExists"))
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         let u_n = t
-            .get("userYamlCount")
+            .get("homeYamlCount")
+            .or_else(|| t.get("userYamlCount"))
             .and_then(|x| x.as_u64())
             .unwrap_or(0);
         println!(
@@ -643,7 +659,11 @@ fn print_doctor(v: &Value) {
             if b_ok { "exists" } else { "missing" }
         );
         println!(
-            "user       {user}  [{u_src}]  {}  yaml={u_n}",
+            "data       {data}  {}  yaml={d_n}",
+            if d_ok { "exists" } else { "missing" }
+        );
+        println!(
+            "home       {home}  [{u_src}]  {}  yaml={u_n}  (highest)",
             if u_ok { "exists" } else { "missing" }
         );
         if t.get("overrideOnly").and_then(|x| x.as_bool()).unwrap_or(false) {

@@ -22,17 +22,21 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。闲置释放权重只是休眠，进程应继续存活。
 - 退出托盘（菜单退出）只清理本进程的 `runtime.json` / socket，**不会** stop Splash。
 
-环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_USER_TOOLS`（用户扩展工具目录，默认 `~/.quickbar/tools`）、  
-`QUICKBAR_TOOLS`（**整体覆盖**工具目录，仅从该目录加载，禁用内置+用户合并；高级/测试用）、`QUICKBAR_APP`（自启/拉起目标）、  
+环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_USER_TOOLS`（家目录扩展工具，默认 `~/.quickbar/tools`）、  
+`QUICKBAR_TOOLS`（**整体覆盖**工具目录，仅从该目录加载，禁用合并；高级/测试用）、`QUICKBAR_APP`（自启/拉起目标）、  
 `QUICKBAR_SPLASH_MODELS_ROOT` / `QUICKBAR_SPLASH_DRAFT_ROOT`（覆盖 Splash 模型路径，优先于用户设置与 YAML）。
 
 ### 扩展工具（用户 YAML）
 
-- 目录：`~/.quickbar/tools/`（启动时自动创建；可用 `QUICKBAR_USER_TOOLS` 覆盖便于测试）。**不在** Application Support 数据目录。
-- 放入 `*.yaml` / `*.yml` 即出现在面板与 `quickbar list`；修改后热重载。
-- 与内置同 `id` 时，**用户覆盖内置**；其它内置工具不受影响。
-- 无效 YAML 会跳过并打日志，不拖垮整个加载。
-- 设置窗口「用户工具」可打开该目录。
+优先级（低 → 高，同 `id` 高优先级覆盖）：
+
+1. 内置（app bundle `Resources/tools` / 开发仓库 `tools/`）
+2. 数据目录：`~/Library/Application Support/com.quickbar.app/tools/`（随 `QUICKBAR_DATA`）
+3. 家目录：`~/.quickbar/tools/`（可用 `QUICKBAR_USER_TOOLS` 覆盖；**最高**）
+
+- 两个扩展目录启动时自动创建；可各放多个 `*.yaml` / `*.yml`；修改后热重载。
+- 无效 YAML 跳过并打日志，不拖垮加载。
+- 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径与 yaml 数量。
 
 示例 `~/.quickbar/tools/hello.yaml`：
 
@@ -94,7 +98,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.2.6**。
+当前版本：**0.2.5**。
 
 ```bash
 # 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
@@ -143,10 +147,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.2.6 \
+  --version 0.2.5 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.6/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.5/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```
@@ -189,7 +193,7 @@ npm run build
 ## 自组织 / Splash / 测试工具
 
 见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒；搜索回车执行默认动作）。  
-Splash：内置 `tools/splash.yaml` + 动态扫模型；用户可在 `~/.quickbar/tools/` 覆盖。测试工具：内置 `tools/test.yaml`。
+Splash：内置 `tools/splash.yaml` + 动态扫模型；用户可在家目录/数据目录 tools 覆盖。测试工具：内置 `tools/test.yaml`。
 
 ### Splash 新旧模型名
 

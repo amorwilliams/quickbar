@@ -1,4 +1,4 @@
-use crate::core::paths::{ensure_user_tools_dir, ToolsPaths};
+use crate::core::paths::{ensure_dir, ToolsPaths};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -97,7 +97,9 @@ pub struct ToolRegistry {
     pub tools: Vec<Tool>,
     /// Primary / builtin (or QUICKBAR_TOOLS override) directory.
     pub tools_dir: PathBuf,
-    /// User extension directory (`~/.quickbar/tools`), when merge mode is active.
+    /// Data-dir extension tools (`…/com.quickbar.app/tools`), when merge mode is active.
+    pub data_tools_dir: Option<PathBuf>,
+    /// Home extension directory (`~/.quickbar/tools`), when merge mode is active.
     pub user_tools_dir: Option<PathBuf>,
     /// True when `QUICKBAR_TOOLS` forces a single-directory load.
     pub override_only: bool,
@@ -165,25 +167,23 @@ pub fn load_tools(tools_dir: &Path) -> Result<ToolRegistry, RegistryError> {
     Ok(ToolRegistry {
         tools,
         tools_dir: tools_dir.to_path_buf(),
+        data_tools_dir: None,
         user_tools_dir: None,
         override_only: true,
     })
 }
 
-fn merge_by_id(builtin: Vec<Tool>, user: Vec<Tool>) -> Vec<Tool> {
+/// Merge layers low → high: later layers override same `id`.
+fn merge_layers(layers: Vec<Vec<Tool>>) -> Vec<Tool> {
     let mut map: HashMap<String, Tool> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
-    for t in builtin {
-        if !map.contains_key(&t.id) {
-            order.push(t.id.clone());
+    for layer in layers {
+        for t in layer {
+            if !map.contains_key(&t.id) {
+                order.push(t.id.clone());
+            }
+            map.insert(t.id.clone(), t);
         }
-        map.insert(t.id.clone(), t);
-    }
-    for t in user {
-        if !map.contains_key(&t.id) {
-            order.push(t.id.clone());
-        }
-        map.insert(t.id.clone(), t);
     }
     order
         .into_iter()
@@ -191,14 +191,25 @@ fn merge_by_id(builtin: Vec<Tool>, user: Vec<Tool>) -> Vec<Tool> {
         .collect()
 }
 
-/// Load builtin + user tools (user id wins), or `QUICKBAR_TOOLS` override alone.
-/// Ensures the user tools directory exists when not in override mode.
+fn load_dir_soft(dir: &Path, label: &str) -> Vec<Tool> {
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    load_tools_from_dir(dir).unwrap_or_else(|e| {
+        eprintln!("quickbar: {label} tools load failed: {e}");
+        Vec::new()
+    })
+}
+
+/// Load builtin < data-dir tools < home tools (home wins), or `QUICKBAR_TOOLS` alone.
+/// Ensures both extension directories exist when not in override mode.
 pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryError> {
     if let Some(override_dir) = &paths.override_dir {
         let tools = load_tools_from_dir(override_dir)?;
         return Ok(ToolRegistry {
             tools,
             tools_dir: override_dir.clone(),
+            data_tools_dir: None,
             user_tools_dir: None,
             override_only: true,
         });
@@ -214,25 +225,27 @@ pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryErr
         Vec::new()
     };
 
-    let user_dir = ensure_user_tools_dir().map_err(|e| {
+    let data_dir = ensure_dir(&paths.data_dir, "数据目录工具目录").map_err(|e| {
         RegistryError::Io(
-            paths.user_dir.clone(),
+            paths.data_dir.clone(),
             std::io::Error::new(std::io::ErrorKind::Other, e),
         )
     })?;
-    let user = if user_dir.is_dir() {
-        load_tools_from_dir(&user_dir).unwrap_or_else(|e| {
-            eprintln!("quickbar: user tools load failed: {e}");
-            Vec::new()
-        })
-    } else {
-        Vec::new()
-    };
+    let home_dir = ensure_dir(&paths.home_dir, "家目录工具目录").map_err(|e| {
+        RegistryError::Io(
+            paths.home_dir.clone(),
+            std::io::Error::new(std::io::ErrorKind::Other, e),
+        )
+    })?;
+
+    let data = load_dir_soft(&data_dir, "data-dir");
+    let home = load_dir_soft(&home_dir, "home");
 
     Ok(ToolRegistry {
-        tools: merge_by_id(builtin, user),
+        tools: merge_layers(vec![builtin, data, home]),
         tools_dir: paths.builtin_dir.clone(),
-        user_tools_dir: Some(user_dir),
+        data_tools_dir: Some(data_dir),
+        user_tools_dir: Some(home_dir),
         override_only: false,
     })
 }
@@ -280,18 +293,66 @@ mod tests {
             "extra.yaml",
             "id: extra\nname: Extra\ntype: command\nactions: []\n",
         );
+        let data = root.join("data-tools");
+        write_yaml(
+            &data,
+            "test.yaml",
+            "id: test\nname: Data Test\ntype: command\nactions: []\n",
+        );
         env::set_var(ENV_USER_TOOLS, &user);
+        env::set_var("QUICKBAR_DATA", root.join("data-root"));
+        // Point data tools via ToolsPaths directly (data_dir field).
         let paths = ToolsPaths {
             override_dir: None,
             builtin_dir: builtin,
-            user_dir: user.clone(),
-            user_dir_source: "env",
+            data_dir: data,
+            home_dir: user.clone(),
+            home_dir_source: "env",
         };
         let reg = load_tools_merged(&paths).unwrap();
         assert_eq!(reg.tools.len(), 2);
         let test = reg.get("test").unwrap();
-        assert_eq!(test.name, "User Test");
+        assert_eq!(test.name, "User Test"); // home > data > builtin
         assert!(reg.get("extra").is_some());
+        env::remove_var(ENV_USER_TOOLS);
+        env::remove_var("QUICKBAR_DATA");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_priority_home_over_data_over_builtin() {
+        let _g = ENV_LOCK.lock().unwrap();
+        env::remove_var(ENV_TOOLS);
+        let root = std::env::temp_dir().join(format!("qb-prio-{}", std::process::id()));
+        let builtin = root.join("builtin");
+        let data = root.join("data");
+        let home = root.join("home");
+        let _ = fs::remove_dir_all(&root);
+        write_yaml(
+            &builtin,
+            "x.yaml",
+            "id: x\nname: Builtin\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &data,
+            "x.yaml",
+            "id: x\nname: Data\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &home,
+            "x.yaml",
+            "id: x\nname: Home\ntype: command\nactions: []\n",
+        );
+        env::set_var(ENV_USER_TOOLS, &home);
+        let paths = ToolsPaths {
+            override_dir: None,
+            builtin_dir: builtin,
+            data_dir: data,
+            home_dir: home,
+            home_dir_source: "env",
+        };
+        let reg = load_tools_merged(&paths).unwrap();
+        assert_eq!(reg.get("x").unwrap().name, "Home");
         env::remove_var(ENV_USER_TOOLS);
         let _ = fs::remove_dir_all(&root);
     }
@@ -328,8 +389,9 @@ mod tests {
         let paths = ToolsPaths {
             override_dir: Some(ov.clone()),
             builtin_dir: root.join("builtin"),
-            user_dir: user,
-            user_dir_source: "env",
+            data_dir: root.join("data"),
+            home_dir: user,
+            home_dir_source: "env",
         };
         let reg = load_tools_merged(&paths).unwrap();
         assert!(reg.override_only);

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 pub const ENV_TOOLS: &str = "QUICKBAR_TOOLS";
 pub const ENV_USER_TOOLS: &str = "QUICKBAR_USER_TOOLS";
-pub const DEFAULT_USER_TOOLS_DISPLAY: &str = "~/.quickbar/tools";
+pub const DEFAULT_HOME_TOOLS_DISPLAY: &str = "~/.quickbar/tools";
+/// Legacy alias used by older call sites / docs.
+pub const DEFAULT_USER_TOOLS_DISPLAY: &str = DEFAULT_HOME_TOOLS_DISPLAY;
 
 /// Resolve application data directory for preferences / usage stats.
 /// Priority: `QUICKBAR_DATA` → macOS Application Support → `~/.quickbar` → `./.quickbar`.
@@ -101,8 +103,17 @@ pub fn resolve_builtin_tools_dir() -> PathBuf {
     PathBuf::from("tools")
 }
 
-/// User extension tools directory: `QUICKBAR_USER_TOOLS` or `~/.quickbar/tools`.
+/// Data-dir extension tools: `{resolve_data_dir()}/tools` (respects `QUICKBAR_DATA`).
+pub fn resolve_data_tools_dir() -> PathBuf {
+    resolve_data_dir().join("tools")
+}
+
+/// Home extension tools directory: `QUICKBAR_USER_TOOLS` or `~/.quickbar/tools` (highest priority).
 pub fn resolve_user_tools_dir() -> PathBuf {
+    resolve_home_tools_dir()
+}
+
+pub fn resolve_home_tools_dir() -> PathBuf {
     if let Ok(p) = env::var(ENV_USER_TOOLS) {
         let path = expand_tilde(&p);
         if !path.as_os_str().is_empty() {
@@ -115,21 +126,38 @@ pub fn resolve_user_tools_dir() -> PathBuf {
     PathBuf::from(".quickbar").join("tools")
 }
 
-/// Ensure the user tools directory exists (`mkdir -p`). Returns the path.
+pub fn ensure_dir(dir: &Path, label: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("创建{label}失败 {}: {e}", dir.display()))?;
+    Ok(dir.to_path_buf())
+}
+
+/// Ensure home user tools directory exists (`mkdir -p`).
 pub fn ensure_user_tools_dir() -> Result<PathBuf, String> {
-    let dir = resolve_user_tools_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("创建用户工具目录失败 {}: {e}", dir.display()))?;
-    Ok(dir)
+    ensure_dir(&resolve_home_tools_dir(), "家目录工具目录")
+}
+
+/// Ensure data-dir tools directory exists.
+pub fn ensure_data_tools_dir() -> Result<PathBuf, String> {
+    ensure_dir(&resolve_data_tools_dir(), "数据目录工具目录")
+}
+
+/// Ensure both extension tool directories exist.
+pub fn ensure_extension_tools_dirs() -> Result<(PathBuf, PathBuf), String> {
+    let data = ensure_data_tools_dir()?;
+    let home = ensure_user_tools_dir()?;
+    Ok((data, home))
 }
 
 /// Layout of tool YAML sources.
+/// Merge priority (low → high): builtin < data_dir/tools < home ~/.quickbar/tools.
 #[derive(Debug, Clone)]
 pub struct ToolsPaths {
     /// Directory used when `QUICKBAR_TOOLS` fully overrides loading.
     pub override_dir: Option<PathBuf>,
     pub builtin_dir: PathBuf,
-    pub user_dir: PathBuf,
-    pub user_dir_source: &'static str,
+    pub data_dir: PathBuf,
+    pub home_dir: PathBuf,
+    pub home_dir_source: &'static str,
 }
 
 impl ToolsPaths {
@@ -142,8 +170,8 @@ impl ToolsPaths {
                 None
             }
         });
-        let user_dir = resolve_user_tools_dir();
-        let user_dir_source = if env::var_os(ENV_USER_TOOLS).is_some() {
+        let home_dir = resolve_home_tools_dir();
+        let home_dir_source = if env::var_os(ENV_USER_TOOLS).is_some() {
             "env"
         } else {
             "default"
@@ -151,8 +179,9 @@ impl ToolsPaths {
         Self {
             override_dir,
             builtin_dir: resolve_builtin_tools_dir(),
-            user_dir,
-            user_dir_source,
+            data_dir: resolve_data_tools_dir(),
+            home_dir,
+            home_dir_source,
         }
     }
 
@@ -162,8 +191,11 @@ impl ToolsPaths {
             return vec![o.clone()];
         }
         let mut dirs = vec![self.builtin_dir.clone()];
-        if self.user_dir.is_dir() {
-            dirs.push(self.user_dir.clone());
+        if self.data_dir.is_dir() {
+            dirs.push(self.data_dir.clone());
+        }
+        if self.home_dir.is_dir() {
+            dirs.push(self.home_dir.clone());
         }
         dirs
     }
@@ -173,6 +205,11 @@ impl ToolsPaths {
         self.override_dir
             .as_deref()
             .unwrap_or(self.builtin_dir.as_path())
+    }
+
+    /// Back-compat: highest-priority user extension dir (home).
+    pub fn user_dir(&self) -> &Path {
+        &self.home_dir
     }
 }
 
@@ -194,21 +231,30 @@ mod tests {
         let _g = ENV_LOCK.lock().unwrap();
         env::remove_var(ENV_USER_TOOLS);
         let home = env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-        let dir = resolve_user_tools_dir();
+        let dir = resolve_home_tools_dir();
         assert_eq!(dir, PathBuf::from(home).join(".quickbar").join("tools"));
+    }
+
+    #[test]
+    fn data_tools_under_data_dir() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let tmp = env::temp_dir().join(format!("qb-data-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var("QUICKBAR_DATA", &tmp);
+        assert_eq!(resolve_data_tools_dir(), tmp.join("tools"));
+        env::remove_var("QUICKBAR_DATA");
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn user_tools_env_override_expands_tilde() {
         let _g = ENV_LOCK.lock().unwrap();
-        let tmp = env::temp_dir().join(format!(
-            "qb-user-tools-{}",
-            std::process::id()
-        ));
+        let tmp = env::temp_dir().join(format!("qb-user-tools-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         env::set_var(ENV_USER_TOOLS, &tmp);
-        assert_eq!(resolve_user_tools_dir(), tmp);
+        assert_eq!(resolve_home_tools_dir(), tmp);
         env::remove_var(ENV_USER_TOOLS);
         let _ = fs::remove_dir_all(&tmp);
     }

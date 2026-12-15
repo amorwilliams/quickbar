@@ -76,7 +76,8 @@ impl Daemon {
             ToolRegistry {
                 tools: vec![],
                 tools_dir: tools_dir.clone(),
-                user_tools_dir: Some(tools_paths.user_dir.clone()),
+                data_tools_dir: Some(tools_paths.data_dir.clone()),
+                user_tools_dir: Some(tools_paths.home_dir.clone()),
                 override_only: tools_paths.override_dir.is_some(),
             }
         });

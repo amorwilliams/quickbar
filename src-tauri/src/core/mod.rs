@@ -22,8 +22,9 @@ pub use autostart::{
 pub use daemon::{ActionView, Daemon, PrefsInfo, ToolView};
 pub use icons::tool_icon_data_url;
 pub use paths::{
-    ensure_user_tools_dir, prefs_path, resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir,
-    runtime_path, socket_path, ToolsPaths, DEFAULT_USER_TOOLS_DISPLAY,
+    ensure_data_tools_dir, ensure_extension_tools_dirs, ensure_user_tools_dir, prefs_path,
+    resolve_data_dir, resolve_tools_dir, resolve_user_tools_dir, runtime_path, socket_path,
+    ToolsPaths, DEFAULT_HOME_TOOLS_DISPLAY, DEFAULT_USER_TOOLS_DISPLAY,
 };
 pub use prefs::{record_usage, sort_tools, Prefs, PrefsError, ToolScore};
 pub use registry::{load_tools, load_tools_merged, Tool, ToolAction, ToolRegistry, ToolType};

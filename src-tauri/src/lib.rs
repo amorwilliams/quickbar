@@ -331,19 +331,21 @@ async fn get_tools_dirs(
     blocking(move || Ok(daemon.tools_dirs())).await
 }
 
+fn open_tools_path(path: &std::path::Path) -> Result<String, String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("创建目录失败：{e}"))?;
+    open::that(path).map_err(|e| format!("打开工具目录失败：{e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn open_user_tools_dir(state: State<'_, Arc<AppState>>) -> Result<String, String> {
-    let dir = core::ensure_user_tools_dir()?;
-    // Prefer daemon-resolved path when available (respects QUICKBAR_USER_TOOLS).
-    let path = state.daemon.tools_paths.user_dir.clone();
-    let path = if path.as_os_str().is_empty() {
-        dir
-    } else {
-        let _ = std::fs::create_dir_all(&path);
-        path
-    };
-    open::that(&path).map_err(|e| format!("打开工具目录失败：{e}"))?;
-    Ok(path.to_string_lossy().into_owned())
+    // Home extension dir (highest priority).
+    open_tools_path(&state.daemon.tools_paths.home_dir)
+}
+
+#[tauri::command]
+fn open_data_tools_dir(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    open_tools_path(&state.daemon.tools_paths.data_dir)
 }
 
 #[tauri::command]
@@ -630,7 +632,7 @@ pub fn run() {
     }
 
     let tools_paths = ToolsPaths::resolve();
-    let _ = core::ensure_user_tools_dir();
+    let _ = core::ensure_extension_tools_dirs();
     let daemon = Arc::new(Daemon::new(tools_paths));
     let state = Arc::new(AppState {
         daemon: daemon.clone(),
@@ -663,6 +665,7 @@ pub fn run() {
             open_settings_window,
             get_tools_dirs,
             open_user_tools_dir,
+            open_data_tools_dir,
             get_deps_status,
             get_doctor_report,
             install_splash_dep,

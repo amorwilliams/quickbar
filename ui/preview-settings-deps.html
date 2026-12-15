@@ -9,12 +9,14 @@
     <div id="mount"></div>
     <pre id="out"></pre>
     <script>
-      // Minimal DOM stub matching settings.html deps + footer bits used by settings.js
       document.getElementById("mount").innerHTML = `
         <span id="settings-version"></span>
-        <code id="user-tools-path"></code>
-        <span id="user-tools-meta"></span>
-        <button id="btn-open-user-tools" type="button"></button>
+        <code id="home-tools-path"></code>
+        <span id="home-tools-meta"></span>
+        <button id="btn-open-home-tools" type="button"></button>
+        <code id="data-tools-path"></code>
+        <span id="data-tools-meta"></span>
+        <button id="btn-open-data-tools" type="button"></button>
         <span id="dep-splash" class="dep-detail"></span>
         <span id="dep-brew" class="dep-detail"></span>
         <p id="dep-brew-hint" class="settings-help" hidden></p>
@@ -22,6 +24,12 @@
         <pre id="dep-output" class="dep-output" hidden></pre>
         <button id="btn-install-splash" type="button">安装 Splash</button>
         <button id="btn-redeetect" type="button">重新检测</button>
+        <span id="pi-binary" class="dep-detail"></span>
+        <span id="pi-models" class="dep-detail"></span>
+        <span id="pi-status" class="path-source"></span>
+        <pre id="pi-output" class="dep-output" hidden></pre>
+        <button id="btn-configure-pi" type="button">配置 Pi</button>
+        <button id="btn-redeetect-pi" type="button">重新检测</button>
         <span id="models-path"></span>
         <span id="draft-path"></span>
         <span id="models-source"></span>
@@ -80,16 +88,22 @@
                 binary: null,
               };
             }
-            if (cmd === "get_app_version") return "0.2.6";
+            if (cmd === "get_app_version") return "0.2.5";
             if (cmd === "get_autostart") return { enabled: false };
             if (cmd === "get_tools_dirs") {
               return {
                 builtinDir: "/app/tools",
+                dataDir: "/tmp/AppSupport/tools",
+                dataExists: true,
+                homeDir: "/tmp/.quickbar/tools",
+                homeDirDisplay: "~/.quickbar/tools",
+                homeExists: true,
                 userDir: "/tmp/.quickbar/tools",
                 userDirDisplay: "~/.quickbar/tools",
                 userDirSource: "default",
                 userExists: true,
                 overrideOnly: false,
+                priority: "builtin < data < home",
               };
             }
             if (cmd === "get_pi_status") {
@@ -120,7 +134,6 @@
     <script>
       window.__CHECK__ = { result: "RUNNING" };
       (async () => {
-        const out = document.getElementById("out");
         await new Promise((r) => setTimeout(r, 50));
         const splash = document.getElementById("dep-splash");
         const brew = document.getElementById("dep-brew");
@@ -130,6 +143,10 @@
         if (!brew.classList.contains("ok")) fails.push("brew should be ok");
         if (btn.disabled) fails.push("install should be enabled when brew ok + splash missing");
         if (!hint.hidden) fails.push("brew hint should stay hidden when brew found");
+        const home = document.getElementById("home-tools-path");
+        const data = document.getElementById("data-tools-path");
+        if (!home || !/quickbar\/tools/.test(home.textContent)) fails.push("home tools path missing");
+        if (!data || !data.textContent) fails.push("data tools path missing");
 
         btn.click();
         await new Promise((r) => setTimeout(r, 80));
@@ -141,7 +158,7 @@
         await new Promise((r) => setTimeout(r, 40));
 
         const result = fails.length ? "FAIL: " + fails.join("; ") : "OK";
-        out.textContent = result;
+        document.getElementById("out").textContent = result;
         document.title = fails.length ? "FAIL" : "OK";
         window.__CHECK__.result = result;
       })();

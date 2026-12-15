@@ -32,9 +32,16 @@ const depStatusEl = document.getElementById("dep-status");
 const depOutputEl = document.getElementById("dep-output");
 const btnInstallSplash = document.getElementById("btn-install-splash");
 const btnRedetect = document.getElementById("btn-redeetect");
-const userToolsPathEl = document.getElementById("user-tools-path");
-const userToolsMetaEl = document.getElementById("user-tools-meta");
-const btnOpenUserTools = document.getElementById("btn-open-user-tools");
+const homeToolsPathEl = document.getElementById("home-tools-path");
+const homeToolsMetaEl = document.getElementById("home-tools-meta");
+const dataToolsPathEl = document.getElementById("data-tools-path");
+const dataToolsMetaEl = document.getElementById("data-tools-meta");
+const btnOpenHomeTools = document.getElementById("btn-open-home-tools");
+const btnOpenDataTools = document.getElementById("btn-open-data-tools");
+// Back-compat aliases if old ids remain in previews.
+const userToolsPathEl = homeToolsPathEl || document.getElementById("user-tools-path");
+const userToolsMetaEl = homeToolsMetaEl || document.getElementById("user-tools-meta");
+const btnOpenUserTools = btnOpenHomeTools || document.getElementById("btn-open-user-tools");
 const piBinaryEl = document.getElementById("pi-binary");
 const piModelsEl = document.getElementById("pi-models");
 const piStatusEl = document.getElementById("pi-status");
@@ -154,21 +161,34 @@ async function refreshDeps() {
 
 function applyToolsDirs(dirs) {
   if (!dirs) return;
-  const display = dirs.userDirDisplay || dirs.userDir || "~/.quickbar/tools";
-  if (userToolsPathEl) {
-    userToolsPathEl.textContent = display;
-    userToolsPathEl.title = dirs.userDir || display;
+  const homeDisplay =
+    dirs.homeDirDisplay || dirs.userDirDisplay || dirs.homeDir || dirs.userDir || "~/.quickbar/tools";
+  const homePath = dirs.homeDir || dirs.userDir || homeDisplay;
+  if (homeToolsPathEl || userToolsPathEl) {
+    const el = homeToolsPathEl || userToolsPathEl;
+    el.textContent = homeDisplay;
+    el.title = homePath;
   }
-  if (userToolsMetaEl) {
+  if (homeToolsMetaEl || userToolsMetaEl) {
+    const el = homeToolsMetaEl || userToolsMetaEl;
     if (dirs.overrideOnly) {
-      userToolsMetaEl.textContent = `QUICKBAR_TOOLS 覆盖中：${dirs.overrideDir || "?"}`;
+      el.textContent = `QUICKBAR_TOOLS 覆盖中：${dirs.overrideDir || "?"}`;
     } else {
       const src =
         dirs.userDirSource === "env" ? "来源：环境变量" : "默认家目录";
-      userToolsMetaEl.textContent = dirs.userExists
-        ? `${src} · 已创建`
-        : `${src} · 将自动创建`;
+      const exists = dirs.homeExists ?? dirs.userExists;
+      el.textContent = `${src} · 最高优先级${exists ? " · 已创建" : ""}`;
     }
+  }
+  if (dataToolsPathEl) {
+    const dataPath = dirs.dataDir || "（数据目录）/tools";
+    dataToolsPathEl.textContent = dataPath;
+    dataToolsPathEl.title = dataPath;
+  }
+  if (dataToolsMetaEl) {
+    dataToolsMetaEl.textContent = dirs.overrideOnly
+      ? "已被 QUICKBAR_TOOLS 禁用合并"
+      : `低于家目录${dirs.dataExists ? " · 已创建" : " · 将自动创建"}`;
   }
 }
 
@@ -177,7 +197,9 @@ async function refreshToolsDirs() {
     const dirs = await invoke("get_tools_dirs");
     applyToolsDirs(dirs);
   } catch (err) {
-    if (userToolsMetaEl) userToolsMetaEl.textContent = `读取失败：${err}`;
+    if (homeToolsMetaEl || userToolsMetaEl) {
+      (homeToolsMetaEl || userToolsMetaEl).textContent = `读取失败：${err}`;
+    }
   }
 }
 
@@ -396,11 +418,23 @@ if (btnRedetect) {
   });
 }
 
-if (btnOpenUserTools) {
-  btnOpenUserTools.addEventListener("click", async () => {
+if (btnOpenHomeTools || btnOpenUserTools) {
+  (btnOpenHomeTools || btnOpenUserTools).addEventListener("click", async () => {
     try {
       const path = await invoke("open_user_tools_dir");
-      setStatus(`已打开：${path}`);
+      setStatus(`已打开家目录工具：${path}`);
+      await refreshToolsDirs();
+    } catch (err) {
+      setStatus(`打开失败：${err}`, true);
+    }
+  });
+}
+
+if (btnOpenDataTools) {
+  btnOpenDataTools.addEventListener("click", async () => {
+    try {
+      const path = await invoke("open_data_tools_dir");
+      setStatus(`已打开数据目录工具：${path}`);
       await refreshToolsDirs();
     } catch (err) {
       setStatus(`打开失败：${err}`, true);

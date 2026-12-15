@@ -68,7 +68,7 @@ commands.allow = ["open_settings_window"]
 [[permission]]
 identifier = "allow-tools-dirs"
 description = "Allows viewing and opening the user tools directory"
-commands.allow = ["get_tools_dirs", "open_user_tools_dir"]
+commands.allow = ["get_tools_dirs", "open_user_tools_dir", "open_data_tools_dir"]
 
 [[permission]]
 identifier = "allow-deps"
