@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../../shared/icons/Icon.svelte";
   import { panel } from "../store.svelte";
 
   async function onUpdateClick() {
@@ -27,6 +28,10 @@
     data-testid="btn-update"
     onclick={onUpdateClick}
   >
+    <Icon
+      name={panel.pendingUpdate?.available ? "download" : "refresh-cw"}
+      size={12}
+    />
     {#if panel.updateBusy}
       检查中…
     {:else if panel.pendingUpdate?.available}
@@ -68,9 +73,12 @@
     color: var(--text);
     font: inherit;
     font-size: var(--fs-sm);
-    padding: 2px 6px;
+    padding: 2px 7px;
     border-radius: 4px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   .update-btn:hover {
     background: rgba(255, 255, 255, 0.06);

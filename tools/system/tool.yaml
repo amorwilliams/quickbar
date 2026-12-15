@@ -2,7 +2,7 @@
 id: system
 name: 系统工具
 group: 系统
-icon: 🖥️
+icon: icon.svg
 type: script
 runtime: bash
 entry: ./run.sh

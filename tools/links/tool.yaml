@@ -1,7 +1,7 @@
 id: links
 name: 常用网址
 group: 链接
-icon: 🔗
+icon: icon.svg
 type: script
 runtime: bash
 entry: ./run.sh

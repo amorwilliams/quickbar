@@ -1,15 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import BrandMark from "../shared/icons/BrandMark.svelte";
+  import Icon from "../shared/icons/Icon.svelte";
+  import type { IconName } from "../shared/icons/paths";
   import { invoke } from "../shared/tauri";
   import { settings, type TabId } from "./store.svelte";
 
-  const tabs: { id: TabId; label: string }[] = [
-    { id: "general", label: "通用" },
-    { id: "splash", label: "Splash" },
-    { id: "tools", label: "工具与目录" },
-    { id: "deps", label: "依赖" },
-    { id: "pi", label: "Pi" },
-    { id: "maintain", label: "维护" },
+  const tabs: { id: TabId; label: string; icon: IconName }[] = [
+    { id: "general", label: "通用", icon: "settings" },
+    { id: "splash", label: "Splash", icon: "sparkles" },
+    { id: "tools", label: "工具与目录", icon: "folder-open" },
+    { id: "deps", label: "依赖", icon: "package" },
+    { id: "pi", label: "Pi", icon: "cpu" },
+    { id: "maintain", label: "维护", icon: "wrench" },
   ];
 
   onMount(() => {
@@ -63,7 +66,7 @@
 
 <header class="settings-header" data-testid="settings-header">
   <div class="brand">
-    <span class="logo" aria-hidden="true"></span>
+    <BrandMark size={15} />
     <span class="title">Quickbar 设置</span>
   </div>
   <span class="settings-version" data-testid="settings-version">{settings.version}</span>
@@ -81,7 +84,8 @@
       data-testid={`tab-${t.id}`}
       onclick={() => settings.setTab(t.id)}
     >
-      {t.label}
+      <Icon name={t.icon} size={13} />
+      <span>{t.label}</span>
     </button>
   {/each}
 </nav>
@@ -210,8 +214,10 @@
             } catch (err) {
               settings.setStatus(`检查更新失败：${err}`, true);
             }
-          }}>检查更新</button
+          }}
         >
+          <Icon name="refresh-cw" size={13} /> 检查更新
+        </button>
       </div>
     </section>
   {:else if settings.tab === "splash"}
@@ -223,7 +229,7 @@
           >{settings.modelsPath}</code
         >
         <button class="btn primary" type="button" data-testid="btn-pick-models" onclick={pickModels}
-          >选择目录…</button
+          ><Icon name="folder-open" size={13} /> 选择目录…</button
         >
       </div>
       <div class="meta">
@@ -259,7 +265,7 @@
           >{settings.draftPath}</code
         >
         <button class="btn primary" type="button" data-testid="btn-pick-draft" onclick={pickDraft}
-          >选择目录…</button
+          ><Icon name="folder-open" size={13} /> 选择目录…</button
         >
       </div>
       <div class="meta">
@@ -300,8 +306,10 @@
             } else if (settings.diagLogPath) {
               await invoke("open_path", { path: settings.diagLogPath });
             }
-          }}>打开日志</button
+          }}
         >
+          <Icon name="scroll-text" size={13} /> 打开日志
+        </button>
       </div>
     </section>
   {:else if settings.tab === "tools"}
@@ -324,8 +332,10 @@
             } catch (err) {
               settings.setStatus(String(err), true);
             }
-          }}>打开家目录</button
+          }}
         >
+          <Icon name="folder-open" size={13} /> 打开家目录
+        </button>
       </div>
       <p class="meta-text" data-testid="home-tools-meta">{settings.homeToolsMeta}</p>
       <div class="row" style="margin-top: 8px">
@@ -342,7 +352,7 @@
             } catch (err) {
               settings.setStatus(String(err), true);
             }
-          }}>打开数据目录</button
+          }}><Icon name="folder-open" size={13} /> 打开数据目录</button
         >
       </div>
       <p class="meta-text" data-testid="data-tools-meta">{settings.dataToolsMeta}</p>
@@ -353,7 +363,10 @@
       <p class="help">推荐 <code>brew install incoai/tap/splash</code>。</p>
       <div class="dep">
         <div>
-          <strong>Splash</strong>
+          <strong class="dep-name"
+            ><Icon name={settings.depSplashOk ? "circle-check" : "circle-x"} size={13} class={settings.depSplashOk ? "ok" : "missing"} />
+            Splash</strong
+          >
           <span class="dep-detail" class:ok={settings.depSplashOk} class:missing={!settings.depSplashOk} data-testid="dep-splash"
             >{settings.depSplash}</span
           >
@@ -374,12 +387,15 @@
               settings.depOutput = String(err);
               settings.setStatus(`安装失败：${err}`, true);
             }
-          }}>{settings.installLabel}</button
+          }}><Icon name="download" size={13} /> {settings.installLabel}</button
         >
       </div>
       <div class="dep">
         <div>
-          <strong>Homebrew</strong>
+          <strong class="dep-name"
+            ><Icon name={settings.depBrewOk ? "circle-check" : "circle-x"} size={13} class={settings.depBrewOk ? "ok" : "missing"} />
+            Homebrew</strong
+          >
           <span class="dep-detail" class:ok={settings.depBrewOk} class:missing={!settings.depBrewOk} data-testid="dep-brew"
             >{settings.depBrew}</span
           >
@@ -387,7 +403,10 @@
       </div>
       <div class="dep">
         <div>
-          <strong>Node</strong>
+          <strong class="dep-name"
+            ><Icon name={settings.depNodeOk ? "circle-check" : "circle-x"} size={13} class={settings.depNodeOk ? "ok" : "missing"} />
+            Node</strong
+          >
           <span class="dep-detail" class:ok={settings.depNodeOk} class:missing={!settings.depNodeOk} data-testid="dep-node"
             >{settings.depNode}</span
           >
@@ -395,7 +414,10 @@
       </div>
       <div class="dep">
         <div>
-          <strong>Deno</strong>
+          <strong class="dep-name"
+            ><Icon name={settings.depDenoOk ? "circle-check" : "circle-x"} size={13} class={settings.depDenoOk ? "ok" : "missing"} />
+            Deno</strong
+          >
           <span class="dep-detail" class:ok={settings.depDenoOk} class:missing={!settings.depDenoOk} data-testid="dep-deno"
             >{settings.depDeno}</span
           >
@@ -406,7 +428,7 @@
       <div class="meta">
         <span class="meta-text" data-testid="dep-status">{settings.depStatus}</span>
         <button class="btn ghost" type="button" data-testid="btn-redeetect" onclick={() => settings.refreshDeps()}
-          >重新检测</button
+          ><Icon name="refresh-cw" size={13} /> 重新检测</button
         >
       </div>
       {#if settings.depOutput}<pre class="pre" data-testid="dep-output">{settings.depOutput}</pre>{/if}
@@ -451,7 +473,7 @@
       <div class="meta">
         <span class="meta-text" data-testid="pi-status">{settings.piStatus}</span>
         <button class="btn ghost" type="button" data-testid="btn-redeetect-pi" onclick={() => settings.refreshPi()}
-          >重新检测</button
+          ><Icon name="refresh-cw" size={13} /> 重新检测</button
         >
       </div>
       {#if settings.piOutput}<pre class="pre">{settings.piOutput}</pre>{/if}
@@ -465,7 +487,7 @@
       <pre class="pre" data-testid="metrics-box">{settings.metricsText}</pre>
       <div class="meta">
         <button class="btn" type="button" data-testid="btn-refresh-observe" onclick={() => settings.refreshObserve()}
-          >刷新</button
+          ><Icon name="refresh-cw" size={13} /> 刷新</button
         >
         <button
           class="btn ghost"
@@ -478,7 +500,7 @@
             } catch (err) {
               settings.setStatus(`打开审计日志失败：${err}`, true);
             }
-          }}>打开审计日志</button
+          }}><Icon name="scroll-text" size={13} /> 打开审计日志</button
         >
         <button
           class="btn ghost"
@@ -491,7 +513,7 @@
             } catch (err) {
               settings.setStatus(`打开 daemon 日志失败：${err}`, true);
             }
-          }}>打开 daemon 日志</button
+          }}><Icon name="scroll-text" size={13} /> 打开 daemon 日志</button
         >
       </div>
     </section>
@@ -509,16 +531,22 @@
             } catch (err) {
               settings.setStatus(String(err), true);
             }
-          }}>打开</button
+          }}
         >
+          <Icon name="folder-open" size={13} /> 打开
+        </button>
       </div>
       <div class="row" style="margin-top: 6px">
         <code class="path">{settings.diagHomeTools}</code>
-        <button class="btn ghost" type="button" onclick={() => invoke("open_user_tools_dir")}>打开</button>
+        <button class="btn ghost" type="button" onclick={() => invoke("open_user_tools_dir")}
+          ><Icon name="folder-open" size={13} /> 打开</button
+        >
       </div>
       <div class="row" style="margin-top: 6px">
         <code class="path">{settings.diagDataTools}</code>
-        <button class="btn ghost" type="button" onclick={() => invoke("open_data_tools_dir")}>打开</button>
+        <button class="btn ghost" type="button" onclick={() => invoke("open_data_tools_dir")}
+          ><Icon name="folder-open" size={13} /> 打开</button
+        >
       </div>
       <div class="row" style="margin-top: 6px">
         <code class="path">{settings.diagSplashLog}</code>
@@ -528,7 +556,7 @@
           disabled={!settings.diagLogReady}
           onclick={async () => {
             if (settings.diagLogPath) await invoke("open_path", { path: settings.diagLogPath });
-          }}>打开日志</button
+          }}><Icon name="scroll-text" size={13} /> 打开日志</button
         >
       </div>
       <div class="meta" style="margin-top: 8px">
@@ -543,7 +571,7 @@
             } catch (err) {
               settings.setStatus(`导出失败：${err}`, true);
             }
-          }}>导出诊断信息</button
+          }}><Icon name="file-down" size={13} /> 导出诊断信息</button
         >
         <button
           class="btn ghost"
@@ -558,7 +586,7 @@
             } catch (err) {
               settings.setStatus(`重置失败：${err}`, true);
             }
-          }}>重置偏好…</button
+          }}><Icon name="alert-triangle" size={13} /> 重置偏好…</button
         >
       </div>
     </section>
@@ -592,15 +620,10 @@
     align-items: center;
     gap: 8px;
   }
-  .logo {
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
-    background: linear-gradient(135deg, #5b8cff, #8b5cf6);
-  }
   .title {
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 650;
+    letter-spacing: 0.01em;
   }
   .settings-version {
     font-size: 11px;
@@ -624,6 +647,9 @@
     border-radius: 6px 6px 0 0;
     cursor: pointer;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .settings-tab:hover {
     color: var(--text);
@@ -719,6 +745,20 @@
     border-radius: 4px;
     cursor: pointer;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .dep-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .dep-name :global(.qb-icon.ok) {
+    color: var(--accent);
+  }
+  .dep-name :global(.qb-icon.missing) {
+    color: var(--danger);
   }
   .btn.primary {
     background: var(--btn);

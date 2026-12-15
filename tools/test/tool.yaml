@@ -1,7 +1,7 @@
 id: test
 name: 测试工具
 group: 测试
-icon: 🧪
+icon: icon.svg
 type: script
 runtime: bash
 entry: ./run.sh

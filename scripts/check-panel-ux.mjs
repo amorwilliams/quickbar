@@ -40,7 +40,25 @@ assert(styles.includes("rgba(110, 231, 183, 0.14)"), "soft kb-focused missing");
 assert(styles.includes("rgba(255, 255, 255, 0.035)"), "soft kb-selected missing");
 assert(!styles.includes("outline: 2px solid #6ee7b7"), "thick outline must stay gone");
 assert(styles.includes("tool-group") || read("web/src/panel/components/GroupSection.svelte").includes("tool-group"), "group styles missing");
-console.log("PASS web panel symbols + soft focus + scrollbar");
+const titlebar = read("web/src/panel/components/Titlebar.svelte");
+assert(
+  existsSync(join(root, "web/src/shared/icons/Icon.svelte")),
+  "missing Icon.svelte"
+);
+assert(
+  existsSync(join(root, "web/src/shared/icons/BrandMark.svelte")),
+  "missing BrandMark.svelte"
+);
+assert(
+  titlebar.includes("BrandMark") || titlebar.includes("chevrons-up-down"),
+  "titlebar missing SVG icons"
+);
+assert(existsSync(join(root, "tools/system/icon.svg")), "system icon.svg missing");
+assert(existsSync(join(root, "tools/links/icon.svg")), "links icon.svg missing");
+assert(existsSync(join(root, "tools/test/icon.svg")), "test icon.svg missing");
+assert(read("tools/system/tool.yaml").includes("icon.svg"), "system yaml should use icon.svg");
+assert(!read("tools/test/tool.yaml").includes("🧪"), "test yaml still has emoji icon");
+console.log("PASS web panel symbols + soft focus + scrollbar + icon system");
 
 const distIndex = join(root, "web/dist/index.html");
 if (!existsSync(distIndex)) {

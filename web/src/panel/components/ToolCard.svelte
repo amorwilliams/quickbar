@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Tool } from "../../shared/types";
+  import Icon from "../../shared/icons/Icon.svelte";
   import { panel } from "../store.svelte";
   import {
     progressStatus,
@@ -50,10 +51,6 @@
   });
   const pinned = $derived(!!tool.pinned);
 
-  function iconFallback() {
-    return tool.icon_glyph || toolInitial(tool);
-  }
-
   function modelsHintLink(hint: string): string {
     return /未安装\s*splash|找不到.*splash/i.test(hint)
       ? "打开设置安装 Splash"
@@ -75,11 +72,12 @@
       class="collapse-btn"
       tabindex="-1"
       title={expanded ? "收起" : "展开"}
+      aria-label={expanded ? "收起" : "展开"}
       aria-expanded={expanded}
       data-testid={`collapse-${tool.id}`}
       onclick={() => panel.setToolExpanded(tool.id, !expanded)}
     >
-      {expanded ? "▾" : "▸"}
+      <Icon name={expanded ? "chevron-down" : "chevron-right"} size={13} />
     </button>
     <button
       type="button"
@@ -87,10 +85,11 @@
       class:pinned
       tabindex="-1"
       title={pinned ? "取消收藏" : "收藏"}
+      aria-label={pinned ? "取消收藏" : "收藏"}
       data-testid={`pin-${tool.id}`}
       onclick={() => panel.onTogglePin(tool.id)}
     >
-      {pinned ? "★" : "☆"}
+      <Icon name="star" size={13} filled={pinned} />
     </button>
     {#if tool.icon_url}
       <img
@@ -103,11 +102,11 @@
           const el = e.currentTarget as HTMLImageElement;
           const s = document.createElement("span");
           s.className = "tool-icon-fallback";
-          s.textContent = iconFallback();
+          s.textContent = toolInitial(tool);
           el.replaceWith(s);
         }}
       />
-    {:else if tool.icon_glyph}
+    {:else if tool.icon_glyph && !/[\u{1F300}-\u{1FAFF}]/u.test(tool.icon_glyph)}
       <span class="tool-icon-fallback glyph" aria-hidden="true">{tool.icon_glyph}</span>
     {:else}
       <span class="tool-icon-fallback" aria-hidden="true">{toolInitial(tool)}</span>
@@ -139,9 +138,11 @@
         title={tool.log_path}
         data-tool={tool.id}
         data-testid={`log-${tool.id}`}
+        aria-label="打开日志"
         onclick={() => panel.openLog(tool.log_path)}
       >
-        日志
+        <Icon name="scroll-text" size={12} />
+        <span>日志</span>
       </button>
     {/if}
   </div>
@@ -154,20 +155,22 @@
             class="pin-move"
             tabindex="-1"
             title="上移"
+            aria-label="上移"
             data-testid={`pin-up-${tool.id}`}
             onclick={() => panel.onMovePin(tool.id, "up")}
           >
-            ↑
+            <Icon name="arrow-up" size={12} />
           </button>
           <button
             type="button"
             class="pin-move"
             tabindex="-1"
             title="下移"
+            aria-label="下移"
             data-testid={`pin-down-${tool.id}`}
             onclick={() => panel.onMovePin(tool.id, "down")}
           >
-            ↓
+            <Icon name="arrow-down" size={12} />
           </button>
         </span>
       {/if}
@@ -256,14 +259,16 @@
     border: 0;
     background: transparent;
     color: var(--muted);
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     padding: 0;
     border-radius: 4px;
     cursor: pointer;
-    font-size: 11px;
     line-height: 1;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .collapse-btn:hover,
   .pin-btn:hover,
@@ -296,16 +301,19 @@
     align-items: center;
     justify-content: center;
     font-size: 9px;
-    font-weight: 700;
-    color: var(--text);
-    background: linear-gradient(135deg, #3b4558, #2a3140);
-    border: 1px solid var(--line);
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    color: #d7deea;
+    background: linear-gradient(145deg, #3a4660 0%, #2a3346 100%);
+    border: 1px solid rgba(154, 163, 181, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .tool-icon-fallback.glyph {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 500;
     background: transparent;
     border: 0;
+    box-shadow: none;
   }
   .tool-name {
     flex: 1 1 auto;
@@ -378,9 +386,12 @@
     color: var(--muted);
     font-size: var(--fs-xs);
     line-height: 1;
-    padding: 2px 4px;
+    padding: 2px 5px;
     border-radius: 4px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
   }
   .log-btn:hover {
     color: var(--text);

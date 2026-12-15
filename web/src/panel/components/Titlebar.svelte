@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BrandMark from "../../shared/icons/BrandMark.svelte";
+  import Icon from "../../shared/icons/Icon.svelte";
   import { panel } from "../store.svelte";
 
   let {
@@ -10,7 +12,7 @@
 
 <header class="titlebar" data-tauri-drag-region data-testid="titlebar">
   <div class="brand">
-    <span class="logo" aria-hidden="true"></span>
+    <BrandMark size={13} />
     <span class="title">Quickbar</span>
   </div>
   <div class="title-actions">
@@ -22,25 +24,27 @@
       data-testid="btn-expand-toggle"
       onclick={() => panel.setAllToolsExpanded(panel.anyToolCollapsed())}
     >
-      ⇅
+      <Icon name="chevrons-up-down" size={15} />
     </button>
     <button
       class="icon-btn"
       type="button"
       title="设置"
+      aria-label="设置"
       data-testid="btn-settings"
       onclick={() => panel.openSettings()}
     >
-      ⚙
+      <Icon name="settings" size={15} />
     </button>
     <button
       class="icon-btn"
       type="button"
       title="重新加载工具"
+      aria-label="重新加载工具"
       data-testid="btn-reload"
       onclick={onreload}
     >
-      ↻
+      <Icon name="refresh-cw" size={15} />
     </button>
   </div>
 </header>
@@ -59,37 +63,31 @@
   .brand {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     min-width: 0;
-  }
-  .logo {
-    width: 12px;
-    height: 12px;
-    border-radius: 3px;
-    flex-shrink: 0;
-    background: linear-gradient(135deg, #5b8cff, #8b5cf6) padding-box;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
   }
   .title {
     font-size: var(--fs-base);
-    font-weight: 600;
-    letter-spacing: 0.02em;
+    font-weight: 650;
+    letter-spacing: 0.01em;
   }
   .title-actions {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
     flex-shrink: 0;
   }
   .icon-btn {
     border: 0;
     background: transparent;
     color: var(--muted);
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     border-radius: 6px;
     cursor: pointer;
-    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
   }
   .icon-btn:hover {
