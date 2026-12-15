@@ -51,4 +51,16 @@ commands.allow = ["get_app_version", "check_update", "install_update"]
 [[permission]]
 identifier = "allow-splash-config"
 description = "Allows reading and writing Splash model directory settings"
-commands.allow = ["get_splash_config", "set_splash_config"]
+commands.allow = [
+  "get_splash_config",
+  "set_splash_config",
+  "pick_splash_models_dir",
+  "pick_splash_draft_dir",
+  "clear_splash_draft_dir",
+  "clear_splash_models_dir"
+]
+
+[[permission]]
+identifier = "allow-settings-window"
+description = "Allows opening the settings window"
+commands.allow = ["open_settings_window"]

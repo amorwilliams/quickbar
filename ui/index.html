@@ -13,45 +13,10 @@
         <span class="title">Quickbar</span>
       </div>
       <div class="title-actions">
-        <button
-          id="btn-autostart"
-          class="icon-btn"
-          title="开机自启（默认关）"
-          type="button"
-          aria-pressed="false"
-        >
-          ⏻
-        </button>
         <button id="btn-settings" class="icon-btn" title="设置" type="button">⚙</button>
         <button id="btn-reload" class="icon-btn" title="重新加载工具" type="button">↻</button>
       </div>
     </header>
-    <div id="settings-panel" class="settings-panel" hidden>
-      <label class="settings-label" for="input-models-root">Splash 模型目录</label>
-      <input
-        id="input-models-root"
-        class="settings-input"
-        type="text"
-        placeholder="含 .gguf 子目录的路径（支持 ~）"
-        spellcheck="false"
-        autocomplete="off"
-      />
-      <label class="settings-label" for="input-draft-root">Draft 目录（可选）</label>
-      <input
-        id="input-draft-root"
-        class="settings-input"
-        type="text"
-        placeholder="HF hub 缓存，可留空"
-        spellcheck="false"
-        autocomplete="off"
-      />
-      <p id="settings-meta" class="settings-meta"></p>
-      <div class="settings-actions">
-        <button id="btn-settings-clear" class="settings-btn" type="button">恢复默认</button>
-        <button id="btn-settings-cancel" class="settings-btn" type="button">取消</button>
-        <button id="btn-settings-save" class="settings-btn primary" type="button">保存</button>
-      </div>
-    </div>
     <div class="search-row">
       <input
         id="search-input"

@@ -168,7 +168,7 @@ pub fn with_effective_paths(tool: &Tool) -> Tool {
 pub fn no_models_hint(models_root: Option<&str>) -> String {
     let cur = models_root.unwrap_or("(未设置)");
     format!(
-        "未找到模型，请设置模型目录（当前: {cur}）。面板点「设置」或执行：quickbar config set splash-models-root <路径>"
+        "未找到模型，请打开设置选择模型目录（当前: {cur}）。也可执行：quickbar config set splash-models-root <路径>"
     )
 }
 

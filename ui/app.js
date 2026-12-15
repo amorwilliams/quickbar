@@ -1,14 +1,6 @@
 const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
-const autostartBtn = document.getElementById("btn-autostart");
 const settingsBtn = document.getElementById("btn-settings");
-const settingsPanel = document.getElementById("settings-panel");
-const inputModelsRoot = document.getElementById("input-models-root");
-const inputDraftRoot = document.getElementById("input-draft-root");
-const settingsMeta = document.getElementById("settings-meta");
-const btnSettingsSave = document.getElementById("btn-settings-save");
-const btnSettingsCancel = document.getElementById("btn-settings-cancel");
-const btnSettingsClear = document.getElementById("btn-settings-clear");
 const footerNote = document.getElementById("footer-note");
 const updateBtn = document.getElementById("btn-update");
 const searchInput = document.getElementById("search-input");
@@ -223,7 +215,7 @@ function renderTools(tools) {
 
       const modelsHint =
         tool.models_hint && !(tool.models || []).length
-          ? `<p class="models-hint">${escapeHtml(tool.models_hint)} <span class="hint-link" data-open-settings>打开设置</span></p>`
+          ? `<p class="models-hint">${escapeHtml(tool.models_hint)} <span class="hint-link" data-open-settings>打开设置选择模型目录</span></p>`
           : "";
 
       const otherActions = (tool.actions || [])
@@ -430,144 +422,17 @@ reloadBtn.addEventListener("click", async () => {
   await refresh();
 });
 
-function fillSettingsForm(cfg) {
-  const models = cfg?.splash_models_root || {};
-  const draft = cfg?.splash_draft_root || {};
-  if (inputModelsRoot) {
-    inputModelsRoot.value =
-      models.source === "prefs" ? models.value || "" : models.value || "";
-    // Show effective path; prefs override is what we edit — prefer prefs stored via get
-    if (models.source === "yaml" || models.source === "env") {
-      inputModelsRoot.placeholder = models.value
-        ? `当前生效 [${models.source}]: ${models.value}`
-        : "含 .gguf 子目录的路径（支持 ~）";
-      inputModelsRoot.value = "";
-    } else {
-      inputModelsRoot.value = models.value || "";
-    }
-  }
-  if (inputDraftRoot) {
-    if (draft.source === "yaml" || draft.source === "env") {
-      inputDraftRoot.placeholder = draft.value
-        ? `当前生效 [${draft.source}]: ${draft.value}`
-        : "HF hub 缓存，可留空";
-      inputDraftRoot.value = "";
-    } else {
-      inputDraftRoot.value = draft.value || "";
-    }
-  }
-  if (settingsMeta) {
-    const bits = [
-      `models: ${models.value || "(未设置)"} [${models.source || "?"}]`,
-      `draft: ${draft.value || "(未设置)"} [${draft.source || "?"}]`,
-    ];
-    if (cfg && cfg.binary_found === false) {
-      bits.push("未找到 splash（brew install splash）");
-    } else if (cfg?.binary) {
-      bits.push(`splash: ${cfg.binary}`);
-    }
-    settingsMeta.textContent = bits.join(" · ");
-  }
-}
-
 async function openSettings() {
-  if (!settingsPanel) return;
-  settingsPanel.hidden = false;
   try {
-    const cfg = await invoke("get_splash_config");
-    fillSettingsForm(cfg);
+    await invoke("open_settings_window");
   } catch (err) {
-    if (settingsMeta) settingsMeta.textContent = `读取失败：${err}`;
+    footerNote.textContent = `打开设置失败：${err}`;
   }
-}
-
-function closeSettings() {
-  if (settingsPanel) settingsPanel.hidden = true;
 }
 
 if (settingsBtn) {
-  settingsBtn.addEventListener("click", async () => {
-    if (settingsPanel && !settingsPanel.hidden) {
-      closeSettings();
-    } else {
-      await openSettings();
-    }
-  });
-}
-
-if (btnSettingsCancel) {
-  btnSettingsCancel.addEventListener("click", () => closeSettings());
-}
-
-if (btnSettingsClear) {
-  btnSettingsClear.addEventListener("click", async () => {
-    try {
-      const cfg = await invoke("set_splash_config", {
-        modelsRoot: null,
-        draftRoot: null,
-        clearModelsRoot: true,
-        clearDraftRoot: true,
-      });
-      fillSettingsForm(cfg);
-      footerNote.textContent = "已恢复 YAML/环境变量默认路径";
-      await refresh();
-    } catch (err) {
-      footerNote.textContent = `清除失败：${err}`;
-    }
-  });
-}
-
-if (btnSettingsSave) {
-  btnSettingsSave.addEventListener("click", async () => {
-    const models = (inputModelsRoot?.value || "").trim();
-    const draft = (inputDraftRoot?.value || "").trim();
-    try {
-      const cfg = await invoke("set_splash_config", {
-        modelsRoot: models || null,
-        draftRoot: draft || null,
-        clearModelsRoot: !models,
-        clearDraftRoot: !draft,
-      });
-      fillSettingsForm(cfg);
-      footerNote.textContent = "已保存模型目录，正在刷新…";
-      closeSettings();
-      await refresh();
-      footerNote.textContent = "模型目录已更新";
-    } catch (err) {
-      footerNote.textContent = `保存失败：${err}`;
-    }
-  });
-}
-
-async function refreshAutostart() {
-  if (!autostartBtn) return;
-  try {
-    const st = await invoke("get_autostart");
-    const on = !!st?.enabled;
-    autostartBtn.classList.toggle("active", on);
-    autostartBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    autostartBtn.title = on
-      ? "开机自启：已开启（点击关闭）"
-      : "开机自启：已关闭（点击开启）";
-  } catch (_) {
-    autostartBtn.title = "开机自启（当前环境不可用）";
-  }
-}
-
-if (autostartBtn) {
-  autostartBtn.addEventListener("click", async () => {
-    const wantOn = !autostartBtn.classList.contains("active");
-    try {
-      const st = await invoke("set_autostart", { enabled: wantOn });
-      const on = !!st?.enabled;
-      autostartBtn.classList.toggle("active", on);
-      autostartBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      autostartBtn.title = on
-        ? "开机自启：已开启（点击关闭）"
-        : "开机自启：已关闭（点击开启）";
-    } catch (err) {
-      footerNote.textContent = `自启失败：${err}`;
-    }
+  settingsBtn.addEventListener("click", () => {
+    openSettings();
   });
 }
 
@@ -670,7 +535,6 @@ async function boot() {
   }
 
   await refresh();
-  await refreshAutostart();
   try {
     const ver = await invoke("get_app_version");
     if (updateBtn) {
@@ -685,7 +549,6 @@ async function boot() {
   });
   await listen("panel-shown", () => {
     refresh();
-    refreshAutostart();
     focusSearch();
   });
   await listen("update-available", (event) => {

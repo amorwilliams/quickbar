@@ -16,6 +16,8 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
 };
 #[cfg(desktop)]
+use tauri_plugin_dialog::DialogExt;
+#[cfg(desktop)]
 use tauri_plugin_updater::UpdaterExt;
 
 pub use core::{load_tools, run_action};
@@ -27,6 +29,17 @@ struct UpdateCheckResult {
     current_version: String,
     version: Option<String>,
     notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirPickResult {
+    /// None when the user cancelled the dialog.
+    cancelled: bool,
+    config: Option<core::SplashConfigView>,
+    models_count: Option<usize>,
+    models_error: Option<String>,
+    path: Option<String>,
 }
 
 struct AppState {
@@ -174,6 +187,140 @@ async fn set_splash_config(
         daemon.splash_config(None)
     })
     .await
+}
+
+fn folder_path_from_dialog(app: &AppHandle, title: &str) -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(title)
+            .blocking_pick_folder();
+        let Some(file_path) = picked else {
+            return Ok(None);
+        };
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("invalid folder path: {e}"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, title);
+        Err("folder picker unsupported".into())
+    }
+}
+
+fn after_models_path_change(daemon: &Daemon) -> (Option<usize>, Option<String>) {
+    match daemon.list_models("splash") {
+        Ok(m) => (Some(m.len()), None),
+        Err(e) => (Some(0), Some(e)),
+    }
+}
+
+#[tauri::command]
+fn pick_splash_models_dir(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DirPickResult, String> {
+    let Some(path) = folder_path_from_dialog(&app, "选择 Splash 模型目录")? else {
+        return Ok(DirPickResult {
+            cancelled: true,
+            config: None,
+            models_count: None,
+            models_error: None,
+            path: None,
+        });
+    };
+    let config = state.daemon.config_set("splash-models-root", &path)?;
+    let (models_count, models_error) = after_models_path_change(&state.daemon);
+    let _ = app.emit("tools-changed", ());
+    Ok(DirPickResult {
+        cancelled: false,
+        config: Some(config),
+        models_count,
+        models_error,
+        path: Some(path),
+    })
+}
+
+#[tauri::command]
+fn pick_splash_draft_dir(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DirPickResult, String> {
+    let Some(path) = folder_path_from_dialog(&app, "选择 Splash Draft 目录")? else {
+        return Ok(DirPickResult {
+            cancelled: true,
+            config: None,
+            models_count: None,
+            models_error: None,
+            path: None,
+        });
+    };
+    let config = state.daemon.config_set("splash-draft-root", &path)?;
+    let (models_count, models_error) = after_models_path_change(&state.daemon);
+    let _ = app.emit("tools-changed", ());
+    Ok(DirPickResult {
+        cancelled: false,
+        config: Some(config),
+        models_count,
+        models_error,
+        path: Some(path),
+    })
+}
+
+#[tauri::command]
+fn clear_splash_draft_dir(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DirPickResult, String> {
+    let config = state.daemon.config_unset("splash-draft-root")?;
+    let (models_count, models_error) = after_models_path_change(&state.daemon);
+    let _ = app.emit("tools-changed", ());
+    Ok(DirPickResult {
+        cancelled: false,
+        config: Some(config),
+        models_count,
+        models_error,
+        path: None,
+    })
+}
+
+#[tauri::command]
+fn clear_splash_models_dir(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<DirPickResult, String> {
+    let config = state.daemon.config_unset("splash-models-root")?;
+    let (models_count, models_error) = after_models_path_change(&state.daemon);
+    let _ = app.emit("tools-changed", ());
+    Ok(DirPickResult {
+        cancelled: false,
+        config: Some(config),
+        models_count,
+        models_error,
+        path: None,
+    })
+}
+
+fn show_settings_window(app: &AppHandle) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("settings") else {
+        return Err("settings window not found".into());
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    }
+    win.show().map_err(|e| e.to_string())?;
+    win.set_focus().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    show_settings_window(&app)
 }
 
 #[tauri::command]
@@ -417,7 +564,9 @@ pub fn run() {
     let daemon_for_setup = daemon.clone();
     let state_for_setup = state.clone();
 
-    let mut builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init());
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
@@ -432,6 +581,11 @@ pub fn run() {
             list_splash_models,
             get_splash_config,
             set_splash_config,
+            pick_splash_models_dir,
+            pick_splash_draft_dir,
+            clear_splash_draft_dir,
+            clear_splash_models_dir,
+            open_settings_window,
             reload_tools,
             pin_tool,
             unpin_tool,
@@ -466,9 +620,11 @@ pub fn run() {
 
             let quit = MenuItem::with_id(app, "quit", "退出 Quickbar", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
+            let settings_item =
+                MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
             let check_upd =
                 MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&reload, &check_upd, &quit])?;
+            let menu = Menu::with_items(app, &[&settings_item, &reload, &check_upd, &quit])?;
 
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
@@ -492,15 +648,18 @@ pub fn run() {
                             });
                         }
                     }
+                    "settings" => {
+                        if let Err(e) = show_settings_window(app) {
+                            eprintln!("quickbar: open settings failed: {e}");
+                        }
+                    }
                     "check-update" => {
                         #[cfg(desktop)]
                         tray_check_update(app);
-                        let _ = app.emit("panel-shown", ());
-                        if let Some(panel) = app.get_webview_window("panel") {
-                            position_panel_near_tray(app, &panel);
-                            let _ = panel.show();
-                            let _ = panel.set_focus();
+                        if let Err(e) = show_settings_window(app) {
+                            eprintln!("quickbar: open settings for update failed: {e}");
                         }
+                        let _ = app.emit("settings-check-update", ());
                     }
                     _ => {}
                 })
@@ -521,6 +680,22 @@ pub fn run() {
                 panel.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
                         let _ = panel_for_event.hide();
+                    }
+                });
+            }
+
+            if let Some(settings) = app.get_webview_window("settings") {
+                let settings_win = settings.clone();
+                let app_for_close = app.handle().clone();
+                settings.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = settings_win.hide();
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = app_for_close
+                                .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                        }
                     }
                 });
             }

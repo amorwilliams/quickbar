@@ -1,0 +1,157 @@
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  user-select: text;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #161922, var(--bg));
+  flex-shrink: 0;
+}
+
+.settings-version {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.settings-main {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-h {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-help {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.path-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.path-value {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.path-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.path-source {
+  font-size: 10px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: var(--btn);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings-btn:hover {
+  background: var(--btn-hover);
+}
+
+.settings-btn.primary {
+  border-color: var(--accent-dim);
+}
+
+.settings-btn.ghost {
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+.settings-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.toggle-row input {
+  margin: 0;
+}
+
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.update-status {
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.settings-status {
+  margin: 4px 0 0;
+  min-height: 1.4em;
+  font-size: 11px;
+  color: var(--accent);
+  line-height: 1.4;
+}
+
+.settings-status.error {
+  color: var(--danger);
+}

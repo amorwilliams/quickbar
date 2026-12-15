@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quickbar 设置</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body class="settings-body">
+    <header class="settings-header">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"></span>
+        <span class="title">Quickbar 设置</span>
+      </div>
+      <span id="settings-version" class="settings-version">…</span>
+    </header>
+
+    <main class="settings-main">
+      <section class="settings-section">
+        <h2 class="settings-h">Splash 模型目录</h2>
+        <p class="settings-help">选择包含模型子目录的文件夹（每个子目录含 .gguf）。</p>
+        <div class="path-row">
+          <code id="models-path" class="path-value" title="">（未设置）</code>
+          <button id="btn-pick-models" class="settings-btn primary" type="button">
+            选择目录…
+          </button>
+        </div>
+        <div class="path-meta-row">
+          <span id="models-source" class="path-source"></span>
+          <button id="btn-clear-models" class="settings-btn ghost" type="button">恢复默认</button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-h">Splash Draft 目录</h2>
+        <p class="settings-help">可选：Hugging Face hub 缓存（DFlash draft）。</p>
+        <div class="path-row">
+          <code id="draft-path" class="path-value" title="">（未设置）</code>
+          <button id="btn-pick-draft" class="settings-btn primary" type="button">
+            选择目录…
+          </button>
+        </div>
+        <div class="path-meta-row">
+          <span id="draft-source" class="path-source"></span>
+          <button id="btn-clear-draft" class="settings-btn ghost" type="button">清除</button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-h">开机自启</h2>
+        <label class="toggle-row">
+          <input id="chk-autostart" type="checkbox" />
+          <span>登录时自动启动 Quickbar（默认关）</span>
+        </label>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="settings-h">更新</h2>
+        <div class="update-row">
+          <span id="update-status" class="update-status">当前版本加载中…</span>
+          <button id="btn-check-update" class="settings-btn" type="button">检查更新</button>
+        </div>
+      </section>
+
+      <p id="settings-status" class="settings-status" role="status"></p>
+    </main>
+
+    <script src="settings.js"></script>
+  </body>
+</html>

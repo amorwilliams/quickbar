@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Quickbar panel",
-  "windows": ["panel"],
+  "description": "Default capabilities for the Quickbar panel and settings",
+  "windows": ["panel", "settings"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -18,6 +18,7 @@
     "core:event:allow-emit",
     "core:tray:default",
     "shell:allow-open",
+    "dialog:default",
     "updater:default",
     "allow-list-tools",
     "allow-get-tool-status",
@@ -29,6 +30,7 @@
     "allow-hide-panel",
     "allow-autostart",
     "allow-updater-cmds",
-    "allow-splash-config"
+    "allow-splash-config",
+    "allow-settings-window"
   ]
 }

@@ -1,0 +1,249 @@
+function invoke(cmd, args = {}) {
+  const api = window.__TAURI__;
+  if (!api?.core?.invoke) {
+    throw new Error("Tauri API unavailable");
+  }
+  return api.core.invoke(cmd, args);
+}
+
+function listen(event, handler) {
+  const api = window.__TAURI__;
+  if (!api?.event?.listen) return Promise.resolve(() => {});
+  return api.event.listen(event, handler);
+}
+
+const modelsPathEl = document.getElementById("models-path");
+const draftPathEl = document.getElementById("draft-path");
+const modelsSourceEl = document.getElementById("models-source");
+const draftSourceEl = document.getElementById("draft-source");
+const statusEl = document.getElementById("settings-status");
+const versionEl = document.getElementById("settings-version");
+const updateStatusEl = document.getElementById("update-status");
+const chkAutostart = document.getElementById("chk-autostart");
+const btnPickModels = document.getElementById("btn-pick-models");
+const btnPickDraft = document.getElementById("btn-pick-draft");
+const btnClearModels = document.getElementById("btn-clear-models");
+const btnClearDraft = document.getElementById("btn-clear-draft");
+const btnCheckUpdate = document.getElementById("btn-check-update");
+
+function setStatus(text, isError = false) {
+  if (!statusEl) return;
+  statusEl.textContent = text || "";
+  statusEl.classList.toggle("error", !!isError);
+}
+
+function sourceLabel(source) {
+  switch (source) {
+    case "env":
+      return "来源：环境变量";
+    case "prefs":
+      return "来源：用户设置";
+    case "yaml":
+      return "来源：tools/splash.yaml";
+    default:
+      return "来源：未设置";
+  }
+}
+
+function applyConfig(cfg) {
+  if (!cfg) return;
+  const models = cfg.splash_models_root || {};
+  const draft = cfg.splash_draft_root || {};
+  const mv = models.value || "（未设置）";
+  const dv = draft.value || "（未设置）";
+  if (modelsPathEl) {
+    modelsPathEl.textContent = mv;
+    modelsPathEl.title = mv;
+  }
+  if (draftPathEl) {
+    draftPathEl.textContent = dv;
+    draftPathEl.title = dv;
+  }
+  if (modelsSourceEl) modelsSourceEl.textContent = sourceLabel(models.source);
+  if (draftSourceEl) draftSourceEl.textContent = sourceLabel(draft.source);
+  if (cfg.binary_found === false) {
+    setStatus("未找到 splash 可执行文件，请先 brew install splash", true);
+  }
+}
+
+function applyPickResult(result, kind) {
+  if (!result || result.cancelled) {
+    setStatus("已取消");
+    return;
+  }
+  applyConfig(result.config);
+  if (result.models_error) {
+    setStatus(result.models_error, true);
+    return;
+  }
+  const n = result.models_count;
+  if (kind === "models" && typeof n === "number") {
+    setStatus(`已保存模型目录，扫描到 ${n} 个模型`);
+  } else if (kind === "draft") {
+    setStatus(
+      typeof n === "number" ? `已保存 draft 目录（当前可扫到 ${n} 个模型）` : "已保存 draft 目录"
+    );
+  } else if (kind === "clear-models") {
+    setStatus(
+      typeof n === "number" ? `已恢复默认模型路径（当前 ${n} 个模型）` : "已恢复默认模型路径"
+    );
+  } else if (kind === "clear-draft") {
+    setStatus("已清除 draft 目录覆盖");
+  } else {
+    setStatus("已保存");
+  }
+}
+
+async function refreshConfig() {
+  try {
+    const cfg = await invoke("get_splash_config");
+    applyConfig(cfg);
+  } catch (err) {
+    setStatus(`读取配置失败：${err}`, true);
+  }
+}
+
+async function refreshAutostart() {
+  if (!chkAutostart) return;
+  try {
+    const st = await invoke("get_autostart");
+    chkAutostart.checked = !!st?.enabled;
+  } catch (_) {
+    chkAutostart.disabled = true;
+  }
+}
+
+async function refreshVersion() {
+  try {
+    const ver = await invoke("get_app_version");
+    if (versionEl) versionEl.textContent = `v${ver}`;
+    if (updateStatusEl) updateStatusEl.textContent = `当前版本 v${ver}`;
+  } catch (_) {
+    if (versionEl) versionEl.textContent = "";
+  }
+}
+
+if (btnPickModels) {
+  btnPickModels.addEventListener("click", async () => {
+    btnPickModels.disabled = true;
+    setStatus("选择文件夹…");
+    try {
+      const result = await invoke("pick_splash_models_dir");
+      applyPickResult(result, "models");
+    } catch (err) {
+      setStatus(`选择失败：${err}`, true);
+    } finally {
+      btnPickModels.disabled = false;
+    }
+  });
+}
+
+if (btnPickDraft) {
+  btnPickDraft.addEventListener("click", async () => {
+    btnPickDraft.disabled = true;
+    setStatus("选择文件夹…");
+    try {
+      const result = await invoke("pick_splash_draft_dir");
+      applyPickResult(result, "draft");
+    } catch (err) {
+      setStatus(`选择失败：${err}`, true);
+    } finally {
+      btnPickDraft.disabled = false;
+    }
+  });
+}
+
+if (btnClearModels) {
+  btnClearModels.addEventListener("click", async () => {
+    try {
+      const result = await invoke("clear_splash_models_dir");
+      applyPickResult(result, "clear-models");
+    } catch (err) {
+      setStatus(`恢复失败：${err}`, true);
+    }
+  });
+}
+
+if (btnClearDraft) {
+  btnClearDraft.addEventListener("click", async () => {
+    try {
+      const result = await invoke("clear_splash_draft_dir");
+      applyPickResult(result, "clear-draft");
+    } catch (err) {
+      setStatus(`清除失败：${err}`, true);
+    }
+  });
+}
+
+if (chkAutostart) {
+  chkAutostart.addEventListener("change", async () => {
+    const want = !!chkAutostart.checked;
+    try {
+      const st = await invoke("set_autostart", { enabled: want });
+      chkAutostart.checked = !!st?.enabled;
+      setStatus(st?.enabled ? "已开启开机自启" : "已关闭开机自启");
+    } catch (err) {
+      chkAutostart.checked = !want;
+      setStatus(`自启设置失败：${err}`, true);
+    }
+  });
+}
+
+async function runUpdateCheck() {
+  if (!btnCheckUpdate) return;
+  btnCheckUpdate.disabled = true;
+  if (updateStatusEl) updateStatusEl.textContent = "正在检查…";
+  try {
+    const result = await invoke("check_update");
+    if (result?.available && result.version) {
+      if (updateStatusEl) {
+        updateStatusEl.textContent = `发现新版本 ${result.version}`;
+      }
+      const ok = window.confirm(`发现新版本 ${result.version}，是否立即安装并重启？`);
+      if (ok) {
+        if (updateStatusEl) updateStatusEl.textContent = "正在下载安装…";
+        await invoke("install_update");
+      }
+    } else {
+      if (updateStatusEl) {
+        updateStatusEl.textContent = `已是最新 · v${result?.currentVersion || "?"}`;
+      }
+      setStatus("已是最新版本");
+    }
+  } catch (err) {
+    if (updateStatusEl) updateStatusEl.textContent = `检查失败：${err}`;
+    setStatus(`检查更新失败：${err}`, true);
+  } finally {
+    btnCheckUpdate.disabled = false;
+  }
+}
+
+if (btnCheckUpdate) {
+  btnCheckUpdate.addEventListener("click", () => runUpdateCheck());
+}
+
+async function boot() {
+  await refreshVersion();
+  await refreshConfig();
+  await refreshAutostart();
+  await listen("tools-changed", () => {
+    refreshConfig();
+  });
+  await listen("settings-check-update", () => {
+    runUpdateCheck();
+  });
+  await listen("update-available", (event) => {
+    const payload = event?.payload || event;
+    if (payload?.version && updateStatusEl) {
+      updateStatusEl.textContent = `发现新版本 ${payload.version}`;
+    }
+  });
+}
+
+boot();
+
+window.__QUICKBAR_SETTINGS__ = {
+  applyConfig,
+  applyPickResult,
+  sourceLabel,
+};

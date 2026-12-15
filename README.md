@@ -36,8 +36,8 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 1. 安装 Splash：`brew install splash`（或自行放到 PATH，含 `/opt/homebrew/bin`）。
 2. 准备模型目录：每个子目录放权重 `.gguf`（可选 `mmproj*.gguf`）；可选 draft 用 HF hub 缓存目录。
 3. **打包后的 `.app` 里 `tools/` 是只读资源**，YAML 里写死的外置盘路径对别人无效。请用用户设置覆盖：
-   - 面板：⚙ 设置 → 填写「Splash 模型目录」/「Draft 目录」→ 保存（立即重扫）。
-   - CLI：
+   - 面板齿轮或托盘菜单「设置…」打开**独立设置窗口**：用系统文件夹选择器选择「Splash 模型目录」/「Draft 目录」（选完即生效并重扫）；也可在此开关开机自启、检查更新。
+   - CLI（AI / 脚本）：
 
 ```bash
 quickbar config get
@@ -66,7 +66,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.2.1**。
+当前版本：**0.2.2**。
 
 ```bash
 # 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
@@ -115,10 +115,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.2.1 \
+  --version 0.2.2 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.1/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.2/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```
