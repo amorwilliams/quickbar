@@ -1,10 +1,12 @@
 //! Native Splash service management with runtime model discovery.
 //! Never launches `pi` or shell wrappers.
 
+use crate::core::prefs::Prefs;
 use crate::core::registry::{SplashModel, Tool};
 use crate::core::status::{StatusKind, ToolRuntimeStatus};
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -13,6 +15,28 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 use thiserror::Error;
+
+const ENV_MODELS_ROOT: &str = "QUICKBAR_SPLASH_MODELS_ROOT";
+const ENV_DRAFT_ROOT: &str = "QUICKBAR_SPLASH_DRAFT_ROOT";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PathResolution {
+    /// Effective absolute/expanded path, if any.
+    pub value: Option<String>,
+    /// `env` | `prefs` | `yaml` | `unset`
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SplashConfigView {
+    pub splash_models_root: PathResolution,
+    pub splash_draft_root: PathResolution,
+    pub yaml_models_root: Option<String>,
+    pub yaml_draft_root: Option<String>,
+    pub prefs_path: String,
+    pub binary: Option<String>,
+    pub binary_found: bool,
+}
 
 const DEFAULT_PORT: u16 = 11435;
 const PID_FILE: &str = "/tmp/quickbar-splash.pid";
@@ -81,24 +105,109 @@ pub fn port_of(tool: &Tool) -> u16 {
     tool.port.unwrap_or(DEFAULT_PORT)
 }
 
-/// Scan `models_root` for local GGUF model directories.
+/// Expand `~` / `$HOME` prefix; trim whitespace. Empty → None.
+pub fn expand_user_path(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if s == "~" {
+        return env::var_os("HOME").map(|h| PathBuf::from(h).to_string_lossy().into_owned());
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return Some(PathBuf::from(home).join(rest).to_string_lossy().into_owned());
+        }
+    }
+    Some(s.to_string())
+}
+
+fn first_nonempty<'a>(candidates: &[(&'static str, Option<&'a str>)]) -> PathResolution {
+    for (source, raw) in candidates {
+        if let Some(v) = raw.and_then(|s| expand_user_path(s)) {
+            return PathResolution {
+                value: Some(v),
+                source: (*source).into(),
+            };
+        }
+    }
+    PathResolution {
+        value: None,
+        source: "unset".into(),
+    }
+}
+
+pub fn resolve_models_root(tool: &Tool) -> PathResolution {
+    let prefs = Prefs::load();
+    let env_v = env::var(ENV_MODELS_ROOT).ok();
+    first_nonempty(&[
+        ("env", env_v.as_deref()),
+        ("prefs", prefs.splash_models_root.as_deref()),
+        ("yaml", tool.models_root.as_deref()),
+    ])
+}
+
+pub fn resolve_draft_root(tool: &Tool) -> PathResolution {
+    let prefs = Prefs::load();
+    let env_v = env::var(ENV_DRAFT_ROOT).ok();
+    first_nonempty(&[
+        ("env", env_v.as_deref()),
+        ("prefs", prefs.splash_draft_root.as_deref()),
+        ("yaml", tool.draft_root.as_deref()),
+    ])
+}
+
+/// Clone tool with env/prefs/yaml-resolved models_root and draft_root.
+pub fn with_effective_paths(tool: &Tool) -> Tool {
+    let mut t = tool.clone();
+    t.models_root = resolve_models_root(tool).value;
+    t.draft_root = resolve_draft_root(tool).value;
+    t
+}
+
+pub fn no_models_hint(models_root: Option<&str>) -> String {
+    let cur = models_root.unwrap_or("(未设置)");
+    format!(
+        "未找到模型，请设置模型目录（当前: {cur}）。面板点「设置」或执行：quickbar config set splash-models-root <路径>"
+    )
+}
+
+pub fn splash_config_view(tool: &Tool) -> SplashConfigView {
+    let models = resolve_models_root(tool);
+    let draft = resolve_draft_root(tool);
+    let binary = match resolve_splash_binary(tool) {
+        Ok(p) => Some(p),
+        Err(_) => None,
+    };
+    SplashConfigView {
+        splash_models_root: models,
+        splash_draft_root: draft,
+        yaml_models_root: tool.models_root.clone(),
+        yaml_draft_root: tool.draft_root.clone(),
+        prefs_path: Prefs::path().to_string_lossy().into_owned(),
+        binary: binary.clone(),
+        binary_found: binary.is_some(),
+    }
+}
+
+/// Scan effective `models_root` for local GGUF model directories.
 pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
-    let root = tool
-        .models_root
-        .as_deref()
-        .ok_or_else(|| SplashError::Message("splash tool missing models_root".into()))?;
-    let root = PathBuf::from(root);
-    if !root.is_dir() {
+    let tool = with_effective_paths(tool);
+    let root = tool.models_root.as_deref().ok_or_else(|| {
+        SplashError::Message(no_models_hint(None))
+    })?;
+    let root_path = PathBuf::from(root);
+    if !root_path.is_dir() {
         return Err(SplashError::Message(format!(
-            "models_root not a directory: {}",
-            root.display()
+            "未找到模型，请设置模型目录（当前: {}，路径不存在或不是目录）",
+            root_path.display()
         )));
     }
 
     let draft_root = tool.draft_root.as_deref().map(PathBuf::from);
     let mut models = Vec::new();
-    let mut entries: Vec<_> = fs::read_dir(&root)
-        .map_err(|e| SplashError::Message(format!("read {}: {e}", root.display())))?
+    let mut entries: Vec<_> = fs::read_dir(&root_path)
+        .map_err(|e| SplashError::Message(format!("read {}: {e}", root_path.display())))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_dir())
@@ -141,19 +250,24 @@ pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
         return Ok(tool.models.clone());
     }
 
+    if models.is_empty() {
+        return Err(SplashError::Message(no_models_hint(Some(root))));
+    }
+
     Ok(models)
 }
 
 pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
-    let port = port_of(tool);
-    let active = current_model(port, tool);
-    let models = discover_models(tool)?;
+    let tool = with_effective_paths(tool);
+    let port = port_of(&tool);
+    let active = current_model(port, &tool);
+    let models = discover_models(&tool)?;
     Ok(models
         .into_iter()
         .map(|m| {
             let active = active
                 .as_ref()
-                .map(|a| model_matches(a, &m, tool))
+                .map(|a| model_matches(a, &m, &tool))
                 .unwrap_or(false);
             ModelListing {
                 id: m.id.clone(),
@@ -172,7 +286,8 @@ pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
 }
 
 pub fn probe(tool: &Tool) -> ToolRuntimeStatus {
-    let info = probe_info(tool);
+    let tool = with_effective_paths(tool);
+    let info = probe_info(&tool);
     if info.running {
         let mut detail_parts = Vec::new();
         if let Some(m) = &info.model {
@@ -357,15 +472,16 @@ pub fn run_action(
     action_id: &str,
     model_key: Option<&str>,
 ) -> Result<String, SplashError> {
+    let tool = with_effective_paths(tool);
     match action_id {
         "stop" => {
-            stop(tool)?;
+            stop(&tool)?;
             Ok("Splash 服务已停止。".into())
         }
-        "start" | "run" => start(tool, model_key),
+        "start" | "run" => start(&tool, model_key),
         other if other.starts_with("start:") => {
             let key = other.trim_start_matches("start:");
-            start(tool, Some(key))
+            start(&tool, Some(key))
         }
         other => Err(SplashError::Message(format!(
             "unknown splash action: {other} (use start|stop)"
@@ -374,21 +490,21 @@ pub fn run_action(
 }
 
 pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError> {
-    let models = discover_models(tool)?;
+    let tool = with_effective_paths(tool);
+    let models = discover_models(&tool)?;
     if models.is_empty() {
-        return Err(SplashError::Message(format!(
-            "no models found under {}",
-            tool.models_root.as_deref().unwrap_or("(unset)")
+        return Err(SplashError::Message(no_models_hint(
+            tool.models_root.as_deref(),
         )));
     }
 
-    let port = port_of(tool);
-    let current = current_model(port, tool);
+    let port = port_of(&tool);
+    let current = current_model(port, &tool);
 
     let spec = match model_key {
         None | Some("") => {
             if let Some(cur) = &current {
-                if let Some(m) = models.iter().find(|m| model_matches(cur, m, tool)) {
+                if let Some(m) = models.iter().find(|m| model_matches(cur, m, &tool)) {
                     return Ok(format!(
                         "Splash already running ({}) — pass a model id to switch",
                         m.model
@@ -405,7 +521,7 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         }
         Some(key) => models
             .iter()
-            .find(|m| model_key_matches(key, m, tool))
+            .find(|m| model_key_matches(key, m, &tool))
             .cloned()
             .ok_or_else(|| {
                 let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
@@ -418,17 +534,17 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
 
     if current
         .as_ref()
-        .is_some_and(|c| model_matches(c, &spec, tool))
+        .is_some_and(|c| model_matches(c, &spec, &tool))
     {
         return Ok(format!("Splash already running ({})", spec.model));
     }
 
     if current.is_some() {
-        stop_with_reason(tool, "switch-model")?;
+        stop_with_reason(&tool, "switch-model")?;
         thread::sleep(Duration::from_millis(400));
     }
 
-    let binary = resolve_splash_binary(tool)?;
+    let binary = resolve_splash_binary(&tool)?;
     let short = spec
         .model
         .rsplit('/')
@@ -480,7 +596,7 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         cmd.arg("--draft-model").arg(draft);
     }
     // Extra API alias for legacy clients (e.g. local/qwen4). Primary id stays --model.
-    if let Some(alias) = served_alias_for(tool, &spec) {
+    if let Some(alias) = served_alias_for(&tool, &spec) {
         cmd.arg("--served-model-name").arg(alias);
     }
 
@@ -517,7 +633,7 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
     loop {
         if Instant::now() > deadline {
             let tail = read_log_tail(&log_path, 40);
-            let _ = stop_with_reason(tool, "ready-timeout");
+            let _ = stop_with_reason(&tool, "ready-timeout");
             return Err(SplashError::Message(format!(
                 "Splash Ready timeout for {} (log {log_path}).\n{tail}",
                 spec.model
@@ -525,14 +641,14 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
         }
 
         if !pid_alive(pid)
-            && !current_model(port, tool)
+            && !current_model(port, &tool)
                 .as_ref()
-                .is_some_and(|c| model_matches(c, &spec, tool))
+                .is_some_and(|c| model_matches(c, &spec, &tool))
         {
             thread::sleep(POLL_INTERVAL);
-            if current_model(port, tool)
+            if current_model(port, &tool)
                 .as_ref()
-                .is_some_and(|c| model_matches(c, &spec, tool))
+                .is_some_and(|c| model_matches(c, &spec, &tool))
             {
                 return Ok(format!("Splash Ready ({})", spec.model));
             }
@@ -544,9 +660,9 @@ pub fn start(tool: &Tool, model_key: Option<&str>) -> Result<String, SplashError
             }
         }
 
-        if current_model(port, tool)
+        if current_model(port, &tool)
             .as_ref()
-            .is_some_and(|c| model_matches(c, &spec, tool))
+            .is_some_and(|c| model_matches(c, &spec, &tool))
         {
             return Ok(format!("Splash Ready ({})", spec.model));
         }
@@ -811,7 +927,7 @@ fn resolve_splash_binary(tool: &Tool) -> Result<String, SplashError> {
         }
     }
     Err(SplashError::Message(format!(
-        "找不到 `{name}`，请确认已安装并在 PATH 中（含 /opt/homebrew/bin）"
+        "找不到 `{name}` 可执行文件。请先安装 Splash，例如：brew install splash；并确认在 PATH 中（含 /opt/homebrew/bin）"
     )))
 }
 

@@ -53,12 +53,32 @@ enum Commands {
         clear: bool,
     },
     Prefs,
+    /// Get/set Splash path overrides (shared preferences.json)
+    Config {
+        #[command(subcommand)]
+        action: ConfigCmd,
+    },
     Autostart {
         /// status | on | off
         action: String,
     },
     /// Show daemon socket path / pid
     Daemon,
+}
+
+#[derive(Subcommand, Debug)]
+enum ConfigCmd {
+    /// Show effective models_root / draft_root and sources
+    Get,
+    /// Set a key (splash-models-root | splash-draft-root)
+    Set {
+        key: String,
+        value: String,
+    },
+    /// Clear a key so env/YAML defaults apply again
+    Unset {
+        key: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -195,6 +215,34 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 }
             }
         }
+        Commands::Config { action } => match action {
+            ConfigCmd::Get => {
+                let v = client.call("config_get", json!({}))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    print_config(&v);
+                }
+            }
+            ConfigCmd::Set { key, value } => {
+                let v = client.call("config_set", json!({ "key": key, "value": value }))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    println!("set {key}");
+                    print_config(&v);
+                }
+            }
+            ConfigCmd::Unset { key } => {
+                let v = client.call("config_unset", json!({ "key": key }))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    println!("unset {key}");
+                    print_config(&v);
+                }
+            }
+        },
         Commands::Autostart { action } => {
             let st = match action.as_str() {
                 "status" => client.call("autostart_get", json!({}))?,
@@ -236,6 +284,42 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
         Commands::Prefs => unreachable!(),
     }
     Ok(())
+}
+
+fn print_config(v: &Value) {
+    let models = v.get("splash_models_root");
+    let draft = v.get("splash_draft_root");
+    let mv = models
+        .and_then(|m| m.get("value"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("(unset)");
+    let ms = models
+        .and_then(|m| m.get("source"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("?");
+    let dv = draft
+        .and_then(|m| m.get("value"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("(unset)");
+    let ds = draft
+        .and_then(|m| m.get("source"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("?");
+    println!("splash-models-root  {mv}  [{ms}]");
+    println!("splash-draft-root   {dv}  [{ds}]");
+    if let Some(p) = v.get("prefs_path").and_then(|x| x.as_str()) {
+        println!("prefs               {p}");
+    }
+    let bin_ok = v
+        .get("binary_found")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let bin = v.get("binary").and_then(|x| x.as_str()).unwrap_or("(missing)");
+    println!(
+        "splash binary       {}{}",
+        bin,
+        if bin_ok { "" } else { "  ← brew install splash" }
+    );
 }
 
 fn pretty(v: &Value) -> String {
@@ -314,7 +398,7 @@ fn print_models(v: &Value) {
         return;
     };
     if arr.is_empty() {
-        println!("(no models)");
+        println!("(no models — set splash-models-root: quickbar config set splash-models-root <path>)");
     }
     for m in arr {
         let mark = if m.get("active").and_then(|x| x.as_bool()).unwrap_or(false) {

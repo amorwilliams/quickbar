@@ -7,7 +7,7 @@ use crate::core::autostart::{
 use crate::core::icons::tool_icon_data_url;
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::registry::{load_tools, Tool, ToolRegistry, ToolType};
-use crate::core::splash::{self, ModelListing};
+use crate::core::splash::{self, ModelListing, SplashConfigView};
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
 use parking_lot::RwLock;
 use serde::Serialize;
@@ -35,6 +35,9 @@ pub struct ToolView {
     pub actions: Vec<ActionView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelListing>,
+    /// When Splash has no scannable models / bad path / missing binary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models_hint: Option<String>,
     pub status: ToolRuntimeStatus,
     pub busy: bool,
     pub pinned: bool,
@@ -139,6 +142,50 @@ impl Daemon {
             return Err(format!("tool `{tool_id}` is not splash"));
         }
         splash::list_models(&tool).map_err(|e| e.to_string())
+    }
+
+    pub fn splash_config(&self, tool_id: Option<&str>) -> Result<SplashConfigView, String> {
+        let id = tool_id.unwrap_or("splash");
+        let reg = self.registry.read();
+        let tool = reg
+            .get(id)
+            .ok_or_else(|| format!("tool not found: {id}"))?
+            .clone();
+        drop(reg);
+        if !splash::is_splash_tool(&tool) {
+            return Err(format!("tool `{id}` is not splash"));
+        }
+        Ok(splash::splash_config_view(&tool))
+    }
+
+    pub fn config_set(&self, key: &str, value: &str) -> Result<SplashConfigView, String> {
+        let mut prefs = Prefs::load();
+        match normalize_config_key(key)? {
+            ConfigKey::SplashModelsRoot => {
+                prefs.splash_models_root = splash::expand_user_path(value);
+            }
+            ConfigKey::SplashDraftRoot => {
+                prefs.splash_draft_root = splash::expand_user_path(value);
+            }
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        self.splash_config(None)
+    }
+
+    pub fn config_unset(&self, key: &str) -> Result<SplashConfigView, String> {
+        let mut prefs = Prefs::load();
+        match normalize_config_key(key)? {
+            ConfigKey::SplashModelsRoot => {
+                prefs.splash_models_root = None;
+            }
+            ConfigKey::SplashDraftRoot => {
+                prefs.splash_draft_root = None;
+            }
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.bump();
+        self.splash_config(None)
     }
 
     pub fn run(
@@ -270,13 +317,28 @@ fn tool_view(
         })
         .collect();
 
+    let mut models_hint = None;
     let models = if splash::is_splash_tool(tool) {
-        splash::list_models(tool).unwrap_or_default()
+        match splash::list_models(tool) {
+            Ok(m) => m,
+            Err(e) => {
+                models_hint = Some(e.to_string());
+                Vec::new()
+            }
+        }
     } else {
         Vec::new()
     };
 
     if splash::is_splash_tool(tool) {
+        if models_hint.is_none() {
+            let cfg = splash::splash_config_view(tool);
+            if !cfg.binary_found {
+                models_hint = Some(
+                    "找不到 splash 可执行文件。请先安装：brew install splash".into(),
+                );
+            }
+        }
         if !actions.iter().any(|a| a.id == "start") {
             actions.insert(
                 0,
@@ -311,10 +373,26 @@ fn tool_view(
         .into(),
         actions,
         models,
+        models_hint,
         status,
         busy,
         pinned: prefs.is_pinned(&tool.id),
         pin_index: prefs.pin_index(&tool.id),
         usage_score: prefs.score_for(&tool.id),
+    }
+}
+
+enum ConfigKey {
+    SplashModelsRoot,
+    SplashDraftRoot,
+}
+
+fn normalize_config_key(key: &str) -> Result<ConfigKey, String> {
+    match key.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+        "splash-models-root" | "models-root" | "splash-models" => Ok(ConfigKey::SplashModelsRoot),
+        "splash-draft-root" | "draft-root" | "splash-draft" => Ok(ConfigKey::SplashDraftRoot),
+        other => Err(format!(
+            "unknown config key `{other}` (use splash-models-root | splash-draft-root)"
+        )),
     }
 }

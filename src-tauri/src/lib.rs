@@ -144,6 +144,39 @@ async fn list_splash_models(
 }
 
 #[tauri::command]
+async fn get_splash_config(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::SplashConfigView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.splash_config(None)).await
+}
+
+#[tauri::command]
+async fn set_splash_config(
+    state: State<'_, Arc<AppState>>,
+    models_root: Option<String>,
+    draft_root: Option<String>,
+    clear_models_root: Option<bool>,
+    clear_draft_root: Option<bool>,
+) -> Result<core::SplashConfigView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || {
+        if clear_models_root.unwrap_or(false) {
+            daemon.config_unset("splash-models-root")?;
+        } else if let Some(v) = models_root {
+            daemon.config_set("splash-models-root", &v)?;
+        }
+        if clear_draft_root.unwrap_or(false) {
+            daemon.config_unset("splash-draft-root")?;
+        } else if let Some(v) = draft_root {
+            daemon.config_set("splash-draft-root", &v)?;
+        }
+        daemon.splash_config(None)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn reload_tools(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<ToolView>, String> {
@@ -397,6 +430,8 @@ pub fn run() {
             get_tool_status,
             run_tool_action,
             list_splash_models,
+            get_splash_config,
+            set_splash_config,
             reload_tools,
             pin_tool,
             unpin_tool,

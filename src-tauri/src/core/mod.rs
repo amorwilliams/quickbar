@@ -25,5 +25,5 @@ pub use registry::{load_tools, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };
-pub use splash::{list_models as list_splash_models, ModelListing};
+pub use splash::{list_models as list_splash_models, ModelListing, SplashConfigView};
 pub use status::{probe_tool_status, ToolRuntimeStatus};

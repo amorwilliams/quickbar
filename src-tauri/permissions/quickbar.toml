@@ -47,3 +47,8 @@ commands.allow = ["get_autostart", "set_autostart"]
 identifier = "allow-updater-cmds"
 description = "Allows checking and installing app updates"
 commands.allow = ["get_app_version", "check_update", "install_update"]
+
+[[permission]]
+identifier = "allow-splash-config"
+description = "Allows reading and writing Splash model directory settings"
+commands.allow = ["get_splash_config", "set_splash_config"]

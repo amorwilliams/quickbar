@@ -97,6 +97,85 @@ body {
   color: var(--accent);
 }
 
+.settings-panel {
+  flex-shrink: 0;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-label {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.settings-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.settings-meta {
+  margin: 2px 0 0;
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.settings-btn {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.settings-btn.primary {
+  background: var(--btn);
+  border-color: var(--accent-dim);
+}
+
+.settings-btn:hover {
+  background: var(--btn-hover);
+}
+
+.models-hint {
+  margin: 4px 0 0;
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.models-hint a,
+.models-hint .hint-link {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .search-row {
   padding: 6px 8px 0;
   flex-shrink: 0;

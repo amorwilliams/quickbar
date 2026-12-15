@@ -28,6 +28,7 @@
     "allow-usage-stats",
     "allow-hide-panel",
     "allow-autostart",
-    "allow-updater-cmds"
+    "allow-updater-cmds",
+    "allow-splash-config"
   ]
 }

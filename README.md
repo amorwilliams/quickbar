@@ -22,13 +22,32 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。闲置释放权重只是休眠，进程应继续存活。
 - 退出托盘（菜单退出）只清理本进程的 `runtime.json` / socket，**不会** stop Splash。
 
-环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_TOOLS`（工具 YAML）、`QUICKBAR_APP`（自启/拉起目标）。
+环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_TOOLS`（工具 YAML）、`QUICKBAR_APP`（自启/拉起目标）、  
+`QUICKBAR_SPLASH_MODELS_ROOT` / `QUICKBAR_SPLASH_DRAFT_ROOT`（覆盖 Splash 模型路径，优先于用户设置与 YAML）。
 
 ### IPC 协议
 
 换行分隔 JSON。请求：`{"method":"list_tools","params":{}}`；响应：`{"ok":true,"result":...}` 或 `{"ok":false,"error":"..."}`。
 
-方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `autostart_get` / `autostart_set` / `reload`。
+方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `autostart_get` / `autostart_set` / `reload`。
+
+### 首次使用 Splash
+
+1. 安装 Splash：`brew install splash`（或自行放到 PATH，含 `/opt/homebrew/bin`）。
+2. 准备模型目录：每个子目录放权重 `.gguf`（可选 `mmproj*.gguf`）；可选 draft 用 HF hub 缓存目录。
+3. **打包后的 `.app` 里 `tools/` 是只读资源**，YAML 里写死的外置盘路径对别人无效。请用用户设置覆盖：
+   - 面板：⚙ 设置 → 填写「Splash 模型目录」/「Draft 目录」→ 保存（立即重扫）。
+   - CLI：
+
+```bash
+quickbar config get
+quickbar config set splash-models-root ~/Models/splash-local
+quickbar config set splash-draft-root ~/Models/hf/hub   # 可选
+quickbar config unset splash-models-root               # 恢复 env/YAML
+quickbar models
+```
+
+优先级：**环境变量 > preferences.json 用户设置 > tools/splash.yaml 默认值**（支持 `~`）。设置写入数据目录的 `preferences.json`，运行中的 daemon 立即生效。
 
 ## 开发运行
 
@@ -130,6 +149,7 @@ npm run build
 | `pin` / `unpin` / `move` | 收藏顺序 |
 | `stats` / `stats --clear` | 常用度 |
 | `prefs` | 数据目录（不需 daemon） |
+| `config get\|set\|unset` | Splash 模型/draft 目录（立即生效） |
 | `autostart status\|on\|off` | 开机自启（默认关） |
 | `daemon` | 打印 socket 路径与 pid |
 

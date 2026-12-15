@@ -191,6 +191,22 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             Ok(json!({ "ok": true }))
         }
         "prefs" => ser(daemon.prefs_info()),
+        "config_get" => {
+            let tool = params
+                .get("tool")
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.splash_config(tool.as_deref())?)
+        }
+        "config_set" => {
+            let key = req_str(&params, "key")?;
+            let value = req_str(&params, "value")?;
+            ser(daemon.config_set(key, value)?)
+        }
+        "config_unset" => {
+            let key = req_str(&params, "key")?;
+            ser(daemon.config_unset(key)?)
+        }
         "autostart_get" => ser(daemon.get_autostart()?),
         "autostart_set" => {
             let enabled = params

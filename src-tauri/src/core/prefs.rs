@@ -44,6 +44,12 @@ pub struct Prefs {
     pub pinned: Vec<String>,
     #[serde(default)]
     pub usage: Vec<UsageEvent>,
+    /// Override Splash `models_root` (empty / missing → fall through to env/YAML).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splash_models_root: Option<String>,
+    /// Override Splash `draft_root` (empty / missing → fall through to env/YAML).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splash_draft_root: Option<String>,
 }
 
 fn default_version() -> u32 {
