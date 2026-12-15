@@ -1,0 +1,15 @@
+# Copy this folder to ~/.quickbar/tools/hello-node/
+# Requires: node (brew install node). No sandbox — scripts run with your user privileges.
+id: hello-node
+name: Hello Node
+icon: 🟩
+type: script
+runtime: node
+entry: ./run.mjs
+timeout: 15
+actions:
+  - id: run
+    label: 打招呼
+  - id: json
+    label: JSON 结果
+    args: ["--json"]

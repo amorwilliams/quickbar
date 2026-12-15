@@ -44,7 +44,10 @@ const btnClearDraft = document.getElementById("btn-clear-draft");
 const btnCheckUpdate = document.getElementById("btn-check-update");
 const depSplashEl = document.getElementById("dep-splash");
 const depBrewEl = document.getElementById("dep-brew");
+const depNodeEl = document.getElementById("dep-node");
+const depDenoEl = document.getElementById("dep-deno");
 const depBrewHintEl = document.getElementById("dep-brew-hint");
+const depScriptHintEl = document.getElementById("dep-script-hint");
 const depStatusEl = document.getElementById("dep-status");
 const depOutputEl = document.getElementById("dep-output");
 const btnInstallSplash = document.getElementById("btn-install-splash");
@@ -120,6 +123,8 @@ function applyDeps(deps) {
   if (!deps) return;
   const splash = formatProbe(deps.splash, "未安装");
   const brew = formatProbe(deps.brew, "未安装");
+  const node = formatProbe(deps.node, "未安装（脚本工具可选）");
+  const deno = formatProbe(deps.deno, "未安装（脚本工具可选）");
   if (depSplashEl) {
     depSplashEl.textContent = splash.text;
     depSplashEl.classList.toggle("ok", splash.ok);
@@ -129,6 +134,16 @@ function applyDeps(deps) {
     depBrewEl.textContent = brew.text;
     depBrewEl.classList.toggle("ok", brew.ok);
     depBrewEl.classList.toggle("missing", !brew.ok);
+  }
+  if (depNodeEl) {
+    depNodeEl.textContent = node.text;
+    depNodeEl.classList.toggle("ok", node.ok);
+    depNodeEl.classList.toggle("missing", !node.ok);
+  }
+  if (depDenoEl) {
+    depDenoEl.textContent = deno.text;
+    depDenoEl.classList.toggle("ok", deno.ok);
+    depDenoEl.classList.toggle("missing", !deno.ok);
   }
   const platform = deps.platform || {};
   const brewSupported = platform.splashBrewSupported !== false;
@@ -143,6 +158,18 @@ function applyDeps(deps) {
     } else {
       depBrewHintEl.hidden = true;
       depBrewHintEl.textContent = "";
+    }
+  }
+  if (depScriptHintEl) {
+    const hints = [];
+    if (!node.ok) hints.push(deps.nodeInstallCmd || "brew install node");
+    if (!deno.ok) hints.push(deps.denoInstallCmd || "brew install deno");
+    if (hints.length) {
+      depScriptHintEl.hidden = false;
+      depScriptHintEl.textContent = `脚本工具运行时：${hints.join(" · ")}（Node 无强制沙箱；Deno 按 YAML permissions）`;
+    } else {
+      depScriptHintEl.hidden = true;
+      depScriptHintEl.textContent = "";
     }
   }
   if (btnInstallSplash) {

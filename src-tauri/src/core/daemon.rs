@@ -63,6 +63,8 @@ pub struct ActionView {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -459,6 +461,7 @@ fn tool_view(
             id: a.id.clone(),
             label: a.label.clone(),
             model: a.model.clone(),
+            confirm: a.confirm,
         })
         .collect();
 
@@ -491,6 +494,7 @@ fn tool_view(
                     id: "start".into(),
                     label: "启动/切换模型".into(),
                     model: None,
+                    confirm: false,
                 },
             );
         }
@@ -499,6 +503,7 @@ fn tool_view(
                 id: "stop".into(),
                 label: "停止".into(),
                 model: None,
+                confirm: false,
             });
         }
     }
@@ -515,6 +520,7 @@ fn tool_view(
             ToolType::App => "app",
             ToolType::Url => "url",
             ToolType::Builtin => "builtin",
+            ToolType::Script => "script",
             ToolType::Unknown => "unknown",
         }
         .into(),

@@ -1,0 +1,20 @@
+# Copy this folder to ~/.quickbar/tools/hello-deno/
+# Requires: deno (brew install deno). Permissions map to Deno --allow-* flags.
+id: hello-deno
+name: Hello Deno
+icon: 🦕
+type: script
+runtime: deno
+entry: ./run.ts
+timeout: 15
+permissions:
+  allow_all: false
+  read: ["."]
+  env: [""]   # bare --allow-env
+  # net/write/run omitted → not granted
+actions:
+  - id: run
+    label: 打招呼
+  - id: env
+    label: 读环境变量
+    args: ["--env"]

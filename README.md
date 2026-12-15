@@ -40,9 +40,19 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - 首次创建家目录 tools 时会写入 `README.txt`（若已存在则不覆盖）。
 
 内置示例：`tools/system.yaml`（静音/活动监视器/终端）、`tools/links.yaml`（常用网址）、`tools/test.yaml`。  
-参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。
+参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。  
+脚本工具示例（**不会**作为内置自动加载）：`tools/examples/hello-{bash,node,deno}/`（说明见 `docs/examples/README.md`）。
 
-**icon** 支持：相对 YAML 目录的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
+**icon** 支持：相对 **YAML 所在目录** 的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
+
+用户目录支持嵌套：
+
+```
+~/.quickbar/tools/hello-bash/tool.yaml
+~/.quickbar/tools/hello-bash/run.sh
+```
+
+（家目录 / 数据目录会扫描一层子目录里的 `*.yaml`；内置 `tools/` 仍只加载顶层 YAML。）
 
 示例 `~/.quickbar/tools/hello.yaml`：
 
@@ -58,6 +68,30 @@ actions:
 ```
 
 > 不要把锁屏 / 睡眠 / 关机等危险动作放进默认可执行清单；测试时也避免自动触发。
+
+### Script tools（`type: script`）
+
+YAML **只声明能力**，实现放在同目录独立文件（bash / node / deno；`.sh` / `.js` / `.mjs` / `.ts`）。
+
+| 字段 | 说明 |
+|---|---|
+| `runtime` | `bash` \| `node` \| `deno` |
+| `entry` | 相对 YAML 目录，如 `./run.sh`；若为目录则尝试 `run.sh` / `index.js` / `main.ts` 等 |
+| `timeout` | 默认 30s（可被 action.timeout 覆盖） |
+| `permissions` | 仅 Deno：`read`/`write`/`net`/`env`/`run` 列表 → `--allow-*=…`；空/未声明不授权；`allow_all: true` → `--allow-all`；始终 `--no-prompt` |
+| `actions[].args` | 传给脚本的额外参数 |
+| `actions[].confirm` | `true` 时面板弹确认；CLI 需交互或加 `--yes` |
+| `status` | `{ type: script, entry: ./status.sh }`：退出码 0=运行中，非 0=停止；stdout 作 detail |
+
+执行约定：cwd = YAML 目录；环境变量 `QUICKBAR_TOOL_ID` / `QUICKBAR_ACTION_ID` / `QUICKBAR_TOOL_DIR`（及 enriched `PATH`）；stdin 关闭。退出码 0 且 stdout 可为纯文本或 JSON `{ok,message,output}`；失败取 stderr 末行 + exit code；超时杀进程组。
+
+Node **无强制沙箱**（与用户同权）；Deno 按 `permissions` 收紧。缺运行时错误会提示 `brew install node` / `brew install deno`（设置依赖区 / `quickbar doctor` / `deps status` 也会显示）。
+
+```bash
+cp -R tools/examples/hello-bash ~/.quickbar/tools/
+quickbar list
+quickbar run hello-bash run --yes
+```
 
 ### IPC 协议
 

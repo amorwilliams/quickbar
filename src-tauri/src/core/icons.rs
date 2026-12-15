@@ -184,6 +184,10 @@ mod tests {
             served_aliases: Default::default(),
             actions: vec![],
             status: None,
+            runtime: None,
+            entry: None,
+            permissions: None,
+            timeout: None,
             source_path: Some(dir.join("t.yaml")),
         }
     }
@@ -242,5 +246,26 @@ mod tests {
         let url = resolve_tool_icon(&tool, &dir).url.expect("ico url");
         assert!(url.starts_with("data:image/x-icon;base64,"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nested_yaml_dir_icon_resolves() {
+        let root = std::env::temp_dir().join(format!("qb-icon-nest-{}", std::process::id()));
+        let tool_dir = root.join("mytool");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&tool_dir).unwrap();
+        fs::write(tool_dir.join("icon.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let mut tool = base_tool(Some("icon.png"), &tool_dir);
+        tool.source_path = Some(tool_dir.join("tool.yaml"));
+        let resolved = resolve_tool_icon(&tool, &root); // tools root ≠ yaml dir
+        assert!(
+            resolved
+                .url
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("data:image/png"),
+            "icon next to nested YAML must resolve"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -41,6 +41,9 @@ enum Commands {
         tool: String,
         action: String,
         model: Option<String>,
+        /// Skip confirm prompts for actions with `confirm: true`
+        #[arg(long)]
+        yes: bool,
     },
     Pin { tool: String },
     Unpin { tool: String },
@@ -244,7 +247,34 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             tool,
             action,
             model,
+            yes,
         } => {
+            if !*yes {
+                // Best-effort confirm for script actions flagged in list_tools.
+                if let Ok(list) = client.call("list_tools", json!({})) {
+                    if let Some(arr) = list.as_array() {
+                        if let Some(t) = arr.iter().find(|t| t.get("id").and_then(|x| x.as_str()) == Some(tool.as_str())) {
+                            if let Some(actions) = t.get("actions").and_then(|a| a.as_array()) {
+                                if let Some(a) = actions.iter().find(|a| {
+                                    a.get("id").and_then(|x| x.as_str()) == Some(action.as_str())
+                                }) {
+                                    if a.get("confirm").and_then(|c| c.as_bool()).unwrap_or(false) {
+                                        eprint!(
+                                            "confirm run {tool}/{action}? [y/N] "
+                                        );
+                                        let mut line = String::new();
+                                        let _ = std::io::stdin().read_line(&mut line);
+                                        let ans = line.trim().to_ascii_lowercase();
+                                        if ans != "y" && ans != "yes" {
+                                            return Err(ApiError::Message("cancelled".into()));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let params = json!({
                 "tool": tool,
                 "action": action,
@@ -502,6 +532,36 @@ fn print_deps(v: &Value) {
     }
     if let Some(b) = v.get("brew") {
         print_probe("brew", b);
+    }
+    if let Some(n) = v.get("node") {
+        print_probe("node", n);
+    }
+    if let Some(d) = v.get("deno") {
+        print_probe("deno", d);
+    }
+    if !v
+        .get("node")
+        .and_then(|n| n.get("found"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        let cmd = v
+            .get("nodeInstallCmd")
+            .and_then(|x| x.as_str())
+            .unwrap_or("brew install node");
+        println!("node hint   {cmd}");
+    }
+    if !v
+        .get("deno")
+        .and_then(|d| d.get("found"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        let cmd = v
+            .get("denoInstallCmd")
+            .and_then(|x| x.as_str())
+            .unwrap_or("brew install deno");
+        println!("deno hint   {cmd}");
     }
     let splash_ok = v
         .get("splash")

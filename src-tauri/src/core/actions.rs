@@ -106,10 +106,14 @@ fn run_action_inner(
         ToolType::Command => run_command_action(tool, action),
         ToolType::App => run_app_action(tool, action),
         ToolType::Url => run_url_action(tool, action),
-        ToolType::Builtin | ToolType::Unknown => Err(ActionError::UnsupportedType(format!(
-            "{:?}",
-            tool.tool_type
-        ))),
+        ToolType::Script => crate::core::script::run_action(tool, action),
+        ToolType::Builtin | ToolType::Unknown => {
+            if crate::core::script::is_script_tool(tool) {
+                crate::core::script::run_action(tool, action)
+            } else {
+                Err(ActionError::UnsupportedType(format!("{:?}", tool.tool_type)))
+            }
+        }
     }
 }
 

@@ -1,0 +1,22 @@
+# Copy this folder to ~/.quickbar/tools/hello-bash/
+id: hello-bash
+name: Hello Bash
+icon: 🐚
+type: script
+runtime: bash
+entry: ./run.sh
+timeout: 10
+actions:
+  - id: run
+    label: 打招呼
+    args: []
+  - id: fail
+    label: 故意失败
+    args: ["--fail"]
+  - id: confirm-demo
+    label: 需确认
+    confirm: true
+    args: ["--confirm"]
+status:
+  type: script
+  entry: ./status.sh

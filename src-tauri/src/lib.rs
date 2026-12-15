@@ -790,7 +790,8 @@ fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Dae
                 eprintln!("quickbar: skip watch (missing): {}", dir.display());
                 continue;
             }
-            if let Err(e) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+            // Recursive so `~/.quickbar/tools/<name>/tool.yaml` changes are picked up.
+            if let Err(e) = watcher.watch(dir, RecursiveMode::Recursive) {
                 eprintln!("quickbar: watch {} failed: {e}", dir.display());
                 continue;
             }

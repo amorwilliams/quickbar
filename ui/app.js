@@ -452,8 +452,19 @@ function shortActionLabel(toolId, actionId, model) {
   return action?.label || actionId;
 }
 
+function actionNeedsConfirm(toolId, actionId) {
+  const tool = lastTools.find((t) => t.id === toolId);
+  const action = (tool?.actions || []).find((a) => a.id === actionId);
+  return !!action?.confirm;
+}
+
 async function onAction(toolId, actionId, model) {
   if (loading.has(toolId)) return;
+  if (!model && actionNeedsConfirm(toolId, actionId)) {
+    const label = shortActionLabel(toolId, actionId, model);
+    const ok = window.confirm(`确认执行「${label}」？`);
+    if (!ok) return;
+  }
   const key = model ? `start:${model}` : actionId;
   loading.set(toolId, key);
   errors.delete(toolId);

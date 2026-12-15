@@ -49,10 +49,15 @@ pub struct HostPlatform {
 pub struct DepsStatus {
     pub splash: BinaryProbe,
     pub brew: BinaryProbe,
+    /// Optional script runtime for `type: script` tools.
+    pub node: BinaryProbe,
+    pub deno: BinaryProbe,
     pub brew_install_url: String,
     pub brew_install_cmd: String,
     /// Correct Homebrew install command for Splash (`brew install incoai/tap/splash`).
     pub splash_install_cmd: String,
+    pub node_install_cmd: String,
+    pub deno_install_cmd: String,
     pub platform: HostPlatform,
 }
 
@@ -291,13 +296,33 @@ pub fn probe_host_platform() -> HostPlatform {
     }
 }
 
+pub fn probe_named(bin: &str, version_args: &[&str]) -> BinaryProbe {
+    let Some(path) = which_in_enriched(bin) else {
+        return BinaryProbe {
+            found: false,
+            path: None,
+            version: None,
+        };
+    };
+    let version = run_version(&path, version_args);
+    BinaryProbe {
+        found: true,
+        path: Some(path.to_string_lossy().into_owned()),
+        version,
+    }
+}
+
 pub fn deps_status() -> DepsStatus {
     DepsStatus {
         splash: probe_splash("splash"),
         brew: probe_brew(),
+        node: probe_named("node", &["--version"]),
+        deno: probe_named("deno", &["--version"]),
         brew_install_url: BREW_INSTALL_URL.into(),
         brew_install_cmd: BREW_INSTALL_CMD.into(),
         splash_install_cmd: SPLASH_BREW_INSTALL_CMD.into(),
+        node_install_cmd: "brew install node".into(),
+        deno_install_cmd: "brew install deno".into(),
         platform: probe_host_platform(),
     }
 }

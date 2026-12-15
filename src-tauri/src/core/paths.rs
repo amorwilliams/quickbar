@@ -141,10 +141,13 @@ pub fn ensure_user_tools_dir() -> Result<PathBuf, String> {
 Quickbar 用户工具目录
 ====================
 把 *.yaml / *.yml 放在这里即可扩展/覆盖工具（最高优先级）。
-内置示例见应用内 tools/examples/custom.example.yaml，
+也支持子目录：~/.quickbar/tools/<name>/tool.yaml（脚本工具推荐）。
+脚本示例：应用内 tools/examples/hello-{bash,node,deno}/
+普通模板：tools/examples/custom.example.yaml
 也可参考内置 system.yaml / links.yaml / test.yaml。
 
-icon 支持：相对本目录的 png/svg/ico/webp、https URL、或 emoji。
+type: script 需要 runtime + entry（实现文件与 YAML 同目录，勿把脚本嵌进 YAML）。
+icon 支持：相对 YAML 目录的 png/svg/ico/webp、https URL、或 emoji。
 不要把锁屏/睡眠/关机等危险动作放进默认可执行清单。
 ";
         let _ = fs::write(&readme, body);

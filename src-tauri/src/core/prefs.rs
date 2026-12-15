@@ -359,6 +359,10 @@ mod tests {
             served_aliases: Default::default(),
             actions: vec![],
             status: None,
+            runtime: None,
+            entry: None,
+            permissions: None,
+            timeout: None,
             source_path: None,
         }
     }

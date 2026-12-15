@@ -12,8 +12,34 @@ pub enum ToolType {
     App,
     Url,
     Builtin,
+    Script,
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptRuntime {
+    Bash,
+    Node,
+    Deno,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ScriptPermissions {
+    /// When true, Deno gets `--allow-all` (ignore lists).
+    #[serde(default)]
+    pub allow_all: bool,
+    #[serde(default)]
+    pub read: Vec<String>,
+    #[serde(default)]
+    pub write: Vec<String>,
+    #[serde(default)]
+    pub net: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+    #[serde(default)]
+    pub run: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +57,15 @@ pub struct ToolAction {
     /// Optional fixed model key (legacy); splash prefers runtime discovery.
     #[serde(default)]
     pub model: Option<String>,
+    /// Extra argv passed to script entry after the entry path.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Panel/CLI should confirm before running.
+    #[serde(default)]
+    pub confirm: bool,
+    /// Per-action timeout seconds (overrides tool.timeout).
+    #[serde(default)]
+    pub timeout: Option<u64>,
 }
 
 /// Discovered or declared Splash model profile.
@@ -52,7 +87,12 @@ pub struct SplashModel {
 pub struct StatusSpec {
     #[serde(rename = "type")]
     pub kind: String,
+    /// Port/http check target, or legacy field.
+    #[serde(default)]
     pub check: String,
+    /// Script status entry (relative to YAML dir), used when `type: script`.
+    #[serde(default)]
+    pub entry: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,13 +120,24 @@ pub struct Tool {
     #[serde(default)]
     pub models: Vec<SplashModel>,
     /// Extra `--served-model-name` aliases keyed by model slug / id / `local/...`.
-    /// Example: `qwen4-35b-a3b: local/qwen4` so old clients keep working.
     #[serde(default)]
     pub served_aliases: HashMap<String, String>,
     #[serde(default)]
     pub actions: Vec<ToolAction>,
     #[serde(default)]
     pub status: Option<StatusSpec>,
+    /// Script runtime: bash | node | deno (required for `type: script`).
+    #[serde(default)]
+    pub runtime: Option<ScriptRuntime>,
+    /// Script entry relative to the YAML directory (e.g. `./run.sh`).
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// Deno permission grants (ignored by bash/node).
+    #[serde(default)]
+    pub permissions: Option<ScriptPermissions>,
+    /// Default script timeout seconds (default 30).
+    #[serde(default)]
+    pub timeout: Option<u64>,
     /// Source YAML path (filled after load).
     #[serde(skip)]
     pub source_path: Option<PathBuf>,
@@ -115,55 +166,140 @@ pub enum RegistryError {
     Parse(PathBuf, String),
 }
 
-/// Load YAML tools from a single directory. Invalid files are skipped (logged), not fatal.
-pub fn load_tools_from_dir(tools_dir: &Path) -> Result<Vec<Tool>, RegistryError> {
-    if !tools_dir.is_dir() {
-        return Err(RegistryError::MissingDir(tools_dir.to_path_buf()));
-    }
+fn is_yaml_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+        .unwrap_or(false)
+}
 
+fn collect_yaml_paths(tools_dir: &Path, nested: bool) -> Result<Vec<PathBuf>, RegistryError> {
     let entries =
         fs::read_dir(tools_dir).map_err(|e| RegistryError::Io(tools_dir.to_path_buf(), e))?;
 
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
-                .unwrap_or(false)
-        })
-        .collect();
-    paths.sort();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut subdirs: Vec<PathBuf> = Vec::new();
 
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.is_file() && is_yaml_file(&path) {
+            // Skip *.example.yaml so example templates are never auto-loaded.
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.contains(".example."))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            paths.push(path);
+        } else if nested && path.is_dir() {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            if name.starts_with('.') {
+                continue;
+            }
+            subdirs.push(path);
+        }
+    }
+
+    if nested {
+        for dir in subdirs {
+            let Ok(sub) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in sub.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                if path.is_file() && is_yaml_file(&path) {
+                    if path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.contains(".example."))
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    paths.push(path);
+                }
+            }
+        }
+    }
+
+    paths.sort();
+    Ok(paths)
+}
+
+fn parse_tool_file(path: &Path) -> Option<Tool> {
+    let raw = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("quickbar: skip tool {}: read failed: {e}", path.display());
+            return None;
+        }
+    };
+    let mut tool: Tool = match serde_yaml::from_str(&raw) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("quickbar: skip tool {}: parse failed: {e}", path.display());
+            return None;
+        }
+    };
+    if tool.id.trim().is_empty() {
+        eprintln!("quickbar: skip tool {}: empty id", path.display());
+        return None;
+    }
+    // Infer script type when runtime is set.
+    if tool.runtime.is_some() && tool.tool_type == ToolType::Unknown {
+        tool.tool_type = ToolType::Script;
+    }
+    if tool.tool_type == ToolType::Script || tool.runtime.is_some() {
+        if tool.runtime.is_none() {
+            eprintln!(
+                "quickbar: skip tool {}: script requires runtime",
+                path.display()
+            );
+            return None;
+        }
+        if tool.entry.as_deref().unwrap_or("").trim().is_empty() {
+            eprintln!(
+                "quickbar: skip tool {}: script requires entry",
+                path.display()
+            );
+            return None;
+        }
+        tool.tool_type = ToolType::Script;
+    }
+    tool.source_path = Some(path.to_path_buf());
+    Some(tool)
+}
+
+/// Load YAML tools from a directory.
+/// - `nested=false` (builtin): only top-level `*.yaml`
+/// - `nested=true` (user/data): also one-level subdirs (`tools/<name>/tool.yaml`)
+pub fn load_tools_from_dir_ex(tools_dir: &Path, nested: bool) -> Result<Vec<Tool>, RegistryError> {
+    if !tools_dir.is_dir() {
+        return Err(RegistryError::MissingDir(tools_dir.to_path_buf()));
+    }
+    let paths = collect_yaml_paths(tools_dir, nested)?;
     let mut tools = Vec::new();
     for path in paths {
-        let raw = match fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("quickbar: skip tool {}: read failed: {e}", path.display());
-                continue;
-            }
-        };
-        let mut tool: Tool = match serde_yaml::from_str(&raw) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("quickbar: skip tool {}: parse failed: {e}", path.display());
-                continue;
-            }
-        };
-        if tool.id.trim().is_empty() {
-            eprintln!("quickbar: skip tool {}: empty id", path.display());
-            continue;
+        if let Some(tool) = parse_tool_file(&path) {
+            tools.push(tool);
         }
-        tool.source_path = Some(path);
-        tools.push(tool);
     }
     Ok(tools)
 }
 
+/// Load YAML tools from a single directory (flat only). Invalid files are skipped.
+pub fn load_tools_from_dir(tools_dir: &Path) -> Result<Vec<Tool>, RegistryError> {
+    load_tools_from_dir_ex(tools_dir, false)
+}
+
 /// Legacy: load only one directory into a registry.
 pub fn load_tools(tools_dir: &Path) -> Result<ToolRegistry, RegistryError> {
-    let tools = load_tools_from_dir(tools_dir)?;
+    let tools = load_tools_from_dir_ex(tools_dir, true)?;
     Ok(ToolRegistry {
         tools,
         tools_dir: tools_dir.to_path_buf(),
@@ -191,21 +327,21 @@ fn merge_layers(layers: Vec<Vec<Tool>>) -> Vec<Tool> {
         .collect()
 }
 
-fn load_dir_soft(dir: &Path, label: &str) -> Vec<Tool> {
+fn load_dir_soft(dir: &Path, label: &str, nested: bool) -> Vec<Tool> {
     if !dir.is_dir() {
         return Vec::new();
     }
-    load_tools_from_dir(dir).unwrap_or_else(|e| {
+    load_tools_from_dir_ex(dir, nested).unwrap_or_else(|e| {
         eprintln!("quickbar: {label} tools load failed: {e}");
         Vec::new()
     })
 }
 
 /// Load builtin < data-dir tools < home tools (home wins), or `QUICKBAR_TOOLS` alone.
-/// Ensures both extension directories exist when not in override mode.
+/// Builtin stays flat; user/data scan one nested level.
 pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryError> {
     if let Some(override_dir) = &paths.override_dir {
-        let tools = load_tools_from_dir(override_dir)?;
+        let tools = load_tools_from_dir_ex(override_dir, true)?;
         return Ok(ToolRegistry {
             tools,
             tools_dir: override_dir.clone(),
@@ -216,7 +352,8 @@ pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryErr
     }
 
     let builtin = if paths.builtin_dir.is_dir() {
-        load_tools_from_dir(&paths.builtin_dir)?
+        // Flat only so tools/examples/*.yaml is never auto-loaded as a builtin.
+        load_tools_from_dir_ex(&paths.builtin_dir, false)?
     } else {
         eprintln!(
             "quickbar: builtin tools dir missing: {}",
@@ -238,8 +375,8 @@ pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryErr
         )
     })?;
 
-    let data = load_dir_soft(&data_dir, "data-dir");
-    let home = load_dir_soft(&home_dir, "home");
+    let data = load_dir_soft(&data_dir, "data-dir", true);
+    let home = load_dir_soft(&home_dir, "home", true);
 
     Ok(ToolRegistry {
         tools: merge_layers(vec![builtin, data, home]),
@@ -301,7 +438,6 @@ mod tests {
         );
         env::set_var(ENV_USER_TOOLS, &user);
         env::set_var("QUICKBAR_DATA", root.join("data-root"));
-        // Point data tools via ToolsPaths directly (data_dir field).
         let paths = ToolsPaths {
             override_dir: None,
             builtin_dir: builtin,
@@ -312,7 +448,7 @@ mod tests {
         let reg = load_tools_merged(&paths).unwrap();
         assert_eq!(reg.tools.len(), 2);
         let test = reg.get("test").unwrap();
-        assert_eq!(test.name, "User Test"); // home > data > builtin
+        assert_eq!(test.name, "User Test");
         assert!(reg.get("extra").is_some());
         env::remove_var(ENV_USER_TOOLS);
         env::remove_var("QUICKBAR_DATA");
@@ -361,7 +497,11 @@ mod tests {
     fn invalid_yaml_is_skipped() {
         let dir = std::env::temp_dir().join(format!("qb-bad-yaml-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        write_yaml(&dir, "good.yaml", "id: good\nname: Good\ntype: command\nactions: []\n");
+        write_yaml(
+            &dir,
+            "good.yaml",
+            "id: good\nname: Good\ntype: command\nactions: []\n",
+        );
         write_yaml(&dir, "bad.yaml", ":::: not yaml\n");
         let tools = load_tools_from_dir(&dir).unwrap();
         assert_eq!(tools.len(), 1);
@@ -398,5 +538,74 @@ mod tests {
         assert_eq!(reg.tools.len(), 1);
         assert_eq!(reg.tools[0].id, "only");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nested_tool_yaml_loaded_for_user_dirs() {
+        let root = std::env::temp_dir().join(format!("qb-nested-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let nested = root.join("hello");
+        write_yaml(
+            &nested,
+            "tool.yaml",
+            "id: hello-script\nname: Hello Script\ntype: script\nruntime: bash\nentry: ./run.sh\nactions:\n  - id: run\n    label: Run\n",
+        );
+        write_yaml(
+            &root,
+            "flat.yaml",
+            "id: flat\nname: Flat\ntype: command\nactions: []\n",
+        );
+        let tools = load_tools_from_dir_ex(&root, true).unwrap();
+        assert!(tools.iter().any(|t| t.id == "hello-script"));
+        assert!(tools.iter().any(|t| t.id == "flat"));
+        let script = tools.iter().find(|t| t.id == "hello-script").unwrap();
+        assert_eq!(script.tool_type, ToolType::Script);
+        assert_eq!(script.runtime, Some(ScriptRuntime::Bash));
+        assert!(script
+            .source_path
+            .as_ref()
+            .unwrap()
+            .ends_with("hello/tool.yaml"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builtin_flat_skips_examples_subdir() {
+        let root = std::env::temp_dir().join(format!("qb-flat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        write_yaml(
+            &root,
+            "top.yaml",
+            "id: top\nname: Top\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &root.join("examples"),
+            "nested.yaml",
+            "id: nested\nname: Nested\ntype: command\nactions: []\n",
+        );
+        let tools = load_tools_from_dir_ex(&root, false).unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].id, "top");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn example_yaml_suffix_skipped() {
+        let dir = std::env::temp_dir().join(format!("qb-ex-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write_yaml(
+            &dir,
+            "ok.yaml",
+            "id: ok\nname: Ok\ntype: command\nactions: []\n",
+        );
+        write_yaml(
+            &dir,
+            "custom.example.yaml",
+            "id: example\nname: Ex\ntype: command\nactions: []\n",
+        );
+        let tools = load_tools_from_dir_ex(&dir, true).unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].id, "ok");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

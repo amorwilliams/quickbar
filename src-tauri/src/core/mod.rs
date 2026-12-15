@@ -11,6 +11,7 @@ pub mod platform;
 pub mod prefs;
 pub mod registry;
 pub mod runtime;
+pub mod script;
 pub mod splash;
 pub mod status;
 

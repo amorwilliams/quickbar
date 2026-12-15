@@ -1203,7 +1203,10 @@ mod discover_cache_tests {
     use super::*;
     use crate::core::registry::{Tool, ToolType};
     use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
     use std::time::{Duration, SystemTime};
+
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn sample_tool(root: &Path) -> Tool {
         Tool {
@@ -1220,6 +1223,10 @@ mod discover_cache_tests {
             served_aliases: Default::default(),
             actions: vec![],
             status: None,
+            runtime: None,
+            entry: None,
+            permissions: None,
+            timeout: None,
             source_path: None,
         }
     }
@@ -1232,6 +1239,10 @@ mod discover_cache_tests {
 
     #[test]
     fn discover_models_reuses_mtime_cache() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap();
+        // Prefer YAML models_root over ambient env/prefs from the host machine.
+        let prev_env = std::env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT");
         let tmp = std::env::temp_dir().join(format!(
             "quickbar-discover-cache-{}-{}",
             std::process::id(),
@@ -1248,8 +1259,10 @@ mod discover_cache_tests {
         DISCOVER_SCAN_COUNT.store(0, Ordering::SeqCst);
 
         let tool = sample_tool(&tmp);
+        // Bypass prefs by setting env to our temp root for the duration of the test.
+        std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &tmp);
         let first = discover_models(&tool).expect("first scan");
-        assert_eq!(first.len(), 1);
+        assert_eq!(first.len(), 1, "models={:?}", first.iter().map(|m| &m.id).collect::<Vec<_>>());
         assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 1);
 
         let second = discover_models(&tool).expect("cached scan");
@@ -1274,5 +1287,10 @@ mod discover_cache_tests {
 
         let _ = fs::remove_dir_all(&tmp);
         invalidate_discover_cache();
+        if let Some(v) = prev_env {
+            std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v);
+        } else {
+            std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT");
+        }
     }
 }

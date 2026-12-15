@@ -35,7 +35,7 @@ pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
     }
 
     match &tool.status {
-        Some(spec) => probe_spec(&tool.id, spec),
+        Some(spec) => probe_spec(tool, spec),
         None => ToolRuntimeStatus {
             tool_id: tool.id.clone(),
             kind: StatusKind::Unknown,
@@ -48,12 +48,12 @@ pub fn probe_tool_status(tool: &Tool) -> ToolRuntimeStatus {
     }
 }
 
-fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
+fn probe_spec(tool: &Tool, spec: &StatusSpec) -> ToolRuntimeStatus {
     match spec.kind.as_str() {
         "splash" => {
             // Fallback if plugin field missing but status type says splash.
             ToolRuntimeStatus {
-                tool_id: tool_id.into(),
+                tool_id: tool.id.clone(),
                 kind: StatusKind::Unknown,
                 label: "splash 状态需 plugin: splash".into(),
                 detail: None,
@@ -62,10 +62,11 @@ fn probe_spec(tool_id: &str, spec: &StatusSpec) -> ToolRuntimeStatus {
                 extras: None,
             }
         }
-        "port" => probe_port(tool_id, &spec.check),
-        "http" => probe_http(tool_id, &spec.check),
+        "script" => crate::core::script::probe_status(tool, spec),
+        "port" => probe_port(&tool.id, &spec.check),
+        "http" => probe_http(&tool.id, &spec.check),
         other => ToolRuntimeStatus {
-            tool_id: tool_id.into(),
+            tool_id: tool.id.clone(),
             kind: StatusKind::Unknown,
             label: format!("未知探测类型: {other}"),
             detail: None,
