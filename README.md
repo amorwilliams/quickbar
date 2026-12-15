@@ -47,6 +47,8 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
+当前版本：**0.2.0**。
+
 ```bash
 # 会先编译 CLI，嵌入 Contents/MacOS/quickbar-cli，再打 .app + .dmg
 npm run build
@@ -81,10 +83,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.1.0/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.0/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```
