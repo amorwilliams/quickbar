@@ -1,0 +1,78 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Build Quickbar.app
+        run: npm run build
+
+      - name: Build CLI
+        run: cargo build --manifest-path src-tauri/cli/Cargo.toml --release
+
+      - name: Package artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APP="src-tauri/target/release/bundle/macos/Quickbar.app"
+          CLI="src-tauri/target/release/quickbar"
+          test -d "$APP"
+          test -f "$CLI"
+          ditto -c -k --keepParent "$APP" dist/Quickbar-macos-arm64.app.zip
+          cp "$CLI" dist/quickbar-cli-macos-arm64
+          chmod +x dist/quickbar-cli-macos-arm64
+          (cd dist && zip -q quickbar-cli-macos-arm64.zip quickbar-cli-macos-arm64)
+          ls -lh dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickbar-macos-arm64
+          path: |
+            dist/Quickbar-macos-arm64.app.zip
+            dist/quickbar-cli-macos-arm64
+            dist/quickbar-cli-macos-arm64.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Quickbar-macos-arm64.app.zip
+            dist/quickbar-cli-macos-arm64
+            dist/quickbar-cli-macos-arm64.zip
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
