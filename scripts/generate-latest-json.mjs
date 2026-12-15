@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/**
+ * Generate Tauri updater v2 static latest.json
+ *
+ * Usage:
+ *   node scripts/generate-latest-json.mjs \
+ *     --version 0.1.0 \
+ *     --notes "..." \
+ *     --platform darwin-aarch64 \
+ *     --url https://github.com/.../Quickbar.app.tar.gz \
+ *     --signature-file path/to/Quickbar.app.tar.gz.sig \
+ *     --out dist/latest.json
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  if (i >= 0 && process.argv[i + 1]) return process.argv[i + 1];
+  return fallback;
+}
+
+const version = arg("version");
+const notes = arg("notes", "");
+const platform = arg("platform", "darwin-aarch64");
+const url = arg("url");
+const sigFile = arg("signature-file");
+const out = arg("out", "latest.json");
+
+if (!version || !url || !sigFile) {
+  console.error(
+    "usage: generate-latest-json.mjs --version X --url URL --signature-file FILE [--notes N] [--platform P] [--out O]"
+  );
+  process.exit(1);
+}
+
+if (!fs.existsSync(sigFile)) {
+  console.error(`signature file not found: ${sigFile}`);
+  process.exit(1);
+}
+
+const signature = fs.readFileSync(sigFile, "utf8").trim();
+const pub_date = new Date().toISOString();
+
+const doc = {
+  version: version.replace(/^v/, ""),
+  notes,
+  pub_date,
+  platforms: {
+    [platform]: {
+      signature,
+      url,
+    },
+  },
+};
+
+for (const key of ["version", "platforms"]) {
+  if (!(key in doc)) {
+    console.error(`missing required key: ${key}`);
+    process.exit(1);
+  }
+}
+const plat = doc.platforms[platform];
+if (!plat?.url || !plat?.signature) {
+  console.error("platform entry needs url + signature");
+  process.exit(1);
+}
+
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+fs.writeFileSync(out, JSON.stringify(doc, null, 2) + "\n");
+console.log(`wrote ${out}`);
+console.log(JSON.stringify(doc, null, 2));

@@ -2,7 +2,12 @@ const listEl = document.getElementById("tool-list");
 const reloadBtn = document.getElementById("btn-reload");
 const autostartBtn = document.getElementById("btn-autostart");
 const footerNote = document.getElementById("footer-note");
+const updateBtn = document.getElementById("btn-update");
 const searchInput = document.getElementById("search-input");
+
+/** @type {{ available: boolean, version?: string } | null} */
+let pendingUpdate = null;
+let updateBusy = false;
 
 /** @type {Map<string, string>} toolId -> loading key */
 const loading = new Map();
@@ -440,6 +445,87 @@ if (autostartBtn) {
   });
 }
 
+function setUpdateButton(state) {
+  if (!updateBtn) return;
+  updateBtn.hidden = false;
+  updateBtn.disabled = !!updateBusy;
+  if (state?.available && state.version) {
+    pendingUpdate = state;
+    updateBtn.classList.add("available");
+    updateBtn.textContent = `更新到 ${state.version}`;
+    updateBtn.title = state.notes || `有新版本 ${state.version}`;
+    footerNote.textContent = `发现新版本 ${state.version}`;
+  } else {
+    pendingUpdate = null;
+    updateBtn.classList.remove("available");
+    updateBtn.textContent = "检查更新";
+    updateBtn.title = "检查更新";
+  }
+}
+
+async function runUpdateCheck({ installIfAvailable = false } = {}) {
+  if (!updateBtn || updateBusy) return;
+  updateBusy = true;
+  updateBtn.disabled = true;
+  updateBtn.textContent = "检查中…";
+  try {
+    const result = await invoke("check_update");
+    if (result?.available && result.version) {
+      setUpdateButton(result);
+      if (installIfAvailable) {
+        await runInstallUpdate();
+      }
+    } else {
+      setUpdateButton({ available: false });
+      footerNote.textContent = `已是最新 · v${result?.currentVersion || "?"}`;
+    }
+  } catch (err) {
+    setUpdateButton({ available: false });
+    footerNote.textContent = `检查更新失败：${err}`;
+  } finally {
+    updateBusy = false;
+    if (updateBtn) {
+      updateBtn.disabled = false;
+      if (!pendingUpdate?.available) {
+        updateBtn.textContent = "检查更新";
+      } else {
+        updateBtn.textContent = `更新到 ${pendingUpdate.version}`;
+      }
+    }
+  }
+}
+
+async function runInstallUpdate() {
+  if (!updateBtn || updateBusy) return;
+  updateBusy = true;
+  updateBtn.disabled = true;
+  updateBtn.textContent = "安装中…";
+  footerNote.textContent = "正在下载并安装更新…";
+  try {
+    await invoke("install_update");
+    footerNote.textContent = "更新完成，正在重启…";
+  } catch (err) {
+    footerNote.textContent = `安装失败：${err}`;
+    updateBusy = false;
+    updateBtn.disabled = false;
+    if (pendingUpdate?.available) {
+      updateBtn.textContent = `更新到 ${pendingUpdate.version}`;
+    } else {
+      updateBtn.textContent = "检查更新";
+    }
+  }
+}
+
+if (updateBtn) {
+  updateBtn.addEventListener("click", async () => {
+    if (pendingUpdate?.available) {
+      await runInstallUpdate();
+    } else {
+      await runUpdateCheck();
+    }
+  });
+}
+
 async function boot() {
   if (Array.isArray(window.__QUICKBAR_MOCK_TOOLS__)) {
     renderTools(window.__QUICKBAR_MOCK_TOOLS__);
@@ -459,6 +545,15 @@ async function boot() {
 
   await refresh();
   await refreshAutostart();
+  try {
+    const ver = await invoke("get_app_version");
+    if (updateBtn) {
+      updateBtn.hidden = false;
+      updateBtn.title = `当前 v${ver} · 点击检查更新`;
+    }
+  } catch (_) {
+    /* ignore */
+  }
   await listen("tools-changed", () => {
     refresh();
   });
@@ -466,6 +561,21 @@ async function boot() {
     refresh();
     refreshAutostart();
     focusSearch();
+  });
+  await listen("update-available", (event) => {
+    setUpdateButton(event?.payload || event);
+  });
+  await listen("update-check-result", (event) => {
+    const payload = event?.payload || event;
+    if (payload?.available) {
+      setUpdateButton(payload);
+    } else if (payload?.notes) {
+      setUpdateButton({ available: false });
+      footerNote.textContent = payload.notes;
+    } else {
+      setUpdateButton({ available: false });
+      footerNote.textContent = `已是最新 · v${payload?.currentVersion || "?"}`;
+    }
   });
   // Poll keeps running during actions; renderTools prefers loading-map
   // progress copy so stale "运行中" probe results cannot overwrite it.

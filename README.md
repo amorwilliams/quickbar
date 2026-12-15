@@ -48,28 +48,63 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 ## 打包
 
 ```bash
+# 会先编译 CLI，嵌入 Contents/MacOS/quickbar-cli，再打 .app + .dmg
 npm run build
 # → src-tauri/target/release/bundle/macos/Quickbar.app
-# CLI：src-tauri/target/release/quickbar（可拷到 PATH）
+# → src-tauri/target/release/bundle/dmg/*.dmg
+# 另有独立 CLI：src-tauri/target/release/quickbar
+```
+
+安装 DMG 后，可把 CLI 链到 PATH：
+
+```bash
+ln -sf /Applications/Quickbar.app/Contents/MacOS/quickbar-cli ~/.local/bin/quickbar
 ```
 
 Bundle id：`com.quickbar.desktop`。偏好目录名仍为 `com.quickbar.app`。
+
+### 自动更新
+
+应用内置 `tauri-plugin-updater`，启动后静默检查；托盘「检查更新」与面板页脚可手动检查/安装。  
+更新清单：`https://github.com/amorwilliams/quickbar/releases/latest/download/latest.json`。
+
+本地签名构建（**私钥勿提交**）：
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""   # 若密钥无密码
+npm run build
+# → Quickbar.app.tar.gz + .sig（updater 产物）
+```
+
+生成 `latest.json`：
+
+```bash
+npm run generate-latest-json -- \
+  --version 0.1.0 \
+  --notes "..." \
+  --platform darwin-aarch64 \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.1.0/Quickbar.app.tar.gz \
+  --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
+  --out dist/latest.json
+```
 
 ### CI（GitHub Actions）
 
 `.github/workflows/build.yml` 在 GitHub-hosted **`macos-15`（arm64）** 上原生构建：
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
-- 产物：`Quickbar-macos-arm64.app.zip`、`quickbar-cli-macos-arm64`（及 zip）
-- 非 tag 构建可在 Actions run 的 Artifacts 下载；Release 页可下发同样文件
+- Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填打 tag 发版）、可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+- 产物：DMG、`.app.zip`、嵌入/独立 CLI、`Quickbar.app.tar.gz` + `.sig`、`latest.json`（tag）
+- 非 tag 构建可在 Actions Artifacts 下载；Release 页可下发同样文件
 - 锁文件：workspace 共用 `src-tauri/Cargo.lock`（已提交）
 
 本地等价：
 
 ```bash
 npm ci
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
 npm run build
-cargo build --manifest-path src-tauri/cli/Cargo.toml --release
 ```
 
 ## CLI

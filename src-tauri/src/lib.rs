@@ -8,14 +8,26 @@ use core::{
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use serde::Serialize;
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
 };
+#[cfg(desktop)]
+use tauri_plugin_updater::UpdaterExt;
 
 pub use core::{load_tools, run_action};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckResult {
+    available: bool,
+    current_version: String,
+    version: Option<String>,
+    notes: Option<String>,
+}
 
 struct AppState {
     daemon: Arc<Daemon>,
@@ -139,6 +151,118 @@ async fn reload_tools(
     blocking(move || daemon.reload()).await
 }
 
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    let current_version = app.package_info().version.to_string();
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(UpdateCheckResult {
+            available: true,
+            current_version,
+            version: Some(update.version.clone()),
+            notes: update.body.clone(),
+        }),
+        Ok(None) => Ok(UpdateCheckResult {
+            available: false,
+            current_version,
+            version: None,
+            notes: None,
+        }),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    Ok(UpdateCheckResult {
+        available: false,
+        current_version: app.package_info().version.to_string(),
+        version: None,
+        notes: None,
+    })
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "当前已是最新版本".to_string())?;
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+async fn install_update(_app: AppHandle) -> Result<(), String> {
+    Err("updater unsupported on this platform".into())
+}
+
+#[cfg(desktop)]
+fn spawn_silent_update_check(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        tauri::async_runtime::spawn(async move {
+            let updater = match app.updater() {
+                Ok(u) => u,
+                Err(e) => {
+                    eprintln!("quickbar: updater unavailable: {e}");
+                    return;
+                }
+            };
+            match updater.check().await {
+                Ok(Some(update)) => {
+                    let payload = UpdateCheckResult {
+                        available: true,
+                        current_version: app.package_info().version.to_string(),
+                        version: Some(update.version.clone()),
+                        notes: update.body.clone(),
+                    };
+                    let _ = app.emit("update-available", payload);
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("quickbar: silent update check failed: {e}"),
+            }
+        });
+    });
+}
+
+#[cfg(desktop)]
+fn tray_check_update(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match check_update(app.clone()).await {
+            Ok(result) => {
+                let _ = app.emit("update-check-result", result);
+            }
+            Err(e) => {
+                let _ = app.emit(
+                    "update-check-result",
+                    UpdateCheckResult {
+                        available: false,
+                        current_version: app.package_info().version.to_string(),
+                        version: None,
+                        notes: Some(format!("检查失败：{e}")),
+                    },
+                );
+            }
+        }
+    });
+}
+
 fn toggle_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
         match panel.is_visible() {
@@ -260,8 +384,13 @@ pub fn run() {
     let daemon_for_setup = daemon.clone();
     let state_for_setup = state.clone();
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    let app = builder
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             list_tools,
@@ -276,7 +405,10 @@ pub fn run() {
             clear_usage_stats,
             hide_panel,
             get_autostart,
-            set_autostart
+            set_autostart,
+            get_app_version,
+            check_update,
+            install_update
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -299,7 +431,9 @@ pub fn run() {
 
             let quit = MenuItem::with_id(app, "quit", "退出 Quickbar", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&reload, &quit])?;
+            let check_upd =
+                MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&reload, &check_upd, &quit])?;
 
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
@@ -321,6 +455,16 @@ pub fn run() {
                             tauri::async_runtime::spawn(async move {
                                 let _ = blocking(move || daemon.reload()).await;
                             });
+                        }
+                    }
+                    "check-update" => {
+                        #[cfg(desktop)]
+                        tray_check_update(app);
+                        let _ = app.emit("panel-shown", ());
+                        if let Some(panel) = app.get_webview_window("panel") {
+                            position_panel_near_tray(app, &panel);
+                            let _ = panel.show();
+                            let _ = panel.set_focus();
                         }
                     }
                     _ => {}
@@ -351,6 +495,9 @@ pub fn run() {
                 state_for_setup.daemon.tools_dir.clone(),
                 state_for_setup.daemon.clone(),
             );
+
+            #[cfg(desktop)]
+            spawn_silent_update_check(app.handle().clone());
 
             Ok(())
         })

@@ -18,6 +18,7 @@
     "core:event:allow-emit",
     "core:tray:default",
     "shell:allow-open",
+    "updater:default",
     "allow-list-tools",
     "allow-get-tool-status",
     "allow-run-tool-action",
@@ -26,6 +27,7 @@
     "allow-pin-tools",
     "allow-usage-stats",
     "allow-hide-panel",
-    "allow-autostart"
+    "allow-autostart",
+    "allow-updater-cmds"
   ]
 }

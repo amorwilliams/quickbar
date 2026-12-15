@@ -15,6 +15,10 @@ jobs:
     name: macOS arm64
     # GitHub-hosted arm64 standard runners: macos-15 / macos-26 / macos-latest.
     runs-on: macos-15
+    env:
+      # Required for createUpdaterArtifacts signing (never commit the private key).
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,28 +40,107 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Build Quickbar.app
+      - name: Require updater signing key on tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY secret is required for release builds"
+            exit 1
+          fi
+
+      - name: Disable updater artifacts when signing key missing
+        if: ${{ env.TAURI_SIGNING_PRIVATE_KEY == '' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "src-tauri/tauri.conf.json";
+            const j = JSON.parse(fs.readFileSync(p, "utf8"));
+            j.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+            console.log("createUpdaterArtifacts=false (no signing key)");
+          '
+
+      - name: Build Quickbar.app + DMG (+ updater artifacts when key present)
+        id: tauri_build
+        continue-on-error: true
         run: npm run build
 
-      - name: Build CLI
-        run: cargo build --manifest-path src-tauri/cli/Cargo.toml --release
+      - name: Ensure macOS artifacts (DMG / updater fallback)
+        run: |
+          set -euo pipefail
+          test -d src-tauri/target/release/bundle/macos/Quickbar.app
+          chmod +x scripts/ensure-macos-artifacts.sh
+          ./scripts/ensure-macos-artifacts.sh
 
       - name: Package artifacts
         run: |
           set -euo pipefail
           mkdir -p dist
           APP="src-tauri/target/release/bundle/macos/Quickbar.app"
-          CLI="src-tauri/target/release/quickbar"
+          DMG_DIR="src-tauri/target/release/bundle/dmg"
+          CLI_IN_APP="$APP/Contents/MacOS/quickbar-cli"
+          CLI_TARGET="src-tauri/target/release/quickbar"
           test -d "$APP"
+          test -f "$APP/Contents/MacOS/quickbar-app"
+          if [ -f "$CLI_IN_APP" ]; then
+            CLI="$CLI_IN_APP"
+          else
+            CLI="$CLI_TARGET"
+          fi
           test -f "$CLI"
           file "$CLI" | tee /tmp/cli-file.txt
           file "$APP/Contents/MacOS/quickbar-app" | tee /tmp/app-file.txt
           grep -qi 'arm64\|aarch64' /tmp/cli-file.txt
+
           ditto -c -k --keepParent "$APP" dist/Quickbar-macos-arm64.app.zip
           cp "$CLI" dist/quickbar-cli-macos-arm64
           chmod +x dist/quickbar-cli-macos-arm64
           (cd dist && zip -q quickbar-cli-macos-arm64.zip quickbar-cli-macos-arm64)
+
+          # DMG (first match)
+          if ls "$DMG_DIR"/*.dmg >/dev/null 2>&1; then
+            cp "$DMG_DIR"/*.dmg dist/Quickbar-macos-arm64.dmg
+          else
+            echo "DMG missing after ensure step" >&2
+            exit 1
+          fi
+
+          # Updater archive + signature (created when signing key is set)
+          UPD_TGZ=""
+          for cand in \
+            "src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz" \
+            "src-tauri/target/release/bundle/macos/Quickbar.tar.gz"; do
+            if [ -f "$cand" ]; then
+              UPD_TGZ="$cand"
+              break
+            fi
+          done
+          if [ -n "$UPD_TGZ" ]; then
+            cp "$UPD_TGZ" dist/Quickbar.app.tar.gz
+            if [ -f "${UPD_TGZ}.sig" ]; then
+              cp "${UPD_TGZ}.sig" dist/Quickbar.app.tar.gz.sig
+            fi
+          fi
+
           ls -lh dist
+
+      - name: Generate latest.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          SIG="dist/Quickbar.app.tar.gz.sig"
+          test -f dist/Quickbar.app.tar.gz
+          test -f "$SIG"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Quickbar.app.tar.gz"
+          node scripts/generate-latest-json.mjs \
+            --version "$VERSION" \
+            --notes "Quickbar ${TAG}" \
+            --platform darwin-aarch64 \
+            --url "$URL" \
+            --signature-file "$SIG" \
+            --out dist/latest.json
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -65,9 +148,13 @@ jobs:
           name: quickbar-macos-arm64
           path: |
             dist/Quickbar-macos-arm64.app.zip
+            dist/Quickbar-macos-arm64.dmg
             dist/quickbar-cli-macos-arm64
             dist/quickbar-cli-macos-arm64.zip
-          if-no-files-found: error
+            dist/Quickbar.app.tar.gz
+            dist/Quickbar.app.tar.gz.sig
+            dist/latest.json
+          if-no-files-found: ignore
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -75,8 +162,12 @@ jobs:
         with:
           files: |
             dist/Quickbar-macos-arm64.app.zip
+            dist/Quickbar-macos-arm64.dmg
             dist/quickbar-cli-macos-arm64
             dist/quickbar-cli-macos-arm64.zip
+            dist/Quickbar.app.tar.gz
+            dist/Quickbar.app.tar.gz.sig
+            dist/latest.json
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

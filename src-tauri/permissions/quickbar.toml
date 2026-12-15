@@ -42,3 +42,8 @@ commands.allow = ["hide_panel"]
 identifier = "allow-autostart"
 description = "Allows reading and changing login autostart"
 commands.allow = ["get_autostart", "set_autostart"]
+
+[[permission]]
+identifier = "allow-updater-cmds"
+description = "Allows checking and installing app updates"
+commands.allow = ["get_app_version", "check_update", "install_update"]

@@ -5,10 +5,13 @@
   "description": "Personal tool tray panel (Tauri 2)",
   "scripts": {
     "dev": "tauri dev",
+    "build:cli": "cargo build --manifest-path src-tauri/cli/Cargo.toml --release",
+    "prepare-cli-bin": "node scripts/prepare-cli-bin.mjs",
     "build": "tauri build",
     "tauri": "tauri",
     "cli": "cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar --",
-    "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release"
+    "release-bins": "cargo build --manifest-path src-tauri/Cargo.toml --release",
+    "generate-latest-json": "node scripts/generate-latest-json.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"
