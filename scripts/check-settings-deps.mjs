@@ -17,15 +17,20 @@ const css = readFileSync(join(root, "ui/settings.css"), "utf8");
 assert(html.includes("依赖"), "settings.html missing 依赖 section");
 assert(html.includes("btn-install-splash"), "install button missing");
 assert(html.includes("btn-redeetect"), "redeetect button missing");
+assert(html.includes("Pi 集成"), "settings.html missing Pi section");
+assert(html.includes("btn-configure-pi"), "configure pi button missing");
 assert(js.includes("get_deps_status"), "settings.js missing get_deps_status");
 assert(js.includes("install_splash_dep"), "settings.js missing install_splash_dep");
 assert(js.includes("applyDeps"), "settings.js missing applyDeps");
+assert(js.includes("get_pi_status"), "settings.js missing get_pi_status");
+assert(js.includes("configure_pi"), "settings.js missing configure_pi");
+assert(js.includes("applyPiStatus"), "settings.js missing applyPiStatus");
 assert(css.includes(".dep-row"), "settings.css missing dep styles");
 assert(
   readFileSync(join(root, "ui/app.js"), "utf8").includes("打开设置安装 Splash"),
   "panel hint for missing splash missing"
 );
-console.log("PASS settings deps symbols");
+console.log("PASS settings deps+pi symbols");
 
 async function domCheck() {
   let playwright;
@@ -84,20 +89,26 @@ async function domCheck() {
     console.log("SKIP dom: " + err.message);
     return;
   }
-  const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${port}/preview-settings-deps.html`, {
-    waitUntil: "domcontentloaded",
-  });
-  await page.waitForFunction(
-    () => window.__CHECK__?.result && window.__CHECK__.result !== "RUNNING",
-    null,
-    { timeout: 8000 }
-  );
-  const result = await page.evaluate(() => window.__CHECK__.result);
+  async function runPreview(name) {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${port}/${name}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.waitForFunction(
+      () => window.__CHECK__?.result && window.__CHECK__.result !== "RUNNING",
+      null,
+      { timeout: 8000 }
+    );
+    const result = await page.evaluate(() => window.__CHECK__.result);
+    await page.close();
+    assert(result === "OK", `${name}: ${result}`);
+    console.log(`PASS ${name}`);
+  }
+
+  await runPreview("preview-settings-deps.html");
+  await runPreview("preview-settings-pi.html");
   await browser.close();
   server.close();
-  assert(result === "OK", result);
-  console.log("PASS settings deps dom");
 }
 
 await domCheck();

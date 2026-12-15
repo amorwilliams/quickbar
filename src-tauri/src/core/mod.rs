@@ -6,6 +6,7 @@ pub mod detach;
 pub mod icons;
 pub mod ipc;
 pub mod paths;
+pub mod pi;
 pub mod platform;
 pub mod prefs;
 pub mod registry;
@@ -27,5 +28,6 @@ pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };
 pub use deps::{deps_status, doctor_report, install_splash_via_brew, DepsStatus, DoctorReport, InstallResult};
+pub use pi::{configure as pi_configure, status as pi_status, PiConfigureResult, PiStatus};
 pub use splash::{list_models as list_splash_models, ModelListing, SplashConfigView};
 pub use status::{probe_tool_status, ToolRuntimeStatus};

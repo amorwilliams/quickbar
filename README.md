@@ -29,14 +29,15 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 
 换行分隔 JSON。请求：`{"method":"list_tools","params":{}}`；响应：`{"ok":true,"result":...}` 或 `{"ok":false,"error":"..."}`。
 
-方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `autostart_get` / `autostart_set` / `reload`。
+方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `pi_status` / `pi_configure` / `autostart_get` / `autostart_set` / `reload`。
 
 ### 首次使用 Splash
 
 1. 安装 **Quickbar**（DMG / `npm run build` 产物），打开托盘应用。
 2. 打开设置（面板齿轮或托盘「设置…」）→ **依赖** 区块：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`（实际执行 `brew install incoai/tap/splash`，第三方 tap，非 homebrew-core）。
 3. 在同一设置窗口选择 **Splash 模型目录**（每个子目录放 `.gguf`；可选 Draft = HF hub 缓存）。
-4. 回到面板启动/切换模型。诊断：`quickbar doctor` / `quickbar doctor --json`。
+4. （可选）设置窗口 **Pi 集成** →「配置 Pi」，把当前扫到的 Splash 模型写入 `~/.pi/agent/models.json` 的 `providers.splash`（其它 provider 不动；写入前备份为 `models.json.quickbar.bak`）。也可用 `PI_CODING_AGENT_DIR` 指向测试目录。CLI：`quickbar pi status` / `quickbar pi configure`。
+5. 回到面板启动/切换模型。诊断：`quickbar doctor` / `quickbar doctor --json`。
 
 **打包后的 `.app` 里 `tools/` 是只读资源**，YAML 里写死的外置盘路径对别人无效，请用设置或 CLI 覆盖：
 
@@ -44,6 +45,8 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 quickbar doctor                 # Splash/brew、路径、daemon
 quickbar deps status            # 仅依赖探测
 quickbar deps install splash    # brew install incoai/tap/splash
+quickbar pi status              # pi 二进制 + models.json / splash provider
+quickbar pi configure           # 写入 providers.splash（先备份 .quickbar.bak）
 quickbar config get
 quickbar config set splash-models-root ~/Models/splash-local
 quickbar config set splash-draft-root ~/Models/hf/hub   # 可选
@@ -70,7 +73,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.2.4**。
+当前版本：**0.2.5**。
 
 ```bash
 # 编译 CLI → 嵌入 Contents/MacOS/quickbar-cli → 打 .app
@@ -119,10 +122,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.2.4 \
+  --version 0.2.5 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.4/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.2.5/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```
@@ -156,6 +159,7 @@ npm run build
 | `config get\|set\|unset` | Splash 模型/draft 目录（立即生效） |
 | `doctor` | 依赖 + 路径 + daemon 诊断（`--json`） |
 | `deps status` / `deps install splash` | 探测 / 经 Homebrew 安装 Splash |
+| `pi status` / `pi configure` | 检测 pi / 把 Splash 模型写入 models.json |
 | `autostart status\|on\|off` | 开机自启（默认关） |
 | `daemon` | 打印 socket 路径与 pid |
 

@@ -65,6 +65,11 @@ enum Commands {
         #[command(subcommand)]
         action: DepsCmd,
     },
+    /// Detect / configure pi coding agent Splash provider
+    Pi {
+        #[command(subcommand)]
+        action: PiCmd,
+    },
     Autostart {
         /// status | on | off
         action: String,
@@ -97,6 +102,14 @@ enum DepsCmd {
         /// Package name (splash)
         package: String,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum PiCmd {
+    /// Show pi binary + models.json / splash provider status
+    Status,
+    /// Write/update providers.splash from discovered Splash models
+    Configure,
 }
 
 fn main() -> ExitCode {
@@ -313,6 +326,24 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 }
             }
         },
+        Commands::Pi { action } => match action {
+            PiCmd::Status => {
+                let v = client.call("pi_status", json!({}))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    print_pi_status(&v);
+                }
+            }
+            PiCmd::Configure => {
+                let v = client.call("pi_configure", json!({}))?;
+                if cli.json {
+                    println!("{}", pretty(&v));
+                } else {
+                    print_pi_configure(&v)?;
+                }
+            }
+        },
         Commands::Autostart { action } => {
             let st = match action.as_str() {
                 "status" => client.call("autostart_get", json!({}))?,
@@ -432,6 +463,97 @@ fn print_deps(v: &Value) {
             println!("brew hint  install Homebrew: {url}");
         }
     }
+}
+
+fn print_pi_status(v: &Value) {
+    if let Some(pi) = v.get("pi") {
+        print_probe("pi", pi);
+    }
+    let dir = v.get("configDir").and_then(|x| x.as_str()).unwrap_or("-");
+    let src = v
+        .get("configDirSource")
+        .and_then(|x| x.as_str())
+        .unwrap_or("?");
+    let path = v.get("modelsPath").and_then(|x| x.as_str()).unwrap_or("-");
+    let exists = v
+        .get("modelsExists")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let configured = v
+        .get("splashConfigured")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+    let count = v
+        .get("splashModelCount")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    println!("config dir {dir}  [{src}]");
+    println!(
+        "models.json {}  {}",
+        path,
+        if exists { "exists" } else { "missing" }
+    );
+    println!(
+        "splash      {}  models={count}",
+        if configured { "configured" } else { "not configured" }
+    );
+    if let Some(ids) = v.get("splashModelIds").and_then(|x| x.as_array()) {
+        for id in ids {
+            if let Some(s) = id.as_str() {
+                println!("  - {s}");
+            }
+        }
+    }
+    if let Some(err) = v.get("error").and_then(|x| x.as_str()) {
+        eprintln!("error: {err}");
+    }
+    if !v
+        .get("pi")
+        .and_then(|p| p.get("found"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        println!("hint       未检测到 pi（~/.local/bin/pi 或 PATH）");
+    }
+}
+
+fn print_pi_configure(v: &Value) -> Result<(), ApiError> {
+    let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+    let msg = v
+        .get("message")
+        .and_then(|x| x.as_str())
+        .unwrap_or(if ok { "ok" } else { "failed" });
+    if ok {
+        println!("{msg}");
+    } else {
+        eprintln!("error: {msg}");
+    }
+    if let Some(path) = v.get("modelsPath").and_then(|x| x.as_str()) {
+        println!("path       {path}");
+    }
+    if v.get("backedUp").and_then(|x| x.as_bool()).unwrap_or(false) {
+        let bak = v
+            .get("backupPath")
+            .and_then(|x| x.as_str())
+            .unwrap_or("(backup)");
+        println!("backup     {bak}");
+    }
+    if let Some(ids) = v.get("modelIds").and_then(|x| x.as_array()) {
+        println!("models     {}", ids.len());
+        for id in ids {
+            if let Some(s) = id.as_str() {
+                println!("  - {s}");
+            }
+        }
+    }
+    if let Some(st) = v.get("status") {
+        println!("-- status --");
+        print_pi_status(st);
+    }
+    if !ok {
+        return Err(ApiError::Message(msg.to_string()));
+    }
+    Ok(())
 }
 
 fn print_doctor(v: &Value) {

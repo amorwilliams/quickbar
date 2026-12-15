@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Quickbar settings pi preview</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body class="settings-body">
+    <div id="mount"></div>
+    <pre id="out"></pre>
+    <script>
+      document.getElementById("mount").innerHTML = `
+        <span id="settings-version"></span>
+        <span id="dep-splash" class="dep-detail"></span>
+        <span id="dep-brew" class="dep-detail"></span>
+        <p id="dep-brew-hint" class="settings-help" hidden></p>
+        <span id="dep-status" class="path-source"></span>
+        <pre id="dep-output" class="dep-output" hidden></pre>
+        <button id="btn-install-splash" type="button">安装 Splash</button>
+        <button id="btn-redeetect" type="button">重新检测</button>
+        <span id="pi-binary" class="dep-detail"></span>
+        <span id="pi-models" class="dep-detail"></span>
+        <span id="pi-status" class="path-source"></span>
+        <pre id="pi-output" class="dep-output" hidden></pre>
+        <button id="btn-configure-pi" type="button">配置 Pi</button>
+        <button id="btn-redeetect-pi" type="button">重新检测</button>
+        <span id="models-path"></span>
+        <span id="draft-path"></span>
+        <span id="models-source"></span>
+        <span id="draft-source"></span>
+        <p id="settings-status"></p>
+        <span id="update-status"></span>
+        <input id="chk-autostart" type="checkbox" />
+        <button id="btn-pick-models" type="button"></button>
+        <button id="btn-pick-draft" type="button"></button>
+        <button id="btn-clear-models" type="button"></button>
+        <button id="btn-clear-draft" type="button"></button>
+        <button id="btn-check-update" type="button"></button>
+      `;
+
+      const fails = [];
+      let configured = false;
+      window.__TAURI__ = {
+        core: {
+          invoke: async (cmd) => {
+            if (cmd === "get_deps_status") {
+              return {
+                splash: { found: true, path: "/opt/homebrew/bin/splash", version: "1" },
+                brew: { found: true, path: "/opt/homebrew/bin/brew", version: "4" },
+                brewInstallUrl: "https://brew.sh",
+                splashInstallCmd: "brew install incoai/tap/splash",
+              };
+            }
+            if (cmd === "get_pi_status") {
+              return {
+                pi: configured
+                  ? { found: true, path: "/Users/me/.local/bin/pi", version: "1.7.0" }
+                  : { found: false },
+                configDir: "/tmp/pi-agent",
+                configDirSource: "env",
+                modelsPath: "/tmp/pi-agent/models.json",
+                modelsExists: configured,
+                splashConfigured: configured,
+                splashModelCount: configured ? 2 : 0,
+                splashModelIds: configured
+                  ? ["local/qwen4-35b-a3b", "local/qwen3.8-27b-q8"]
+                  : [],
+              };
+            }
+            if (cmd === "configure_pi") {
+              configured = true;
+              return {
+                ok: true,
+                message: "已更新 providers.splash（2 个模型）",
+                modelsPath: "/tmp/pi-agent/models.json",
+                created: false,
+                backedUp: true,
+                backupPath: "/tmp/pi-agent/models.json.quickbar.bak",
+                modelIds: ["local/qwen4-35b-a3b", "local/qwen3.8-27b-q8"],
+                changed: true,
+                status: {
+                  pi: { found: true, path: "/Users/me/.local/bin/pi", version: "1.7.0" },
+                  modelsPath: "/tmp/pi-agent/models.json",
+                  modelsExists: true,
+                  splashConfigured: true,
+                  splashModelCount: 2,
+                  splashModelIds: ["local/qwen4-35b-a3b", "local/qwen3.8-27b-q8"],
+                },
+              };
+            }
+            if (cmd === "get_splash_config") {
+              return {
+                splash_models_root: { value: null, source: "unset" },
+                splash_draft_root: { value: null, source: "unset" },
+                binary_found: true,
+              };
+            }
+            if (cmd === "get_app_version") return "0.2.5";
+            if (cmd === "get_autostart") return { enabled: false };
+            throw new Error("unexpected " + cmd);
+          },
+        },
+        event: { listen: async () => () => {} },
+      };
+    </script>
+    <script src="settings.js"></script>
+    <script>
+      window.__CHECK__ = { result: "RUNNING" };
+      (async () => {
+        await new Promise((r) => setTimeout(r, 60));
+        const bin = document.getElementById("pi-binary");
+        const models = document.getElementById("pi-models");
+        const btn = document.getElementById("btn-configure-pi");
+        if (!bin.classList.contains("missing")) fails.push("pi should start missing");
+        if (!/尚未创建|未配置/.test(models.textContent)) fails.push("models hint wrong");
+        if (!document.getElementById("btn-configure-pi")) fails.push("configure button missing");
+
+        btn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        if (!models.classList.contains("ok")) fails.push("after configure models should be ok");
+        const out = document.getElementById("pi-output");
+        if (out.hidden) fails.push("pi output should show");
+        if (!/providers\.splash|模型/.test(out.textContent + document.getElementById("settings-status").textContent)) {
+          fails.push("result message missing");
+        }
+
+        const result = fails.length ? "FAIL: " + fails.join("; ") : "OK";
+        document.getElementById("out").textContent = result;
+        document.title = fails.length ? "FAIL" : "OK";
+        window.__CHECK__.result = result;
+      })();
+    </script>
+  </body>
+</html>

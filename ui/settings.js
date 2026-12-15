@@ -32,6 +32,12 @@ const depStatusEl = document.getElementById("dep-status");
 const depOutputEl = document.getElementById("dep-output");
 const btnInstallSplash = document.getElementById("btn-install-splash");
 const btnRedetect = document.getElementById("btn-redeetect");
+const piBinaryEl = document.getElementById("pi-binary");
+const piModelsEl = document.getElementById("pi-models");
+const piStatusEl = document.getElementById("pi-status");
+const piOutputEl = document.getElementById("pi-output");
+const btnConfigurePi = document.getElementById("btn-configure-pi");
+const btnRedetectPi = document.getElementById("btn-redeetect-pi");
 
 function setStatus(text, isError = false) {
   if (!statusEl) return;
@@ -126,6 +132,56 @@ async function refreshDeps() {
     applyDeps(deps);
   } catch (err) {
     if (depStatusEl) depStatusEl.textContent = `检测失败：${err}`;
+  }
+}
+
+function applyPiStatus(st) {
+  if (!st) return;
+  const pi = formatProbe(st.pi, "未检测到 pi（~/.local/bin/pi 或 PATH）");
+  if (piBinaryEl) {
+    piBinaryEl.textContent = pi.text;
+    piBinaryEl.classList.toggle("ok", pi.ok);
+    piBinaryEl.classList.toggle("missing", !pi.ok);
+  }
+  if (piModelsEl) {
+    const path = st.modelsPath || "（未知）";
+    const bits = [path];
+    if (st.modelsExists) {
+      bits.push(
+        st.splashConfigured
+          ? `已配置 splash · ${st.splashModelCount || 0} 模型`
+          : "存在 · 未配置 splash"
+      );
+    } else {
+      bits.push("尚未创建");
+    }
+    piModelsEl.textContent = bits.join(" · ");
+    piModelsEl.classList.toggle("ok", !!st.splashConfigured);
+    piModelsEl.classList.toggle("missing", !st.splashConfigured);
+    piModelsEl.title = path;
+  }
+  if (piStatusEl) {
+    if (st.error) {
+      piStatusEl.textContent = st.error;
+    } else if (!pi.ok) {
+      piStatusEl.textContent = "未检测到 pi，仍可写入 models.json";
+    } else if (st.splashConfigured) {
+      piStatusEl.textContent = "Splash provider 已就绪";
+    } else {
+      piStatusEl.textContent = "可点击配置 Pi";
+    }
+  }
+  if (btnConfigurePi) {
+    btnConfigurePi.disabled = false;
+  }
+}
+
+async function refreshPi() {
+  try {
+    const st = await invoke("get_pi_status");
+    applyPiStatus(st);
+  } catch (err) {
+    if (piStatusEl) piStatusEl.textContent = `检测失败：${err}`;
   }
 }
 
@@ -294,6 +350,54 @@ if (btnRedetect) {
   });
 }
 
+if (btnRedetectPi) {
+  btnRedetectPi.addEventListener("click", async () => {
+    if (piStatusEl) piStatusEl.textContent = "重新检测中…";
+    await refreshPi();
+    setStatus("Pi 检测已刷新");
+  });
+}
+
+if (btnConfigurePi) {
+  btnConfigurePi.addEventListener("click", async () => {
+    btnConfigurePi.disabled = true;
+    btnConfigurePi.textContent = "配置中…";
+    if (piStatusEl) piStatusEl.textContent = "正在写入 providers.splash…";
+    if (piOutputEl) {
+      piOutputEl.hidden = true;
+      piOutputEl.textContent = "";
+    }
+    setStatus("正在配置 Pi…");
+    try {
+      const result = await invoke("configure_pi");
+      if (result?.status) applyPiStatus(result.status);
+      else await refreshPi();
+      const lines = [];
+      if (result?.message) lines.push(result.message);
+      if (result?.backupPath) lines.push(`备份：${result.backupPath}`);
+      if (Array.isArray(result?.modelIds) && result.modelIds.length) {
+        lines.push(`模型：${result.modelIds.join(", ")}`);
+      }
+      if (piOutputEl && lines.length) {
+        piOutputEl.hidden = false;
+        piOutputEl.textContent = lines.join("\n");
+      }
+      if (result?.ok) {
+        setStatus(result.message || "Pi 配置成功");
+      } else {
+        setStatus(result?.message || "配置失败", true);
+      }
+    } catch (err) {
+      setStatus(`配置失败：${err}`, true);
+      await refreshPi();
+    } finally {
+      btnConfigurePi.textContent = "配置 Pi";
+      btnConfigurePi.disabled = false;
+      await refreshPi();
+    }
+  });
+}
+
 if (btnInstallSplash) {
   btnInstallSplash.addEventListener("click", async () => {
     btnInstallSplash.disabled = true;
@@ -329,11 +433,13 @@ if (btnInstallSplash) {
 async function boot() {
   await refreshVersion();
   await refreshDeps();
+  await refreshPi();
   await refreshConfig();
   await refreshAutostart();
   await listen("tools-changed", () => {
     refreshConfig();
     refreshDeps();
+    refreshPi();
   });
   await listen("settings-check-update", () => {
     runUpdateCheck();
@@ -352,6 +458,7 @@ window.__QUICKBAR_SETTINGS__ = {
   applyConfig,
   applyPickResult,
   applyDeps,
+  applyPiStatus,
   formatProbe,
   sourceLabel,
 };

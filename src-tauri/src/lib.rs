@@ -349,6 +349,20 @@ async fn install_splash_dep(
 }
 
 #[tauri::command]
+async fn get_pi_status(state: State<'_, Arc<AppState>>) -> Result<core::PiStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.pi_status())).await
+}
+
+#[tauri::command]
+async fn configure_pi(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::PiConfigureResult, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.pi_configure()).await
+}
+
+#[tauri::command]
 async fn reload_tools(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<ToolView>, String> {
@@ -614,6 +628,8 @@ pub fn run() {
             get_deps_status,
             get_doctor_report,
             install_splash_dep,
+            get_pi_status,
+            configure_pi,
             reload_tools,
             pin_tool,
             unpin_tool,

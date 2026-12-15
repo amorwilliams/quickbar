@@ -69,3 +69,8 @@ commands.allow = ["open_settings_window"]
 identifier = "allow-deps"
 description = "Allows dependency doctor checks and installing Splash via Homebrew"
 commands.allow = ["get_deps_status", "get_doctor_report", "install_splash_dep"]
+
+[[permission]]
+identifier = "allow-pi"
+description = "Allows detecting and configuring the pi coding agent Splash provider"
+commands.allow = ["get_pi_status", "configure_pi"]

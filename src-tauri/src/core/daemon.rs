@@ -8,6 +8,7 @@ use crate::core::icons::tool_icon_data_url;
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::registry::{load_tools, Tool, ToolRegistry, ToolType};
 use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult};
+use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::splash::{self, ModelListing, SplashConfigView};
 use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
 use parking_lot::RwLock;
@@ -204,6 +205,22 @@ impl Daemon {
             self.bump();
         }
         result
+    }
+
+    pub fn pi_status(&self) -> PiStatus {
+        pi::status()
+    }
+
+    pub fn pi_configure(&self) -> Result<PiConfigureResult, String> {
+        let tool = {
+            let reg = self.registry.read();
+            reg.get("splash")
+                .cloned()
+                .ok_or_else(|| "未找到 splash 工具定义".to_string())?
+        };
+        let models = splash::list_models(&tool).map_err(|e| e.to_string())?;
+        let port = splash::port_of(&tool);
+        pi::configure(port, &models)
     }
 
     pub fn run(

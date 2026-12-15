@@ -32,6 +32,7 @@
     "allow-updater-cmds",
     "allow-splash-config",
     "allow-settings-window",
-    "allow-deps"
+    "allow-deps",
+    "allow-pi"
   ]
 }
