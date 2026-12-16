@@ -1310,7 +1310,10 @@ class PanelStore {
       const creatorShell = pane.querySelector(".creator-shell") as HTMLElement | null;
       const historyTab = pane.querySelector(".history-tab") as HTMLElement | null;
       const root = creatorShell || historyTab || pane;
-      body = Math.max(contentHeight(root), root.scrollHeight || 0);
+      // Prefer intrinsic kids height. Avoid max(scrollHeight) — a flex-filled
+      // chat-pane used to stretch to the window and inflate running views.
+      const byKids = contentHeight(root);
+      body = byKids > 0 ? byKids : root.scrollHeight || 0;
     }
 
     let bodyFrame = 0;

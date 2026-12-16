@@ -329,6 +329,25 @@ assert(
   "creator prompt draft restores after reload"
 );
 
+const taBorder = await page.evaluate(() => {
+  const ta = document.querySelector('[data-testid="creator-prompt"]');
+  if (!ta) return null;
+  ta.blur();
+  const cs = getComputedStyle(ta);
+  return {
+    width: cs.borderTopWidth,
+    style: cs.borderTopStyle,
+    color: cs.borderTopColor,
+  };
+});
+assert(
+  taBorder &&
+    taBorder.style === "solid" &&
+    Number.parseFloat(taBorder.width) >= 1 &&
+    !/rgba?\(0,\s*0,\s*0,\s*0\)|transparent/i.test(taBorder.color),
+  `unfocused textarea faint border, got ${JSON.stringify(taBorder)}`
+);
+
 await page.fill('[data-testid="creator-prompt"]', "做一个 hello 工具");
 await page.click('[data-testid="creator-generate"]');
 await page.waitForFunction(() => {
@@ -336,6 +355,16 @@ await page.waitForFunction(() => {
   return el && el.getAttribute("data-phase") === "running";
 });
 assert(await page.locator('[data-testid="creator-log"]').count(), "log pane while running");
+const runningSlack = await page.evaluate(() => {
+  const log = document.querySelector('[data-testid="creator-log"]');
+  if (!log) return null;
+  const kids = [...log.children].reduce((s, c) => s + c.getBoundingClientRect().height, 0);
+  return { logH: log.getBoundingClientRect().height, kids, slack: log.getBoundingClientRect().height - kids };
+});
+assert(
+  runningSlack && runningSlack.slack < 80,
+  `running chat-pane should hug lines, got ${JSON.stringify(runningSlack)}`
+);
 
 // pi:deepseek path: available + no Splash 未运行 (splash_running=false implied by mock).
 await page.goto(`http://127.0.0.1:${port}/creator.html?mode=input&ai=pi:deepseek/deepseek-flash`, {

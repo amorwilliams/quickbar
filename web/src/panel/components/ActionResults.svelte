@@ -25,6 +25,27 @@
   const aiIndex = $derived(results.length);
   let rootEl = $state<HTMLElement | null>(null);
 
+  /** Visual/semantic category for result rows (tokens + badge text). */
+  function resultCategory(hit: ActionMatch): "local" | "ai" | "create" | "model" {
+    if (hit.kind === "create_tool" || hit.actionId === "__create_tool__") return "create";
+    if (hit.kind === "model" || (hit.actionId || "").startsWith("start:")) return "model";
+    if (hit.source === "ai" || hit.kind === "ai_suggest" || hit.kind === "fill_args") return "ai";
+    return "local";
+  }
+
+  function categoryBadge(cat: ReturnType<typeof resultCategory>): string | null {
+    switch (cat) {
+      case "ai":
+        return "AI 建议";
+      case "create":
+        return "AI 新建";
+      case "model":
+        return "模型";
+      default:
+        return null;
+    }
+  }
+
   function scrollSelected(i: number) {
     const row =
       rootEl?.querySelector(`[data-result-index="${i}"]`) ||
@@ -55,11 +76,12 @@
   bind:this={rootEl}
 >
   {#each results as hit, i (hit.key + hit.toolId)}
+    {@const cat = resultCategory(hit)}
+    {@const badge = categoryBadge(cat)}
     <button
       type="button"
-      class="result-row"
+      class="result-row cat-{cat}"
       class:selected={selectedIndex === i}
-      class:ai={hit.source === "ai"}
       role="option"
       aria-selected={selectedIndex === i}
       data-testid="action-result"
@@ -67,12 +89,13 @@
       data-tool-id={hit.toolId}
       data-action-id={hit.actionId}
       data-kind={hit.kind || ""}
+      data-cat={cat}
       data-model={hit.model || ""}
       onclick={() => onrun(hit)}
       onmouseenter={() => onselect(i)}
     >
-      <span class="icon" class:ai-ico={hit.source === "ai" || hit.kind === "create_tool"} aria-hidden="true">
-        {#if hit.kind === "create_tool"}
+      <span class="icon" aria-hidden="true">
+        {#if cat === "create"}
           ✦
         {:else if hit.iconUrl}
           <img src={hit.iconUrl} alt="" />
@@ -83,11 +106,11 @@
       <span class="main">
         <span class="label">{hit.label}</span>
         <span class="sub">
-          {#if hit.source === "ai"}
-            <span class="ai-tag" data-testid="ai-suggest-tag">AI 建议</span>
+          {#if badge}
+            <span class="cat-tag" data-testid="result-cat-tag">{badge}</span>
           {/if}
           {hit.toolName || hit.toolId}
-          {#if hit.statusText && hit.source === "ai"}
+          {#if hit.statusText && cat !== "local"}
             · {hit.statusText}
           {/if}
         </span>
@@ -101,19 +124,23 @@
   {#if showAi}
     <button
       type="button"
-      class="result-row ai"
+      class="result-row cat-cta"
       class:selected={selectedIndex === aiIndex}
       role="option"
       aria-selected={selectedIndex === aiIndex}
       data-testid="ai-create-cta"
+      data-cat="cta"
       data-result-index={aiIndex}
       onclick={oncreate}
       onmouseenter={() => onselect(aiIndex)}
     >
-      <span class="icon ai-ico" aria-hidden="true">✦</span>
+      <span class="icon" aria-hidden="true">✦</span>
       <span class="main">
         <span class="label">用 AI 创建工具「{query}」</span>
-        <span class="sub">跳到创建并预填需求</span>
+        <span class="sub">
+          <span class="cat-tag" data-testid="result-cat-tag">AI 创建</span>
+          跳到创建并预填需求
+        </span>
       </span>
     </button>
   {:else if results.length === 0}
@@ -156,7 +183,8 @@
     width: 28px;
     height: 28px;
     border-radius: 8px;
-    background: var(--surface);
+    background: var(--cat-local-soft);
+    color: var(--cat-local);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -169,9 +197,24 @@
     height: 100%;
     object-fit: cover;
   }
-  .ai-ico {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  .cat-ai .icon {
+    color: var(--cat-ai);
+    background: var(--cat-ai-soft);
+  }
+  .cat-create .icon {
+    color: var(--cat-create);
+    background: var(--cat-create-soft);
+  }
+  .cat-cta .icon {
+    color: var(--cat-cta);
+    background: var(--cat-cta-soft);
+  }
+  .cat-model .icon {
+    color: var(--cat-model);
+    background: var(--cat-model-soft);
+  }
+  .cat-cta {
+    border: 1px dashed var(--cat-cta-border);
   }
   .main {
     flex: 1;
@@ -186,6 +229,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .cat-ai .label {
+    color: var(--cat-ai);
+  }
+  .cat-create .label {
+    color: var(--cat-create);
+  }
+  .cat-cta .label {
+    color: var(--cat-cta);
+  }
+  .cat-model .label {
+    color: var(--cat-model);
+  }
   .sub {
     font-size: 11px;
     color: var(--muted);
@@ -193,14 +248,33 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .ai-tag {
+  .cat-tag {
     display: inline-block;
     margin-right: 4px;
     padding: 0 4px;
     border-radius: 4px;
     font-size: 10px;
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid transparent;
+  }
+  .cat-ai .cat-tag {
+    color: var(--cat-ai);
+    background: var(--cat-ai-soft);
+    border-color: var(--cat-ai-border);
+  }
+  .cat-create .cat-tag {
+    color: var(--cat-create);
+    background: var(--cat-create-soft);
+    border-color: var(--cat-create-border);
+  }
+  .cat-cta .cat-tag {
+    color: var(--cat-cta);
+    background: var(--cat-cta-soft);
+    border-color: var(--cat-cta-border);
+  }
+  .cat-model .cat-tag {
+    color: var(--cat-model);
+    background: var(--cat-model-soft);
+    border-color: var(--cat-model-border);
   }
   .dot {
     width: 7px;
@@ -226,8 +300,5 @@
     text-align: center;
     font-size: 12px;
     margin: 12px 8px;
-  }
-  .ai .label {
-    color: var(--accent);
   }
 </style>

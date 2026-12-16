@@ -70,6 +70,22 @@ assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), 
 assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
 assert(read("web/src/panel/lib/searchHistory.ts").includes("pushActionHistory"), "pushActionHistory");
 assert(read("web/src/panel/store.svelte.ts").includes("create_tool"), "create_tool mapping");
+assert(
+  read("web/src/shared/tokens.css").includes("--cat-ai") &&
+    read("web/src/shared/tokens.css").includes("--cat-create") &&
+    read("web/src/shared/tokens.css").includes("--cat-cta") &&
+    read("web/src/shared/tokens.css").includes("--cat-model") &&
+    read("web/src/panel/components/ActionResults.svelte").includes('data-cat={cat}') &&
+    read("web/src/panel/components/ActionResults.svelte").includes("AI 新建") &&
+    read("web/src/panel/components/ActionResults.svelte").includes("AI 创建"),
+  "result category tokens + ActionResults badges"
+);
+assert(
+  read("web/src/creator/creator.css").includes("flex: 0 1 auto") &&
+    read("web/src/creator/creator.css").includes("var(--line") &&
+    read("web/src/shared/tokens.css").includes("not(.search-input)"),
+  "creator textarea default border + chat-pane hugs content"
+);
 assert(read("web/src/panel/store.svelte.ts").includes("fill_args"), "fill_args mapping");
 assert(read("web/src/panel/store.svelte.ts").includes("suggest_cancel"), "suggest_cancel on clear");
 assert(
@@ -320,15 +336,27 @@ try {
         // Async AI rows (simulate network) so height must remeasure after first paint.
         return new Promise((resolve) => {
           setTimeout(() => {
-            if (/新建|工具|创建/.test(q)) {
-              resolve([
-                {
+            if (/新建|工具|创建|清理/.test(q)) {
+              const rows = [];
+              if (/清理|缓存/.test(q) || /帮我/.test(q)) {
+                rows.push({
+                  kind: "run_action",
+                  toolId: "system",
+                  actionId: "mute",
+                  label: "静音（AI）",
+                  confidence: 0.7,
+                  reason: "AI 建议",
+                });
+              }
+              if (/新建|工具|创建/.test(q)) {
+                rows.push({
                   kind: "create_tool",
                   label: `用 AI 创建「${q}」`,
                   confidence: 0.9,
                   reason: "AI 建议",
-                },
-              ]);
+                });
+              }
+              resolve(rows);
             } else {
               resolve([]);
             }
@@ -413,7 +441,23 @@ try {
         };
       }
       if (cmd === "get_creator_providers") return [];
-      if (cmd === "get_creator_draft") return null;
+      if (cmd === "get_creator_draft") return window.__QUICKBAR_CREATOR_DRAFT__ || null;
+      if (cmd === "creator_start") {
+        const draft = {
+          id: "draft-mock",
+          prompt: String(args?.prompt || ""),
+          phase: "running",
+          events: [{ type: "status", text: "准备生成" }, { type: "status", text: "开始生成" }],
+        };
+        window.__QUICKBAR_CREATOR_DRAFT__ = draft;
+        queueMicrotask(() => window.__QUICKBAR_EMIT__?.("creator-changed", draft));
+        return draft;
+      }
+      if (cmd === "creator_cancel") {
+        window.__QUICKBAR_CREATOR_DRAFT__ = null;
+        queueMicrotask(() => window.__QUICKBAR_EMIT__?.("creator-changed", null));
+        return null;
+      }
       if (cmd === "get_audit_tail") {
         const rows = Array.from({ length: 28 }, (_, i) => ({
           toolId: "system",
@@ -764,7 +808,23 @@ try {
   );
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
-  await page.keyboard.press("Enter");
+  // Local SearchIndex hit stays neutral (no AI 建议 badge / cat=local).
+  const localMute = await page.evaluate(() => {
+    const local = [...document.querySelectorAll('[data-testid="action-result"]')].find(
+      (el) => el.getAttribute("data-action-id") === "mute"
+    );
+    return {
+      cat: local?.getAttribute("data-cat"),
+      tag: local?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      tokenLocal: getComputedStyle(document.documentElement).getPropertyValue("--cat-local").trim(),
+      tokenAi: getComputedStyle(document.documentElement).getPropertyValue("--cat-ai").trim(),
+    };
+  });
+  assert(
+    localMute.cat === "local" && !localMute.tag && localMute.tokenLocal && localMute.tokenAi,
+    `local mute must be cat=local without AI badge, got ${JSON.stringify(localMute)}`
+  );
+  await page.click('[data-testid="action-result"][data-cat="local"][data-action-id="mute"]');
   await page.waitForTimeout(50);
   const afterMute = await page.evaluate(() => window.__QUICKBAR_INVOKES__ || []);
   assert(
@@ -774,7 +834,7 @@ try {
         (x.args?.actionId === "mute" ||
           JSON.stringify(x.args || {}).includes("mute"))
     ),
-    `Enter mute should run_tool_action, got ${JSON.stringify(afterMute.slice(-5))}`
+    `local mute should run_tool_action, got ${JSON.stringify(afterMute.slice(-5))}`
   );
   const hist = await page.evaluate(() => window.__QUICKBAR_UI__?.loadSearchHistory?.() || []);
   assert(
@@ -787,6 +847,22 @@ try {
   await page.waitForSelector('[data-testid="action-result"]');
   const qwenHit = await page.locator('[data-testid="action-result"]').filter({ hasText: /Qwen/i }).first();
   await qwenHit.waitFor();
+  const modelCat = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('[data-testid="action-result"]')].find((el) =>
+      /Qwen/i.test(el.textContent || "")
+    );
+    return {
+      cat: row?.getAttribute("data-cat"),
+      kind: row?.getAttribute("data-kind"),
+      tag: row?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      color: row ? getComputedStyle(row.querySelector(".label")).color : "",
+      token: getComputedStyle(document.documentElement).getPropertyValue("--cat-model").trim(),
+    };
+  });
+  assert(
+    modelCat.cat === "model" && modelCat.tag.includes("模型") && modelCat.token,
+    `model row category, got ${JSON.stringify(modelCat)}`
+  );
   await page.screenshot({ path: join(shotDir, "results-qwen.png") });
 
   // --- github ---
@@ -820,6 +896,53 @@ try {
   assert(aiGhostStack.gZ > aiGhostStack.iZ, `AI ghost stacking broken: ${JSON.stringify(aiGhostStack)}`);
   assert(aiGhostStack.alpha < 0.05, `AI ghost covered by opaque input: ${JSON.stringify(aiGhostStack)}`);
   await page.waitForSelector('[data-testid="ai-create-cta"]');
+  const ctaCat = await page.evaluate(() => {
+    const cta = document.querySelector('[data-testid="ai-create-cta"]');
+    return {
+      cat: cta?.getAttribute("data-cat"),
+      tag: cta?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      token: getComputedStyle(document.documentElement).getPropertyValue("--cat-cta").trim(),
+      borderStyle: cta ? getComputedStyle(cta).borderTopStyle : "",
+    };
+  });
+  assert(
+    ctaCat.cat === "cta" && ctaCat.tag.includes("AI 创建") && ctaCat.token && ctaCat.borderStyle === "dashed",
+    `AI create CTA category, got ${JSON.stringify(ctaCat)}`
+  );
+  // Natural-language query also gets async AI suggest rows (cat=ai / create) with distinct colors.
+  await page.waitForFunction(() => {
+    return [...document.querySelectorAll('[data-testid="action-result"]')].some(
+      (el) => el.getAttribute("data-cat") === "ai" || el.getAttribute("data-cat") === "create"
+    );
+  }, { timeout: 4000 });
+  const aiCats = await page.evaluate(() => {
+    const ai = document.querySelector('[data-testid="action-result"][data-cat="ai"]');
+    const create = document.querySelector('[data-testid="action-result"][data-cat="create"]');
+    const local = document.querySelector('[data-testid="action-result"][data-cat="local"]');
+    const color = (el) => (el ? getComputedStyle(el.querySelector(".label") || el).color : "");
+    return {
+      aiTag: ai?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      createTag: create?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      aiColor: color(ai),
+      createColor: color(create),
+      ctaColor: color(document.querySelector('[data-testid="ai-create-cta"]')),
+      localColor: color(local),
+      catAi: getComputedStyle(document.documentElement).getPropertyValue("--cat-ai").trim(),
+      catCreate: getComputedStyle(document.documentElement).getPropertyValue("--cat-create").trim(),
+    };
+  });
+  assert(
+    aiCats.aiTag.includes("AI 建议") || aiCats.createTag.includes("AI 新建"),
+    `AI rows need text badges, got ${JSON.stringify(aiCats)}`
+  );
+  assert(
+    aiCats.catAi &&
+      aiCats.catCreate &&
+      (aiCats.aiColor || aiCats.createColor) &&
+      aiCats.ctaColor &&
+      (!aiCats.aiColor || aiCats.aiColor !== aiCats.ctaColor || aiCats.createColor !== aiCats.ctaColor),
+    `AI category colors should be distinct, got ${JSON.stringify(aiCats)}`
+  );
   // Height must grow when AI create CTA / async suggest rows land (no premature scrollbar).
   const heightBeforeAi = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
   await page.waitForFunction(
@@ -881,6 +1004,23 @@ try {
   );
   const h1 = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
   assert(h1 >= h0, `async AI suggest should not shrink height (${h0} → ${h1})`);
+  const createToolCat = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('[data-testid="action-result"]')].find(
+      (el) => el.getAttribute("data-kind") === "create_tool"
+    );
+    return {
+      cat: row?.getAttribute("data-cat"),
+      tag: row?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      token: getComputedStyle(document.documentElement).getPropertyValue("--cat-create").trim(),
+    };
+  });
+  assert(
+    !createToolCat.cat ||
+      (createToolCat.cat === "create" &&
+        createToolCat.tag.includes("AI 新建") &&
+        createToolCat.token),
+    `create_tool category, got ${JSON.stringify(createToolCat)}`
+  );
   await page.fill('[data-testid="search-input"]', "帮我做一个清理缓存的工具");
   await page.waitForSelector('[data-testid="ai-create-cta"]');
   await page.click('[data-testid="ai-create-cta"]');
@@ -1042,6 +1182,60 @@ try {
     `create tab should fit without scroll and generate on right, got ${JSON.stringify(createFit)}`
   );
   assert(createFit.measured >= 280, `create measurePanelHeight should grow, got ${createFit.measured}`);
+
+  // Unfocused creator textarea must keep a faint border (not only on focus).
+  const taBorder = await page.evaluate(() => {
+    const ta = document.querySelector('[data-testid="creator-prompt"]');
+    if (!ta) return null;
+    ta.blur();
+    const cs = getComputedStyle(ta);
+    return {
+      width: cs.borderTopWidth,
+      style: cs.borderTopStyle,
+      color: cs.borderTopColor,
+    };
+  });
+  assert(
+    taBorder &&
+      taBorder.style === "solid" &&
+      Number.parseFloat(taBorder.width) >= 1 &&
+      !/rgba?\(0,\s*0,\s*0,\s*0\)|transparent/i.test(taBorder.color),
+    `unfocused creator textarea needs faint border, got ${JSON.stringify(taBorder)}`
+  );
+
+  // Running view: height hugs prompt/status/chat — no huge empty flex gap.
+  await page.fill('[data-testid="creator-prompt"]', "测高度工具");
+  await page.click('[data-testid="creator-generate"]');
+  await page.waitForFunction(() => {
+    const shell = document.querySelector('[data-testid="creator-shell"]');
+    return shell && shell.getAttribute("data-phase") === "running";
+  }, { timeout: 3000 });
+  await page.waitForSelector('[data-testid="creator-log"]');
+  const runningFit = await page.evaluate(() => {
+    const shell = document.querySelector('[data-testid="creator-shell"]');
+    const log = document.querySelector('[data-testid="creator-log"]');
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    if (!shell || !log || !body) return null;
+    const measured = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+    const logH = log.getBoundingClientRect().height;
+    const kids = [...log.children].reduce((s, c) => s + c.getBoundingClientRect().height, 0);
+    return {
+      measured,
+      bodyH: body.getBoundingClientRect().height,
+      logH,
+      kids,
+      slack: logH - kids,
+      phase: shell.getAttribute("data-phase"),
+    };
+  });
+  assert(
+    runningFit &&
+      runningFit.phase === "running" &&
+      runningFit.measured > 0 &&
+      runningFit.measured < 520 &&
+      runningFit.slack < 80,
+    `running create height should hug content, got ${JSON.stringify(runningFit)}`
+  );
 
   // --- Esc layers: full → collapsed ---
   await page.keyboard.press("Escape");

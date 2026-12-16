@@ -34,6 +34,8 @@
 - **设置窗口几何**：默认约 920×720、最小 640×520；尺寸/位置写入数据目录 `window_state.json`，下次打开恢复并 clamp 到当前显示器。
 - **历史重跑交互**：列表不常驻「重跑」按钮；仅选中行显示 ↵（Enter）图标；点击 / 双击 / Enter 重跑；↑/↓ 选中时滚入视口（动作结果与工具列表同理）。
 - **轻量初始态**：呼出时**只显示搜索胶囊**（无 ⌘ 提示条）；输入后展开**动作级**扁平结果（半透明 body，四角圆角 + 底 padding）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
+- **结果来源色**：ActionResults 用语义 token（`--cat-local` / `--cat-ai` / `--cat-create` / `--cat-cta` / `--cat-model`）区分本地命中、AI 建议、AI 新建、AI 创建兜底、模型动作；保留文字 badge，不只靠颜色；选中态仍用 accent focus ring。
+- **创建输入边框 / running 高度**：textarea/input 未聚焦也有淡边框（`--line`）；搜索胶囊自有铬不受影响；running 的 chat-pane 按内容增高（不上拉空 flex），窗口高度贴合内容并仍受屏高约 70% 上限。
 - 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
 - 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。

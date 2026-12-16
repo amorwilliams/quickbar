@@ -47,6 +47,23 @@
   --icon-on-surface: #d7deea;
   --row-hover: rgba(255, 255, 255, 0.03);
   --row-selected: rgba(255, 255, 255, 0.035);
+
+  /* Spotlight result category (ActionResults) */
+  --cat-local: var(--text);
+  --cat-local-soft: var(--surface);
+  --cat-local-border: var(--line);
+  --cat-ai: #5dcea0;
+  --cat-ai-soft: rgba(93, 206, 160, 0.16);
+  --cat-ai-border: rgba(93, 206, 160, 0.38);
+  --cat-create: #c4a0ff;
+  --cat-create-soft: rgba(196, 160, 255, 0.16);
+  --cat-create-border: rgba(196, 160, 255, 0.4);
+  --cat-cta: var(--accent);
+  --cat-cta-soft: var(--accent-soft);
+  --cat-cta-border: var(--accent-border);
+  --cat-model: #e8b86d;
+  --cat-model-soft: rgba(232, 184, 109, 0.16);
+  --cat-model-border: rgba(232, 184, 109, 0.4);
 }
 
 [data-theme="light"] {
@@ -91,6 +108,22 @@
   --icon-on-surface: #3a4558;
   --row-hover: rgba(15, 23, 42, 0.04);
   --row-selected: rgba(15, 23, 42, 0.05);
+
+  --cat-local: var(--text);
+  --cat-local-soft: var(--surface-2);
+  --cat-local-border: var(--line);
+  --cat-ai: #159a68;
+  --cat-ai-soft: rgba(21, 154, 104, 0.12);
+  --cat-ai-border: rgba(21, 154, 104, 0.36);
+  --cat-create: #7c5cbf;
+  --cat-create-soft: rgba(124, 92, 191, 0.12);
+  --cat-create-border: rgba(124, 92, 191, 0.38);
+  --cat-cta: var(--accent);
+  --cat-cta-soft: var(--accent-soft);
+  --cat-cta-border: var(--accent-border);
+  --cat-model: #b45309;
+  --cat-model-soft: rgba(180, 83, 9, 0.12);
+  --cat-model-border: rgba(180, 83, 9, 0.36);
 }
 
 :root {
@@ -172,6 +205,12 @@ textarea,
 [contenteditable=""] {
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* Default faint border for form fields (search capsule keeps its own chrome). */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(.search-input),
+textarea {
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 }
 
 /* Shared soft placeholder (Firefox sets opacity ~0.54 by default — force 1 with a pre-faded color). */

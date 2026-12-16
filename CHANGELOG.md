@@ -23,6 +23,8 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **Placeholder 更淡**：`--placeholder` ≈ muted 55% 透明；Spotlight 搜索与全局 input/textarea 共用，输入文字颜色不变。
 - **设置 → 工具管理**：列出 builtin/data/home 来源与元数据；用户工具可编辑 name/group/icon/description/keywords/aliases（写回 tool.yaml）或删除（`.quickbar-backup`）；内置只读；`uninstall_user_tool` / `update_tool_metadata` + ACL。
 - **创建 tab**：去掉示例 prompt chips；「生成」右对齐到操作栏；草稿 / Enter / 高度测量不变。
+- **结果分类色**：Spotlight 动作结果按本地 / AI 建议 / AI 新建 / AI 创建 / 模型用不同色与文字 badge 区分（`--cat-*` token）。
+- **创建输入与 running 高度**：未聚焦 textarea 保留淡边框；生成中 chat 区贴合内容，不再拉出大片空白。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 
