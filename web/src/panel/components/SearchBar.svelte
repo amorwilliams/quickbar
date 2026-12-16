@@ -2,6 +2,12 @@
   import Icon from "../../shared/icons/Icon.svelte";
   import { panel } from "../store.svelte";
 
+  let {
+    onactivate,
+  }: {
+    onactivate?: () => void;
+  } = $props();
+
   let inputEl = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
@@ -9,99 +15,104 @@
   });
 </script>
 
-<div class="search-row" data-testid="search-row">
-  <span class="search-icon" aria-hidden="true">
-    <Icon name="search" size={13} />
-  </span>
-  <input
-    bind:this={inputEl}
-    id="search-input"
-    class="search-input"
-    type="search"
-    placeholder="搜索工具 / 动作 · 回车执行"
-    autocomplete="off"
-    spellcheck="false"
-    data-testid="search-input"
-    value={panel.searchQuery}
-    oninput={(e) => {
-      panel.searchQuery = (e.currentTarget as HTMLInputElement).value;
-      panel.selectedIndex = 0;
-      panel.actionMatchIndex = 0;
-      panel.syncSearchMode({ resetAction: true });
-      panel.bump();
-      panel.schedulePanelResize();
-    }}
-  />
-  {#if panel.searchQuery}
-    <button
-      type="button"
-      class="clear-btn"
-      title="清空搜索"
-      aria-label="清空搜索"
-      data-testid="btn-clear-search"
-      onclick={() => {
-        panel.searchQuery = "";
+<div class="search-hero" data-testid="search-row">
+  <div class="search-capsule">
+    <span class="search-icon" aria-hidden="true">
+      <Icon name="search" size={16} />
+    </span>
+    <input
+      bind:this={inputEl}
+      id="search-input"
+      class="search-input"
+      type="search"
+      placeholder="搜索工具 / 动作 · 回车执行"
+      autocomplete="off"
+      spellcheck="false"
+      data-testid="search-input"
+      value={panel.searchQuery}
+      onfocus={() => onactivate?.()}
+      oninput={(e) => {
+        onactivate?.();
+        panel.searchQuery = (e.currentTarget as HTMLInputElement).value;
         panel.selectedIndex = 0;
         panel.actionMatchIndex = 0;
         panel.syncSearchMode({ resetAction: true });
         panel.bump();
-        panel.focusSearch();
         panel.schedulePanelResize();
       }}
-    >
-      <Icon name="x" size={13} />
-    </button>
-  {/if}
+    />
+    {#if panel.searchQuery}
+      <button
+        type="button"
+        class="clear-btn"
+        title="清空搜索"
+        aria-label="清空搜索"
+        data-testid="btn-clear-search"
+        onclick={() => {
+          panel.searchQuery = "";
+          panel.selectedIndex = 0;
+          panel.actionMatchIndex = 0;
+          panel.syncSearchMode({ resetAction: true });
+          panel.bump();
+          panel.focusSearch();
+          panel.schedulePanelResize();
+        }}
+      >
+        <Icon name="x" size={14} />
+      </button>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .search-row {
-    position: relative;
-    padding: 6px 8px 0;
+  .search-hero {
+    padding: 14px 14px 0;
     flex-shrink: 0;
+  }
+  .search-capsule {
+    position: relative;
+    display: flex;
+    align-items: center;
   }
   .search-icon {
     position: absolute;
-    left: 16px;
-    top: 50%;
-    transform: translateY(calc(-50% + 3px));
+    left: 14px;
     color: var(--muted);
     pointer-events: none;
     display: flex;
+    opacity: 0.75;
   }
   .search-input {
     width: 100%;
-    height: 28px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
+    height: 44px;
+    border: 0;
+    border-radius: 14px;
     background: var(--surface);
     color: var(--text);
-    padding: 0 28px;
-    font-size: var(--fs-md);
+    padding: 0 40px 0 42px;
+    font-size: 16px;
+    letter-spacing: 0.01em;
     outline: none;
     transition:
-      border-color var(--dur-fast) var(--ease-out),
-      background var(--dur-fast) var(--ease-out);
+      background var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .search-input::placeholder {
     color: var(--muted);
   }
   .search-input:focus {
-    border-color: var(--accent-border);
     background: var(--surface-2);
-    box-shadow: var(--focus-ring);
+    box-shadow: inset 0 0 0 1px var(--accent-border), var(--focus-ring);
   }
   .clear-btn {
     position: absolute;
-    right: 12px;
-    top: 50%;
-    transform: translateY(calc(-50% + 3px));
+    right: 10px;
     border: 0;
     background: transparent;
     color: var(--muted);
-    width: 20px;
-    height: 20px;
-    border-radius: var(--radius-xs);
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -113,6 +124,6 @@
   }
   .clear-btn:hover {
     color: var(--text);
-    background: var(--surface-2);
+    background: color-mix(in srgb, var(--fg, var(--text)) 8%, transparent);
   }
 </style>

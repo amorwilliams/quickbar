@@ -878,13 +878,13 @@ class PanelStore {
 
   measurePanelHeight(): number {
     // Content height only — do not use flex-stretched list viewport height.
-    const titlebar = document.querySelector(".titlebar") as HTMLElement | null;
-    const search = document.querySelector(".search-row") as HTMLElement | null;
+    const search = document.querySelector(".search-hero, .search-row") as HTMLElement | null;
+    const tabs = document.querySelector(".tab-bar") as HTMLElement | null;
     const footer = document.querySelector(".footer") as HTMLElement | null;
     const list = this.#listEl;
     const chrome =
-      (titlebar?.offsetHeight || 0) +
       (search?.offsetHeight || 0) +
+      (tabs?.offsetHeight || 0) +
       (footer?.offsetHeight || 0);
     let listH = 0;
     if (list) {

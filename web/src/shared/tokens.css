@@ -34,6 +34,7 @@
   --btn-hover: var(--surface-hover);
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
   --shadow-pop: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --shadow-spotlight: 0 22px 56px rgba(0, 0, 0, 0.48);
 
   --scrollbar-thumb: rgba(154, 163, 181, 0.32);
   --scrollbar-thumb-hover: rgba(154, 163, 181, 0.5);
@@ -75,6 +76,7 @@
   --btn-hover: var(--surface-hover);
   --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
   --shadow-pop: 0 4px 14px rgba(15, 23, 42, 0.1);
+  --shadow-spotlight: 0 18px 48px rgba(15, 23, 42, 0.18);
 
   --scrollbar-thumb: rgba(91, 101, 120, 0.35);
   --scrollbar-thumb-hover: rgba(91, 101, 120, 0.55);

@@ -10,3 +10,4 @@ src-tauri/gen/
 src-tauri/binaries/quickbar-cli-*
 .vscode/
 .idea/
+tmp/

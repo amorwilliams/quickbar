@@ -113,15 +113,15 @@ quickbar run hello-bash run --yes
 
 - **外观主题**：默认 **跟随系统**（`follow_system`），也可固定浅色 / 深色。写入 `preferences.json` 的 `theme`；面板 / 设置 / 向导共享，设置变更通过 `theme-changed` 事件即时同步。CLI：`quickbar theme` / `quickbar theme follow|light|dark`（`--json`）。原生窗口背景会随生效主题切换（`#f5f6f8` / `#15171c`），避免 resize 露底。
 - **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
-- **窗口高度**：宽度固定 300；高度按 titlebar + 搜索 + 列表实际内容 + footer 自适应（约 140–640，且不超过屏幕可用高度 − 80），超出最大高度时 `tool-list` 内部滚动；折叠/搜索后会缩小窗口。`html/body/#app` 与 `.panel-shell` 均有确定高度（`100%`/`100dvh`），footer 贴底，不出现下方空白。
-- **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化），收起后只留标题行（星标/图标/名称/状态/日志）；标题栏 ⇅ 全部展开/收起。
+- **Spotlight 主窗**：无系统标题栏 / logo；顶部大搜索胶囊 → 工具 / 创建 / 历史分段；宽约 680；高度按搜索 + tab + 内容 + footer 自适应（约 280–900，且不超过屏幕约 70%），超出时列表内部滚动。`html/body/#app` 与 `.panel-shell` 均有确定高度，footer 贴底。
+- **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化）；footer ⇅ 全部展开/收起；设置 / 向导 / 刷新也在 footer 或托盘菜单。
 - **键盘导航**：打开面板自动聚焦搜索框；`↑/↓` 在工具间移动；`←/→` 在选中工具的动作间切换（搜索框输入时 `←/→` 留给文本光标，用 `Tab`/`Shift+Tab` 切动作）；`Enter` 执行当前高亮动作；`Space` 折叠/展开（搜索输入中不拦截空格）；搜索命中动作名时自动展开并高亮；`Esc` 先清空搜索再隐藏面板。
 - **状态刷新**：工具列表/偏好/动作完成后通过 `tools-changed` 事件推送刷新；打开面板时刷新；另有约 45s 慢速兜底。Splash 模型目录扫描按目录 mtime 缓存，设置变更时清缓存。
 - **Splash 日志**：面板 Splash 卡片在有日志时显示「日志」；设置窗口也可打开。路径形如 `/tmp/splash-<slug>.log`。CLI：`quickbar logs splash`（`--open` 打开最新一份）。
 
 ### 安装向导（推荐首次使用）
 
-独立窗口「Quickbar 安装向导」（约 560×620）：托盘菜单「安装向导…」、面板标题栏、设置 → **依赖 / 维护** 均可打开。首次启动若核心依赖缺失（Homebrew / Splash 未装，或没有可用模型）且 prefs 无 `wizard_completed`，会自动弹出；已装好的用户不会被打扰。完成或跳过会写入 `wizard_completed=true`；设置 → 维护可「重新运行向导」。
+独立窗口「Quickbar 安装向导」（约 560×620）：托盘菜单「安装向导…」、Spotlight footer、设置 → **依赖 / 维护** 均可打开。首次启动若核心依赖缺失（Homebrew / Splash 未装，或没有可用模型）且 prefs 无 `wizard_completed`，会自动弹出；已装好的用户不会被打扰。完成或跳过会写入 `wizard_completed=true`；设置 → 维护可「重新运行向导」。
 
 步骤：环境检测 → Homebrew → Splash → 可选 Node/Deno → 模型目录 → 可选 Pi → 完成。Homebrew 安装在应用内尝试非交互脚本；若需管理员密码会给出终端命令。Splash 走 `brew install incoai/tap/splash`。
 
@@ -163,7 +163,7 @@ web/
   settings.html           # 设置入口
   src/
     shared/               # tokens.css、tauri invoke 封装、类型
-    panel/                # 面板 store + Titlebar/SearchBar/GroupSection/ToolCard/Footer/Toast
+    panel/                # Spotlight store + SearchBar/tabs/GroupSection/ToolCard/Footer/Toast
     settings/             # 设置 store + 分页 tabs（通用/Splash/工具与目录/依赖/Pi/维护）
 ```
 

@@ -2,14 +2,13 @@
   import { onMount } from "svelte";
   import { panel } from "./store.svelte";
   import { creator } from "../creator/store.svelte";
-  import Titlebar from "./components/Titlebar.svelte";
   import SearchBar from "./components/SearchBar.svelte";
   import GroupSection from "./components/GroupSection.svelte";
   import Footer from "./components/Footer.svelte";
   import Toast from "./components/Toast.svelte";
   import CreateTab from "./components/CreateTab.svelte";
   import HistoryTab from "./components/HistoryTab.svelte";
-  import { invoke, listen } from "../shared/tauri";
+  import { listen } from "../shared/tauri";
   import "../creator/creator.css";
 
   type TabId = "tools" | "create" | "history";
@@ -61,12 +60,20 @@
   }
 
   $effect(() => {
-    panel.bindElements(listEl, searchEl ?? (document.getElementById("search-input") as HTMLInputElement | null));
+    panel.bindElements(
+      listEl,
+      searchEl ?? (document.getElementById("search-input") as HTMLInputElement | null)
+    );
   });
 
   onMount(() => {
     const onKey = (ev: KeyboardEvent) => {
       const meta = ev.metaKey || ev.ctrlKey;
+      if (meta && ev.key === ",") {
+        ev.preventDefault();
+        void panel.openSettings();
+        return;
+      }
       if (meta && (ev.key === "1" || ev.key === "2" || ev.key === "3")) {
         ev.preventDefault();
         setTab(ev.key === "1" ? "tools" : ev.key === "2" ? "create" : "history");
@@ -118,16 +125,7 @@
 </script>
 
 <div class="spotlight-shell panel-shell" data-testid="panel-shell" data-tab={activeTab}>
-  <Titlebar
-    onreload={async () => {
-      try {
-        await invoke("reload_tools");
-      } catch {
-        /* ignore */
-      }
-      await panel.refresh();
-    }}
-  />
+  <SearchBar onactivate={() => setTab("tools")} />
 
   <nav class="tab-bar" data-testid="spotlight-tabs" aria-label="Spotlight tabs">
     <button
@@ -137,9 +135,8 @@
       data-testid="tab-tools"
       onclick={() => setTab("tools")}
     >
-      <span class="tab-ico" aria-hidden="true">⌘</span>
       工具
-      <kbd>1</kbd>
+      <kbd>⌘1</kbd>
     </button>
     <button
       type="button"
@@ -148,12 +145,11 @@
       data-testid="tab-create"
       onclick={() => setTab("create")}
     >
-      <span class="tab-ico" aria-hidden="true">✦</span>
       创建
       {#if createBadge}
         <span class="badge" class:run={createBadge === "run"} data-testid="create-badge"></span>
       {/if}
-      <kbd>2</kbd>
+      <kbd>⌘2</kbd>
     </button>
     <button
       type="button"
@@ -162,14 +158,12 @@
       data-testid="tab-history"
       onclick={() => setTab("history")}
     >
-      <span class="tab-ico" aria-hidden="true">◷</span>
       历史
-      <kbd>3</kbd>
+      <kbd>⌘3</kbd>
     </button>
   </nav>
 
   {#if activeTab === "tools"}
-    <SearchBar />
     <main
       bind:this={listEl}
       id="tool-list"
@@ -195,7 +189,6 @@
         {/each}
       {/if}
     </main>
-    <Footer />
   {:else if activeTab === "create"}
     <div class="tab-pane create-pane" data-testid="create-pane">
       <CreateTab />
@@ -206,6 +199,7 @@
     </div>
   {/if}
 
+  <Footer showExpand={activeTab === "tools"} />
   <Toast />
 </div>
 
@@ -218,15 +212,16 @@
     min-height: 0;
     overflow: hidden;
     background: var(--bg);
-    box-shadow: var(--shadow);
-    border-radius: 14px;
+    box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
+    border-radius: 18px;
+    border: 1px solid var(--line);
     animation: panel-in var(--dur) var(--ease-out);
   }
   .tab-bar {
     display: flex;
-    gap: 4px;
-    padding: 4px 10px 8px;
-    border-bottom: 1px solid var(--border);
+    gap: 2px;
+    padding: 10px 14px 8px;
+    justify-content: center;
   }
   .tab {
     position: relative;
@@ -236,28 +231,28 @@
     border: 0;
     background: transparent;
     color: var(--muted);
-    border-radius: 8px;
-    padding: 6px 10px;
+    border-radius: 999px;
+    padding: 5px 12px;
     font-size: 12px;
     cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .tab.active {
-    color: var(--fg);
+    color: var(--fg, var(--text));
     background: var(--surface);
   }
   .tab kbd {
     font-size: 10px;
-    opacity: 0.45;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0 4px;
-  }
-  .tab-ico {
-    opacity: 0.7;
+    opacity: 0.35;
+    font-family: inherit;
+    border: 0;
+    padding: 0;
   }
   .badge {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--accent);
   }
@@ -268,7 +263,7 @@
   .tool-list {
     flex: 1 1 0;
     overflow: auto;
-    padding: 8px;
+    padding: 4px 10px 8px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -308,7 +303,7 @@
   @keyframes panel-in {
     from {
       opacity: 0;
-      transform: translateY(-6px) scale(0.985);
+      transform: translateY(-8px) scale(0.98);
     }
     to {
       opacity: 1;

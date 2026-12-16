@@ -215,7 +215,8 @@ ToolPlugin（调度面；各后端实现）
 | `plugins/script.rs` + `core/script.rs` | 脚本插件入口 + **ScriptRuntime** |
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
-| `web/src/creator/` | Spotlight「创建工具」窗口 |
+| `web/src/panel/` | 纯 Spotlight 主窗（大搜索 + 工具/创建/历史；无标题栏） |
+| `web/src/creator/` | 创建 tab / 调试用 `creator.html` |
 | `tools/splash.yaml` | Splash 插件清单 |
 | `tools/{test,system,links}/` | 脚本插件（可 seed） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |

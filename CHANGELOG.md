@@ -5,6 +5,7 @@
 Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 
 - **主窗口**：居中悬浮 Spotlight（约 680 宽，高度随内容、上限约屏幕 70%）；托盘左键 / `CmdOrCtrl+Shift+Space` 切换；失焦隐藏；多显示器跟随鼠标所在屏居中。
+- **纯 Spotlight 铬**：无窗口标题栏/logo/拖动条；顶部大搜索胶囊 → 工具/创建/历史分段；设置/向导/刷新/展开迁到 footer 低对比图标（托盘菜单仍保留全部入口）；`Cmd+,` 可开设置。
 - **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（审计重跑）。
 - **创建 CTA**：工具搜索无匹配时「✦ 用 AI 创建「query」」跳转创建 tab 并预填。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。

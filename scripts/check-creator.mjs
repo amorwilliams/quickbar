@@ -55,7 +55,7 @@ assert(
 assert(read("vite.config.ts").includes("creator.html"), "vite creator input");
 assert(existsSync(join(root, "web/creator.html")), "creator.html");
 assert(read("web/src/creator/App.svelte").includes('data-testid="creator-shell"'), "creator shell");
-assert(read("web/src/panel/components/Titlebar.svelte").includes("btn-creator"), "panel creator btn");
+assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "Titlebar removed");
 assert(read("README.md").includes("创建工具") || read("docs/AI_TOOL_AUTHORING.md").includes("创建"), "docs mention");
 console.log("PASS creator static symbols + ACL surface");
 

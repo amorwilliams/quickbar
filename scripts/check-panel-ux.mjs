@@ -89,8 +89,9 @@ assert(
   "setAllExpanded should update groupCollapsedMap"
 );
 assert(
-  read("web/src/panel/components/Titlebar.svelte").includes("anyCollapsed"),
-  "titlebar should use anyCollapsed"
+  read("web/src/panel/components/Footer.svelte").includes("anyCollapsed") ||
+    read("web/src/panel/components/Footer.svelte").includes("btn-expand-toggle"),
+  "footer should host expand toggle"
 );
 assert(store.includes("Math.max(280") || store.includes("Math.max(280,"), "measure floor should be 280");
 
@@ -153,9 +154,10 @@ assert(!styles.includes("outline: 2px solid #6ee7b7"), "thick outline must stay 
 assert(tokens.includes("--radius-lg") || read("web/src/shared/tokens.css").includes("--radius-lg"), "radius tokens missing");
 assert(read("web/src/shared/tokens.css").includes("prefers-reduced-motion"), "reduced-motion missing");
 assert(read("web/src/shared/tokens.css").includes("#7c8cff") || read("web/src/shared/tokens.css").includes("--accent: #7c"), "indigo accent missing");
-assert(!read("web/src/panel/components/Titlebar.svelte").includes("linear-gradient"), "titlebar gradient should be gone");
+assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "Titlebar.svelte should be removed");
+assert(read("web/src/panel/App.svelte").includes("SearchBar"), "spotlight should start with SearchBar");
+assert(!read("web/src/panel/App.svelte").includes("Titlebar"), "App should not import Titlebar");
 assert(styles.includes("tool-group") || read("web/src/panel/components/GroupSection.svelte").includes("tool-group"), "group styles missing");
-const titlebar = read("web/src/panel/components/Titlebar.svelte");
 assert(
   existsSync(join(root, "web/src/shared/icons/Icon.svelte")),
   "missing Icon.svelte"
@@ -165,8 +167,9 @@ assert(
   "missing BrandMark.svelte"
 );
 assert(
-  titlebar.includes("BrandMark") || titlebar.includes("chevrons-up-down"),
-  "titlebar missing SVG icons"
+  read("web/src/panel/components/Footer.svelte").includes("chevrons-up-down") ||
+    read("web/src/panel/components/Footer.svelte").includes("settings"),
+  "footer missing action icons"
 );
 assert(existsSync(join(root, "tools/system/icon.svg")), "system icon.svg missing");
 assert(existsSync(join(root, "tools/links/icon.svg")), "links icon.svg missing");
@@ -540,7 +543,7 @@ async function domCheck() {
     if (btn && btn.getAttribute("title") !== "全部展开") {
       fails.push("tooltip should be 全部展开 when groups collapsed, got " + btn.getAttribute("title"));
     }
-    // Click titlebar control (same as user).
+    // Click footer expand control (same as user).
     btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await waitAnim();
     for (const g of ["链接", "系统", "其他"]) {
