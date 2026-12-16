@@ -14,10 +14,11 @@
             (pref !== "light" &&
               window.matchMedia("(prefers-color-scheme: dark)").matches);
           var theme = dark ? "dark" : "light";
-          var bg = dark ? "#15171c" : "#f5f6f8";
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
-          document.documentElement.style.background = bg;
+          // Transparent so macOS vibrancy shows; shell paints its own tint.
+          document.documentElement.style.background = "transparent";
+          document.documentElement.dataset.spotlight = "1";
         } catch (e) {}
       })();
     </script>

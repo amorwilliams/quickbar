@@ -2777,6 +2777,7 @@ dependencies = [
  "tauri-plugin-updater",
  "thiserror 2.0.21",
  "ureq",
+ "window-vibrancy",
 ]
 
 [[package]]

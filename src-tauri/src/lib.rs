@@ -23,6 +23,8 @@ use tauri::{
 /// Match CSS `--bg` so window/webview growth never flashes the wrong underlay.
 const WINDOW_BG_DARK: Color = Color(0x15, 0x17, 0x1c, 0xff);
 const WINDOW_BG_LIGHT: Color = Color(0xf5, 0xf6, 0xf8, 0xff);
+/// Transparent underlay for Spotlight vibrancy (macOS).
+const WINDOW_BG_CLEAR: Color = Color(0x00, 0x00, 0x00, 0x00);
 
 pub(crate) fn window_bg_for_resolved(resolved: &str) -> Color {
     if resolved.eq_ignore_ascii_case("light") {
@@ -32,9 +34,59 @@ pub(crate) fn window_bg_for_resolved(resolved: &str) -> Color {
     }
 }
 
+fn spotlight_theme_hint() -> &'static str {
+    match Prefs::load().theme {
+        Some(core::ThemePreference::Light) => "light",
+        Some(core::ThemePreference::Dark) => "dark",
+        _ => "follow",
+    }
+}
+
+/// Apply macOS vibrancy to Spotlight; soft-fail elsewhere / on error.
+pub(crate) fn apply_spotlight_vibrancy(win: &WebviewWindow, resolved: &str) {
+    let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
+        // light/dark come from webview; "follow" uses Hud until theme sync.
+        let material = if resolved.eq_ignore_ascii_case("light") {
+            NSVisualEffectMaterial::Popover
+        } else {
+            NSVisualEffectMaterial::HudWindow
+        };
+        if let Err(e) = apply_vibrancy(
+            win,
+            material,
+            Some(NSVisualEffectState::Active),
+            Some(18.0),
+        ) {
+            eprintln!("quickbar: spotlight vibrancy failed: {e}");
+            // Fall back to solid underlay so resize never flashes white.
+            let solid = if resolved.eq_ignore_ascii_case("light") {
+                "light"
+            } else {
+                "dark"
+            };
+            let _ = win.set_background_color(Some(window_bg_for_resolved(solid)));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let solid = if resolved.eq_ignore_ascii_case("light") {
+            "light"
+        } else {
+            "dark"
+        };
+        let _ = win.set_background_color(Some(window_bg_for_resolved(solid)));
+    }
+}
+
 pub(crate) fn apply_windows_background(app: &AppHandle, resolved: &str) {
     let color = window_bg_for_resolved(resolved);
-    for label in ["spotlight", "settings", "wizard"] {
+    if let Some(win) = app.get_webview_window("spotlight") {
+        apply_spotlight_vibrancy(&win, resolved);
+    }
+    for label in ["settings", "wizard"] {
         if let Some(win) = app.get_webview_window(label) {
             if let Err(e) = win.set_background_color(Some(color)) {
                 eprintln!("quickbar: {label} set_background_color failed: {e}");
@@ -143,6 +195,7 @@ pub(crate) fn show_spotlight(app: &AppHandle, tab: Option<&str>) {
         return;
     }
     center_spotlight_on_cursor_monitor(app, &win);
+    apply_spotlight_vibrancy(&win, spotlight_theme_hint());
     let _ = win.show();
     let _ = win.set_focus();
     let _ = app.emit("spotlight-shown", ());
@@ -159,6 +212,7 @@ pub(crate) fn open_spotlight_tab(app: &AppHandle, tab: &str) {
         return;
     };
     center_spotlight_on_cursor_monitor(app, &win);
+    apply_spotlight_vibrancy(&win, spotlight_theme_hint());
     let _ = win.show();
     let _ = win.set_focus();
     let _ = app.emit("spotlight-shown", ());

@@ -211,10 +211,12 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg);
+    background: var(--bg-spotlight, var(--bg));
     box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
     border-radius: 18px;
     border: 1px solid var(--line);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
     animation: panel-in var(--dur) var(--ease-out);
   }
   .tab-bar {
@@ -317,6 +319,13 @@
     }
     50% {
       opacity: 0.35;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .panel-shell {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      animation: none;
     }
   }
 </style>

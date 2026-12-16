@@ -24,14 +24,14 @@
         "maxHeight": 900,
         "resizable": false,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "visible": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "focus": true,
         "center": true,
         "shadow": true,
-        "backgroundColor": "#15171c"
+        "backgroundColor": "#00000000"
       },
       {
         "label": "settings",

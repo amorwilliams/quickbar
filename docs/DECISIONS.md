@@ -22,7 +22,7 @@
 ## 3. UI / UX
 
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
-- **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；顶部大搜索 → 分段 tab → 内容；辅助操作在 footer 低对比图标与托盘菜单（毛玻璃 vibrancy 可后续再加，现阶段纯色圆角防闪白）。
+- **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；顶部大搜索 → 分段 tab → 内容；辅助操作在 footer 低对比图标与托盘菜单；macOS 上 Spotlight 窗用 `window-vibrancy`（Hud/Popover/AppearanceBased）+ 半透明壳，失败则回退纯色防闪白。
 - 前端：**Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
 - 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
@@ -62,7 +62,7 @@
 ### 后续
 
 - 拆前端大组件：`settings/App`、`panel/store`、`wizard/App` 等。
-- Spotlight 毛玻璃 / vibrancy；daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
+- daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
 - docs 目录图；评估 `cargo fmt` / `clippy` 门禁。
 
 ## 8. 文档索引

@@ -42,6 +42,15 @@ assert(!read("web/src/panel/App.svelte").includes("Titlebar"), "App has no Title
 assert(read("web/src/panel/App.svelte").includes("SearchBar"), "hero SearchBar");
 assert(read("web/src/panel/components/Footer.svelte").includes("btn-settings"), "footer settings");
 assert(read("web/src/panel/components/Footer.svelte").includes("btn-wizard"), "footer wizard");
+assert(
+  read("src-tauri/tauri.conf.json").includes('"transparent": true'),
+  "spotlight transparent for vibrancy"
+);
+assert(
+  read("src-tauri/src/lib.rs").includes("apply_spotlight_vibrancy") ||
+    read("src-tauri/Cargo.toml").includes("window-vibrancy"),
+  "vibrancy wiring"
+);
 assert(existsSync(join(root, "web/src/panel/components/HistoryTab.svelte")), "HistoryTab");
 assert(existsSync(join(root, "web/src/panel/components/CreateTab.svelte")), "CreateTab");
 assert(read("CHANGELOG.md").includes("纯 Spotlight"), "CHANGELOG pure chrome");
