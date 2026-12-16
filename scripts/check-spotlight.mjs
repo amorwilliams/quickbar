@@ -548,6 +548,66 @@ try {
         }
         return rows;
       }
+      if (cmd === "search_history") {
+        const q = String(args?.query || "").trim().toLowerCase();
+        if (!q) {
+          return {
+            items: Array.from({ length: 8 }, (_, i) => ({
+              toolId: "system",
+              actionId: i % 2 === 0 ? "mute" : "unmute",
+              ok: true,
+              durationMs: 12 + i,
+              source: "panel",
+              tsEnd: 1_700_000_000 + i,
+              matchKind: "recent",
+              score: 0,
+              occurrences: 1,
+            })),
+            provider: "none",
+            degraded: false,
+            totalIndexed: 0,
+          };
+        }
+        const cleanHit = q.includes("清理") || q.includes("clean") || q.includes("缓存");
+        const muteHit = q.includes("静音") || q.includes("mute");
+        const items = [];
+        if (cleanHit) {
+          items.push({
+            toolId: "system",
+            toolName: "系统工具",
+            actionId: "clean",
+            actionLabel: "清理缓存",
+            ok: true,
+            durationMs: 40,
+            source: "panel",
+            tsEnd: 1_700_000_100,
+            matchKind: "semantic",
+            score: 0.81,
+            occurrences: 2,
+          });
+        }
+        if (muteHit || items.length === 0) {
+          items.push({
+            toolId: "system",
+            toolName: "系统工具",
+            actionId: "mute",
+            actionLabel: "静音",
+            ok: true,
+            durationMs: 12,
+            source: "panel",
+            tsEnd: 1_700_000_050,
+            matchKind: cleanHit ? "keyword" : "semantic",
+            score: cleanHit ? 0.62 : 0.77,
+            occurrences: 1,
+          });
+        }
+        return {
+          items,
+          provider: "lexical",
+          degraded: true,
+          totalIndexed: 28,
+        };
+      }
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") {
         queueMicrotask(() => window.__QUICKBAR_EMIT__?.("spotlight-hidden"));
@@ -1661,6 +1721,37 @@ try {
   );
   assert(histScroll.visible, "selected history row should stay in list viewport");
   assert(histScroll.rerunCount === 1, "still only one Enter icon after nav");
+
+  // --- history semantic search ---
+  await page.fill('[data-testid="history-search"]', "上次清理缓存");
+  await page.waitForFunction(
+    () => {
+      const rows = [...document.querySelectorAll('[data-testid="history-row"]')];
+      const badge = document.querySelector('[data-testid="history-semantic-badge"]');
+      const text = rows.map((r) => r.textContent || "").join(" ");
+      return rows.length >= 1 && rows.length <= 5 && !!badge && /清理|clean/i.test(text);
+    },
+    { timeout: 3000 }
+  );
+  const histSem = await page.evaluate(() => ({
+    rows: document.querySelectorAll('[data-testid="history-row"]').length,
+    badge: document.querySelector('[data-testid="history-semantic-badge"]')?.textContent || "",
+    text: [...document.querySelectorAll('[data-testid="history-row"]')]
+      .map((r) => r.textContent || "")
+      .join(" "),
+  }));
+  assert(
+    histSem.rows >= 1 &&
+      histSem.rows <= 5 &&
+      histSem.badge.length > 0 &&
+      /清理|缓存|clean/i.test(histSem.text),
+    `history semantic search should return clean hits + badge, got ${JSON.stringify(histSem)}`
+  );
+  await page.fill('[data-testid="history-search"]', "");
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="history-row"]').length > 5,
+    { timeout: 3000 }
+  );
 
   // --- results list keyboard scroll ---
   await page.keyboard.press("Meta+1");

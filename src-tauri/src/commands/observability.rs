@@ -25,6 +25,18 @@ pub(crate) async fn get_audit_tail(
 }
 
 #[tauri::command]
+pub(crate) async fn search_history(
+    state: State<'_, Arc<AppState>>,
+    query: Option<String>,
+    limit: Option<usize>,
+    since_ts: Option<u64>,
+) -> Result<core::HistorySearchResult, String> {
+    let daemon = state.daemon.clone();
+    let query = query.unwrap_or_default();
+    blocking(move || daemon.search_history(&query, limit, since_ts)).await
+}
+
+#[tauri::command]
 pub(crate) fn open_audit_log() -> Result<String, String> {
     let path = core::audit::audit_path();
     if let Some(parent) = path.parent() {

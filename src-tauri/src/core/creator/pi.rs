@@ -191,10 +191,16 @@ pub fn build_pi_command(
         .path
         .ok_or_else(|| "pi binary not found".to_string())?;
 
+    let related_section = if req.related_tools_summary.trim().is_empty() {
+        None
+    } else {
+        Some(req.related_tools_summary.clone())
+    };
     let hints = PromptHints {
         tool_id: req.tool_id_hint.clone(),
         name: req.name_hint.clone(),
         runtime: req.runtime_pref.clone(),
+        related_tools_section: related_section,
     };
     let assembled = write_prompt_snapshot(
         &req.draft_dir,
@@ -562,6 +568,7 @@ mod tests {
             runtime_pref: Some("bash".into()),
             tool_id_hint: Some("hello".into()),
             name_hint: None,
+            related_tools_summary: String::new(),
             model_provider: model_provider.map(|s| s.to_string()),
             model: model.map(|s| s.to_string()),
             timeout_secs: 180,

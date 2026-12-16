@@ -80,6 +80,8 @@ pub struct CreatorDraftView {
     pub tool_id_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_tools: Vec<crate::core::suggest::RelatedToolContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -156,6 +158,7 @@ impl CreatorService {
         model: Option<String>,
         timeout_secs: Option<u64>,
         retry_errors: Option<String>,
+        related_tools: Vec<crate::core::suggest::RelatedToolContext>,
         ctx: &ProviderContext,
     ) -> Result<CreatorDraftView, String> {
         let provider = self
@@ -191,6 +194,10 @@ impl CreatorService {
         }
         fs::create_dir_all(&draft_dir).map_err(|e| format!("create draft dir: {e}"))?;
 
+        let related_tools_summary = crate::core::suggest::render_related_tools(
+            &related_tools,
+            crate::core::suggest::RELATED_MAX_CHARS,
+        );
         let now = now_secs();
         let cancel = Arc::new(AtomicBool::new(false));
         let view = CreatorDraftView {
@@ -210,6 +217,7 @@ impl CreatorService {
             runtime_pref: runtime_pref.clone(),
             tool_id_hint: tool_id_hint.clone(),
             name_hint: name_hint.clone(),
+            related_tools: related_tools.clone(),
             error: None,
         };
 
@@ -235,6 +243,7 @@ impl CreatorService {
             runtime_pref,
             tool_id_hint,
             name_hint,
+            related_tools_summary,
             model_provider,
             model,
             timeout_secs: timeout_secs.unwrap_or(180),
@@ -339,7 +348,7 @@ impl CreatorService {
         self: &Arc<Self>,
         ctx: &ProviderContext,
     ) -> Result<CreatorDraftView, String> {
-        let (provider, prompt, runtime, id_hint, name_hint, errs) = {
+        let (provider, prompt, runtime, id_hint, name_hint, related, errs) = {
             let guard = self.draft.lock();
             let d = guard.as_ref().ok_or_else(|| "no draft".to_string())?;
             let errs = d
@@ -356,6 +365,7 @@ impl CreatorService {
                 d.view.runtime_pref.clone(),
                 d.view.tool_id_hint.clone(),
                 d.view.name_hint.clone(),
+                d.view.related_tools.clone(),
                 errs,
             )
         };
@@ -368,6 +378,7 @@ impl CreatorService {
             None,
             None,
             Some(errs),
+            related,
             ctx,
         )
     }

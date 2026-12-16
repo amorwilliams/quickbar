@@ -105,6 +105,8 @@ pub struct GenerateRequest {
     pub runtime_pref: Option<String>,
     pub tool_id_hint: Option<String>,
     pub name_hint: Option<String>,
+    /// Rendered related existing tools for prompt injection.
+    pub related_tools_summary: String,
     /// pi `--provider` (defaults to `splash` when unset).
     pub model_provider: Option<String>,
     /// Model id within the provider (e.g. `deepseek-flash` or `local/qwen4-35b-a3b`).

@@ -22,7 +22,10 @@ use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::rotate;
 use crate::core::search::{SearchHit, SearchIndex};
 use crate::core::status::{probe_tool_status, StatusKind, ToolRuntimeStatus};
-use crate::core::suggest::{SemanticIndex, SuggestGate};
+use crate::core::history::{
+    HistoryIndex, HistorySearchQuery, HistorySearchResult, HISTORY_MAX_ROWS,
+};
+use crate::core::suggest::{RelatedToolIndex, SemanticIndex, SuggestGate};
 use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -52,6 +55,8 @@ pub struct Daemon {
     last_action_unix: Mutex<Option<u64>>,
     suggest_gate: SuggestGate,
     semantic_index: RwLock<SemanticIndex>,
+    history_index: RwLock<HistoryIndex>,
+    related_index: RwLock<RelatedToolIndex>,
 }
 
 #[derive(Clone, Serialize)]
@@ -189,6 +194,8 @@ impl Daemon {
             last_action_unix: Mutex::new(None),
             suggest_gate: SuggestGate::new(),
             semantic_index: RwLock::new(SemanticIndex::new()),
+            history_index: RwLock::new(HistoryIndex::new()),
+            related_index: RwLock::new(RelatedToolIndex::new()),
         }
     }
 
@@ -290,6 +297,7 @@ impl Daemon {
             catalog_summary: catalog,
             pinned_top,
             recent_actions: recent,
+            related_tools_summary: String::new(),
         };
         let provider = if target.is_off() {
             None
@@ -298,6 +306,7 @@ impl Daemon {
         };
         let mut llm_calls = 0u32;
         let mut sem = self.semantic_index.write();
+        let mut related = self.related_index.write();
         let hits = run_suggest_pipeline(
             q,
             &tools,
@@ -308,7 +317,9 @@ impl Daemon {
             &req,
             &cancel,
             &mut llm_calls,
+            Some(&mut related),
         )?;
+        drop(related);
         drop(sem);
         let _ = llm_calls;
         self.suggest_gate.put_cached(cache_key, hits.clone());
@@ -415,6 +426,8 @@ impl Daemon {
         }
         prefs.save().map_err(|e| e.to_string())?;
         self.semantic_index.write().invalidate();
+        self.history_index.write().invalidate();
+        self.related_index.write().invalidate();
         Ok(self.refresh_semantic_settings())
     }
 
@@ -430,6 +443,8 @@ impl Daemon {
                 let _ = prefs.save();
             }
             self.semantic_index.write().invalidate();
+            self.history_index.write().invalidate();
+            self.related_index.write().invalidate();
         }
         Ok(result)
     }
@@ -510,6 +525,31 @@ impl Daemon {
         timeout_secs: Option<u64>,
         retry_errors: Option<String>,
     ) -> Result<CreatorDraftView, String> {
+        let ctx = self.creator_provider_context();
+        let status = self
+            .creator
+            .provider_status(provider, &ctx)
+            .ok_or_else(|| format!("unknown provider `{provider}`"))?;
+        if !status.available {
+            let hint = status
+                .hints
+                .first()
+                .map(|h| h.message.clone())
+                .unwrap_or_else(|| "provider unavailable".into());
+            return Err(hint);
+        }
+        let prefs = Prefs::load();
+        let tools = self.registry.read().tools.clone();
+        let related_tools = {
+            let mut related = self.related_index.write();
+            related.related(
+                &tools,
+                &prefs,
+                prompt,
+                crate::core::suggest::RELATED_TOP_K_CREATOR,
+                crate::core::suggest::RELATED_MIN_SCORE,
+            )
+        };
         self.creator.start_generate(
             provider,
             prompt,
@@ -519,7 +559,8 @@ impl Daemon {
             model,
             timeout_secs,
             retry_errors,
-            &self.creator_provider_context(),
+            related_tools,
+            &ctx,
         )
     }
 
@@ -565,6 +606,8 @@ impl Daemon {
         }
         {
             self.semantic_index.write().invalidate();
+            self.history_index.write().invalidate();
+            self.related_index.write().invalidate();
         }
         *self.registry.write() = reg;
         Ok(())
@@ -1024,8 +1067,35 @@ impl Daemon {
         audit::tail(limit)
     }
 
+    pub fn search_history(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        since_ts: Option<u64>,
+    ) -> Result<HistorySearchResult, String> {
+        let prefs = Prefs::load();
+        let limit = limit.unwrap_or(20).clamp(1, 100);
+        let q = HistorySearchQuery {
+            query: query.to_string(),
+            limit,
+            since_ts,
+            until_ts: None,
+        };
+        if query.trim().is_empty() {
+            let records = audit::tail_records(limit)?;
+            let tools = self.registry.read().tools.clone();
+            let mut index = self.history_index.write();
+            return Ok(index.search(&records, &tools, &prefs, &q));
+        }
+        let records = audit::tail_records(HISTORY_MAX_ROWS)?;
+        let tools = self.registry.read().tools.clone();
+        let mut index = self.history_index.write();
+        Ok(index.search(&records, &tools, &prefs, &q))
+    }
+
     pub fn audit_clear(&self) -> Result<(), String> {
         audit::clear()?;
+        self.history_index.write().invalidate();
         logging::info("audit_cleared", json!({}));
         Ok(())
     }

@@ -89,6 +89,9 @@
   - prefs：`semantic_rerank`（默认 true）、`embedding_model` / `embedding_keep_alive`（可选，默认 keep_alive=`30m`）；旧配置兼容。
   - **Ollama 自动拉起**：语义探测/重建/预热/设置「重新检测」时若 11434 不可达，detached `ollama serve`（enriched PATH；日志 `logs/ollama.log`；短超时；单飞）；不关闭已有进程；无二进制则 lexical。
   - **不擅自下载**：仅设置页用户点击「下载」才 `ollama pull`（校验模型名）；推荐 `qwen3-embedding:0.6b`（约 639MB）与 `bge-m3`。
+- **历史语义搜索**：只索引 `audit.jsonl` 尾部最近 400 条（内存，按条目向量缓存，不落盘）；复用 EmbeddingProvider；空查询返回最近记录；关键字命中不受语义阈值丢弃；按 `(tool,action,model)` 聚合；不索引 `args_summary`/permissions；正文只走本地 Ollama，不进远程 LLM。
+- **Tool RAG（联想 / 创建）**：`RelatedToolIndex` 仅用工具安全元数据；只在联想阶段 3（确认调 LLM）与创建 provider 可用时检索 top-k；写入 SuggestRequest / creator prompt；Ollama 不可用自动 lexical；不破坏阶段 1/2 短路。
+- **公共 embed 模块**：Ollama/embedding/打分从 `suggest/semantic` 提到 `core/embed/`，供 SemanticIndex、HistoryIndex、RelatedToolIndex 共用；`semantic` 仅保留索引与管线，并兼容 re-export。
 
 ### 后续
 

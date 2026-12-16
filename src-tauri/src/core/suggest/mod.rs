@@ -4,6 +4,7 @@ mod catalog;
 mod gate;
 mod http;
 mod pi_cli;
+mod related;
 pub mod semantic;
 mod splash;
 mod target;
@@ -12,6 +13,10 @@ pub use catalog::{list_suggestion_models, provider_for_target};
 pub use gate::SuggestGate;
 pub use http::HttpSuggestionProvider;
 pub use pi_cli::PiSuggestionProvider;
+pub use related::{
+    render_related_tools, RelatedToolContext, RelatedToolIndex, RELATED_MAX_CHARS,
+    RELATED_MIN_SCORE, RELATED_TOP_K, RELATED_TOP_K_CREATOR,
+};
 pub use semantic::{
     ensure_running, has_strong_index_hit, looks_like_create_intent, pull_model,
     recommended_models, run_suggest_pipeline, semantic_rerank_enabled, semantic_settings_view,
@@ -78,12 +83,32 @@ pub struct SuggestionCandidate {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SuggestRequest {
     pub query: String,
     pub catalog_summary: String,
     pub pinned_top: Vec<String>,
     pub recent_actions: Vec<String>,
+    /// Injected only for stage-3 LLM calls (tool RAG summary).
+    pub related_tools_summary: String,
+}
+
+/// Shared user message for SuggestionProvider backends.
+pub fn build_suggest_user_message(request: &SuggestRequest) -> String {
+    let mut parts = vec![
+        format!("## Query\n{}", request.query),
+        format!("## Catalog\n{}", request.catalog_summary),
+        format!("## Pinned / frequent\n{}", request.pinned_top.join(", ")),
+        format!("## Recent\n{}", request.recent_actions.join(", ")),
+    ];
+    let related = request.related_tools_summary.trim();
+    if !related.is_empty() {
+        parts.push(format!(
+            "## Related tools (semantic retrieval)\n{related}\nUse these existing tools first when they already cover the request; avoid proposing a duplicate new tool."
+        ));
+    }
+    parts.push("Return a JSON array only.".into());
+    parts.join("\n\n")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -14,6 +14,8 @@ pub struct PromptHints {
     pub tool_id: Option<String>,
     pub name: Option<String>,
     pub runtime: Option<String>,
+    /// Pre-rendered related tools section (empty → omit paragraph body).
+    pub related_tools_section: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +114,12 @@ pub fn write_prompt_snapshot(
     let tool_id = hints.tool_id.as_deref().unwrap_or("(none)");
     let name = hints.name.as_deref().unwrap_or("(none)");
     let user_request = user_request.trim();
+    let related_tools_section = hints
+        .related_tools_section
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
 
     let text = apply_placeholders(
         &system,
@@ -123,6 +131,7 @@ pub fn write_prompt_snapshot(
             ("tool_id", tool_id),
             ("name", name),
             ("user_request", user_request),
+            ("related_tools_section", related_tools_section),
             ("errors_section", &errors_section),
         ],
     );
@@ -237,6 +246,9 @@ mod tests {
             tool_id: Some("hello".into()),
             name: Some("Hello".into()),
             runtime: Some("bash".into()),
+            related_tools_section: Some(
+                "- system 系统工具 [actions: clean(清理缓存)] — 清理".into(),
+            ),
         };
         let assembled = write_prompt_snapshot(
             &root,
@@ -250,6 +262,17 @@ mod tests {
         assert!(assembled.text.contains("make a hello tool"));
         assert!(assembled.text.contains("entry not found"));
         assert!(assembled.text.contains("bash"));
+        assert!(assembled.text.contains("## Related existing tools"));
+        assert!(assembled.text.contains("system"));
+        let empty_related = PromptHints {
+            related_tools_section: None,
+            ..Default::default()
+        };
+        let empty_snap =
+            write_prompt_snapshot(&root.join("empty"), "x", None, &empty_related).unwrap();
+        assert!(empty_snap.text.contains("## Related existing tools"));
+        // Empty placeholder should not leave a tool id dangling.
+        assert!(!empty_snap.text.contains("- system"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
