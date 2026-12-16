@@ -99,7 +99,7 @@
 
 <style>
   .search-hero {
-    /* Symmetric inset: room for capsule shadow without a blank hints band. */
+    /* Symmetric inset around the capsule (no outer drop-shadow — avoids window-edge crop). */
     padding: 8px 12px;
     flex-shrink: 0;
   }
@@ -112,19 +112,19 @@
     /* Translucent tint so native NSVisualEffectView can show through. */
     background: color-mix(in srgb, var(--surface) 72%, transparent);
     border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    /* No outer drop-shadow: clips to a dark rectangular window frame. */
+    box-shadow: none;
     transition:
       background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
       box-shadow var(--dur-fast) var(--ease-out);
   }
   .search-capsule:focus-within {
     background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+    /* Inset-only focus — never an outer shadow that fills the window margin. */
     box-shadow:
       inset 0 0 0 1px var(--accent-border),
-      var(--focus-ring),
-      0 10px 32px rgba(0, 0, 0, 0.28);
+      var(--focus-ring);
   }
   .search-icon {
     position: absolute;

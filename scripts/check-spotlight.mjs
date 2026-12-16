@@ -76,6 +76,19 @@ assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.m
   assert(/\.panel-shell[\s\S]*?background:\s*transparent/.test(app), "shell transparent");
   assert(/\.panel-shell[\s\S]*?border:\s*0/.test(app), "shell no outer border");
   assert(app.includes("spotlight-body"), "body panel under capsule");
+  assert(
+    /\.spotlight-body[\s\S]*?box-shadow:\s*none/.test(app),
+    "body must not use outer box-shadow (window-edge crop)"
+  );
+  assert(
+    !/\.spotlight-body[\s\S]*?box-shadow:\s*var\(--shadow-spotlight/.test(app),
+    "body must not use --shadow-spotlight"
+  );
+  assert(
+    /\.search-capsule[\s\S]*?box-shadow:\s*none/.test(bar),
+    "capsule must not use outer box-shadow"
+  );
+  assert(!bar.includes("0 10px 32px"), "capsule must not keep drop-shadow blur");
 }
 console.log("PASS spotlight static collapsed + action search");
 
@@ -407,7 +420,37 @@ try {
     `body should have equal 16px corners, got ${bodyChrome.radius}`
   );
   assert(bodyChrome.padBottom >= 10, `body bottom padding, got ${bodyChrome.padBottom}`);
-  assert(bodyChrome.marginBottom >= 6, `body bottom margin for shadow, got ${bodyChrome.marginBottom}`);
+  assert(bodyChrome.marginBottom >= 6, `body bottom margin for radius inset, got ${bodyChrome.marginBottom}`);
+  const noOuterShadow = await page.evaluate(() => {
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const cap = document.querySelector(".search-capsule");
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    // Reject outer drop-shadows (blur that paints outside the box). Inset focus rings OK.
+    const hasOuterDrop = (el) => {
+      if (!el) return true;
+      const s = getComputedStyle(el).boxShadow;
+      if (!s || s === "none") return false;
+      // Each shadow: optional "inset", then lengths; blur>0 without inset = outer drop.
+      return s.split(/,(?![^(]*\))/).some((part) => {
+        const p = part.trim();
+        if (/\binset\b/i.test(p)) return false;
+        const nums = [...p.matchAll(/-?\d+(?:\.\d+)?px/g)].map((m) => Number.parseFloat(m[0]));
+        // x y blur [spread]
+        const blur = nums[2] ?? 0;
+        return blur > 0;
+      });
+    };
+    return {
+      bodyOuter: hasOuterDrop(body),
+      capOuter: hasOuterDrop(cap),
+      shellOuter: hasOuterDrop(shell),
+      bodyShadow: body ? getComputedStyle(body).boxShadow : null,
+      capShadow: cap ? getComputedStyle(cap).boxShadow : null,
+    };
+  });
+  assert(!noOuterShadow.bodyOuter, `body must not have outer drop-shadow, got ${noOuterShadow.bodyShadow}`);
+  assert(!noOuterShadow.capOuter, `capsule must not have outer drop-shadow, got ${noOuterShadow.capShadow}`);
+  assert(!noOuterShadow.shellOuter, "shell must not have outer drop-shadow");
   // Shaped glass sync: expanded should report capsule + body frames.
   await page.waitForFunction(() => (window.__QUICKBAR_GLASS_LOG__ || []).some((g) => g?.body));
   const glassExpanded = await page.evaluate(() => {

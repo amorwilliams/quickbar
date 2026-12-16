@@ -531,7 +531,7 @@
   .spotlight-body {
     flex: 1 1 auto;
     min-height: 0;
-    /* Transparent inset so bottom radius + shadow are not clipped by the window. */
+    /* Transparent inset so bottom radius is not clipped by the window edge. */
     margin: 8px;
     padding: 4px 0 12px;
     display: flex;
@@ -541,7 +541,8 @@
     background: var(--bg-spotlight, var(--bg));
     border-radius: 16px;
     border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-    box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
+    /* No outer box-shadow: large shadows clip at the window rect and look like a dark square frame. */
+    box-shadow: none;
   }
   /* Native shaped vibrancy paints desktop blur; drop the CSS tint wash. */
   :global(html[data-native-glass="1"]) .spotlight-body {
