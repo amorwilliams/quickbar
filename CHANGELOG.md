@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+0.3.1 之后的展开动画与 debug 体验修补：
+
+- **高度动画**：工具卡片 / 分组展开收起用 `svelte/motion` tweened 驱动高度，并与 `resize_panel` 逐帧同步，避免裁切与二次跳动。
+- **无闪白**：面板窗口与 webview 原生 `backgroundColor` / `set_background_color` 设为 `#15171c`（与 `--bg` 一致）；HTML/`#app` 提前深色底，resize 增长不再露白。
+- **Debug / Vite**：`vite` `server.host` 绑定 `127.0.0.1`，与 `tauri.devUrl` 对齐；README 补充 debug 运行（`npm run dev:web` + `cargo build --bin quickbar-app`，不打包）。
+
 ## 0.3.1
 
 0.3.0 之后的体验与发布修补：

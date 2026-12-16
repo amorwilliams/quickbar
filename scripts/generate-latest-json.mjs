@@ -4,7 +4,7 @@
  *
  * Usage:
  *   node scripts/generate-latest-json.mjs \
- *     --version 0.3.1 \
+ *     --version 0.3.2 \
  *     --notes "..." \
  *     --platform darwin-aarch64 \
  *     --url https://github.com/.../Quickbar.app.tar.gz \
