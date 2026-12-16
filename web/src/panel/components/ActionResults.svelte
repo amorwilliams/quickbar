@@ -47,9 +47,17 @@
       </span>
       <span class="main">
         <span class="label">{hit.label}</span>
-        <span class="sub">{hit.toolName || hit.toolId}</span>
+        <span class="sub">
+          {#if hit.source === "ai" || hit.kind === "ai_suggest"}
+            <span class="ai-tag" data-testid="ai-suggest-tag">AI 建议</span>
+          {/if}
+          {hit.toolName || hit.toolId}
+          {#if hit.statusText && (hit.source === "ai" || hit.kind === "ai_suggest")}
+            · {hit.statusText}
+          {/if}
+        </span>
       </span>
-      {#if hit.statusKind}
+      {#if hit.statusKind && hit.statusKind !== "ai"}
         <span class="dot {hit.statusKind}" title={hit.statusText || ""}></span>
       {/if}
     </button>
@@ -148,6 +156,15 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .ai-tag {
+    display: inline-block;
+    margin-right: 4px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 10px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
   .dot {
     width: 7px;

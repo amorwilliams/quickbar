@@ -21,6 +21,50 @@ pub(crate) async fn list_tools(state: State<'_, Arc<AppState>>) -> Result<Vec<To
 }
 
 #[tauri::command]
+pub(crate) async fn search_tools(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<core::SearchHit>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.search_tools(&query, limit))).await
+}
+
+#[tauri::command]
+pub(crate) async fn suggest_tools(
+    state: State<'_, Arc<AppState>>,
+    query: String,
+) -> Result<Vec<core::SuggestionCandidate>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.suggest_tools(&query)).await
+}
+
+#[tauri::command]
+pub(crate) async fn get_ai_suggestions(
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.get_ai_suggestions())).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_ai_suggestions(
+    state: State<'_, Arc<AppState>>,
+    provider: String,
+) -> Result<String, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.set_ai_suggestions(&provider)).await
+}
+
+#[tauri::command]
+pub(crate) async fn suggestion_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::SuggestionProviderStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.suggestion_provider_status())).await
+}
+
+#[tauri::command]
 pub(crate) async fn get_tool_status(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,

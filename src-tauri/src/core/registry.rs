@@ -94,6 +94,15 @@ pub struct ToolAction {
     /// Per-action timeout seconds (overrides tool.timeout).
     #[serde(default)]
     pub timeout: Option<u64>,
+    /// Optional search blurb for action-level indexing.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Extra search tokens (not shown in UI).
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Alternate names for search (e.g. English aliases).
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 /// Discovered or declared Splash model profile.
@@ -169,6 +178,15 @@ pub struct Tool {
     /// Default script timeout seconds (default 30).
     #[serde(default)]
     pub timeout: Option<u64>,
+    /// Optional tool blurb for SearchIndex / docs.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Extra search tokens (not shown in UI).
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Alternate names for search.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// Source YAML path (filled after load).
     #[serde(skip)]
     pub source_path: Option<PathBuf>,

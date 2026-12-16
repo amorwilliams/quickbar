@@ -522,6 +522,9 @@ mod tests {
             served_aliases: Default::default(),
             actions: vec![],
             status: None,
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
             source_path: Some(dir.join("tool.yaml")),
             source: Default::default(),
             runtime: Some(runtime),
@@ -585,7 +588,11 @@ mod tests {
             args: vec![],
             confirm: false,
             timeout: None,
-        };
+        
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+};
         let result = run_action(&tool, &action).expect("run");
         assert!(result.ok);
         assert_eq!(result.message, "hello");
@@ -613,7 +620,11 @@ mod tests {
             args: vec![],
             confirm: false,
             timeout: None,
-        };
+        
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+};
         let err = run_action(&tool, &action).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("boom") || msg.contains("exit 2"), "{msg}");
@@ -639,7 +650,11 @@ mod tests {
             args: vec![],
             confirm: false,
             timeout: Some(1),
-        };
+        
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+};
         let err = run_action(&tool, &action).unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");
         let _ = fs::remove_dir_all(&dir);

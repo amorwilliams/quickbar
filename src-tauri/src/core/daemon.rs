@@ -20,11 +20,13 @@ use crate::core::creator::{
 use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult, ToolsDirsView};
 use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::rotate;
+use crate::core::search::{SearchHit, SearchIndex};
 use crate::core::status::{probe_tool_status, StatusKind, ToolRuntimeStatus};
 use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -34,6 +36,7 @@ pub type NotifyFn = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Daemon {
     pub registry: RwLock<ToolRegistry>,
+    pub search_index: RwLock<SearchIndex>,
     pub runner: ActionRunner,
     pub tools_paths: ToolsPaths,
     /// Legacy alias: builtin or QUICKBAR_TOOLS override directory.
@@ -155,8 +158,11 @@ impl Daemon {
                 "builtin": tools_paths.builtin_dir.display().to_string(),
             }),
         );
+        let mut search_index = SearchIndex::new();
+        Self::fill_search_index(&mut search_index, &registry.tools);
         Self {
             registry: RwLock::new(registry),
+            search_index: RwLock::new(search_index),
             runner: ActionRunner::new(),
             tools_paths,
             tools_dir,
@@ -169,6 +175,120 @@ impl Daemon {
             actions_denied: AtomicU64::new(0),
             last_action_unix: Mutex::new(None),
         }
+    }
+
+    fn fill_search_index(index: &mut SearchIndex, tools: &[Tool]) {
+        let mut extra: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for tool in tools {
+            if let Ok(models) = plugin::runtime().list_models(tool) {
+                let rows: Vec<(String, String)> = models
+                    .into_iter()
+                    .map(|m| (m.id, m.label))
+                    .collect();
+                if !rows.is_empty() {
+                    extra.insert(tool.id.clone(), rows);
+                }
+            }
+        }
+        index.rebuild(tools, &extra);
+    }
+
+    pub fn search_tools(&self, query: &str, limit: Option<usize>) -> Vec<SearchHit> {
+        let limit = limit.unwrap_or(40).min(100);
+        let prefs = Prefs::load();
+        let statuses: HashMap<String, ToolRuntimeStatus> = {
+            let reg = self.registry.read();
+            reg.tools
+                .iter()
+                .map(|t| (t.id.clone(), probe_tool_status(t)))
+                .collect()
+        };
+        self.search_index
+            .read()
+            .search(query, limit, &prefs, &statuses)
+    }
+
+    pub fn suggest_tools(
+        &self,
+        query: &str,
+    ) -> Result<Vec<crate::core::suggest::SuggestionCandidate>, String> {
+        use crate::core::suggest::{
+            catalog_summary, cancel_flag, resolved_provider, validate_candidates,
+            SuggestionProvider, SuggestionProviderId, SuggestRequest, SplashSuggestionProvider,
+        };
+        let prefs = Prefs::load();
+        if resolved_provider(&prefs) != SuggestionProviderId::Splash {
+            return Ok(vec![]);
+        }
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(vec![]);
+        }
+        let (tools, pinned_top) = {
+            let reg = self.registry.read();
+            let pinned = prefs.pinned.iter().take(8).cloned().collect::<Vec<_>>();
+            (reg.tools.clone(), pinned)
+        };
+        let recent: Vec<String> = audit::tail(12)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| {
+                let tool = r.get("tool_id").or_else(|| r.get("toolId"))?.as_str()?;
+                let action = r.get("action_id").or_else(|| r.get("actionId"))?.as_str()?;
+                let outcome = r.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+                if outcome == "ok" || outcome.is_empty() {
+                    Some(format!("{tool}/{action}"))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let req = SuggestRequest {
+            query: q.to_string(),
+            catalog_summary: catalog_summary(&tools, 24),
+            pinned_top,
+            recent_actions: recent,
+        };
+        let provider = SplashSuggestionProvider::default();
+        let st = provider.status();
+        if !st.available {
+            return Ok(vec![]);
+        }
+        let cancel = cancel_flag();
+        let raw = provider.suggest(&req, &cancel)?;
+        Ok(validate_candidates(&tools, raw))
+    }
+
+    pub fn suggestion_provider_status(
+        &self,
+    ) -> crate::core::suggest::SuggestionProviderStatus {
+        use crate::core::suggest::{
+            resolved_provider, SuggestionProvider, SuggestionProviderId, SplashSuggestionProvider,
+        };
+        let prefs = Prefs::load();
+        match resolved_provider(&prefs) {
+            SuggestionProviderId::Off => crate::core::suggest::SuggestionProviderStatus {
+                id: "off".into(),
+                display_name: "关闭".into(),
+                available: true,
+                detail: Some("AI 建议已关闭".into()),
+            },
+            SuggestionProviderId::Splash => SplashSuggestionProvider::default().status(),
+        }
+    }
+
+    pub fn get_ai_suggestions(&self) -> String {
+        use crate::core::suggest::resolved_provider;
+        resolved_provider(&Prefs::load()).as_str().to_string()
+    }
+
+    pub fn set_ai_suggestions(&self, provider: &str) -> Result<String, String> {
+        use crate::core::suggest::SuggestionProviderId;
+        let id = SuggestionProviderId::parse(provider);
+        let mut prefs = Prefs::load();
+        prefs.ai_suggestions = Some(id.as_str().to_string());
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(id.as_str().to_string())
     }
 
     pub fn creator_provider_context(&self) -> ProviderContext {
@@ -269,6 +389,10 @@ impl Daemon {
 
     pub fn reload_registry(&self) -> Result<(), String> {
         let reg = load_tools_merged(&self.tools_paths).map_err(|e| e.to_string())?;
+        {
+            let mut index = self.search_index.write();
+            Self::fill_search_index(&mut index, &reg.tools);
+        }
         *self.registry.write() = reg;
         Ok(())
     }
@@ -809,6 +933,7 @@ impl Daemon {
             wizard_completed: None,
             theme: None,
             creator_shortcut: None,
+            ai_suggestions: None,
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();

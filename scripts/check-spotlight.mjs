@@ -128,6 +128,14 @@ try {
       window.__QUICKBAR_INVOKES__ = window.__QUICKBAR_INVOKES__ || [];
       window.__QUICKBAR_INVOKES__.push({ cmd, args });
       if (cmd === "list_tools") return tools;
+      if (cmd === "search_tools") {
+        // Let the panel fall back to local ranking when mock returns null.
+        return null;
+      }
+      if (cmd === "suggest_tools") return [];
+      if (cmd === "get_ai_suggestions") return "off";
+      if (cmd === "suggestion_status")
+        return { id: "off", displayName: "关闭", available: true };
       if (cmd === "get_tool_status") return [];
       if (cmd === "get_app_version") return "0.4.0";
       if (cmd === "get_theme")

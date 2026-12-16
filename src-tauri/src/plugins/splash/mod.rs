@@ -1303,6 +1303,9 @@ mod discover_cache_tests {
             entry: None,
             permissions: None,
             timeout: None,
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
             source_path: None,
             source: Default::default(),
         }

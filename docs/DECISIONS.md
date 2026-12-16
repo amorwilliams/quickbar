@@ -59,6 +59,8 @@
 
 - 主窗口改为 Spotlight 三 tab；移除旧 panel 贴边与独立 creator 窗口。
 - 版本 **0.4.0**；本仓库推送 / tag 仍由主人执行。
+- **SearchIndex**：daemon 内存索引 + `search_tools` IPC/Tauri/CLI；Spotlight 动作候选走后端。
+- **检索建议**：ghost text + 本地历史；可选 `SuggestionProvider`（默认 off，本地 Splash）；模型只建议不执行。
 
 ### 后续
 

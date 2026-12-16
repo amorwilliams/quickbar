@@ -400,6 +400,11 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::list_tools,
+            commands::search_tools,
+            commands::suggest_tools,
+            commands::get_ai_suggestions,
+            commands::set_ai_suggestions,
+            commands::suggestion_status,
             commands::get_tool_status,
             commands::run_tool_action,
             commands::list_splash_models,

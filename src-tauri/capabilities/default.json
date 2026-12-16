@@ -21,6 +21,8 @@
     "dialog:default",
     "updater:default",
     "allow-list-tools",
+    "allow-search-tools",
+    "allow-suggest-tools",
     "allow-get-tool-status",
     "allow-run-tool-action",
     "allow-list-splash-models",

@@ -16,6 +16,70 @@ pub fn list(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
     Ok(())
 }
 
+pub fn suggest(cli: &Cli, client: &ApiClient, query: &str) -> Result<(), ApiError> {
+    let v = client.call("suggest_tools", json!({ "query": query }))?;
+    if cli.json {
+        println!("{}", pretty(&v));
+    } else if let Some(arr) = v.as_array() {
+        if arr.is_empty() {
+            println!("(no suggestions — enable AI suggestions / start Splash)");
+        } else {
+            for hit in arr {
+                let kind = hit.get("kind").and_then(|x| x.as_str()).unwrap_or("?");
+                let label = hit.get("label").and_then(|x| x.as_str()).unwrap_or("?");
+                let tool = hit.get("toolId").or_else(|| hit.get("tool_id")).and_then(|x| x.as_str()).unwrap_or("");
+                let action = hit.get("actionId").or_else(|| hit.get("action_id")).and_then(|x| x.as_str()).unwrap_or("");
+                let conf = hit.get("confidence").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let reason = hit.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+                if tool.is_empty() {
+                    println!("[{kind}] {label}  ({conf:.2}) {reason}");
+                } else {
+                    println!("[{kind}] {label}  {tool}/{action}  ({conf:.2}) {reason}");
+                }
+            }
+        }
+    } else {
+        println!("{}", pretty(&v));
+    }
+    Ok(())
+}
+
+pub fn search(cli: &Cli, client: &ApiClient, query: &str, limit: usize) -> Result<(), ApiError> {
+    let v = client.call("search_tools", json!({ "query": query, "limit": limit }))?;
+    if cli.json {
+        println!("{}", pretty(&v));
+    } else if let Some(arr) = v.as_array() {
+        if arr.is_empty() {
+            println!("(no matches)");
+        } else {
+            for hit in arr {
+                let label = hit.get("label").and_then(|x| x.as_str()).unwrap_or("?");
+                let tool = hit.get("toolName").or_else(|| hit.get("tool_name")).and_then(|x| x.as_str()).unwrap_or("");
+                let action = hit.get("actionId").or_else(|| hit.get("action_id")).and_then(|x| x.as_str()).unwrap_or("");
+                let model = hit
+                    .get("modelId")
+                    .or_else(|| hit.get("model_id"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                let score = hit.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let kind = hit
+                    .get("matchKind")
+                    .or_else(|| hit.get("match_kind"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                if model.is_empty() {
+                    println!("{label:<24} {tool}/{action}  ({kind} {score:.1})");
+                } else {
+                    println!("{label:<24} {tool}/{action}:{model}  ({kind} {score:.1})");
+                }
+            }
+        }
+    } else {
+        println!("{}", pretty(&v));
+    }
+    Ok(())
+}
+
 pub fn status(cli: &Cli, client: &ApiClient, tool: &Option<String>) -> Result<(), ApiError> {
     let params = match tool {
         Some(id) => json!({ "tool": id }),

@@ -149,6 +149,36 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
     match method {
         "ping" => Ok(json!({ "service": "quickbar" })),
         "list_tools" => ser(daemon.list_tools()),
+        "search_tools" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let limit = params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize);
+            ser(daemon.search_tools(query, limit))
+        }
+        "suggest_tools" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.suggest_tools(query)?)
+        }
+        "ai_suggestions_get" | "get_ai_suggestions" => ser(daemon.get_ai_suggestions()),
+        "ai_suggestions_set" | "set_ai_suggestions" => {
+            let provider = params
+                .get("provider")
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("off");
+            ser(daemon.set_ai_suggestions(provider)?)
+        }
+        "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "status" => {
             let tool = params
                 .get("tool")

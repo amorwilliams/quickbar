@@ -216,7 +216,10 @@ ToolPlugin（调度面；各后端实现）
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
 | `web/src/panel/` | 纯 Spotlight（折叠搜索 → 动作级结果 → 完整三 tab；无标题栏） |
-| `web/src/panel/lib/actionSearch.ts` | 动作级检索评分与 AI 创建兜底启发式 |
+| `core/search/` | 内存 SearchIndex（YAML description/keywords/aliases；拼音首字母；pin/usage/status 查询时叠加） |
+| `core/suggest/` | SuggestionProvider（Splash HTTP 意图建议；校验 tool/action；默认关闭） |
+| `web/src/panel/lib/actionSearch.ts` | 前端本地兜底评分 + AI 创建启发式；正式候选走 `search_tools` |
+| `web/src/panel/lib/searchHistory.ts` | 本地查询历史（ghost 补全源） |
 | `web/src/creator/` | 创建 tab / 调试用 `creator.html` |
 | `tools/splash.yaml` | Splash 插件清单 |
 | `tools/{test,system,links}/` | 脚本插件（可 seed） |

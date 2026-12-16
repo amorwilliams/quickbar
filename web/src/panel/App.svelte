@@ -138,6 +138,7 @@
       if (showAiCreate) goCreateWithQuery();
       return;
     }
+    panel.recordSearchHistory(panel.searchQuery);
     void panel.onAction(hit.toolId, hit.actionId, hit.model);
   }
 
@@ -320,7 +321,10 @@
   data-tab={activeTab}
   data-mode={shellMode}
 >
-  <SearchBar oninput={onSearchInput} />
+  <SearchBar
+    oninput={onSearchInput}
+    onacceptghost={() => goCreateWithQuery()}
+  />
 
   {#if shellMode === "collapsed"}
     <div class="spotlight-hints" data-testid="spotlight-hints">
@@ -348,7 +352,10 @@
         resultsFocus = i;
         clampResultsFocus();
       }}
-      onrun={(hit) => void panel.onAction(hit.toolId, hit.actionId, hit.model)}
+      onrun={(hit) => {
+        panel.recordSearchHistory(panel.searchQuery);
+        void panel.onAction(hit.toolId, hit.actionId, hit.model);
+      }}
       oncreate={() => goCreateWithQuery()}
     />
   {/if}

@@ -7,16 +7,24 @@ type: script
 runtime: bash
 entry: ./run.sh
 timeout: 30
+description: macOS 系统快捷操作（音量、终端、活动监视器）
+keywords: [system, volume, mac]
+aliases: [sys]
 actions:
   - id: mute
     label: 静音
     args: ["mute"]
+    keywords: [mute, volume, quiet]
+    aliases: [quiet]
   - id: unmute
     label: 取消静音
     args: ["unmute"]
+    keywords: [unmute, volume]
   - id: activity-monitor
     label: 活动监视器
     args: ["activity-monitor"]
+    aliases: [activity]
   - id: terminal
     label: 打开终端
     args: ["terminal"]
+    aliases: [term, iterm]

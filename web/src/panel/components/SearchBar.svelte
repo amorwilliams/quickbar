@@ -4,8 +4,10 @@
 
   let {
     oninput,
+    onacceptghost,
   }: {
     oninput?: (value: string) => void;
+    onacceptghost?: () => void;
   } = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
@@ -13,6 +15,12 @@
   $effect(() => {
     panel.bindElements(document.getElementById("tool-list"), inputEl);
   });
+
+  const ghostVisible = $derived(
+    !!panel.ghostSuffix &&
+      panel.searchQuery.length > 0 &&
+      !/\s$/.test(panel.searchQuery)
+  );
 </script>
 
 <div class="search-hero" data-testid="search-row">
@@ -20,6 +28,13 @@
     <span class="search-icon" aria-hidden="true">
       <Icon name="search" size={16} />
     </span>
+    {#if ghostVisible}
+      <div class="ghost-layer" aria-hidden="true" data-testid="search-ghost">
+        <span class="ghost-prefix">{panel.searchQuery}</span><span class="ghost-suffix"
+          >{panel.ghostSuffix}</span
+        >
+      </div>
+    {/if}
     <input
       bind:this={inputEl}
       id="search-input"
@@ -35,10 +50,20 @@
         panel.searchQuery = v;
         panel.selectedIndex = 0;
         panel.actionMatchIndex = 0;
+        panel.searchFrozen = false;
+        panel.aiSuggestions = [];
         panel.syncSearchMode({ resetAction: true });
         panel.bump();
         panel.schedulePanelResize();
         oninput?.(v);
+      }}
+      onkeydown={(e) => {
+        if (e.key === "Tab" && panel.ghostSuffix && !e.shiftKey) {
+          e.preventDefault();
+          const kind = panel.ghostKind;
+          const ok = panel.acceptGhost();
+          if (ok && kind === "ai_create") onacceptghost?.();
+        }
       }}
     />
     {#if panel.searchQuery}
@@ -52,6 +77,8 @@
           panel.searchQuery = "";
           panel.selectedIndex = 0;
           panel.actionMatchIndex = 0;
+          panel.searchFrozen = false;
+          panel.aiSuggestions = [];
           panel.syncSearchMode({ resetAction: true });
           panel.bump();
           panel.focusSearch();
@@ -82,8 +109,32 @@
     pointer-events: none;
     display: flex;
     opacity: 0.75;
+    z-index: 2;
+  }
+  .ghost-layer {
+    position: absolute;
+    left: 42px;
+    right: 40px;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    font-size: 16px;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+    white-space: pre;
+    overflow: hidden;
+    z-index: 1;
+  }
+  .ghost-prefix {
+    color: transparent;
+  }
+  .ghost-suffix {
+    color: color-mix(in srgb, var(--muted) 85%, transparent);
   }
   .search-input {
+    position: relative;
+    z-index: 2;
     width: 100%;
     height: 44px;
     border: 0;
@@ -108,6 +159,7 @@
   .clear-btn {
     position: absolute;
     right: 10px;
+    z-index: 3;
     border: 0;
     background: transparent;
     color: var(--muted);

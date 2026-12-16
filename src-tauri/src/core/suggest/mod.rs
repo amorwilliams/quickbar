@@ -1,0 +1,262 @@
+//! AI intent suggestions for Spotlight (async, non-executing).
+
+mod splash;
+
+pub use splash::SplashSuggestionProvider;
+
+use crate::core::prefs::Prefs;
+use crate::core::registry::Tool;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionProviderId {
+    Off,
+    Splash,
+}
+
+impl SuggestionProviderId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Splash => "splash",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "splash" | "local" | "on" => Self::Splash,
+            _ => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionCandidate {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Value>,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SuggestRequest {
+    pub query: String,
+    pub catalog_summary: String,
+    pub pinned_top: Vec<String>,
+    pub recent_actions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionProviderStatus {
+    pub id: String,
+    pub display_name: String,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+pub trait SuggestionProvider: Send + Sync {
+    fn id(&self) -> &str;
+    fn display_name(&self) -> &str;
+    fn status(&self) -> SuggestionProviderStatus;
+    fn suggest(
+        &self,
+        request: &SuggestRequest,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Vec<SuggestionCandidate>, String>;
+}
+
+/// Build a short catalog summary for the model (no secrets).
+pub fn catalog_summary(tools: &[Tool], limit_tools: usize) -> String {
+    let mut lines = Vec::new();
+    for tool in tools.iter().take(limit_tools) {
+        let mut acts: Vec<String> = tool
+            .actions
+            .iter()
+            .filter(|a| a.id != "start")
+            .take(8)
+            .map(|a| format!("{}({})", a.id, a.label))
+            .collect();
+        for m in tool.models.iter().take(4) {
+            acts.push(format!("start:{}({})", m.id, m.label));
+        }
+        lines.push(format!(
+            "- {} [{}]: {}",
+            tool.id,
+            tool.name,
+            acts.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn validate_candidates(
+    tools: &[Tool],
+    raw: Vec<SuggestionCandidate>,
+) -> Vec<SuggestionCandidate> {
+    let mut out = Vec::new();
+    for mut c in raw {
+        let kind = c.kind.trim().to_ascii_lowercase();
+        c.kind = kind.clone();
+        match kind.as_str() {
+            "create_tool" => {
+                if c.label.trim().is_empty() {
+                    c.label = "用 AI 创建工具".into();
+                }
+                out.push(c);
+            }
+            "run_action" | "fill_args" => {
+                let Some(tid) = c.tool_id.as_deref() else {
+                    continue;
+                };
+                let Some(tool) = tools.iter().find(|t| t.id == tid) else {
+                    continue;
+                };
+                let aid = c.action_id.as_deref().unwrap_or("");
+                if aid.is_empty() {
+                    continue;
+                }
+                let ok_action = tool.actions.iter().any(|a| a.id == aid)
+                    || (aid == "start" && (c.model_id.is_some() || !tool.models.is_empty()));
+                if !ok_action {
+                    continue;
+                }
+                if let Some(mid) = c.model_id.as_deref() {
+                    if !tool.models.iter().any(|m| m.id == mid) && aid == "start" {
+                        // Allow served aliases / runtime models not in static YAML.
+                    }
+                }
+                if c.label.trim().is_empty() {
+                    c.label = format!("{}/{}", tool.name, aid);
+                }
+                out.push(c);
+            }
+            _ => continue,
+        }
+    }
+    out
+}
+
+pub fn resolved_provider(prefs: &Prefs) -> SuggestionProviderId {
+    match prefs.ai_suggestions.as_deref() {
+        Some(s) => SuggestionProviderId::parse(s),
+        None => SuggestionProviderId::Off,
+    }
+}
+
+pub fn cancel_flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}
+
+pub fn is_cancelled(flag: &Arc<AtomicBool>) -> bool {
+    flag.load(Ordering::SeqCst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::registry::{Tool, ToolAction, ToolSource, ToolType};
+    use std::collections::HashMap;
+
+    fn tool(id: &str, actions: &[&str]) -> Tool {
+        Tool {
+            id: id.into(),
+            name: id.into(),
+            group: None,
+            icon: None,
+            tool_type: ToolType::Script,
+            plugin: None,
+            entry: None,
+            runtime: None,
+            timeout: None,
+            port: None,
+            binary: None,
+            models_root: None,
+            draft_root: None,
+            served_aliases: HashMap::new(),
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+            models: vec![],
+            actions: actions
+                .iter()
+                .map(|a| ToolAction {
+                    id: (*a).into(),
+                    label: (*a).into(),
+                    command: None,
+                    path: None,
+                    url: None,
+                    app: None,
+                    model: None,
+                    args: vec![],
+                    confirm: false,
+                    timeout: None,
+                    description: None,
+                    keywords: vec![],
+                    aliases: vec![],
+                })
+                .collect(),
+            source: ToolSource::Builtin,
+            source_path: None,
+            permissions: None,
+            status: None,
+        }
+    }
+
+    #[test]
+    fn validate_drops_unknown_tools() {
+        let tools = vec![tool("system", &["mute", "unmute"])];
+        let raw = vec![
+            SuggestionCandidate {
+                kind: "run_action".into(),
+                tool_id: Some("system".into()),
+                action_id: Some("mute".into()),
+                model_id: None,
+                args: None,
+                label: "静音".into(),
+                reason: Some("match".into()),
+                confidence: Some(0.9),
+            },
+            SuggestionCandidate {
+                kind: "run_action".into(),
+                tool_id: Some("nope".into()),
+                action_id: Some("x".into()),
+                model_id: None,
+                args: None,
+                label: "x".into(),
+                reason: None,
+                confidence: None,
+            },
+            SuggestionCandidate {
+                kind: "create_tool".into(),
+                tool_id: None,
+                action_id: None,
+                model_id: None,
+                args: None,
+                label: "".into(),
+                reason: None,
+                confidence: Some(0.5),
+            },
+        ];
+        let out = validate_candidates(&tools, raw);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].tool_id.as_deref(), Some("system"));
+        assert_eq!(out[1].kind, "create_tool");
+        assert!(!out[1].label.is_empty());
+    }
+}

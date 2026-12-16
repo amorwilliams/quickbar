@@ -17,8 +17,10 @@ pub mod registry;
 pub mod rotate;
 pub mod runtime;
 pub mod script;
+pub mod search;
 pub mod seed;
 pub mod status;
+pub mod suggest;
 pub mod tooldev;
 
 pub use actions::{run_action, run_action_with_model, ActionError, ActionResult, ActionRunner};
@@ -61,4 +63,8 @@ pub use deps::{
 };
 pub use pi::{configure as pi_configure, status as pi_status, PiConfigureResult, PiStatus};
 pub use crate::plugins::splash::{list_models as list_splash_models, SplashConfigView};
+pub use search::{MatchKind, SearchHit, SearchIndex};
 pub use status::{probe_tool_status, ToolRuntimeStatus};
+pub use suggest::{
+    SuggestionCandidate, SuggestionProviderId, SuggestionProviderStatus,
+};

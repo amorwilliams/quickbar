@@ -122,6 +122,37 @@
       </div>
     </section>
 
+    <section class="card" data-testid="panel-ai-suggestions">
+      <h2>AI 建议</h2>
+      <p class="help">
+        Spotlight 弱匹配或自然语言查询时，可异步向本地 Splash 请求意图建议（只建议不执行；默认关闭）。
+        不上传剪贴板/敏感历史；短超时，Splash 未运行时静默降级。
+      </p>
+      <div class="theme-options" role="radiogroup" aria-label="AI 建议" data-testid="ai-suggestions-options">
+        {#each [
+          { id: "off", label: "关闭" },
+          { id: "splash", label: "本地 Splash" },
+        ] as opt}
+          <label class="theme-option" class:active={settings.aiSuggestions === opt.id}>
+            <input
+              type="radio"
+              name="ai-suggestions"
+              value={opt.id}
+              checked={settings.aiSuggestions === opt.id}
+              data-testid={`ai-suggestions-${opt.id}`}
+              onchange={async () => {
+                await settings.setAiSuggestions(opt.id);
+              }}
+            />
+            <span>{opt.label}</span>
+          </label>
+        {/each}
+      </div>
+      {#if settings.aiSuggestionsDetail}
+        <p class="help" data-testid="ai-suggestions-detail">{settings.aiSuggestionsDetail}</p>
+      {/if}
+    </section>
+
     <section class="card" data-testid="panel-general">
       <h2>全局快捷键</h2>
       <p class="help">

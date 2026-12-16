@@ -14,6 +14,7 @@ import {
   defaultActionIndex,
   groupToolsInOrder,
   loadJsonMap,
+  looksLikeNaturalLanguage,
   progressStatus,
   sameIdSet,
   saveJsonMap,
@@ -26,6 +27,10 @@ import {
   toolMatches,
   toolNameMatches,
 } from "./lib/helpers";
+import {
+  loadSearchHistory,
+  pushSearchHistory,
+} from "./lib/searchHistory";
 import {
   HEIGHT_ANIM_ALL_MS,
   HEIGHT_ANIM_MS,
@@ -78,6 +83,16 @@ class PanelStore {
   #toastTimer: ReturnType<typeof setTimeout> | null = null;
   #resizeRaf = 0;
   #resizeCalibrateTimer: ReturnType<typeof setTimeout> | null = null;
+  #searchTimer: ReturnType<typeof setTimeout> | null = null;
+  #searchGen = 0;
+  /** Ghost-text remainder (suffix after current query). */
+  ghostSuffix = $state("");
+  /** Tab accepts ghost into the input without running. */
+  ghostKind: "match" | "history" | "ai_create" | null = $state(null);
+  searchFrozen = $state(false);
+  aiSuggestions: ActionMatch[] = $state([]);
+  #suggestTimer: ReturnType<typeof setTimeout> | null = null;
+  #suggestGen = 0;
   #lastAppliedHeight = 0;
   #heightAnimGen = 0;
   #heightAnimating = false;
@@ -397,12 +412,52 @@ class PanelStore {
     return targets[this.selectedActionIndex].key;
   }
 
-  syncSearchMode(opts: { resetAction?: boolean } = {}) {
-    const q = this.searchQuery.trim().toLowerCase();
-    const prevActionMode = !!(this.actionMatchList && this.actionMatchList.length);
-    this.actionMatchList = collectActionMatches(this.tools, q, (id) =>
-      this.isToolExpanded(id)
+  syncSearchMode(opts: { resetAction?: boolean; immediate?: boolean } = {}) {
+    const raw = this.searchQuery;
+    const q = raw.trim();
+    if (!q) {
+      this.#searchGen += 1;
+      if (this.#searchTimer) clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+      this.searchFrozen = false;
+      this.aiSuggestions = [];
+      this.clearGhost();
+      this.applyActionMatches(null, opts);
+      return;
+    }
+    // Optimistic local ranking so UI tests / offline stay snappy.
+    this.applyActionMatches(
+      collectActionMatches(this.tools, q.toLowerCase(), (id) =>
+        this.isToolExpanded(id)
+      ),
+      opts
     );
+    this.updateGhost(raw);
+    const delay = opts.immediate ? 0 : 100;
+    const gen = ++this.#searchGen;
+    if (this.#searchTimer) clearTimeout(this.#searchTimer);
+    this.#searchTimer = setTimeout(() => {
+      void this.#fetchBackendSearch(q, gen, opts);
+      this.#scheduleAiSuggest(q, gen);
+    }, delay);
+  }
+
+  applyActionMatches(
+    matches: ActionMatch[] | null,
+    opts: { resetAction?: boolean } = {}
+  ) {
+    const prevActionMode = !!(this.actionMatchList && this.actionMatchList.length);
+    // When frozen (user navigating), still allow AI rows to append without resetting focus.
+    if (this.searchFrozen && this.actionMatchList?.length) {
+      const existingKeys = new Set(this.actionMatchList.map((m) => m.key));
+      const extras = (this.aiSuggestions || []).filter((m) => !existingKeys.has(m.key));
+      if (extras.length) {
+        this.actionMatchList = [...this.actionMatchList, ...extras];
+      }
+      return;
+    }
+    const merged = this.#mergeAiInto(matches);
+    this.actionMatchList = merged;
     if (this.actionMatchList?.length) {
       if (
         this.actionMatchIndex < 0 ||
@@ -415,7 +470,7 @@ class PanelStore {
       if (tool) {
         this.setGroupCollapsed(toolGroupName(tool), false);
         this.setToolExpanded(hit.toolId, true);
-      } else {
+      } else if (hit.toolId) {
         this.setToolExpanded(hit.toolId, true);
       }
       const visible = this.visibleTools();
@@ -440,6 +495,199 @@ class PanelStore {
         }
       }
     }
+    this.updateGhost(this.searchQuery);
+  }
+
+  #mergeAiInto(matches: ActionMatch[] | null): ActionMatch[] | null {
+    const base = matches ? [...matches] : [];
+    const keys = new Set(base.map((m) => m.key));
+    for (const ai of this.aiSuggestions) {
+      if (!keys.has(ai.key)) base.push(ai);
+    }
+    return base.length ? base : null;
+  }
+
+  async #fetchBackendSearch(
+    query: string,
+    gen: number,
+    opts: { resetAction?: boolean } = {}
+  ) {
+    try {
+      const hits = (await invoke<
+        Array<{
+          toolId: string;
+          toolName?: string;
+          actionId: string;
+          modelId?: string | null;
+          label: string;
+          score?: number;
+          matchKind?: string;
+        }>
+      >("search_tools", { query, limit: 40 })) as unknown;
+      if (gen !== this.#searchGen) return;
+      if (!Array.isArray(hits)) return;
+      const mapped: ActionMatch[] = hits.map((h) => {
+        const tool = this.tools.find((t) => t.id === h.toolId);
+        const model = h.modelId || undefined;
+        const kind = model ? "model" : "action";
+        const key = model ? `start:${model}` : h.actionId;
+        return {
+          toolId: h.toolId,
+          toolName: h.toolName || tool?.name || h.toolId,
+          iconUrl: tool?.icon_url || null,
+          iconGlyph: tool?.icon_glyph || null,
+          actionId: h.actionId,
+          model,
+          label: h.label,
+          key,
+          kind,
+          score: h.score,
+          pinned: !!tool?.pinned,
+          usageScore: Number(tool?.usage_score) || 0,
+          statusKind: tool
+            ? statusClass(tool.status?.kind, tool.status)
+            : undefined,
+          statusText: tool ? shortStatus(tool) : undefined,
+          source: "index" as const,
+        };
+      });
+      this.applyActionMatches(mapped.length ? mapped : null, opts);
+      this.bump();
+    } catch {
+      // Keep optimistic local matches.
+    }
+  }
+
+  #scheduleAiSuggest(query: string, searchGen: number) {
+    if (this.#suggestTimer) clearTimeout(this.#suggestTimer);
+    const q = query.trim();
+    if (!q) {
+      this.aiSuggestions = [];
+      return;
+    }
+    const weak =
+      !(this.actionMatchList && this.actionMatchList.length) ||
+      looksLikeNaturalLanguage(q);
+    if (!weak) return;
+    const gen = ++this.#suggestGen;
+    this.#suggestTimer = setTimeout(() => {
+      void this.#fetchAiSuggestions(q, gen, searchGen);
+    }, 350);
+  }
+
+  async #fetchAiSuggestions(query: string, gen: number, searchGen: number) {
+    try {
+      const rows = (await invoke<
+        Array<{
+          kind: string;
+          toolId?: string;
+          actionId?: string;
+          modelId?: string;
+          label: string;
+          reason?: string;
+          confidence?: number;
+        }>
+      >("suggest_tools", { query })) as unknown;
+      if (gen !== this.#suggestGen || searchGen !== this.#searchGen) return;
+      if (!Array.isArray(rows)) return;
+      this.aiSuggestions = rows
+        .filter((r) => r.kind === "run_action" && r.toolId && r.actionId)
+        .map((r) => {
+          const tool = this.tools.find((t) => t.id === r.toolId);
+          const model = r.modelId || undefined;
+          const key = `ai:${r.toolId}:${r.actionId}:${model || ""}`;
+          return {
+            toolId: r.toolId!,
+            toolName: tool?.name || r.toolId,
+            iconUrl: tool?.icon_url || null,
+            iconGlyph: tool?.icon_glyph || null,
+            actionId: r.actionId!,
+            model,
+            label: r.label,
+            key,
+            kind: "ai_suggest",
+            score: (r.confidence || 0) * 100,
+            statusText: r.reason || "AI 建议",
+            statusKind: "ai",
+            source: "ai" as const,
+          } satisfies ActionMatch;
+        });
+      if (!this.searchFrozen) {
+        const local = collectActionMatches(this.tools, query.toLowerCase(), (id) =>
+          this.isToolExpanded(id)
+        );
+        // Prefer current backend list if present.
+        const base = this.actionMatchList?.filter((m) => m.source !== "ai") || local;
+        this.applyActionMatches(base, {});
+        this.bump();
+      }
+    } catch {
+      // Splash down / feature off — silent.
+    }
+  }
+
+  clearGhost() {
+    this.ghostSuffix = "";
+    this.ghostKind = null;
+  }
+
+  updateGhost(rawQuery: string) {
+    const q = rawQuery;
+    if (!q || /\s$/.test(q)) {
+      this.clearGhost();
+      return;
+    }
+    const needle = q.toLowerCase();
+    // History prefix first.
+    const hist = loadSearchHistory().find(
+      (h) => h.toLowerCase().startsWith(needle) && h.length > q.length
+    );
+    if (hist) {
+      this.ghostSuffix = hist.slice(q.length);
+      this.ghostKind = "history";
+      return;
+    }
+    const hits = this.actionMatchList || [];
+    const best = hits.find((h) => {
+      const label = (h.label || "").toLowerCase();
+      const name = (h.toolName || "").toLowerCase();
+      return (
+        (label.startsWith(needle) && label.length > needle.length) ||
+        (name.startsWith(needle) && name.length > needle.length)
+      );
+    });
+    if (best) {
+      const label = best.label || best.toolName || "";
+      const src = label.toLowerCase().startsWith(needle) ? label : best.toolName || label;
+      this.ghostSuffix = src.slice(q.length);
+      this.ghostKind = "match";
+      return;
+    }
+    if (looksLikeNaturalLanguage(q) || hits.length === 0) {
+      this.ghostSuffix = " · 用 AI 创建工具…";
+      this.ghostKind = "ai_create";
+      return;
+    }
+    this.clearGhost();
+  }
+
+  acceptGhost(): boolean {
+    if (!this.ghostSuffix || !this.ghostKind) return false;
+    if (this.ghostKind === "ai_create") {
+      return true; // App.svelte routes to create tab
+    }
+    this.searchQuery = this.searchQuery + this.ghostSuffix;
+    if (this.#searchEl) this.#searchEl.value = this.searchQuery;
+    this.clearGhost();
+    this.syncSearchMode({ resetAction: true, immediate: true });
+    this.bump();
+    return true;
+  }
+
+  recordSearchHistory(query: string) {
+    const q = query.trim();
+    if (!q || q.length < 2) return;
+    pushSearchHistory(q);
   }
 
   clampSelectedIndex() {
@@ -498,7 +746,20 @@ class PanelStore {
     if (this.actionMatchList?.length) {
       const n = this.actionMatchList.length;
       this.actionMatchIndex = (this.actionMatchIndex + delta + n) % n;
-      this.syncSearchMode();
+      this.searchFrozen = true;
+      const hit = this.actionMatchList[this.actionMatchIndex];
+      if (hit?.toolId) {
+        const tool = this.tools.find((t) => t.id === hit.toolId);
+        if (tool) {
+          this.setGroupCollapsed(toolGroupName(tool), false);
+          this.setToolExpanded(hit.toolId, true);
+          const visible = this.visibleTools();
+          this.selectedIndex = visible.findIndex((t) => t.id === hit.toolId);
+          const targets = focusableActionTargets(tool);
+          this.selectedActionIndex = targets.findIndex((t) => t.key === hit.key);
+          if (this.selectedActionIndex < 0) this.selectedActionIndex = 0;
+        }
+      }
       this.bump();
       queueMicrotask(() => this.scrollSelectedIntoView());
       return;
@@ -572,8 +833,10 @@ class PanelStore {
     this.searchQuery = q;
     this.selectedIndex = 0;
     this.actionMatchIndex = 0;
+    this.searchFrozen = false;
+    this.aiSuggestions = [];
     if (this.#searchEl) this.#searchEl.value = q;
-    this.syncSearchMode({ resetAction: true });
+    this.syncSearchMode({ resetAction: true, immediate: true });
     this.bump();
     this.schedulePanelResize();
   }

@@ -63,6 +63,8 @@ export type ActionMatch = {
   usageScore?: number;
   statusKind?: string;
   statusText?: string;
+  /** Ranking source: SearchIndex vs AI SuggestionProvider. */
+  source?: "index" | "ai" | "local";
 };
 
 export type ToolGroup = {

@@ -63,6 +63,8 @@ class SettingsStore {
   autostartDisabled = $state(false);
   themePreference: ThemePreference = $state("follow_system");
   themeResolved: ResolvedTheme = $state("dark");
+  aiSuggestions = $state("off");
+  aiSuggestionsDetail = $state("");
   shortcut = $state("");
   shortcutPlaceholder = $state("CommandOrControl+Shift+Space");
   shortcutStatus = $state("检测中…");
@@ -257,6 +259,7 @@ class SettingsStore {
       this.refreshConfig(),
       this.refreshAutostart(),
       this.refreshTheme(),
+      this.refreshAiSuggestions(),
       this.refreshShortcut(),
       this.refreshDeps(),
       this.refreshToolsDirs(),
@@ -293,6 +296,41 @@ class SettingsStore {
           ? "深色"
           : "跟随系统";
     this.setStatus(`外观已设为${label}（当前 ${result.resolved === "light" ? "浅色" : "深色"}）`);
+  }
+
+  async refreshAiSuggestions() {
+    try {
+      const provider = (await invoke<string>("get_ai_suggestions")) || "off";
+      this.aiSuggestions = provider === "splash" ? "splash" : "off";
+      const st = (await invoke("suggestion_status")) as {
+        available?: boolean;
+        detail?: string;
+        displayName?: string;
+      };
+      this.aiSuggestionsDetail =
+        this.aiSuggestions === "off"
+          ? "默认关闭：仅本地 SearchIndex / ghost 补全。"
+          : st?.detail ||
+            (st?.available
+              ? `${st.displayName || "Splash"} 可用`
+              : "Splash 当前不可用，建议会静默跳过");
+    } catch {
+      this.aiSuggestions = "off";
+      this.aiSuggestionsDetail = "";
+    }
+  }
+
+  async setAiSuggestions(provider: string) {
+    try {
+      const next = (await invoke<string>("set_ai_suggestions", { provider })) || "off";
+      this.aiSuggestions = next === "splash" ? "splash" : "off";
+      await this.refreshAiSuggestions();
+      this.setStatus(
+        this.aiSuggestions === "splash" ? "已启用本地 Splash AI 建议" : "已关闭 AI 建议"
+      );
+    } catch (err) {
+      this.setStatus(`设置 AI 建议失败：${err}`, true);
+    }
   }
 
   async refreshVersion() {

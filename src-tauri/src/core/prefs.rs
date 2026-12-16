@@ -65,6 +65,9 @@ pub struct Prefs {
     /// Creator (AI tool maker) global hotkey. Empty = disabled. Missing → default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_shortcut: Option<String>,
+    /// Spotlight AI suggestions provider: `off` (default) | `splash`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_suggestions: Option<String>,
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
@@ -467,6 +470,9 @@ mod tests {
             entry: None,
             permissions: None,
             timeout: None,
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
             source_path: None,
             source: Default::default(),
         }

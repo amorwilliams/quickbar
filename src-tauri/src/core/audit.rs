@@ -235,7 +235,11 @@ mod tests {
             args: vec![],
             confirm,
             timeout: None,
-        };
+        
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+};
         let tool = Tool {
             id: "t1".into(),
             name: "T1".into(),
@@ -262,6 +266,9 @@ mod tests {
                 None
             },
             timeout: None,
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
             source_path: None,
             source: Default::default(),
         };

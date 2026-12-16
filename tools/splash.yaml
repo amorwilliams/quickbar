@@ -6,6 +6,9 @@ type: builtin
 plugin: splash
 port: 11435
 binary: splash
+description: 本地 Splash 推理服务与模型启停
+keywords: [llm, local, ai, inference]
+aliases: [splash-ai]
 models_root: "/Volumes/RB 2T/AI/Models/splash-local"
 draft_root: "/Volumes/RB 2T/AI/Models/hf/hub"
 # Extra API names via splash --served-model-name (primary remains --model / local/<slug>).

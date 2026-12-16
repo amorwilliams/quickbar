@@ -27,6 +27,16 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     List,
+    /// Search tools / actions / models (daemon SearchIndex)
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 40)]
+        limit: usize,
+    },
+    /// AI Spotlight suggestions (SuggestionProvider; requires ai_suggestions=splash)
+    Suggest {
+        query: String,
+    },
     Status { tool: Option<String> },
     Models {
         #[arg(default_value = "splash")]

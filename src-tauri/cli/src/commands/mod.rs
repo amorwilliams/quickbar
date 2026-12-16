@@ -17,6 +17,8 @@ use crate::client::{ApiClient, ApiError};
 pub fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
     match &cli.command {
         Commands::List => tools::list(cli, client),
+        Commands::Search { query, limit } => tools::search(cli, client, query, *limit),
+        Commands::Suggest { query } => tools::suggest(cli, client, query),
         Commands::Status { tool } => tools::status(cli, client, tool),
         Commands::Models { tool } => tools::models(cli, client, tool),
         Commands::Run { tool, action, model, yes } => tools::run(cli, client, tool, action, model, *yes),

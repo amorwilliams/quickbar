@@ -189,6 +189,9 @@ mod tests {
             entry: None,
             permissions: None,
             timeout: None,
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
             source_path: Some(dir.join("t.yaml")),
             source: Default::default(),
         }
