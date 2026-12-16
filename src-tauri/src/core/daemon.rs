@@ -1022,6 +1022,47 @@ impl Daemon {
             "reloadError": reload_error,
         }))
     }
+
+    pub fn tooldev_templates(&self) -> serde_json::Value {
+        crate::core::tooldev::templates_json()
+    }
+
+    pub fn tooldev_scaffold(
+        &self,
+        name: &str,
+        runtime: &str,
+        dir: Option<&str>,
+        force: bool,
+    ) -> Result<serde_json::Value, String> {
+        let runtime = crate::core::tooldev::RuntimeKind::parse(runtime)?;
+        let parent_dir = match dir {
+            Some(d) if !d.trim().is_empty() => std::path::PathBuf::from(d),
+            _ => crate::core::tooldev::default_tools_dir(),
+        };
+        let result = crate::core::tooldev::scaffold(&crate::core::tooldev::ScaffoldRequest {
+            name: name.to_string(),
+            runtime,
+            parent_dir,
+            force,
+        })?;
+        let (reloaded, reload_error) = match self.reload() {
+            Ok(_) => (true, None::<String>),
+            Err(e) => (false, Some(e)),
+        };
+        Ok(json!({
+            "ok": true,
+            "tool_id": result.tool_id,
+            "tool_dir": result.tool_dir,
+            "runtime": result.runtime,
+            "entry": result.entry,
+            "yaml": result.yaml_path,
+            "script": result.script_path,
+            "action": result.action_id,
+            "reloaded": reloaded,
+            "reload_error": reload_error,
+            "run": format!("quickbar run {} {} --yes", result.tool_id, result.action_id),
+        }))
+    }
 }
 
 fn tool_view(

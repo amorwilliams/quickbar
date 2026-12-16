@@ -4,7 +4,6 @@ mod client;
 mod commands;
 mod output;
 mod paths;
-mod scaffold;
 mod tooldev;
 
 use args::{Cli, Commands, LogsCmd};
@@ -68,32 +67,7 @@ fn main() -> ExitCode {
         }
     }
 
-    // Scaffold writes to disk; daemon optional (best-effort reload).
-    if let Commands::New {
-        name,
-        runtime,
-        dir,
-        force,
-        list_templates,
-    } = &cli.command
-    {
-        return match run_new(
-            &cli,
-            name.as_deref(),
-            runtime.as_deref(),
-            dir.as_ref(),
-            *force,
-            *list_templates,
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                emit_err(&cli, &e);
-                ExitCode::from(1)
-            }
-        };
-    }
-
-    // Schema / ai-guide stay offline (no daemon). Validate/test/install need daemon.
+    // Schema / ai-guide stay offline (static guide). Mutating tooldev needs daemon.
     match &cli.command {
         Commands::Schema => {
             let schema = tool_json_schema();
@@ -116,6 +90,29 @@ fn main() -> ExitCode {
 
     // Tooldev mutate/check via daemon IPC (thin client; logic lives in core).
     match &cli.command {
+        Commands::New {
+            name,
+            runtime,
+            dir,
+            force,
+            list_templates,
+        } => {
+            return match run_new(
+                &cli,
+                &client,
+                name.as_deref(),
+                runtime.as_deref(),
+                dir.as_ref(),
+                *force,
+                *list_templates,
+            ) {
+                Ok(code) => code,
+                Err(e) => {
+                    emit_err(&cli, &e.to_string());
+                    ExitCode::from(1)
+                }
+            };
+        }
         Commands::Validate { .. }
         | Commands::Test { .. }
         | Commands::Install { .. }

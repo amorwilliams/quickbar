@@ -3,7 +3,8 @@
 > 状态：**定稿 v1.0**（2026-12-16 主人确认：默认倾向四项 + AI 接口第一版只做 CLI）
 > 日期：2026-12-16
 >
-> 实现侧目标架构 / **插件 vs 运行时·适配器** / 扩展路线：**[`ARCHITECTURE.md`](./ARCHITECTURE.md)**（Splash = 内置 Rust 插件；bash/node/deno = 脚本运行时，不是插件）。
+> 实现侧目标架构 / **插件 vs 运行时·适配器** / 扩展路线：**[`ARCHITECTURE.md`](./ARCHITECTURE.md)**（Splash = 内置 Rust 插件；bash/node/deno = 脚本运行时，不是插件）。  
+> **已定长期决策与重构批次**：**[`DECISIONS.md`](./DECISIONS.md)**（CLI 薄壳、创建窗口、主题/CI、不做调度器等）。
 
 ## 1. 产品定位
 

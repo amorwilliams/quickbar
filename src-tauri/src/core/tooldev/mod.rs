@@ -1,9 +1,10 @@
-//! Shared tool authoring: validate / test / install / uninstall.
+//! Shared tool authoring: validate / test / install / uninstall / scaffold.
 //! Used by daemon IPC, creator window, and (via IPC) the CLI.
 
 mod install;
 mod model;
 mod runner;
+mod scaffold;
 mod validate;
 
 pub use install::{
@@ -12,4 +13,8 @@ pub use install::{
 };
 pub use model::{find_tool_yamls, load_tool_file, ToolDoc, ToolLoadError};
 pub use runner::{test_tool, TestOptions, TestResult};
+pub use scaffold::{
+    default_tools_dir, print_templates, scaffold, templates_json, RuntimeKind, ScaffoldRequest,
+    ScaffoldResult,
+};
 pub use validate::{validate_path, Issue, ValidateReport};

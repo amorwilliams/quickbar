@@ -42,6 +42,6 @@ pub fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
         | Commands::Test { .. }
         | Commands::Install { .. }
         | Commands::Uninstall { .. }
-        | Commands::AiGuide => unreachable!(),
+        | Commands::AiGuide => unreachable!("handled before run_cmd"),
     }
 }

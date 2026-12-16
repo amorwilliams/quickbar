@@ -6,7 +6,8 @@
 
 ## 架构
 
-> 目标架构、**插件 vs 运行时/适配器**术语与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座）。
+> 目标架构、**插件 vs 运行时/适配器**术语与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座）。  
+> 已定长期决策（CLI 薄壳、创建窗口、CI 等）见 **[`docs/DECISIONS.md`](docs/DECISIONS.md)**。
 
 ```
 quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke

@@ -318,6 +318,20 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .unwrap_or(false);
             Ok(daemon.tooldev_uninstall(id, force)?)
         }
+        "tooldev_templates" => Ok(daemon.tooldev_templates()),
+        "tooldev_scaffold" => {
+            let name = req_str(&params, "name")?;
+            let runtime = req_str(&params, "runtime")?;
+            let dir = params
+                .get("dir")
+                .and_then(|d| d.as_str())
+                .map(|s| s.to_string());
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(daemon.tooldev_scaffold(name, runtime, dir.as_deref(), force)?)
+        }
         other => Err(format!("unknown method: {other}")),
     }
 }

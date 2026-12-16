@@ -28,3 +28,32 @@ pub fn resolve_data_dir() -> PathBuf {
 pub fn runtime_path() -> PathBuf {
     resolve_data_dir().join("runtime.json")
 }
+
+/// Home extension tools dir for offline guide display (mirrors daemon `resolve_home_tools_dir`).
+pub fn resolve_home_tools_dir() -> PathBuf {
+    if let Ok(p) = env::var("QUICKBAR_USER_TOOLS") {
+        let path = PathBuf::from(p.trim());
+        if !path.as_os_str().is_empty() {
+            return expand_tilde(&path);
+        }
+    }
+    if let Some(home) = env::var_os("HOME") {
+        return PathBuf::from(home).join(".quickbar").join("tools");
+    }
+    PathBuf::from(".quickbar").join("tools")
+}
+
+fn expand_tilde(path: &PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    if s == "~" {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home);
+        }
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    path.clone()
+}

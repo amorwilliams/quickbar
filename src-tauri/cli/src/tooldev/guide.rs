@@ -1,6 +1,5 @@
 use super::schema::{field_docs_human, tool_json_schema, SCHEMA_VERSION};
-use crate::paths::resolve_data_dir;
-use crate::scaffold::default_tools_dir;
+use crate::paths::{resolve_data_dir, resolve_home_tools_dir};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -47,7 +46,7 @@ pub fn build_ai_guide(
     tools: Option<Value>,
     load_errors: Option<Value>,
 ) -> AiGuideReport {
-    let home = default_tools_dir();
+    let home = resolve_home_tools_dir();
     let data = resolve_data_dir().join("tools");
     let builtin = discover_builtin()
         .unwrap_or_else(|| PathBuf::from("(app bundle Resources/tools)"));

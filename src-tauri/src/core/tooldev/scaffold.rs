@@ -1,5 +1,7 @@
 //! Scaffold a new script plugin under the user (or custom) tools directory.
 
+use crate::core::paths::resolve_home_tools_dir;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,11 +50,12 @@ pub struct ScaffoldRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScaffoldResult {
     pub tool_id: String,
     pub tool_dir: PathBuf,
-    pub runtime: RuntimeKind,
+    pub runtime: String,
     pub entry: String,
     pub yaml_path: PathBuf,
     pub script_path: PathBuf,
@@ -87,16 +90,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 }
 
 pub fn default_tools_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("QUICKBAR_USER_TOOLS") {
-        let path = PathBuf::from(p.trim());
-        if !path.as_os_str().is_empty() {
-            return expand_tilde(&path);
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".quickbar").join("tools");
-    }
-    PathBuf::from(".quickbar").join("tools")
+    resolve_home_tools_dir()
 }
 
 fn expand_tilde(path: &Path) -> PathBuf {
@@ -215,7 +209,7 @@ pub fn scaffold(req: &ScaffoldRequest) -> Result<ScaffoldResult, String> {
     Ok(ScaffoldResult {
         tool_id: req.name.clone(),
         tool_dir,
-        runtime: req.runtime,
+        runtime: req.runtime.as_str().into(),
         entry: entry.to_string(),
         yaml_path,
         script_path,

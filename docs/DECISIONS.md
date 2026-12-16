@@ -1,0 +1,68 @@
+# Quickbar — 长期设计决策
+
+> 状态：主人确认（2026-12-16 起陆续定稿）  
+> 与 [`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`PLAN.md`](./PLAN.md)、[`AI_TOOL_AUTHORING.md`](./AI_TOOL_AUTHORING.md) 保持一致。  
+> 本文件只记**已定约束**；进行中的任务清单见 PLAN / 重构路线图。
+
+## 1. 架构
+
+- **托盘 App = daemon + 可扩展底座**：面板 / 设置 / 创建窗口 / Unix socket IPC 共用同一 `Daemon` 与 `core`。
+- **CLI 必须是纯薄壳**：只做参数解析、读 `QUICKBAR_DATA` / `runtime.json`、连 Unix socket、发 IPC、打印人类/JSON 结果。  
+  **禁止**在 `src-tauri/cli` 内做业务逻辑：校验、脚本执行、安装复制、脚手架写盘、YAML 解析等一律在 `core` + daemon IPC。
+- **当前 IPC 工具开发面**：`tooldev_validate` / `tooldev_test` / `tooldev_install` / `tooldev_uninstall` / `tooldev_scaffold` / `tooldev_templates`。  
+  `schema` / `ai-guide` 可保留离线静态输出（无 daemon 也能看协议）。
+- **插件 vs 运行时**：能力实现是**插件**（如 Splash Rust 插件）；bash/node/deno 是 **ScriptRuntime / 适配器**，不是插件。详见 ARCHITECTURE。
+
+## 2. AI 创建工具
+
+- UI：Quickbar **独立 Spotlight 创建窗口**（全局快捷键默认 `CmdOrCtrl+Shift+K`），过程流 + 结果预览 / 确认安装。
+- **不内置 LLM**；抽象 `ToolGenerationProvider`，**pi 是第一个 provider**（受限 read/write/edit + skill + 草稿目录）。
+- 提示词**用户不可编辑**：模板在仓库 `prompts/`，打包进 `Resources/prompts`；运行时拼装快照 `prompt.md`，经 `--append-system-prompt` 传给 pi（仿 Orca）。
+
+## 3. UI / UX
+
+- 前端：**Svelte 5 + Vite MPA**（panel / settings / wizard / creator）。
+- 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
+- 面板展开收起用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
+- 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**面板打开期间冻结排序**（关闭重开才按偏好重排）；细滚动条、紧凑布局。
+
+## 4. 工具目录与 seed
+
+- 优先级（低 → 高）：**builtin &lt; `{data}/tools` &lt; `~/.quickbar/tools`（或 `QUICKBAR_USER_TOOLS`）**。
+- 默认脚本工具 **seed + hash 清单**：升级可刷新未改过的 seed 文件，**不覆盖用户修改**。
+
+## 5. 明确不做
+
+- **不做**后台任务 / 定时器 / 文件系统触发器一类「常驻调度」。  
+  AI-native 用法：直接 CLI / socket 调用动作。
+
+## 6. CI / 发布
+
+- GitHub-hosted runner（**不用** self-hosted）。
+- macOS：`macos-15-intel` universal；`rust-cache` **`save-if: false`**。
+- Ubuntu：清理失效 apt 源；Actions 用 **Node 24**。
+- `v*` tag → 自动 Release：universal DMG / app / CLI / tar.gz+sig / `latest.json` 双平台；**ad-hoc 重签**避免「已损坏」。
+
+## 7. 重构路线图
+
+### 第一批（进行中 / 部分已落地）
+
+- 共享 tooldev（validate / test / install / uninstall / scaffold）收到 `core` + daemon IPC；CLI 薄壳。
+- 拆 `src-tauri/src/lib.rs` → `src/commands/*`。
+- 拆 `src-tauri/cli/src/main.rs` → `args` / `output` / `commands/*`。
+- **版本保持 0.3.2**，本阶段不 bump / 不 push / 不 tag（由主人推）。
+
+### 第二批（后续）
+
+- 拆前端大组件：`settings/App`、`panel/store`、`wizard/App` 等。
+- daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
+- docs 目录图；评估 `cargo fmt` / `clippy` 门禁。
+
+## 8. 文档索引
+
+| 文档 | 内容 |
+|------|------|
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | 插件 / 运行时分层与扩展 |
+| [PLAN.md](./PLAN.md) | 产品规划与阶段目标 |
+| [AI_TOOL_AUTHORING.md](./AI_TOOL_AUTHORING.md) | 工具 YAML / CLI / AI 作者指南 |
+| **本文件** | 已定长期决策与重构批次 |
