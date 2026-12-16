@@ -44,6 +44,13 @@ assert(
 );
 assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testid="btn-rerun-wizard"'), "wizard entry missing in settings");
 assert(app.includes('data-testid="ai-suggestions-select"'), "AI suggestions model select");
+assert(
+  app.includes("compact-select") &&
+    app.includes("select-wrap") &&
+    app.includes("appearance: none") &&
+    app.includes("width: 260px"),
+  "AI model select is compact custom-styled (not full-width native)"
+);
 assert(store.includes("list_suggestion_models"), "store lists suggestion models");
 assert(
   readFileSync(join(root, "src-tauri/src/core/suggest/pi_cli.rs"), "utf8").includes(
@@ -251,6 +258,36 @@ async function domCheck() {
     modelOpts.includes("pi:deepseek/deepseek-flash") &&
       modelOpts.includes("pi:deepseek/deepseek-v4-pro"),
     `model select should list DeepSeek models, got ${JSON.stringify(modelOpts)}`
+  );
+  const selectChrome = await page.evaluate(() => {
+    const wrap = document.querySelector('[data-testid="ai-model-select-wrap"]');
+    const sel = document.querySelector('[data-testid="ai-suggestions-select"]');
+    if (!sel) return null;
+    const cs = getComputedStyle(sel);
+    const w = sel.getBoundingClientRect().width;
+    return {
+      hasWrap: !!wrap,
+      classes: sel.className,
+      appearance: cs.appearance || cs.webkitAppearance,
+      width: w,
+      height: sel.getBoundingClientRect().height,
+      outline: cs.outlineStyle,
+      fontSize: cs.fontSize,
+    };
+  });
+  assert(selectChrome?.hasWrap, "select wrap/chevron host present");
+  assert(
+    selectChrome?.classes.includes("compact-select"),
+    `select should use compact-select, got ${selectChrome?.classes}`
+  );
+  assert(
+    selectChrome &&
+      selectChrome.appearance === "none" &&
+      selectChrome.width <= 280 &&
+      selectChrome.width >= 180 &&
+      selectChrome.height >= 30 &&
+      selectChrome.height <= 36,
+    `compact select metrics, got ${JSON.stringify(selectChrome)}`
   );
   // Persist via store API (select change + Svelte binding is covered by unit/store path).
   const saved = await page.evaluate(async () => {

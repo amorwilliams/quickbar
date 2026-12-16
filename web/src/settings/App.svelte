@@ -154,50 +154,52 @@
         Spotlight 弱匹配或自然语言查询时，可异步请求意图建议（只建议不执行；默认关闭）。
         可选本地 Splash，或 `pi --list-models` 中的模型（含 DeepSeek 等）；凭据由 pi 处理；不上传剪贴板；短超时，不可用时静默降级。
       </p>
-      <label class="opacity-label" for="ai-suggestions-model">
-        建议模型
-        <span class="help" style="font-weight:400"
-          >{settings.aiSuggestionsLocality
-            ? settings.aiSuggestionsLocality === "local"
-              ? "本地"
-              : "云端"
-            : ""}</span
-        >
-      </label>
-      <select
-        id="ai-suggestions-model"
-        class="ai-model-select"
-        data-testid="ai-suggestions-select"
-        value={settings.aiSuggestions}
-        onchange={async (e) => {
-          const v = (e.currentTarget as HTMLSelectElement).value;
-          settings.aiSuggestions = v;
-          await settings.setAiSuggestions(v);
-        }}
-      >
-        {#each settings.aiSuggestionModels.filter((o) => !o.group) as opt}
-          <option
-            value={opt.id}
-            data-testid={`ai-suggestions-${opt.id}`}
-            disabled={opt.id !== "off" && !opt.available}
+      <div class="ai-model-row" data-testid="ai-model-row">
+        <label class="ai-model-label" for="ai-suggestions-model">
+          建议模型
+          {#if settings.aiSuggestionsLocality}
+            <span class="help ai-model-locality"
+              >{settings.aiSuggestionsLocality === "local" ? "本地" : "云端"}</span
+            >
+          {/if}
+        </label>
+        <div class="select-wrap" data-testid="ai-model-select-wrap">
+          <select
+            id="ai-suggestions-model"
+            class="compact-select ai-model-select"
+            data-testid="ai-suggestions-select"
+            value={settings.aiSuggestions}
+            onchange={async (e) => {
+              const v = (e.currentTarget as HTMLSelectElement).value;
+              settings.aiSuggestions = v;
+              await settings.setAiSuggestions(v);
+            }}
           >
-            {opt.label}{!opt.available && opt.id !== "off" ? "（不可用）" : ""}
-          </option>
-        {/each}
-        {#each [...new Set(settings.aiSuggestionModels.map((o) => o.group).filter(Boolean))] as groupName}
-          <optgroup label={groupName}>
-            {#each settings.aiSuggestionModels.filter((o) => o.group === groupName) as opt}
+            {#each settings.aiSuggestionModels.filter((o) => !o.group) as opt}
               <option
                 value={opt.id}
                 data-testid={`ai-suggestions-${opt.id}`}
-                disabled={!opt.available}
+                disabled={opt.id !== "off" && !opt.available}
               >
-                {opt.label}{opt.locality === "cloud" ? " · 云端" : opt.locality === "local" ? " · 本地" : ""}{!opt.available ? "（不可用）" : ""}
+                {opt.label}{!opt.available && opt.id !== "off" ? "（不可用）" : ""}
               </option>
             {/each}
-          </optgroup>
-        {/each}
-      </select>
+            {#each [...new Set(settings.aiSuggestionModels.map((o) => o.group).filter(Boolean))] as groupName}
+              <optgroup label={groupName}>
+                {#each settings.aiSuggestionModels.filter((o) => o.group === groupName) as opt}
+                  <option
+                    value={opt.id}
+                    data-testid={`ai-suggestions-${opt.id}`}
+                    disabled={!opt.available}
+                  >
+                    {opt.label}{opt.locality === "cloud" ? " · 云端" : opt.locality === "local" ? " · 本地" : ""}{!opt.available ? "（不可用）" : ""}
+                  </option>
+                {/each}
+              </optgroup>
+            {/each}
+          </select>
+        </div>
+      </div>
       {#if settings.aiSuggestionsDetail}
         <p class="help" data-testid="ai-suggestions-detail">{settings.aiSuggestionsDetail}</p>
       {/if}
@@ -832,15 +834,75 @@
   .opacity-help {
     margin: 0;
   }
+  .ai-model-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .ai-model-label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+    flex-shrink: 0;
+  }
+  .ai-model-locality {
+    font-weight: 400;
+  }
+  .select-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+  }
+  .select-wrap::after {
+    content: "";
+    position: absolute;
+    right: 11px;
+    top: 50%;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--muted);
+    transform: translateY(-40%);
+    pointer-events: none;
+  }
+  .compact-select,
   .ai-model-select {
-    width: 100%;
-    margin-top: 6px;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    width: 260px;
+    max-width: 100%;
+    height: 32px;
+    margin: 0;
+    padding: 0 28px 0 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--line);
     background: var(--surface-2);
     color: var(--text);
     font: inherit;
+    font-size: 13px;
+    line-height: 1.2;
+    cursor: pointer;
+    outline: none;
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .compact-select:hover,
+  .ai-model-select:hover {
+    border-color: var(--line-strong);
+  }
+  .compact-select:focus,
+  .compact-select:focus-visible,
+  .ai-model-select:focus,
+  .ai-model-select:focus-visible {
+    outline: none;
+    border-color: var(--accent-border);
+    box-shadow: var(--focus-ring);
   }
   .settings-tab {
     border: 0;
