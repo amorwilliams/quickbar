@@ -326,7 +326,16 @@ fn expand_tilde(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn tmp_dir(prefix: &str) -> PathBuf {
+        let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), n))
+    }
 
     fn make_tool(dir: &Path, id: &str) {
         fs::create_dir_all(dir).unwrap();
@@ -346,16 +355,15 @@ mod tests {
 
     #[test]
     fn install_backup_and_refuse_invalid() {
-        let home = std::env::temp_dir().join(format!("qb-inst-home-{}", std::process::id()));
-        let src = std::env::temp_dir().join(format!("qb-inst-src-{}", std::process::id()));
+        // Use explicit Path target — no process env — so parallel tests cannot race.
+        let home = tmp_dir("qb-inst-home");
+        let src = tmp_dir("qb-inst-src");
         let _ = fs::remove_dir_all(&home);
         let _ = fs::remove_dir_all(&src);
         fs::create_dir_all(&home).unwrap();
         make_tool(&src.join("demo"), "demo");
 
-        // Point default home via env for this process.
-        std::env::set_var("QUICKBAR_USER_TOOLS", &home);
-        let target = InstallTarget::Home;
+        let target = InstallTarget::Path(home.clone());
         let r1 = install_tool(&src.join("demo"), &target, false).unwrap();
         assert!(r1.ok);
         assert!(Path::new(&r1.path).join("tool.yaml").is_file());
@@ -380,9 +388,13 @@ mod tests {
 
     #[test]
     fn uninstall_protects_missing_and_removes_home() {
-        let home = std::env::temp_dir().join(format!("qb-un-home-{}", std::process::id()));
+        let _g = TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tmp_dir("qb-un-home");
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
+        let prev = std::env::var_os("QUICKBAR_USER_TOOLS");
         std::env::set_var("QUICKBAR_USER_TOOLS", &home);
         make_tool(&home.join("gone"), "gone");
         let r = uninstall_tool("gone", true).unwrap();
@@ -395,6 +407,10 @@ mod tests {
             err.contains("builtin") || err.contains("not found"),
             "{err}"
         );
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_USER_TOOLS", v),
+            None => std::env::remove_var("QUICKBAR_USER_TOOLS"),
+        }
         let _ = fs::remove_dir_all(&home);
     }
 }

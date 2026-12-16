@@ -138,10 +138,13 @@ pub fn ping_socket(path: &Path, timeout: Duration) -> Result<(), String> {
 #[cfg(test)]
 mod rt_tests {
     use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
 
     #[test]
     fn write_and_read_runtime() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("qb-rt-test-{}", std::process::id()));
+        let prev = std::env::var_os("QUICKBAR_DATA");
         std::env::set_var("QUICKBAR_DATA", &dir);
         let info = RuntimeInfo {
             pid: 1,
@@ -153,6 +156,10 @@ mod rt_tests {
         let got = read_runtime().unwrap();
         assert_eq!(got.socket, info.socket);
         clear_runtime();
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

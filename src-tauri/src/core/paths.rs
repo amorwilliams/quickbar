@@ -239,7 +239,8 @@ pub fn resolve_tools_dir() -> PathBuf {
     ToolsPaths::resolve().primary_dir().to_path_buf()
 }
 
-/// Serializes tests that mutate process env (`QUICKBAR_DATA`, etc.).
+/// Serializes tests that mutate process env (`QUICKBAR_DATA`, `QUICKBAR_USER_TOOLS`,
+/// `QUICKBAR_TOOLS`, …). All such tests across modules must take this lock.
 #[cfg(test)]
 pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -251,34 +252,47 @@ mod tests {
 
     #[test]
     fn user_tools_default_under_home_quickbar() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = env::var_os(ENV_USER_TOOLS);
         env::remove_var(ENV_USER_TOOLS);
         let home = env::var("HOME").unwrap_or_else(|_| "/tmp".into());
         let dir = resolve_home_tools_dir();
         assert_eq!(dir, PathBuf::from(home).join(".quickbar").join("tools"));
+        match prev {
+            Some(v) => env::set_var(ENV_USER_TOOLS, v),
+            None => env::remove_var(ENV_USER_TOOLS),
+        }
     }
 
     #[test]
     fn data_tools_under_data_dir() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = env::temp_dir().join(format!("qb-data-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
         assert_eq!(resolve_data_tools_dir(), tmp.join("tools"));
-        env::remove_var("QUICKBAR_DATA");
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn user_tools_env_override_expands_tilde() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = env::temp_dir().join(format!("qb-user-tools-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os(ENV_USER_TOOLS);
         env::set_var(ENV_USER_TOOLS, &tmp);
         assert_eq!(resolve_home_tools_dir(), tmp);
-        env::remove_var(ENV_USER_TOOLS);
+        match prev {
+            Some(v) => env::set_var(ENV_USER_TOOLS, v),
+            None => env::remove_var(ENV_USER_TOOLS),
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }

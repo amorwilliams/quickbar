@@ -469,11 +469,8 @@ impl ToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::paths::{ENV_TOOLS, ENV_USER_TOOLS};
+    use crate::core::paths::{ENV_TOOLS, ENV_USER_TOOLS, TEST_ENV_LOCK};
     use std::env;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn write_yaml(dir: &Path, name: &str, body: &str) {
         fs::create_dir_all(dir).unwrap();
@@ -482,7 +479,7 @@ mod tests {
 
     #[test]
     fn merge_user_overrides_builtin_same_id() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         env::remove_var(ENV_TOOLS);
         let root = std::env::temp_dir().join(format!("qb-merge-{}", std::process::id()));
         let builtin = root.join("builtin");
@@ -530,7 +527,7 @@ mod tests {
 
     #[test]
     fn merge_priority_home_over_data_over_builtin() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         env::remove_var(ENV_TOOLS);
         let root = std::env::temp_dir().join(format!("qb-prio-{}", std::process::id()));
         let builtin = root.join("builtin");
@@ -584,7 +581,7 @@ mod tests {
 
     #[test]
     fn override_env_skips_user_merge() {
-        let _g = ENV_LOCK.lock().unwrap();
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join(format!("qb-ov-{}", std::process::id()));
         let ov = root.join("only");
         let user = root.join("user");
