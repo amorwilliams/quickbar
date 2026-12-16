@@ -676,13 +676,17 @@ class PanelStore {
 
   schedulePanelResize() {
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
-    this.#resizeTimer = setTimeout(() => {
-      this.#resizeTimer = null;
-      // Wait for Svelte paint after collapse/search before measuring.
+    const run = () => {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => this.applyPanelResize());
       });
+    };
+    // Immediate paint + again after expand/collapse transition (~150ms).
+    this.#resizeTimer = setTimeout(() => {
+      this.#resizeTimer = null;
+      run();
     }, 16);
+    setTimeout(run, 170);
   }
 
   focusSearch() {

@@ -67,7 +67,7 @@
     padding: 6px 10px;
     min-height: 32px;
     border-bottom: 1px solid var(--line);
-    background: linear-gradient(180deg, #161922, var(--bg));
+    background: var(--bg);
     flex-shrink: 0;
   }
   .brand {
@@ -93,15 +93,22 @@
     color: var(--muted);
     width: 26px;
     height: 26px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .icon-btn:hover {
-    background: var(--btn);
+    background: var(--surface-2);
     color: var(--text);
+  }
+  .icon-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
 </style>

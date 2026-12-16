@@ -24,17 +24,29 @@
     z-index: 20;
     max-height: 3.2em;
     overflow: hidden;
-    padding: 6px 8px;
-    border-radius: 6px;
+    padding: 7px 10px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--line);
-    background: rgba(22, 25, 34, 0.92);
+    background: var(--surface-2);
     color: var(--text);
     font-size: var(--fs-md);
     line-height: 1.35;
     pointer-events: none;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-pop);
+    animation: toast-in var(--dur) var(--ease-out);
   }
   .toast.error {
-    border-color: #f87171;
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 </style>

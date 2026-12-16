@@ -45,7 +45,7 @@
 <style>
   .footer {
     border-top: 1px solid var(--line);
-    padding: 5px 10px 6px;
+    padding: 6px 10px 7px;
     color: var(--muted);
     font-size: var(--fs-sm);
     flex-shrink: 0;
@@ -54,6 +54,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+    background: var(--bg);
   }
   #footer-note {
     flex: 1;
@@ -70,26 +71,35 @@
   .update-btn {
     flex-shrink: 0;
     border: 1px solid var(--line);
-    background: transparent;
+    background: var(--surface);
     color: var(--text);
     font: inherit;
     font-size: var(--fs-sm);
-    padding: 2px 7px;
-    border-radius: 4px;
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .update-btn:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--surface-2);
   }
   .update-btn.available {
-    border-color: #c9a227;
-    color: #e8c547;
+    border-color: rgba(234, 179, 8, 0.45);
+    color: var(--status-warn);
+    background: var(--status-warn-soft);
   }
   .update-btn:disabled {
     opacity: 0.55;
     cursor: default;
+  }
+  .update-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
 </style>

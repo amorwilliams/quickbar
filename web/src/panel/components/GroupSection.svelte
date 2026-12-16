@@ -32,9 +32,11 @@
     <span class="group-count">{group.tools.length}</span>
   </button>
   <div class="group-body">
-    {#each group.tools as tool (tool.id)}
-      <ToolCard {tool} />
-    {/each}
+    <div class="group-body-inner">
+      {#each group.tools as tool (tool.id)}
+        <ToolCard {tool} />
+      {/each}
+    </div>
   </div>
 </section>
 
@@ -56,15 +58,21 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     padding: 6px 8px 3px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     text-align: left;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out);
   }
   .group-header:hover {
     color: var(--text);
+    background: rgba(255, 255, 255, 0.03);
   }
   .group-chevron {
     display: inline-flex;
     color: var(--muted);
+    transition: transform var(--dur-fast) var(--ease-out);
   }
   .group-name {
     flex: 1;
@@ -74,13 +82,25 @@
     opacity: 0.7;
     font-variant-numeric: tabular-nums;
   }
-  .tool-group.collapsed .group-body {
-    display: none;
-  }
   .group-body {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows var(--dur) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+  .group-body-inner {
+    overflow: hidden;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 0 6px 4px;
+  }
+  .tool-group.collapsed .group-body {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
   }
 </style>

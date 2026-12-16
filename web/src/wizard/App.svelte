@@ -460,7 +460,7 @@
     gap: 12px;
     padding: 14px 16px 10px;
     border-bottom: 1px solid var(--line);
-    background: linear-gradient(180deg, #161922, var(--bg));
+    background: var(--bg);
     flex-shrink: 0;
   }
   .brand {
@@ -484,6 +484,7 @@
     overflow-x: auto;
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
+    background: var(--bg);
   }
   .step {
     border: 1px solid transparent;
@@ -491,22 +492,26 @@
     color: var(--muted);
     font: inherit;
     font-size: 10px;
-    padding: 5px 8px;
-    border-radius: 6px;
+    padding: 5px 9px;
+    border-radius: var(--radius-pill);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
     white-space: nowrap;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
   .step:hover {
     color: var(--text);
     background: rgba(255, 255, 255, 0.04);
   }
   .step.active {
-    color: var(--text);
-    border-color: var(--accent-dim);
-    background: var(--bg-elev);
+    color: #dfe4ff;
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
   }
   .step.done .idx {
     background: var(--accent-dim);
@@ -515,11 +520,11 @@
   .idx {
     width: 16px;
     height: 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--btn);
+    background: var(--surface-2);
     font-size: 9px;
   }
   .opt {
@@ -536,13 +541,24 @@
     gap: 10px;
   }
   .card {
-    background: var(--bg-elev);
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 14px;
+    border-radius: var(--radius-xl);
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
+    animation: card-in var(--dur) var(--ease-out);
+  }
+  @keyframes card-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
   h2 {
     margin: 0;
@@ -556,7 +572,7 @@
     line-height: 1.45;
   }
   .ok-text {
-    color: var(--accent);
+    color: var(--status-ok);
   }
   .error-text {
     color: var(--danger);
@@ -567,7 +583,7 @@
     justify-content: space-between;
     gap: 10px;
     padding: 6px 0;
-    border-bottom: 1px solid rgba(42, 47, 58, 0.55);
+    border-bottom: 1px solid var(--line);
   }
   .dep:last-of-type {
     border-bottom: 0;
@@ -582,7 +598,7 @@
     gap: 5px;
   }
   .dep-name :global(.qb-icon.ok) {
-    color: var(--accent);
+    color: var(--status-ok);
   }
   .dep-name :global(.qb-icon.missing) {
     color: var(--danger);
@@ -596,7 +612,7 @@
     text-align: right;
   }
   .dep-detail.ok {
-    color: var(--accent);
+    color: var(--status-ok);
   }
   .dep-detail.missing {
     color: var(--danger);
@@ -616,8 +632,8 @@
     text-overflow: ellipsis;
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    padding: 6px 9px;
   }
   .actions {
     display: flex;
@@ -627,30 +643,42 @@
   }
   .btn {
     border: 1px solid var(--line);
-    background: transparent;
+    background: var(--surface-2);
     color: var(--text);
     font: inherit;
     font-size: 11px;
-    padding: 5px 10px;
-    border-radius: 4px;
+    padding: 6px 11px;
+    border-radius: var(--radius-md);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
   .btn.primary {
-    background: var(--btn);
-    border-color: var(--accent-dim);
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: #dfe4ff;
   }
   .btn.ghost {
     color: var(--muted);
+    background: transparent;
   }
   .btn:hover:not(:disabled) {
-    background: var(--btn-hover);
+    background: var(--surface-hover);
+  }
+  .btn.primary:hover:not(:disabled) {
+    background: rgba(124, 140, 255, 0.24);
   }
   .btn:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
   .pre {
     margin: 0;
@@ -660,7 +688,7 @@
     line-height: 1.35;
     background: var(--bg);
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     padding: 8px;
     white-space: pre-wrap;
     word-break: break-word;

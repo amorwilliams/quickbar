@@ -66,9 +66,16 @@ const styles = [
   tokens,
 ].join("\n");
 assert(styles.includes("scrollbar-width: thin"), "tokens missing thin scrollbar");
-assert(styles.includes("rgba(110, 231, 183, 0.14)"), "soft kb-focused missing");
+assert(
+  styles.includes("accent-soft") || styles.includes("--accent-soft") || styles.includes("rgba(124, 140, 255"),
+  "soft kb-focused accent missing"
+);
 assert(styles.includes("rgba(255, 255, 255, 0.035)"), "soft kb-selected missing");
 assert(!styles.includes("outline: 2px solid #6ee7b7"), "thick outline must stay gone");
+assert(tokens.includes("--radius-lg") || read("web/src/shared/tokens.css").includes("--radius-lg"), "radius tokens missing");
+assert(read("web/src/shared/tokens.css").includes("prefers-reduced-motion"), "reduced-motion missing");
+assert(read("web/src/shared/tokens.css").includes("#7c8cff") || read("web/src/shared/tokens.css").includes("--accent: #7c"), "indigo accent missing");
+assert(!read("web/src/panel/components/Titlebar.svelte").includes("linear-gradient"), "titlebar gradient should be gone");
 assert(styles.includes("tool-group") || read("web/src/panel/components/GroupSection.svelte").includes("tool-group"), "group styles missing");
 const titlebar = read("web/src/panel/components/Titlebar.svelte");
 assert(
@@ -302,7 +309,7 @@ async function domCheck() {
     const hBefore = ui.measurePanelHeight();
     const resizeBefore = window.__resizeCalls.length;
     ui.setToolExpanded("links", false);
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 180));
     if (!document.querySelector('.tool[data-tool-id="links"]')?.classList.contains("collapsed")) {
       fails.push("links should be collapsed");
     }
@@ -313,7 +320,7 @@ async function domCheck() {
     }
 
     ui.setAllToolsExpanded(false);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 180));
     const hCollapsed = ui.measurePanelHeight();
     if (!(hCollapsed <= hAfter)) {
       fails.push("all-collapse should shrink further " + hAfter + "->" + hCollapsed);

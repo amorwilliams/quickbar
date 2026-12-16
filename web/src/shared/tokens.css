@@ -1,17 +1,54 @@
 :root {
-  color-scheme: light dark;
-  --bg: #111318;
-  --bg-elev: #1a1d25;
-  --line: #2a2f3a;
-  --text: #eef1f7;
+  color-scheme: dark;
+
+  /* Flat surface layers (no decorative gradients) */
+  --bg: #15171c;
+  --surface: #1e2128;
+  --surface-2: #282c35;
+  --surface-hover: #30353f;
+  --bg-elev: var(--surface);
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.12);
+
+  --text: #e8eaef;
   --muted: #9aa3b5;
-  --accent: #6ee7b7;
-  --accent-dim: #2f6f57;
+
+  /* Brand / interaction — soft indigo (matches logo), not status green */
+  --accent: #7c8cff;
+  --accent-dim: #5b6fd6;
+  --accent-soft: rgba(124, 140, 255, 0.16);
+  --accent-border: rgba(124, 140, 255, 0.42);
+  --focus-ring: 0 0 0 2px var(--accent-soft);
+
+  /* Semantic status (keep green/yellow/red for runtime only) */
+  --status-ok: #5dcea0;
+  --status-ok-soft: rgba(93, 206, 160, 0.18);
+  --status-warn: #eab308;
+  --status-warn-soft: rgba(234, 179, 8, 0.18);
+  --status-pending: #fbbf24;
+  --status-idle: #64748b;
   --danger: #f87171;
-  --btn: #252a35;
-  --btn-hover: #303746;
-  --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
-  --radius: 8px;
+
+  --btn: var(--surface-2);
+  --btn-hover: var(--surface-hover);
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 4px 14px rgba(0, 0, 0, 0.28);
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --radius: var(--radius-md);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 150ms;
+  --dur-slow: 180ms;
+
   --space-1: 4px;
   --space-2: 6px;
   --space-3: 8px;
@@ -29,7 +66,7 @@
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: rgba(154, 163, 181, 0.45) transparent;
+  scrollbar-color: rgba(154, 163, 181, 0.4) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -42,12 +79,12 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(154, 163, 181, 0.35);
-  border-radius: 999px;
+  background: rgba(154, 163, 181, 0.32);
+  border-radius: var(--radius-pill);
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(154, 163, 181, 0.55);
+  background: rgba(154, 163, 181, 0.5);
 }
 
 html,
@@ -74,4 +111,15 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

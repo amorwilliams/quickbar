@@ -155,6 +155,7 @@
     {/if}
   </div>
   <div class="tool-body">
+    <div class="tool-body-inner">
     <div class="actions">
       {#if pinned}
         <span class="pin-controls">
@@ -240,18 +241,22 @@
     {#if errText}
       <div class="error">{errText}</div>
     {/if}
+    </div>
   </div>
 </section>
 
 <style>
   .tool {
-    background: var(--bg-elev);
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     padding: 8px 10px;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
   .tool.kb-selected {
-    border-color: rgba(154, 163, 181, 0.55);
+    border-color: var(--line-strong);
     box-shadow: none;
     background: rgba(255, 255, 255, 0.035);
   }
@@ -264,8 +269,22 @@
   .tool:not(.collapsed) .tool-row {
     margin-bottom: 6px;
   }
+  .tool-body {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows var(--dur) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+  .tool-body-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
   .tool.collapsed .tool-body {
-    display: none;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
   }
   .collapse-btn,
   .pin-btn,
@@ -276,22 +295,25 @@
     width: 18px;
     height: 18px;
     padding: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     cursor: pointer;
     line-height: 1;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .collapse-btn:hover,
   .pin-btn:hover,
   .pin-move:hover {
-    background: var(--btn);
+    background: var(--surface-2);
     color: var(--text);
   }
   .pin-btn.pinned {
-    color: #fbbf24;
+    color: var(--status-pending);
   }
   .pin-controls {
     display: inline-flex;
@@ -304,7 +326,7 @@
   .tool-icon-fallback {
     width: 16px;
     height: 16px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     flex-shrink: 0;
   }
   .tool-icon {
@@ -318,16 +340,14 @@
     font-weight: 650;
     letter-spacing: 0.02em;
     color: #d7deea;
-    background: linear-gradient(145deg, #3a4660 0%, #2a3346 100%);
-    border: 1px solid rgba(154, 163, 181, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
   }
   .tool-icon-fallback.glyph {
     font-size: 11px;
     font-weight: 500;
     background: transparent;
     border: 0;
-    box-shadow: none;
   }
   .tool-name {
     flex: 1 1 auto;
@@ -361,28 +381,28 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #64748b;
+    background: var(--status-idle);
     flex-shrink: 0;
   }
   .dot.running {
-    background: var(--accent);
-    box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.18);
+    background: var(--status-ok);
+    box-shadow: 0 0 0 2px var(--status-ok-soft);
   }
   .dot.dormant {
     background: transparent;
-    border: 1.5px solid #eab308;
-    box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.18);
+    border: 1.5px solid var(--status-warn);
+    box-shadow: 0 0 0 2px var(--status-warn-soft);
     box-sizing: border-box;
   }
   .status.dormant .status-text {
-    color: #eab308;
+    color: var(--status-warn);
   }
   .dot.pending {
-    background: #fbbf24;
+    background: var(--status-pending);
     animation: pulse 1s ease-in-out infinite;
   }
   .status.pending .status-text {
-    color: #fbbf24;
+    color: var(--status-pending);
   }
   @keyframes pulse {
     0%,
@@ -401,15 +421,18 @@
     font-size: var(--fs-xs);
     line-height: 1;
     padding: 2px 5px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .log-btn:hover {
     color: var(--text);
-    background: var(--btn);
+    background: var(--surface-2);
   }
   .actions {
     display: flex;
@@ -419,18 +442,22 @@
   }
   .action-btn {
     border: 1px solid var(--line);
-    background: var(--btn);
+    background: var(--surface-2);
     color: var(--text);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     height: 24px;
     padding: 0 8px;
     font-size: var(--fs-md);
     line-height: 1;
     cursor: pointer;
     white-space: nowrap;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
   .action-btn:hover:not(:disabled) {
-    background: var(--btn-hover);
+    background: var(--surface-hover);
   }
   .action-btn:disabled {
     opacity: 0.55;
@@ -438,8 +465,9 @@
   }
   .action-btn.loading,
   .model-btn.active {
-    border-color: var(--accent-dim);
+    border-color: var(--accent-border);
     color: var(--accent);
+    background: var(--accent-soft);
   }
   .action-btn.stop {
     margin-left: auto;
@@ -447,8 +475,8 @@
   .action-btn.kb-focused,
   .log-btn.kb-focused {
     outline: none;
-    background: rgba(110, 231, 183, 0.14);
-    border-color: rgba(110, 231, 183, 0.4);
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
     color: var(--text);
     box-shadow: none;
   }
