@@ -1304,6 +1304,7 @@ mod discover_cache_tests {
             permissions: None,
             timeout: None,
             source_path: None,
+            source: Default::default(),
         }
     }
 

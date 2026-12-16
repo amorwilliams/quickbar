@@ -2,6 +2,7 @@
 mod client;
 mod paths;
 mod scaffold;
+mod tooldev;
 
 use clap::{Parser, Subcommand};
 use client::{ensure_daemon, try_daemon, ApiClient, ApiError};
@@ -9,6 +10,10 @@ use scaffold::{default_tools_dir, print_templates, scaffold, templates_json, Run
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use tooldev::{
+    build_ai_guide, install_tool, print_ai_guide, test_tool, tool_json_schema, uninstall_tool,
+    validate_path, InstallTarget, TestOptions,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -120,6 +125,43 @@ enum Commands {
     Metrics,
     /// Declared script permissions per tool
     Permissions,
+    /// AI / agent authoring guide (schema, protocol, runtimes, dirs)
+    AiGuide,
+    /// Emit tool.yaml JSON Schema
+    Schema,
+    /// Validate tool.yaml or a tool directory
+    Validate {
+        path: PathBuf,
+    },
+    /// Run a tool from a directory without installing
+    Test {
+        path: PathBuf,
+        /// Action id (default: first non-confirm action)
+        action: Option<String>,
+        /// Same as positional action id
+        #[arg(long = "action", value_name = "ID")]
+        action_flag: Option<String>,
+        #[arg(long)]
+        all_actions: bool,
+        /// Confirm confirm:true actions
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Validate + copy a tool into home/data tools dir
+    Install {
+        path: PathBuf,
+        /// home | data | <path> (default home → ~/.quickbar/tools)
+        #[arg(long, default_value = "home")]
+        dir: String,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove a user extension tool (home/data only; never builtin)
+    Uninstall {
+        id: String,
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -263,6 +305,100 @@ fn main() -> ExitCode {
         };
     }
 
+    // Offline tool-authoring commands (daemon optional for reload / live tool list).
+    match &cli.command {
+        Commands::Schema => {
+            let schema = tool_json_schema();
+            if cli.json {
+                println!("{}", pretty(&schema));
+            } else {
+                println!("{}", pretty(&schema));
+            }
+            return ExitCode::SUCCESS;
+        }
+        Commands::Validate { path } => {
+            return match validate_path(path) {
+                Ok(report) => {
+                    if cli.json {
+                        println!("{}", pretty(&serde_json::to_value(&report).unwrap_or_default()));
+                    } else {
+                        print_validate(&report);
+                    }
+                    if report.ok {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
+                }
+                Err(e) => {
+                    emit_err(&cli, &e);
+                    ExitCode::from(1)
+                }
+            };
+        }
+        Commands::Test {
+            path,
+            action,
+            action_flag,
+            all_actions,
+            yes,
+        } => {
+            let action_id = action_flag.clone().or_else(|| action.clone());
+            let opts = TestOptions {
+                action: action_id,
+                all_actions: *all_actions,
+                yes: *yes,
+            };
+            return match test_tool(path, &opts) {
+                Ok(results) => {
+                    let all_ok = results.iter().all(|r| r.ok);
+                    if cli.json {
+                        if results.len() == 1 {
+                            println!("{}", pretty(&serde_json::to_value(&results[0]).unwrap_or_default()));
+                        } else {
+                            println!("{}", pretty(&serde_json::to_value(&results).unwrap_or_default()));
+                        }
+                    } else {
+                        for r in &results {
+                            print_test_result(r);
+                        }
+                    }
+                    if all_ok {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
+                }
+                Err(e) => {
+                    emit_err(&cli, &e);
+                    ExitCode::from(1)
+                }
+            };
+        }
+        Commands::Install { path, dir, force } => {
+            return match run_install(&cli, path, dir, *force) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    emit_err(&cli, &e);
+                    ExitCode::from(1)
+                }
+            };
+        }
+        Commands::Uninstall { id, force } => {
+            return match run_uninstall(&cli, id, *force) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    emit_err(&cli, &e);
+                    ExitCode::from(1)
+                }
+            };
+        }
+        Commands::AiGuide => {
+            return run_ai_guide(&cli);
+        }
+        _ => {}
+    }
+
     let client = match ensure_daemon(!cli.no_spawn) {
         Ok(c) => c,
         Err(e) => {
@@ -284,10 +420,20 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
     match &cli.command {
         Commands::List => {
             let v = client.call("list_tools", json!({}))?;
+            let load_errors = client
+                .call("load_errors", json!({}))
+                .unwrap_or_else(|_| json!([]));
             if cli.json {
-                println!("{}", pretty(&v));
+                println!(
+                    "{}",
+                    pretty(&json!({
+                        "tools": v,
+                        "loadErrors": load_errors,
+                    }))
+                );
             } else {
                 print_tools(&v);
+                print_load_errors(&load_errors);
             }
         }
         Commands::Status { tool } => {
@@ -636,7 +782,15 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                 print_permissions(&v);
             }
         }
-        Commands::Prefs | Commands::Logs { .. } | Commands::New { .. } => unreachable!(),
+        Commands::Prefs
+        | Commands::Logs { .. }
+        | Commands::New { .. }
+        | Commands::Schema
+        | Commands::Validate { .. }
+        | Commands::Test { .. }
+        | Commands::Install { .. }
+        | Commands::Uninstall { .. }
+        | Commands::AiGuide => unreachable!(),
     }
     Ok(())
 }
@@ -1162,6 +1316,12 @@ fn print_doctor(v: &Value) {
             if running { "up" } else { "down" }
         );
     }
+    if let Some(errs) = v
+        .get("loadErrors")
+        .or_else(|| v.get("load_errors"))
+    {
+        print_load_errors(errs);
+    }
 }
 
 fn pretty(v: &Value) -> String {
@@ -1196,7 +1356,13 @@ fn print_tools(v: &Value) {
             .filter(|s| !s.is_empty());
         let group_s = group.map(|g| format!(" [{g}]")).unwrap_or_default();
         let pin = if pinned { "★" } else { " " };
-        println!("{pin} {id}  {name}  [{ty}]{group_s}  score={score:.2}  {label}{detail}");
+        let source = t
+            .get("source")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        println!(
+            "{pin} {id}  {name}  [{ty}/{source}]{group_s}  score={score:.2}  {label}{detail}"
+        );
         if let Some(actions) = t.get("actions").and_then(|a| a.as_array()) {
             for a in actions {
                 let aid = a.get("id").and_then(|x| x.as_str()).unwrap_or("?");
@@ -1284,5 +1450,171 @@ fn emit_err(cli: &Cli, msg: &str) {
         eprintln!("{}", json!({ "ok": false, "error": msg }));
     } else {
         eprintln!("error: {msg}");
+    }
+}
+
+fn print_load_errors(v: &Value) {
+    let Some(arr) = v.as_array() else {
+        return;
+    };
+    if arr.is_empty() {
+        return;
+    }
+    println!("== load errors ({}) ==", arr.len());
+    for e in arr {
+        let path = e.get("path").and_then(|x| x.as_str()).unwrap_or("?");
+        let msg = e.get("message").and_then(|x| x.as_str()).unwrap_or("?");
+        println!("  {path}: {msg}");
+    }
+}
+
+fn print_validate(report: &tooldev::ValidateReport) {
+    println!(
+        "validate  {}  ({} file{})",
+        if report.ok { "ok" } else { "FAILED" },
+        report.files.len(),
+        if report.files.len() == 1 { "" } else { "s" }
+    );
+    for f in &report.files {
+        println!("  file  {f}");
+    }
+    for e in &report.errors {
+        println!("  error  {}: {}", e.path, e.message);
+    }
+    for w in &report.warnings {
+        println!("  warn   {}: {}", w.message, w.path);
+    }
+}
+
+fn print_test_result(r: &tooldev::TestResult) {
+    println!(
+        "test  {}/{}  {}  ({}ms)",
+        r.tool_id,
+        r.action_id,
+        if r.ok { "ok" } else { "FAIL" },
+        r.duration_ms
+    );
+    if !r.message.is_empty() {
+        println!("  message  {}", r.message);
+    }
+    if let Some(code) = r.exit_code {
+        println!("  exit     {code}");
+    }
+    if let Some(err) = &r.error {
+        if !r.ok {
+            println!("  error    {err}");
+        }
+    }
+    if !r.available_actions.is_empty() {
+        println!("  actions  {}", r.available_actions.join(", "));
+    }
+}
+
+fn run_ai_guide(cli: &Cli) -> ExitCode {
+    let (tools, load_errors) = match try_daemon() {
+        Some(client) => {
+            let tools = client.call("list_tools", json!({})).ok();
+            let errs = client
+                .call("load_errors", json!({}))
+                .or_else(|_| {
+                    client.call("doctor", json!({})).map(|d| {
+                        d.get("loadErrors")
+                            .or_else(|| d.get("load_errors"))
+                            .cloned()
+                            .unwrap_or(json!([]))
+                    })
+                })
+                .ok();
+            (tools, errs)
+        }
+        None => (None, None),
+    };
+    let report = build_ai_guide(tools, load_errors);
+    print_ai_guide(&report, cli.json);
+    ExitCode::SUCCESS
+}
+
+fn run_install(cli: &Cli, path: &PathBuf, dir: &str, force: bool) -> Result<(), String> {
+    let target = InstallTarget::parse(dir)?;
+    let result = install_tool(path, &target, force)?;
+    let (reloaded, reload_error) = best_effort_reload();
+    if cli.json {
+        println!(
+            "{}",
+            pretty(&json!({
+                "ok": result.ok,
+                "id": result.id,
+                "path": result.path,
+                "target": result.target,
+                "backup": result.backup,
+                "next": result.next,
+                "reloaded": reloaded,
+                "reloadError": reload_error,
+            }))
+        );
+    } else {
+        println!("installed  {} → {}", result.id, result.path);
+        println!("target     {}", result.target);
+        if let Some(b) = &result.backup {
+            println!("backup     {b}");
+        }
+        for n in &result.next {
+            println!("next       {n}");
+        }
+        if reloaded {
+            println!("reload     daemon registry refreshed");
+        } else if let Some(err) = reload_error {
+            println!("reload     failed: {err}");
+        } else {
+            println!("reload     daemon not running");
+        }
+    }
+    Ok(())
+}
+
+fn run_uninstall(cli: &Cli, id: &str, force: bool) -> Result<(), String> {
+    let _ = force; // backup always; reserved for future prompt skip
+    let result = uninstall_tool(id, force)?;
+    let (reloaded, reload_error) = best_effort_reload();
+    if cli.json {
+        println!(
+            "{}",
+            pretty(&json!({
+                "ok": result.ok,
+                "id": result.id,
+                "removed": result.removed,
+                "backup": result.backup,
+                "source": result.source,
+                "reloaded": reloaded,
+                "reloadError": reload_error,
+            }))
+        );
+    } else {
+        println!("uninstalled  {} ({})", result.id, result.source);
+        if let Some(p) = &result.removed {
+            println!("removed      {p}");
+        }
+        if let Some(b) = &result.backup {
+            println!("backup       {b}");
+        }
+        if reloaded {
+            println!("reload       daemon registry refreshed");
+        } else if let Some(err) = reload_error {
+            println!("reload       failed: {err}");
+        } else {
+            println!("reload       daemon not running");
+        }
+    }
+    Ok(())
+}
+
+fn best_effort_reload() -> (bool, Option<String>) {
+    if let Some(client) = try_daemon() {
+        match client.call("reload", json!({})) {
+            Ok(_) => (true, None),
+            Err(e) => (false, Some(e.to_string())),
+        }
+    } else {
+        (false, None)
     }
 }

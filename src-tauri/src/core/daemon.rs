@@ -84,6 +84,8 @@ pub struct ToolView {
     pub dangerous_permissions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub permissions_acked: bool,
+    /// Merge-layer origin: builtin | data | home | override.
+    pub source: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -139,6 +141,7 @@ impl Daemon {
                 data_tools_dir: Some(tools_paths.data_dir.clone()),
                 user_tools_dir: Some(tools_paths.home_dir.clone()),
                 override_only: tools_paths.override_dir.is_some(),
+                load_errors: vec![],
             }
         });
         logging::info(
@@ -279,7 +282,29 @@ impl Daemon {
         let mut report = deps::doctor_report(tool.as_ref());
         // Prefer the daemon's resolved tools paths (same as live registry).
         report.tools = deps::doctor_tools(&self.tools_paths);
+        let reg = self.registry.read();
+        report.load_errors = reg
+            .load_errors
+            .iter()
+            .map(|e| deps::LoadErrorView {
+                path: e.path.clone(),
+                message: e.message.clone(),
+            })
+            .collect();
+        report.tool_count = reg.tools.len();
         report
+    }
+
+    pub fn load_errors(&self) -> Vec<deps::LoadErrorView> {
+        self.registry
+            .read()
+            .load_errors
+            .iter()
+            .map(|e| deps::LoadErrorView {
+                path: e.path.clone(),
+                message: e.message.clone(),
+            })
+            .collect()
     }
 
     pub fn tools_dirs(&self) -> ToolsDirsView {
@@ -901,6 +926,7 @@ fn tool_view(
         permissions: permissions_summary(tool.permissions.as_ref()),
         dangerous_permissions: dangerous,
         permissions_acked: acked,
+        source: tool.source.as_str().into(),
     };
 
     let enrich = plugin::runtime().enrich_view(tool, &view.status);

@@ -15,6 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum ActionSource {
     Panel,
     Cli,
+    /// AI / agent tooling via CLI (`quickbar test` / install flows).
+    Ai,
     Ipc,
     Internal,
 }
@@ -24,6 +26,7 @@ impl ActionSource {
         match s.trim().to_ascii_lowercase().as_str() {
             "panel" => Self::Panel,
             "cli" => Self::Cli,
+            "ai" | "agent" => Self::Ai,
             "internal" => Self::Internal,
             _ => Self::Ipc,
         }
@@ -33,6 +36,7 @@ impl ActionSource {
         match self {
             Self::Panel => "panel",
             Self::Cli => "cli",
+            Self::Ai => "ai",
             Self::Ipc => "ipc",
             Self::Internal => "internal",
         }
@@ -259,6 +263,7 @@ mod tests {
             },
             timeout: None,
             source_path: None,
+            source: Default::default(),
         };
         (tool, action)
     }

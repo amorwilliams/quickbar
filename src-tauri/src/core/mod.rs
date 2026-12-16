@@ -41,7 +41,10 @@ pub use prefs::{
     record_usage, resolved_global_shortcut, resolved_theme_preference, sort_tools, Prefs,
     PrefsError, ThemePreference, ThemeStatus, ToolScore, DEFAULT_GLOBAL_SHORTCUT,
 };
-pub use registry::{load_tools, load_tools_merged, Tool, ToolAction, ToolRegistry, ToolType};
+pub use registry::{
+    load_tools, load_tools_merged, Tool, ToolAction, ToolLoadError, ToolRegistry, ToolSource,
+    ToolType,
+};
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };

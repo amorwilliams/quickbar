@@ -455,6 +455,7 @@ mod tests {
             permissions: None,
             timeout: None,
             source_path: None,
+            source: Default::default(),
         }
     }
 

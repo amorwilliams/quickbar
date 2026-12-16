@@ -523,6 +523,7 @@ mod tests {
             actions: vec![],
             status: None,
             source_path: Some(dir.join("tool.yaml")),
+            source: Default::default(),
             runtime: Some(runtime),
             entry: Some(entry.into()),
             permissions: None,
@@ -660,7 +661,7 @@ mod tests {
             eprintln!("skip: example missing at {}", repo.display());
             return;
         }
-        let tools =
+        let (tools, _) =
             crate::core::registry::load_tools_from_dir_ex(repo.parent().unwrap(), true).unwrap();
         let tool = tools
             .iter()

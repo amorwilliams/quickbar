@@ -272,6 +272,7 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             ser(daemon.set_theme(preference)?)
         }
         "reload" => ser(daemon.reload()?),
+        "load_errors" => ser(daemon.load_errors()),
         other => Err(format!("unknown method: {other}")),
     }
 }

@@ -190,6 +190,7 @@ mod tests {
             permissions: None,
             timeout: None,
             source_path: Some(dir.join("t.yaml")),
+            source: Default::default(),
         }
     }
 

@@ -127,6 +127,13 @@ pub struct DoctorDaemon {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LoadErrorView {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorReport {
     pub deps: DepsStatus,
     pub paths: DoctorPaths,
@@ -138,6 +145,16 @@ pub struct DoctorReport {
     /// Existing `/tmp/splash-*.log` paths (newest last).
     #[serde(default)]
     pub splash_logs: Vec<String>,
+    /// Invalid YAML / skipped tools from the last registry load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub load_errors: Vec<LoadErrorView>,
+    /// Successfully loaded tool count (filled by daemon when available).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub tool_count: usize,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -451,6 +468,18 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
         }
     };
 
+    let load_errors = match crate::core::registry::load_tools_merged(&tools_paths) {
+        Ok(reg) => reg
+            .load_errors
+            .into_iter()
+            .map(|e| LoadErrorView {
+                path: e.path,
+                message: e.message,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+
     DoctorReport {
         deps,
         paths: DoctorPaths {
@@ -464,6 +493,8 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
         prefs_path: Prefs::path().to_string_lossy().into_owned(),
         data_dir: Prefs::data_dir().to_string_lossy().into_owned(),
         splash_logs: splash::list_splash_log_paths(),
+        load_errors,
+        tool_count: 0,
     }
 }
 

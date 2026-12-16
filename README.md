@@ -40,8 +40,8 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 3. 家目录：`~/.quickbar/tools/`（可用 `QUICKBAR_USER_TOOLS` 覆盖；**最高**）
 
 - 两个扩展目录启动时自动创建；可各放多个 `*.yaml` / `*.yml`；修改后热重载。
-- 无效 YAML 跳过并打日志，不拖垮加载。
-- 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径与 yaml 数量。
+- 无效 YAML 跳过并打日志，不拖垮加载；错误经 `list` / `doctor` / `ai-guide` 的 `loadErrors` 暴露，便于 AI 修正。
+- 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径、yaml 数量与加载错误。
 - 首次创建家目录 tools 时会写入 `README.txt`（若已存在则不覆盖）。
 
 内置默认脚本工具（目录形式）：`tools/{test,system,links}/`（`tool.yaml` + `run.sh`）。Splash 仍为 `tools/splash.yaml`（Rust builtin）。  
@@ -322,6 +322,11 @@ npm run build:universal   # 或仅本机：npm run build
 | `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
 | `new <name> --runtime bash\|node\|deno` | 脚手架：在 `~/.quickbar/tools/<name>/` 生成脚本插件（不需 daemon） |
 | `new --list-templates` | 列出脚本模板 |
+| `ai-guide` / `schema` | AI/agent 工具开发上下文与 JSON Schema（不需 daemon） |
+| `validate <path>` | 校验 tool.yaml / 工具目录（有 error 时 exit ≠ 0） |
+| `test <path> [action]` | 不安装、直接按目录跑脚本（`--all-actions` / `--yes`） |
+| `install <path> [--dir home\|data\|<path>]` | 先 validate，再安装到扩展目录并 reload |
+| `uninstall <id>` | 仅移除 home/data 扩展（保护 builtin）；先备份 |
 | `audit [--limit N]` / `audit clear` | 查/清动作审计（`audit.jsonl`） |
 | `metrics` | daemon 指标（uptime、动作计数、日志路径） |
 | `permissions` | 各工具 runtime 与声明权限 |
@@ -336,6 +341,23 @@ quickbar run my-tool run --yes
 ```
 
 `new` 默认写到 `QUICKBAR_USER_TOOLS` 或 `~/.quickbar/tools`（家目录最高优先级）；`--dir` 可改父目录。非法 name / 已存在目录会报错（除非 `--force`）。若 daemon 在跑会调用 `reload`；支持 `--json`。
+
+### AI / agent 生成工具工作流
+
+Quickbar **不内置 AI**；给 pi 等外部 agent 用 CLI 接口写工具。完整约定见 [`skills/quickbar-tool-maker/SKILL.md`](skills/quickbar-tool-maker/SKILL.md) 与 [`docs/AI_TOOL_AUTHORING.md`](docs/AI_TOOL_AUTHORING.md)。
+
+```bash
+quickbar ai-guide --json          # schema / 协议 / runtime / 目录优先级 / 当前工具与加载错误
+quickbar schema --json
+# 在 mktemp 目录写 tool.yaml + 脚本（不要把脚本内嵌进 YAML）
+quickbar validate /tmp/my-tool --json
+quickbar test /tmp/my-tool --json                 # 默认第一个非 confirm 动作
+quickbar install /tmp/my-tool --dir home --json   # 校验失败拒绝；同名 --force 会备份到 .quickbar-backup/
+quickbar run my-tool run --json
+quickbar uninstall my-tool --json                 # 不能删 builtin
+```
+
+`list --json` / `doctor` 会带上每个工具的 `source`（builtin/data/home/override）以及 `loadErrors`（无效 YAML 不再静默丢失）。危险 Deno 权限或 `confirm: true` 动作需用户确认后再 `--yes` 执行。
 
 `doctor` 额外打印 `data_dir`、prefs、`splash_log[*]`。设置窗口 **诊断/维护** 可打开目录、导出诊断 txt、重置偏好。
 
