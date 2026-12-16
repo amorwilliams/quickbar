@@ -80,7 +80,7 @@
 
 - 主窗口改为 Spotlight 三 tab；移除旧 panel 贴边与独立 creator 窗口。
 - 版本 **0.4.0**；本仓库推送 / tag 仍由主人执行。
-- **SearchIndex**：daemon 内存索引 + `search_tools` IPC/Tauri/CLI；Spotlight 动作候选走后端。
+- **SearchIndex**：daemon 内存索引 + `search_tools` IPC/Tauri/CLI；Spotlight 动作候选走后端；中文首字母/无调全拼用 `pinyin` crate（仅 `plain` feature），在 rebuild 时写入字段，不硬编码字表。
 - **检索建议**：ghost text + 本地历史；可选 `SuggestionProvider`（默认 off，本地 Splash）；模型只建议不执行。
 - **两段式建议管线（省钱又快）**：
   1. **SearchIndex** 完全/前缀/高分命中 → 直接本地结果，不调模型。

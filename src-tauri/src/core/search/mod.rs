@@ -272,10 +272,15 @@ fn push_field(fields: &mut Vec<(String, f32)>, raw: &str, weight: f32) {
     for bg in bigrams(&n) {
         fields.push((bg, weight * 0.5));
     }
-    // Optional pinyin initials (best-effort, no heavy crate).
+    // Pinyin initials + plain syllables (precomputed at rebuild; `pinyin` crate).
     if let Some(py) = pinyin::initials(&n) {
         if py.len() >= 2 {
             fields.push((py, weight * 0.6));
+        }
+    }
+    if let Some(full) = pinyin::plain(&n) {
+        if full.len() >= 3 {
+            fields.push((full, weight * 0.55));
         }
     }
 }
@@ -561,5 +566,45 @@ mod tests {
     fn normalize_strips_punct() {
         assert_eq!(normalize("Hello, World!"), "hello world");
         assert_eq!(normalize("静音"), "静音");
+    }
+
+    #[test]
+    fn pinyin_initials_find_custom_chinese_tool() {
+        let mut t = tool(
+            "bookmarks",
+            "常用网址",
+            vec![action("bilibili", "打开哔哩哔哩"), action("clean", "清理缓存")],
+        );
+        t.description = Some("收藏常用站点".into());
+        t.keywords = vec!["书签".into()];
+        let idx = index_from(&[t]);
+        let prefs = Prefs::default();
+        let st = HashMap::new();
+        // Initials of tool name / action labels.
+        assert!(
+            idx.search("cywz", 10, &prefs, &st)
+                .iter()
+                .any(|h| h.tool_id == "bookmarks"),
+            "cywz should hit 常用网址"
+        );
+        assert!(
+            idx.search("dkblbl", 10, &prefs, &st)
+                .iter()
+                .any(|h| h.action_id == "bilibili"),
+            "dkblbl should hit 打开哔哩哔哩"
+        );
+        assert!(
+            idx.search("qlhc", 10, &prefs, &st)
+                .iter()
+                .any(|h| h.action_id == "clean"),
+            "qlhc should hit 清理缓存"
+        );
+        // Full plain pinyin of action label.
+        assert!(
+            idx.search("qinglihuancun", 10, &prefs, &st)
+                .iter()
+                .any(|h| h.action_id == "clean"),
+            "full pinyin should hit 清理缓存"
+        );
     }
 }

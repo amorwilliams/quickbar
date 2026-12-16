@@ -36,6 +36,8 @@ parking_lot = "0.12"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 auto-launch = "0.5"
 libc = "0.2"
+# Full Hanzi→pinyin data; only `plain` (first_letter) needed for SearchIndex / semantic.
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
