@@ -71,6 +71,24 @@ assert(tokens.includes('[data-theme="dark"]'), "tokens missing dark theme");
 assert(tokens.includes("--bg: #f5f6f8"), "light bg token missing");
 assert(tokens.includes("--bg: #15171c"), "dark bg token missing");
 assert(tokens.includes("--accent: #4f5fd6"), "light accent should be deeper indigo");
+assert(
+  /html,\s*body\s*\{[^}]*user-select:\s*none/s.test(tokens) &&
+    tokens.includes("-webkit-user-select: none") &&
+    /input,\s*textarea[\s\S]*user-select:\s*text/.test(tokens),
+  "tokens: global user-select none + input/textarea text"
+);
+assert(
+  !/body\.settings-body\s*\{[^}]*user-select:\s*text/s.test(
+    read("web/src/settings/App.svelte")
+  ),
+  "settings body must not force user-select:text"
+);
+assert(
+  !/body\.wizard-body\s*\{[^}]*user-select:\s*text/s.test(
+    read("web/src/wizard/App.svelte")
+  ),
+  "wizard body must not force user-select:text"
+);
 assert(read("web/src/settings/App.svelte").includes("panel-appearance"), "settings missing appearance UI");
 assert(read("web/src/panel/main.ts").includes("bootTheme"), "panel should bootTheme");
 assert(read("web/src/settings/main.ts").includes("bootTheme"), "settings should bootTheme");
@@ -260,6 +278,24 @@ async function domCheck() {
   // Panel: follow_system + dark media → dark (bootTheme)
   const panelDark = await page.evaluate(() => document.documentElement.dataset.theme);
   assert(panelDark === "dark", "panel follow+dark media should be dark, got " + panelDark);
+  const panelSelect = await page.evaluate(() => {
+    const bodyUs = getComputedStyle(document.body).userSelect || "";
+    const search = document.querySelector('[data-testid="search-input"]');
+    const searchUs = search ? getComputedStyle(search).userSelect || "" : "";
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const shellUs = shell ? getComputedStyle(shell).userSelect || "" : "";
+    return {
+      body: bodyUs.toLowerCase(),
+      search: searchUs.toLowerCase(),
+      shell: shellUs.toLowerCase(),
+    };
+  });
+  assert(panelSelect.body === "none", `panel body user-select none, got ${panelSelect.body}`);
+  assert(panelSelect.shell === "none", `panel shell user-select none, got ${panelSelect.shell}`);
+  assert(
+    panelSelect.search === "text" || panelSelect.search === "auto",
+    `search input user-select text, got ${panelSelect.search}`
+  );
 
   const lightTokens = await contrastOk("light");
   assert(lightTokens.bg === "#f5f6f8", "light --bg " + lightTokens.bg);
@@ -275,6 +311,36 @@ async function domCheck() {
   await page.goto(`http://127.0.0.1:${port}/settings.html`, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="panel-appearance"]', { timeout: 10000 });
   await page.waitForSelector('[data-testid="spotlight-opacity"]', { timeout: 10000 });
+  const selectUi = await page.evaluate(() => {
+    const body = document.body;
+    const label =
+      document.querySelector("h2") ||
+      document.querySelector("label") ||
+      document.querySelector(".help");
+    const input =
+      document.querySelector('input[type="text"], input:not([type]), input[type="search"]') ||
+      document.querySelector("textarea") ||
+      document.querySelector('input[type="range"]');
+    const norm = (el) => {
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return (cs.userSelect || cs.webkitUserSelect || "").toLowerCase();
+    };
+    return {
+      body: norm(body),
+      label: norm(label),
+      input: norm(input),
+      hasInput: !!input,
+    };
+  });
+  assert(
+    selectUi.body === "none" && selectUi.label === "none",
+    `settings chrome user-select none, got ${JSON.stringify(selectUi)}`
+  );
+  assert(
+    selectUi.hasInput && (selectUi.input === "text" || selectUi.input === "auto"),
+    `settings input/textarea user-select text, got ${JSON.stringify(selectUi)}`
+  );
   const opacityUi = await page.evaluate(() => {
     const slider = document.querySelector('[data-testid="spotlight-opacity"]');
     const label = document.querySelector('[data-testid="spotlight-opacity-value"]');

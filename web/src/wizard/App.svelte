@@ -451,7 +451,6 @@
     flex-direction: column;
     height: 100%;
     overflow: hidden;
-    user-select: text;
   }
   .wiz-header {
     display: flex;

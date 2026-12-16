@@ -155,10 +155,20 @@ body {
   min-height: 100%;
   min-height: 100dvh;
   overflow: hidden;
+  /* Chrome chrome: labels/buttons/lists are not selectable; inputs opt back in. */
+  -webkit-user-select: none;
   user-select: none;
   transition:
     background-color var(--dur) var(--ease-out),
     color var(--dur) var(--ease-out);
+}
+
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable=""] {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* Spotlight MPA: outer chrome clear; capsule/body paint --bg-spotlight. */
