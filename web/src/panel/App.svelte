@@ -235,6 +235,14 @@
     }
   });
 
+  // Async AI rows / create CTA change the results list — grow the window.
+  $effect(() => {
+    void resultsCount;
+    void showAiCreate;
+    void actionResults.length;
+    if (shellMode === "results") resizeSoon();
+  });
+
   onMount(() => {
     panel.expandFullToolsHandler = () => enterFull("tools");
     playSpotlightEnter();

@@ -458,6 +458,7 @@ class PanelStore {
       const extras = (this.aiSuggestions || []).filter((m) => !existingKeys.has(m.key));
       if (extras.length) {
         this.actionMatchList = [...this.actionMatchList, ...extras];
+        this.schedulePanelResize();
       }
       return;
     }
@@ -501,6 +502,8 @@ class PanelStore {
       }
     }
     this.updateGhost(this.searchQuery);
+    // Async search / AI rows change list height — remeasure after DOM paints.
+    this.schedulePanelResize();
   }
 
   #mergeAiInto(matches: ActionMatch[] | null): ActionMatch[] | null {
@@ -1250,7 +1253,12 @@ class PanelStore {
 
     let body = 0;
     if (results && getComputedStyle(results).display !== "none") {
-      body = contentHeight(results, 420);
+      // Prefer full content height (all result-rows + AI create CTA). Native
+      // resize_panel clamps to ~70% of the monitor — do not artificially cap
+      // here or the list scrolls while unused window room remains.
+      const byKids = contentHeight(results);
+      const byScroll = results.scrollHeight || 0;
+      body = Math.max(byKids, byScroll);
     } else if (list && getComputedStyle(list).display !== "none") {
       body = contentHeight(list);
     } else if (pane && getComputedStyle(pane).display !== "none") {
@@ -1326,12 +1334,13 @@ class PanelStore {
         this.#resizeRaf = 0;
         if (this.#heightAnimating) return;
         this.applyPanelResize();
+        // Recalibrate after fonts/AI rows settle (AI suggest often lands ~350ms+).
         this.#resizeCalibrateTimer = setTimeout(() => {
           this.#resizeCalibrateTimer = null;
           if (this.#heightAnimating) return;
           const h = this.measurePanelHeight();
           if (h !== this.#lastAppliedHeight) this.applyPanelResize();
-        }, 130);
+        }, 220);
       });
     });
   }

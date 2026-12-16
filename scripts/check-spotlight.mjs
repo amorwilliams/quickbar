@@ -32,6 +32,11 @@ assert(read("web/src/panel/App.svelte").includes("@keyframes spotlight-pop"), "s
 assert(read("web/src/panel/App.svelte").includes("@keyframes spotlight-out"), "spotlight-out keyframes");
 assert(read("web/src/panel/App.svelte").includes("is-entering"), "is-entering class");
 assert(read("web/src/panel/App.svelte").includes("playSpotlightEnter"), "playSpotlightEnter on show");
+assert(
+  read("web/src/panel/store.svelte.ts").includes("schedulePanelResize()") &&
+    !/contentHeight\(results,\s*420\)/.test(read("web/src/panel/store.svelte.ts")),
+  "results height remeasures without 420px artificial cap"
+);
 assert(read("web/src/panel/App.svelte").includes('listen("spotlight-shown"'), "enter tied to spotlight-shown");
 assert(read("web/src/panel/App.svelte").includes("prefers-reduced-motion"), "respect reduced motion");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
@@ -260,9 +265,28 @@ try {
         // Let the panel fall back to local ranking when mock returns null.
         return null;
       }
-      if (cmd === "suggest_tools") return [];
+      if (cmd === "suggest_tools") {
+        const q = String(args?.query || "");
+        // Async AI rows (simulate network) so height must remeasure after first paint.
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            if (/新建|工具|创建/.test(q)) {
+              resolve([
+                {
+                  kind: "create_tool",
+                  label: `用 AI 创建「${q}」`,
+                  confidence: 0.9,
+                  reason: "AI 建议",
+                },
+              ]);
+            } else {
+              resolve([]);
+            }
+          }, 120);
+        });
+      }
       if (cmd === "suggest_cancel") return null;
-      if (cmd === "get_ai_suggestions") return "off";
+      if (cmd === "get_ai_suggestions") return "splash";
       if (cmd === "list_suggestion_models") {
         return [
           { id: "off", label: "关闭", kind: "off", available: true },
@@ -625,6 +649,69 @@ try {
   });
   assert(aiGhostStack.gZ > aiGhostStack.iZ, `AI ghost stacking broken: ${JSON.stringify(aiGhostStack)}`);
   assert(aiGhostStack.alpha < 0.05, `AI ghost covered by opaque input: ${JSON.stringify(aiGhostStack)}`);
+  await page.waitForSelector('[data-testid="ai-create-cta"]');
+  // Height must grow when AI create CTA / async suggest rows land (no premature scrollbar).
+  const heightBeforeAi = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
+  await page.waitForFunction(
+    () => {
+      const list = document.querySelector('[data-testid="action-results"]');
+      const cta = document.querySelector('[data-testid="ai-create-cta"]');
+      if (!list || !cta) return false;
+      const h = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+      // Content fits: no vertical overflow while under a generous roomy viewport.
+      const fits = list.scrollHeight <= list.clientHeight + 2;
+      return h >= 120 && fits && cta.getBoundingClientRect().height > 0;
+    },
+    { timeout: 4000 }
+  );
+  const heightAfterAi = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="action-results"]');
+    const rows = [...document.querySelectorAll('[data-testid="action-result"], [data-testid="ai-create-cta"]')];
+    const lr = list?.getBoundingClientRect();
+    const allVisible = rows.every((r) => {
+      if (!lr) return false;
+      const sr = r.getBoundingClientRect();
+      return sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2;
+    });
+    return {
+      h: window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0,
+      rowCount: rows.length,
+      scrollH: list?.scrollHeight ?? 0,
+      clientH: list?.clientHeight ?? 0,
+      allVisible,
+      resizeLogLen: (window.__QUICKBAR_RESIZE_LOG__ || []).length,
+    };
+  });
+  assert(
+    heightAfterAi.h >= heightBeforeAi || heightAfterAi.rowCount >= 1,
+    `results height should cover AI CTA (before=${heightBeforeAi}, after=${JSON.stringify(heightAfterAi)})`
+  );
+  assert(
+    heightAfterAi.scrollH <= heightAfterAi.clientH + 2,
+    `results list should not scroll while content fits, got ${JSON.stringify(heightAfterAi)}`
+  );
+  assert(heightAfterAi.allVisible, `all result rows should be in viewport, got ${JSON.stringify(heightAfterAi)}`);
+  // --- 新建工具: async AI suggest append grows measured height ---
+  await page.fill('[data-testid="search-input"]', "新建工具");
+  await page.waitForSelector('[data-testid="action-results"]');
+  const h0 = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
+  await page.waitForFunction(
+    (prev) => {
+      const h = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+      const aiRow = [...document.querySelectorAll('[data-testid="action-result"]')].some(
+        (el) => el.getAttribute("data-kind") === "create_tool" || (el.textContent || "").includes("AI")
+      );
+      const cta = document.querySelector('[data-testid="ai-create-cta"]');
+      const list = document.querySelector('[data-testid="action-results"]');
+      const fits = list && list.scrollHeight <= list.clientHeight + 2;
+      return (aiRow || cta) && h >= prev && fits;
+    },
+    h0,
+    { timeout: 4000 }
+  );
+  const h1 = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
+  assert(h1 >= h0, `async AI suggest should not shrink height (${h0} → ${h1})`);
+  await page.fill('[data-testid="search-input"]', "帮我做一个清理缓存的工具");
   await page.waitForSelector('[data-testid="ai-create-cta"]');
   await page.click('[data-testid="ai-create-cta"]');
   await page.waitForSelector('[data-testid="create-pane"]');

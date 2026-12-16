@@ -11,7 +11,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **AI 模型（联想与创建）**：设置可选关闭 / 本地 Splash / `pi --list-models`（含 DeepSeek 等；`ai_suggestions`：`off` / `splash` / `pi:<provider>/<model>`）；Spotlight 联想与「用 AI 创建工具」共用；pi 目标不强制 Splash 运行；列表不泄露密钥；联想超时静默降级。
 - **设置控件**：AI 模型为紧凑自定义 select（约 260×32、appearance:none + chevron、柔和 accent focus），不再全宽原生蓝框。
 - **设置窗口**：默认约 920×720（最小 640×520），记住上次尺寸与位置（`window_state.json`，离屏 clamp）。
-- **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（半透明 body、四角圆角）+ AI 创建兜底；`⌘1/2/3` 进完整工具/创建/历史。
+- **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（半透明 body、四角圆角）+ AI 创建兜底；异步 AI 行到达后窗口高度重算延展（达屏高 70% 前不无故滚动）；`⌘1/2/3` 进完整工具/创建/历史。
 - **SearchIndex**：core 内存索引（description/keywords/aliases、拼音首字母）；`search_tools` / CLI `quickbar search`；Spotlight 走后端检索。
 - **检索建议**：搜索框 ghost 补全 + 本地历史；可选 AI 建议（设置默认关闭；Splash SuggestionProvider；`quickbar suggest`）。
 - **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（选中行才显示 ↵ 重跑；↑/↓ 自动滚入视口）。
