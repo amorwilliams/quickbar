@@ -89,7 +89,7 @@ async function domCheck() {
   }
   const page = await browser.newPage();
   await page.addInitScript(() => {
-    window.__QUICKBAR_MOCK_INVOKE__ = async (cmd) => {
+    window.__QUICKBAR_MOCK_INVOKE__ = async (cmd, args) => {
       if (cmd === "get_app_version") return "0.2.5";
       if (cmd === "get_splash_config") {
         return {
@@ -99,6 +99,16 @@ async function domCheck() {
         };
       }
       if (cmd === "get_autostart") return { enabled: false };
+      if (cmd === "get_theme") {
+        return { preference: "follow_system", preferenceId: "follow_system" };
+      }
+      if (cmd === "set_theme") {
+        return {
+          preference: args?.preference || "follow_system",
+          preferenceId: args?.preference || "follow_system",
+        };
+      }
+      if (cmd === "set_window_background") return null;
       if (cmd === "get_global_shortcut") {
         return {
           accelerator: "CommandOrControl+Shift+Space",

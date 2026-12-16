@@ -75,7 +75,7 @@
   }
   .group-header:hover {
     color: var(--text);
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--row-hover);
   }
   .group-chevron {
     display: inline-flex;

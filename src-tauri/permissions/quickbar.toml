@@ -49,6 +49,11 @@ description = "Allows reading and changing login autostart"
 commands.allow = ["get_autostart", "set_autostart"]
 
 [[permission]]
+identifier = "allow-theme"
+description = "Allows reading/setting appearance theme and syncing window background"
+commands.allow = ["get_theme", "set_theme", "set_window_background"]
+
+[[permission]]
 identifier = "allow-updater-cmds"
 description = "Allows checking and installing app updates"
 commands.allow = ["get_app_version", "check_update", "install_update"]

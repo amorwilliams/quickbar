@@ -119,8 +119,9 @@ assert(
 );
 assert(
   read("src-tauri/src/lib.rs").includes("set_background_color") &&
-    read("src-tauri/src/lib.rs").includes("PANEL_BG"),
-  "setup should set_background_color dark on panel webview"
+    (read("src-tauri/src/lib.rs").includes("WINDOW_BG_DARK") ||
+      read("src-tauri/src/lib.rs").includes("PANEL_BG")),
+  "setup should set_background_color on panel webview"
 );
 assert(
   /#app[\s\S]*background:\s*var\(--bg\)/.test(tokens),
@@ -141,7 +142,10 @@ assert(
   styles.includes("accent-soft") || styles.includes("--accent-soft") || styles.includes("rgba(124, 140, 255"),
   "soft kb-focused accent missing"
 );
-assert(styles.includes("rgba(255, 255, 255, 0.035)"), "soft kb-selected missing");
+assert(
+  styles.includes("--row-selected") || styles.includes("rgba(255, 255, 255, 0.035)"),
+  "soft kb-selected missing"
+);
 assert(!styles.includes("outline: 2px solid #6ee7b7"), "thick outline must stay gone");
 assert(tokens.includes("--radius-lg") || read("web/src/shared/tokens.css").includes("--radius-lg"), "radius tokens missing");
 assert(read("web/src/shared/tokens.css").includes("prefers-reduced-motion"), "reduced-motion missing");
@@ -304,6 +308,16 @@ async function domCheck() {
       }
       if (cmd === "reload_tools") return JSON.parse(JSON.stringify(tools));
       if (cmd === "get_app_version") return "0.2.5";
+      if (cmd === "get_theme") {
+        return { preference: "follow_system", preferenceId: "follow_system" };
+      }
+      if (cmd === "set_theme") {
+        return {
+          preference: args?.preference || "follow_system",
+          preferenceId: args?.preference || "follow_system",
+        };
+      }
+      if (cmd === "set_window_background") return null;
       return null;
     };
   });

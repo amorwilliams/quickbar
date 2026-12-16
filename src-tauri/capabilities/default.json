@@ -30,6 +30,7 @@
     "allow-hide-panel",
     "allow-resize-panel",
     "allow-autostart",
+    "allow-theme",
     "allow-updater-cmds",
     "allow-splash-config",
     "allow-settings-window",

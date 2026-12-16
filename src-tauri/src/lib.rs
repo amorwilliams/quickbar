@@ -20,8 +20,28 @@ use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
 };
 
-/// Match CSS `--bg` (#15171c) so window/webview growth never flashes white.
-const PANEL_BG: Color = Color(0x15, 0x17, 0x1c, 0xff);
+/// Match CSS `--bg` so window/webview growth never flashes the wrong underlay.
+const WINDOW_BG_DARK: Color = Color(0x15, 0x17, 0x1c, 0xff);
+const WINDOW_BG_LIGHT: Color = Color(0xf5, 0xf6, 0xf8, 0xff);
+
+fn window_bg_for_resolved(resolved: &str) -> Color {
+    if resolved.eq_ignore_ascii_case("light") {
+        WINDOW_BG_LIGHT
+    } else {
+        WINDOW_BG_DARK
+    }
+}
+
+fn apply_windows_background(app: &AppHandle, resolved: &str) {
+    let color = window_bg_for_resolved(resolved);
+    for label in ["panel", "settings", "wizard"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if let Err(e) = win.set_background_color(Some(color)) {
+                eprintln!("quickbar: {label} set_background_color failed: {e}");
+            }
+        }
+    }
+}
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 #[cfg(desktop)]
@@ -340,6 +360,47 @@ async fn set_autostart(
 ) -> Result<AutostartStatus, String> {
     let daemon = state.daemon.clone();
     blocking(move || daemon.set_autostart(enabled)).await
+}
+
+#[tauri::command]
+async fn get_theme(state: State<'_, Arc<AppState>>) -> Result<core::ThemeStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.get_theme()).await
+}
+
+#[tauri::command]
+async fn set_theme(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    preference: String,
+) -> Result<core::ThemeStatus, String> {
+    let pref = core::ThemePreference::parse(&preference).ok_or_else(|| {
+        format!("theme preference must be follow_system|light|dark, got {preference}")
+    })?;
+    let daemon = state.daemon.clone();
+    let status = blocking(move || daemon.set_theme(pref)).await?;
+    let _ = app.emit(
+        "theme-changed",
+        serde_json::json!({
+            "preference": status.preference_id,
+            "preferenceId": status.preference_id,
+        }),
+    );
+    Ok(status)
+}
+
+/// Sync native window/webview underlay with the resolved light/dark theme.
+#[tauri::command]
+fn set_window_background(app: AppHandle, theme: String) -> Result<(), String> {
+    let resolved = if theme.eq_ignore_ascii_case("light") {
+        "light"
+    } else if theme.eq_ignore_ascii_case("dark") {
+        "dark"
+    } else {
+        return Err(format!("theme must be light|dark, got {theme}"));
+    };
+    apply_windows_background(&app, resolved);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1087,6 +1148,9 @@ pub fn run() {
             resize_panel,
             get_autostart,
             set_autostart,
+            get_theme,
+            set_theme,
+            set_window_background,
             get_app_version,
             check_update,
             install_update,
@@ -1180,23 +1244,20 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            // Seed window underlay from prefs (follow_system → dark until webview resolves).
+            let initial_bg = match Prefs::load().theme {
+                Some(core::ThemePreference::Light) => "light",
+                _ => "dark",
+            };
+            apply_windows_background(app.handle(), initial_bg);
+
             if let Some(panel) = app.get_webview_window("panel") {
-                // Native window + WKWebView underlay must match --bg so resize_panel
-                // growth during expand anim never reveals a white default surface.
-                if let Err(e) = panel.set_background_color(Some(PANEL_BG)) {
-                    eprintln!("quickbar: panel set_background_color failed: {e}");
-                }
                 let panel_for_event = panel.clone();
                 panel.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
                         let _ = panel_for_event.hide();
                     }
                 });
-            }
-            for label in ["settings", "wizard"] {
-                if let Some(win) = app.get_webview_window(label) {
-                    let _ = win.set_background_color(Some(PANEL_BG));
-                }
             }
 
             if let Some(settings) = app.get_webview_window("settings") {

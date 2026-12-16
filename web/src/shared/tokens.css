@@ -1,7 +1,10 @@
-:root {
+/* Shared design tokens — dark default; light via [data-theme="light"]. */
+
+:root,
+[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Flat surface layers (no decorative gradients) */
+  /* Flat surface layers */
   --bg: #15171c;
   --surface: #1e2128;
   --surface-2: #282c35;
@@ -13,14 +16,12 @@
   --text: #e8eaef;
   --muted: #9aa3b5;
 
-  /* Brand / interaction — soft indigo (matches logo), not status green */
   --accent: #7c8cff;
   --accent-dim: #5b6fd6;
   --accent-soft: rgba(124, 140, 255, 0.16);
   --accent-border: rgba(124, 140, 255, 0.42);
   --focus-ring: 0 0 0 2px var(--accent-soft);
 
-  /* Semantic status (keep green/yellow/red for runtime only) */
   --status-ok: #5dcea0;
   --status-ok-soft: rgba(93, 206, 160, 0.18);
   --status-warn: #eab308;
@@ -34,7 +35,56 @@
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
   --shadow-pop: 0 4px 14px rgba(0, 0, 0, 0.28);
 
-  /* Radii */
+  --scrollbar-thumb: rgba(154, 163, 181, 0.32);
+  --scrollbar-thumb-hover: rgba(154, 163, 181, 0.5);
+  --icon-on-surface: #d7deea;
+  --row-hover: rgba(255, 255, 255, 0.03);
+  --row-selected: rgba(255, 255, 255, 0.035);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --surface-hover: #e4e8ee;
+  --bg-elev: var(--surface);
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.14);
+
+  --text: #151922;
+  --muted: #5b6578;
+
+  /* Deeper indigo for contrast on light surfaces */
+  --accent: #4f5fd6;
+  --accent-dim: #3d4cb8;
+  --accent-soft: rgba(79, 95, 214, 0.14);
+  --accent-border: rgba(79, 95, 214, 0.45);
+  --focus-ring: 0 0 0 2px var(--accent-soft);
+
+  --status-ok: #159a68;
+  --status-ok-soft: rgba(21, 154, 104, 0.14);
+  --status-warn: #b45309;
+  --status-warn-soft: rgba(180, 83, 9, 0.14);
+  --status-pending: #c2410c;
+  --status-idle: #64748b;
+  --danger: #dc2626;
+
+  --btn: var(--surface-2);
+  --btn-hover: var(--surface-hover);
+  --shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+  --shadow-pop: 0 4px 14px rgba(15, 23, 42, 0.1);
+
+  --scrollbar-thumb: rgba(91, 101, 120, 0.35);
+  --scrollbar-thumb-hover: rgba(91, 101, 120, 0.55);
+  --icon-on-surface: #3a4558;
+  --row-hover: rgba(15, 23, 42, 0.04);
+  --row-selected: rgba(15, 23, 42, 0.05);
+}
+
+:root {
+  /* Radii / motion / type — shared */
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 10px;
@@ -43,7 +93,6 @@
   --radius-pill: 999px;
   --radius: var(--radius-md);
 
-  /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --dur-fast: 120ms;
   --dur: 150ms;
@@ -66,7 +115,7 @@
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: rgba(154, 163, 181, 0.4) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -79,12 +128,12 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(154, 163, 181, 0.32);
+  background: var(--scrollbar-thumb);
   border-radius: var(--radius-pill);
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(154, 163, 181, 0.5);
+  background: var(--scrollbar-thumb-hover);
 }
 
 html,
@@ -100,6 +149,9 @@ body {
   min-height: 100dvh;
   overflow: hidden;
   user-select: none;
+  transition:
+    background-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
 }
 
 /* Mount root must have a definite height so .panel-shell height:100% and
@@ -112,6 +164,7 @@ body {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg);
+  transition: background-color var(--dur) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

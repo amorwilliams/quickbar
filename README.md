@@ -106,10 +106,11 @@ quickbar run hello-bash run --yes
 
 换行分隔 JSON。请求：`{"method":"list_tools","params":{}}`；响应：`{"ok":true,"result":...}` 或 `{"ok":false,"error":"..."}`。
 
-方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `wizard_status` / `wizard_complete` / `pi_status` / `pi_configure` / `tools_dirs` / `autostart_get` / `autostart_set` / `reload`。
+方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `wizard_status` / `wizard_complete` / `pi_status` / `pi_configure` / `tools_dirs` / `autostart_get` / `autostart_set` / `theme_get` / `theme_set` / `reload`。
 
 ### 面板交互
 
+- **外观主题**：默认 **跟随系统**（`follow_system`），也可固定浅色 / 深色。写入 `preferences.json` 的 `theme`；面板 / 设置 / 向导共享，设置变更通过 `theme-changed` 事件即时同步。CLI：`quickbar theme` / `quickbar theme follow|light|dark`（`--json`）。原生窗口背景会随生效主题切换（`#f5f6f8` / `#15171c`），避免 resize 露底。
 - **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
 - **窗口高度**：宽度固定 300；高度按 titlebar + 搜索 + 列表实际内容 + footer 自适应（约 140–640，且不超过屏幕可用高度 − 80），超出最大高度时 `tool-list` 内部滚动；折叠/搜索后会缩小窗口。`html/body/#app` 与 `.panel-shell` 均有确定高度（`100%`/`100dvh`），footer 贴底，不出现下方空白。
 - **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化），收起后只留标题行（星标/图标/名称/状态/日志）；标题栏 ⇅ 全部展开/收起。

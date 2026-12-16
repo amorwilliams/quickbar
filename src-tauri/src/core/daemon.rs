@@ -691,6 +691,7 @@ impl Daemon {
             global_shortcut: None,
             acked_dangerous: vec![],
             wizard_completed: None,
+            theme: None,
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
@@ -821,6 +822,20 @@ impl Daemon {
             autostart_disable().map_err(|e| e.to_string())?;
         }
         autostart_status().map_err(|e| e.to_string())
+    }
+
+    pub fn get_theme(&self) -> Result<crate::core::prefs::ThemeStatus, String> {
+        Ok(Prefs::load().theme_status())
+    }
+
+    pub fn set_theme(
+        &self,
+        preference: crate::core::prefs::ThemePreference,
+    ) -> Result<crate::core::prefs::ThemeStatus, String> {
+        let mut prefs = Prefs::load();
+        prefs.theme = Some(preference);
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(prefs.theme_status())
     }
 
     pub fn reload(&self) -> Result<Vec<ToolView>, String> {

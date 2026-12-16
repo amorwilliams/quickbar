@@ -1,4 +1,11 @@
 import { invoke, listen, installMockInvokeIfNeeded } from "../shared/tauri";
+import {
+  getResolvedTheme,
+  normalizePreference,
+  setThemePreference,
+  type ThemePreference,
+  type ResolvedTheme,
+} from "../shared/theme";
 
 export type TabId =
   | "general"
@@ -54,6 +61,8 @@ class SettingsStore {
 
   autostart = $state(false);
   autostartDisabled = $state(false);
+  themePreference: ThemePreference = $state("follow_system");
+  themeResolved: ResolvedTheme = $state("dark");
   shortcut = $state("");
   shortcutPlaceholder = $state("CommandOrControl+Shift+Space");
   shortcutStatus = $state("检测中…");
@@ -247,6 +256,7 @@ class SettingsStore {
       this.refreshVersion(),
       this.refreshConfig(),
       this.refreshAutostart(),
+      this.refreshTheme(),
       this.refreshShortcut(),
       this.refreshDeps(),
       this.refreshToolsDirs(),
@@ -254,6 +264,35 @@ class SettingsStore {
       this.refreshObserve(),
       this.refreshDiagnostics(),
     ]);
+  }
+
+  async refreshTheme() {
+    try {
+      const st = (await invoke("get_theme")) as {
+        preference?: string;
+        preferenceId?: string;
+      };
+      this.themePreference = normalizePreference(
+        st?.preferenceId || st?.preference
+      );
+      this.themeResolved = getResolvedTheme();
+    } catch {
+      this.themePreference = "follow_system";
+      this.themeResolved = getResolvedTheme();
+    }
+  }
+
+  async setThemePreference(preference: string) {
+    const result = await setThemePreference(normalizePreference(preference));
+    this.themePreference = result.preference;
+    this.themeResolved = result.resolved;
+    const label =
+      result.preference === "light"
+        ? "浅色"
+        : result.preference === "dark"
+          ? "深色"
+          : "跟随系统";
+    this.setStatus(`外观已设为${label}（当前 ${result.resolved === "light" ? "浅色" : "深色"}）`);
   }
 
   async refreshVersion() {
@@ -282,6 +321,10 @@ class SettingsStore {
     } catch {
       this.autostartDisabled = true;
     }
+  }
+
+  syncThemeResolved() {
+    this.themeResolved = getResolvedTheme();
   }
 
   async refreshShortcut() {

@@ -80,6 +80,11 @@ enum Commands {
         /// status | on | off
         action: String,
     },
+    /// Appearance theme: status (default) | follow | light | dark
+    Theme {
+        /// follow_system|follow|light|dark — omit to show current preference
+        action: Option<String>,
+    },
     /// Show daemon socket path / pid
     Daemon,
     /// Open / list local log files
@@ -560,6 +565,32 @@ fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
                     "autostart {}  app={path}",
                     if on { "on" } else { "off" }
                 );
+            }
+        }
+        Commands::Theme { action } => {
+            let st = match action.as_deref().unwrap_or("status") {
+                "status" | "get" | "show" => client.call("theme_get", json!({}))?,
+                "follow" | "follow_system" | "system" | "auto" => {
+                    client.call("theme_set", json!({ "preference": "follow_system" }))?
+                }
+                "light" => client.call("theme_set", json!({ "preference": "light" }))?,
+                "dark" => client.call("theme_set", json!({ "preference": "dark" }))?,
+                other => {
+                    return Err(ApiError::Message(format!(
+                        "theme action must be status|follow|light|dark, got {other}"
+                    )));
+                }
+            };
+            if cli.json {
+                println!("{}", pretty(&st));
+            } else {
+                let pref = st
+                    .get("preferenceId")
+                    .or_else(|| st.get("preference_id"))
+                    .or_else(|| st.get("preference"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?");
+                println!("theme {pref}");
             }
         }
         Commands::Daemon => {

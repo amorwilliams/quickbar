@@ -263,6 +263,14 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .ok_or_else(|| "params.enabled bool required".to_string())?;
             ser(daemon.set_autostart(enabled)?)
         }
+        "theme_get" => ser(daemon.get_theme()?),
+        "theme_set" => {
+            let raw = req_str(&params, "preference").or_else(|_| req_str(&params, "theme"))?;
+            let preference = crate::core::prefs::ThemePreference::parse(raw).ok_or_else(|| {
+                format!("theme preference must be follow_system|light|dark, got {raw}")
+            })?;
+            ser(daemon.set_theme(preference)?)
+        }
         "reload" => ser(daemon.reload()?),
         other => Err(format!("unknown method: {other}")),
     }

@@ -38,8 +38,8 @@ pub use plugin::{
     PluginRuntime, ToolPlugin, ViewEnrichment,
 };
 pub use prefs::{
-    record_usage, resolved_global_shortcut, sort_tools, Prefs, PrefsError, ToolScore,
-    DEFAULT_GLOBAL_SHORTCUT,
+    record_usage, resolved_global_shortcut, resolved_theme_preference, sort_tools, Prefs,
+    PrefsError, ThemePreference, ThemeStatus, ToolScore, DEFAULT_GLOBAL_SHORTCUT,
 };
 pub use registry::{load_tools, load_tools_merged, Tool, ToolAction, ToolRegistry, ToolType};
 pub use runtime::{

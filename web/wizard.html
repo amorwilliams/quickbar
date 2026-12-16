@@ -1,13 +1,29 @@
 <!DOCTYPE html>
-<html lang="zh-CN" style="background:#15171c">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Quickbar 安装向导</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("quickbar.themePreference") || "follow_system";
+          var dark =
+            pref === "dark" ||
+            (pref !== "light" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var theme = dark ? "dark" : "light";
+          var bg = dark ? "#15171c" : "#f5f6f8";
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          document.documentElement.style.background = bg;
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="wizard-body" style="background:#15171c;margin:0">
-    <div id="app" style="background:#15171c"></div>
+  <body class="wizard-body">
+    <div id="app"></div>
     <script type="module" src="/src/wizard/main.ts"></script>
   </body>
 </html>

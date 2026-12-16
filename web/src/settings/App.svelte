@@ -92,6 +92,36 @@
 
 <main class="settings-main" data-testid="settings-main">
   {#if settings.tab === "general"}
+    <section class="card" data-testid="panel-appearance">
+      <h2>外观</h2>
+      <p class="help">
+        默认跟随系统。当前生效：<strong data-testid="theme-resolved"
+          >{settings.themeResolved === "light" ? "浅色" : "深色"}</strong
+        >
+      </p>
+      <div class="theme-options" role="radiogroup" aria-label="外观主题" data-testid="theme-options">
+        {#each [
+          { id: "follow_system", label: "跟随系统" },
+          { id: "light", label: "浅色" },
+          { id: "dark", label: "深色" },
+        ] as opt}
+          <label class="theme-option" class:active={settings.themePreference === opt.id}>
+            <input
+              type="radio"
+              name="theme"
+              value={opt.id}
+              checked={settings.themePreference === opt.id}
+              data-testid={`theme-${opt.id}`}
+              onchange={async () => {
+                await settings.setThemePreference(opt.id);
+              }}
+            />
+            <span>{opt.label}</span>
+          </label>
+        {/each}
+      </div>
+    </section>
+
     <section class="card" data-testid="panel-general">
       <h2>全局快捷键</h2>
       <p class="help">
@@ -672,6 +702,33 @@
     overflow-x: auto;
     background: var(--bg);
   }
+  .theme-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .theme-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: var(--fs-base);
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+  .theme-option.active {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+  .theme-option input {
+    accent-color: var(--accent);
+  }
   .settings-tab {
     border: 0;
     background: transparent;
@@ -691,7 +748,7 @@
   }
   .settings-tab:hover {
     color: var(--text);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--row-hover);
   }
   .settings-tab.active {
     color: var(--text);

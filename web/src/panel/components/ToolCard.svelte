@@ -267,7 +267,7 @@
   .tool.kb-selected {
     border-color: var(--line-strong);
     box-shadow: none;
-    background: rgba(255, 255, 255, 0.035);
+    background: var(--row-selected);
   }
   .tool-row {
     display: flex;
@@ -328,6 +328,8 @@
   }
   .tool-icon {
     object-fit: cover;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
   }
   .tool-icon-fallback {
     display: inline-flex;
@@ -336,7 +338,7 @@
     font-size: 9px;
     font-weight: 650;
     letter-spacing: 0.02em;
-    color: #d7deea;
+    color: var(--icon-on-surface);
     background: var(--surface-2);
     border: 1px solid var(--line);
   }

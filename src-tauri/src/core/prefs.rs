@@ -59,9 +59,54 @@ pub struct Prefs {
     /// Install wizard finished or skipped (`true` suppresses auto-open).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wizard_completed: Option<bool>,
+    /// Appearance: `follow_system` (default) / `light` / `dark`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemePreference>,
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+
+/// User-facing theme preference (persisted in preferences.json).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    FollowSystem,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FollowSystem => "follow_system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "follow_system" | "follow" | "system" | "auto" => Some(Self::FollowSystem),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+}
+
+/// Resolve stored theme (missing → follow system).
+pub fn resolved_theme_preference(prefs: &Prefs) -> ThemePreference {
+    prefs.theme.unwrap_or(ThemePreference::FollowSystem)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeStatus {
+    pub preference: ThemePreference,
+    /// Same as preference string for CLI / older clients.
+    pub preference_id: String,
+}
 
 /// Resolve the accelerator that should be registered.
 /// - missing / unset → default
@@ -115,6 +160,14 @@ impl Prefs {
 
     pub fn data_dir() -> PathBuf {
         resolve_data_dir()
+    }
+
+    pub fn theme_status(&self) -> ThemeStatus {
+        let preference = resolved_theme_preference(self);
+        ThemeStatus {
+            preference,
+            preference_id: preference.as_str().to_string(),
+        }
     }
 
     pub fn path() -> PathBuf {
@@ -361,6 +414,25 @@ mod tests {
     use super::*;
     use crate::core::registry::{Tool, ToolType};
     use crate::core::status::{StatusKind, ToolRuntimeStatus};
+
+    #[test]
+    fn theme_preference_parse_and_default() {
+        assert_eq!(
+            ThemePreference::parse("follow"),
+            Some(ThemePreference::FollowSystem)
+        );
+        assert_eq!(ThemePreference::parse("light"), Some(ThemePreference::Light));
+        assert_eq!(ThemePreference::parse("DARK"), Some(ThemePreference::Dark));
+        assert_eq!(ThemePreference::parse("nope"), None);
+        let prefs = Prefs::default();
+        assert_eq!(
+            resolved_theme_preference(&prefs),
+            ThemePreference::FollowSystem
+        );
+        let mut prefs = Prefs::default();
+        prefs.theme = Some(ThemePreference::Light);
+        assert_eq!(prefs.theme_status().preference_id, "light");
+    }
 
     fn tool(id: &str) -> Tool {
         Tool {

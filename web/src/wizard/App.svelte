@@ -506,7 +506,7 @@
   }
   .step:hover {
     color: var(--text);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--row-hover);
   }
   .step.active {
     color: #dfe4ff;

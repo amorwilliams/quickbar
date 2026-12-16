@@ -103,6 +103,10 @@ async function domCheck() {
         ];
       }
       if (cmd === "get_app_version") return "0.2.5";
+      if (cmd === "get_theme") {
+        return { preference: "follow_system", preferenceId: "follow_system" };
+      }
+      if (cmd === "set_window_background") return null;
       if (cmd === "resize_panel") return null;
       return null;
     };
