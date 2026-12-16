@@ -22,7 +22,7 @@ function read(rel) {
   return readFileSync(join(root, rel), "utf8");
 }
 
-assert(read("package.json").includes('"version": "0.4.0"'), "package 0.4.0");
+assert(read("package.json").includes('"version": "0.5.0"'), "package 0.5.0");
 assert(read("src-tauri/tauri.conf.json").includes('"label": "spotlight"'), "spotlight label");
 assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "no Titlebar");
 assert(read("web/src/panel/App.svelte").includes('data-mode={shellMode}'), "shell mode");
@@ -465,7 +465,7 @@ try {
       if (cmd === "suggestion_status")
         return { id: "off", displayName: "关闭", available: true };
       if (cmd === "get_tool_status") return [];
-      if (cmd === "get_app_version") return "0.4.0";
+      if (cmd === "get_app_version") return "0.5.0";
       if (cmd === "get_theme")
         return { preference: "dark", preferenceId: "dark", resolved: "dark" };
       if (cmd === "get_spotlight_opacity") return 93;

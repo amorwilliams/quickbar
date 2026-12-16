@@ -108,7 +108,7 @@ console.log("PASS capabilities");
 const readme = read("README.md");
 assert(readme.includes("全局快捷键"), "README missing hotkey docs");
 assert(readme.includes("logs splash"), "README missing logs splash");
-assert(readme.includes("0.4.0"), "README version should be 0.4.0");
+assert(readme.includes("0.5.0"), "README version should be 0.5.0");
 console.log("PASS README");
 
 assert(existsSync(join(root, "src-tauri/permissions/quickbar.toml")));

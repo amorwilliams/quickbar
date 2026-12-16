@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.0
+
+2026-12-17
+
 - **历史语义搜索**：History tab 支持按意思检索最近 audit（内存 embedding 索引，最多 400 条；关键字兜底；按动作聚合）；IPC/Tauri `search_history` + CLI `audit --query`；Ollama 不可用时 lexical 降级。
 - **Tool RAG**：联想阶段 3 / AI 创建 prompt 注入相关已有工具上下文（安全元数据 only），优先复用、减少重复创建。
 - **core/embed**：Ollama/embedding/打分抽为公共模块，suggest / history / related 共用。

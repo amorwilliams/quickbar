@@ -197,7 +197,7 @@ async function domCheck() {
         return null;
       }
       if (cmd === "list_tools") return [];
-      if (cmd === "get_app_version") return "0.4.0";
+      if (cmd === "get_app_version") return "0.5.0";
       if (cmd === "resize_panel") return null;
       if (cmd === "hide_panel") return null;
       if (cmd === "get_autostart") return { enabled: false };
