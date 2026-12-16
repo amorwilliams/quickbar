@@ -91,6 +91,13 @@ assert(
     read("web/src/panel/components/CreateTab.svelte").includes("creator-shell"),
   "create tab in spotlight"
 );
+assert(
+  read("web/src/panel/components/CreateTab.svelte").includes("creator-related-tools") &&
+    read("web/src/panel/components/CreateTab.svelte").includes("relatedTools") &&
+    read("web/src/creator/store.svelte.ts").includes("relatedTools") &&
+    read("web/src/creator/creator.css").includes(".related-tools"),
+  "create tab shows draft relatedTools"
+);
 assert(read("src-tauri/capabilities/default.json").includes("allow-creator"), "caps allow-creator");
 assert(
   read("src-tauri/permissions/quickbar.toml").includes('identifier = "allow-creator"'),
@@ -192,6 +199,15 @@ await page.addInitScript(() => {
       install:
         st.mode === "done" ? { ok: true, id: "hello", path: "/tmp/hello" } : undefined,
       draftDir: "/tmp/d1",
+      relatedTools: [
+        {
+          toolId: "system",
+          name: "系统工具",
+          description: "清理与静音",
+          actions: ["clean(清理缓存)"],
+          score: 0.8,
+        },
+      ],
     });
 
     if (cmd === "get_theme") {

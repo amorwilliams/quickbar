@@ -28,9 +28,12 @@
   /** Visual/semantic category for result rows (tokens + badge text). */
   function resultCategory(
     hit: ActionMatch
-  ): "local" | "ai" | "create" | "model" | "semantic" {
+  ): "local" | "ai" | "create" | "model" | "semantic" | "history" {
     if (hit.kind === "create_tool" || hit.actionId === "__create_tool__") return "create";
     if (hit.kind === "model" || (hit.actionId || "").startsWith("start:")) return "model";
+    if (hit.source === "history" || hit.kind === "history" || hit.statusKind === "history") {
+      return "history";
+    }
     if (hit.source === "semantic") return "semantic";
     if (hit.source === "ai" || hit.kind === "ai_suggest" || hit.kind === "fill_args") return "ai";
     return "local";
@@ -46,6 +49,8 @@
         return "模型";
       case "semantic":
         return "本地语义";
+      case "history":
+        return "历史";
       default:
         return null;
     }
@@ -115,9 +120,11 @@
             <span class="cat-tag" data-testid="result-cat-tag">{badge}</span>
           {/if}
           {hit.toolName || hit.toolId}
-          {#if hit.statusText && cat !== "local" && cat !== "semantic"}
+          {#if hit.statusText && cat !== "local" && cat !== "semantic" && cat !== "history"}
             · {hit.statusText}
           {:else if hit.statusText && cat === "semantic" && hit.statusText !== "本地语义"}
+            · {hit.statusText}
+          {:else if hit.statusText && cat === "history" && hit.statusText !== "历史"}
             · {hit.statusText}
           {/if}
         </span>
@@ -223,6 +230,10 @@
   .cat-semantic .icon {
     color: var(--cat-semantic);
     background: var(--cat-semantic-soft);
+  }
+  .cat-history .icon {
+    color: var(--cat-history);
+    background: var(--cat-history-soft);
   }
   .cat-cta {
     border: 1px dashed var(--cat-cta-border);

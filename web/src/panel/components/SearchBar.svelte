@@ -54,6 +54,7 @@
         panel.actionMatchIndex = 0;
         panel.searchFrozen = false;
         panel.aiSuggestions = [];
+        panel.historySuggestions = [];
         panel.syncSearchMode({ resetAction: true });
         panel.bump();
         panel.schedulePanelResize();
@@ -84,6 +85,7 @@
           panel.actionMatchIndex = 0;
           panel.searchFrozen = false;
           panel.aiSuggestions = [];
+          panel.historySuggestions = [];
           panel.syncSearchMode({ resetAction: true });
           panel.bump();
           panel.focusSearch();

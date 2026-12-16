@@ -61,6 +61,21 @@
     void creator.tick;
     return eventsToChatLines(draft?.events || []);
   });
+
+  const relatedTools = $derived.by(() => {
+    void creator.tick;
+    return draft?.relatedTools || [];
+  });
+
+  function openRelatedTool(toolId: string) {
+    panel.searchQuery = toolId;
+    panel.syncSearchMode({ immediate: true, resetAction: true });
+    // Jump to tools tab so the user can run the existing tool.
+    const toolsBtn = document.querySelector(
+      '[data-testid="tab-tools"]'
+    ) as HTMLButtonElement | null;
+    toolsBtn?.click();
+  }
 </script>
 
 <div class="creator-shell" data-testid="creator-shell" data-phase={phase}>
@@ -86,6 +101,21 @@
           creator.scheduleSavePrompt();
         }}
       ></textarea>
+
+      {#if relatedTools.length}
+        <div class="related-tools" data-testid="creator-related-tools">
+          <span class="related-label">已有相关工具</span>
+          {#each relatedTools as t}
+            <button
+              class="related-chip"
+              type="button"
+              data-testid="creator-related-chip"
+              title={t.description || t.name}
+              onclick={() => openRelatedTool(t.toolId)}
+            >{t.name}</button>
+          {/each}
+        </div>
+      {/if}
 
       {#if provider && !provider.available}
         <div class="hint-row" data-testid="provider-hints">
@@ -135,6 +165,14 @@
       </div>
     {:else if phase === "running"}
       <div class="prompt-summary" data-testid="running-summary">{draft?.prompt}</div>
+      {#if relatedTools.length}
+        <div class="related-tools" data-testid="creator-related-tools">
+          <span class="related-label">参考已有</span>
+          {#each relatedTools as t}
+            <span class="related-chip static" data-testid="creator-related-chip">{t.name}</span>
+          {/each}
+        </div>
+      {/if}
       <div class="actions-row">
         <span class="spinner" aria-hidden="true"></span>
         <span style="font-size:12px">{draft?.phase === "validating" ? "校验中…" : "生成中…"}</span>
@@ -159,6 +197,20 @@
       </div>
     {:else if phase === "result"}
       <div class="prompt-summary">{draft?.prompt}</div>
+      {#if relatedTools.length}
+        <div class="related-tools" data-testid="creator-related-tools">
+          <span class="related-label">已有相关工具</span>
+          {#each relatedTools as t}
+            <button
+              class="related-chip"
+              type="button"
+              data-testid="creator-related-chip"
+              title={t.description || t.name}
+              onclick={() => openRelatedTool(t.toolId)}
+            >{t.name}</button>
+          {/each}
+        </div>
+      {/if}
 
       {#if draft?.validate}
         <div class="validate-box" class:ok={draft.validate.ok} class:bad={!draft.validate.ok} data-testid="validate-box">

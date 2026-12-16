@@ -73,6 +73,13 @@ export type DraftView = {
   };
   install?: { ok: boolean; id: string; path: string; backup?: string };
   draftDir: string;
+  relatedTools?: Array<{
+    toolId: string;
+    name: string;
+    description?: string;
+    actions?: string[];
+    score?: number;
+  }>;
   error?: string;
 };
 

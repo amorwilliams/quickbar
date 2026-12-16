@@ -88,10 +88,13 @@ assert(
     read("web/src/shared/tokens.css").includes("--cat-create") &&
     read("web/src/shared/tokens.css").includes("--cat-cta") &&
     read("web/src/shared/tokens.css").includes("--cat-model") &&
+    read("web/src/shared/tokens.css").includes("--cat-history") &&
     read("web/src/panel/components/ActionResults.svelte").includes('data-cat={cat}') &&
     read("web/src/panel/components/ActionResults.svelte").includes("AI 新建") &&
-    read("web/src/panel/components/ActionResults.svelte").includes("AI 创建"),
-  "result category tokens + ActionResults badges"
+    read("web/src/panel/components/ActionResults.svelte").includes("AI 创建") &&
+    read("web/src/panel/store.svelte.ts").includes("search_history") &&
+    read("web/src/panel/store.svelte.ts").includes('source: "history"'),
+  "result category tokens + ActionResults badges + spotlight history search"
 );
 assert(
   read("web/src/creator/creator.css").includes("flex: 0 1 auto") &&
@@ -523,6 +526,15 @@ try {
           prompt: String(args?.prompt || ""),
           phase: "running",
           events: [{ type: "status", text: "准备生成" }, { type: "status", text: "开始生成" }],
+          relatedTools: [
+            {
+              toolId: "system",
+              name: "系统工具",
+              description: "清理与静音",
+              actions: ["clean(清理缓存)"],
+              score: 0.8,
+            },
+          ],
         };
         window.__QUICKBAR_CREATOR_DRAFT__ = draft;
         queueMicrotask(() => window.__QUICKBAR_EMIT__?.("creator-changed", draft));
@@ -1070,6 +1082,35 @@ try {
     aiCats.aiTag.includes("AI 建议") || aiCats.createTag.includes("AI 新建"),
     `AI rows need text badges, got ${JSON.stringify(aiCats)}`
   );
+  // Spotlight NL query should also surface history hits (search_history → cat=history).
+  await page.fill('[data-testid="search-input"]', "上次清理缓存");
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('[data-testid="action-result"]')].some(
+        (el) => el.getAttribute("data-cat") === "history"
+      ),
+    { timeout: 4000 }
+  );
+  const histSpotlight = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="action-result"][data-cat="history"]');
+    return {
+      cat: row?.getAttribute("data-cat"),
+      kind: row?.getAttribute("data-kind"),
+      tag: row?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      text: row?.textContent || "",
+      token: getComputedStyle(document.documentElement).getPropertyValue("--cat-history").trim(),
+      invoked: (window.__QUICKBAR_INVOKES__ || []).some((x) => x.cmd === "search_history"),
+    };
+  });
+  assert(
+    histSpotlight.cat === "history" &&
+      histSpotlight.kind === "history" &&
+      histSpotlight.tag.includes("历史") &&
+      /清理|缓存|clean|重跑/i.test(histSpotlight.text) &&
+      histSpotlight.token &&
+      histSpotlight.invoked,
+    `spotlight history search row missing, got ${JSON.stringify(histSpotlight)}`
+  );
   assert(
     aiCats.catAi &&
       aiCats.catCreate &&
@@ -1346,6 +1387,27 @@ try {
     return shell && shell.getAttribute("data-phase") === "running";
   }, { timeout: 3000 });
   await page.waitForSelector('[data-testid="creator-log"]');
+  // Related tools from creator_start draft should appear compactly while generating.
+  await page.waitForSelector('[data-testid="creator-related-tools"]', { timeout: 3000 });
+  const relatedUi = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="creator-related-tools"]');
+    const chips = [...document.querySelectorAll('[data-testid="creator-related-chip"]')].map(
+      (el) => el.textContent || ""
+    );
+    const rect = box?.getBoundingClientRect();
+    return {
+      label: box?.textContent || "",
+      chips,
+      height: rect?.height || 0,
+    };
+  });
+  assert(
+    /相关|参考/.test(relatedUi.label) &&
+      relatedUi.chips.some((t) => /系统|清理|缓存/i.test(t)) &&
+      relatedUi.height > 0 &&
+      relatedUi.height <= 56,
+    `creator relatedTools UI missing/compact fail, got ${JSON.stringify(relatedUi)}`
+  );
   const runningFit = await page.evaluate(() => {
     const shell = document.querySelector('[data-testid="creator-shell"]');
     const log = document.querySelector('[data-testid="creator-log"]');
