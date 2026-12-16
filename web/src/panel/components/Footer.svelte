@@ -49,6 +49,7 @@
     color: var(--muted);
     font-size: var(--fs-sm);
     flex-shrink: 0;
+    margin-top: auto;
     display: flex;
     align-items: center;
     gap: 8px;

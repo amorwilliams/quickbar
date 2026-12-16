@@ -80,6 +80,7 @@ class PanelStore {
     saveJsonMap(LS_TOOL_EXPANDED, this.toolExpandedMap);
     this.toolExpandedMap = { ...this.toolExpandedMap };
     this.bump();
+    this.schedulePanelResize();
   }
 
   isGroupCollapsed(name: string): boolean {
@@ -91,6 +92,7 @@ class PanelStore {
     else delete this.groupCollapsedMap[name];
     saveJsonMap(LS_GROUP_COLLAPSED, this.groupCollapsedMap);
     this.bump();
+    this.schedulePanelResize();
   }
 
   anyToolCollapsed(): boolean {
@@ -98,7 +100,14 @@ class PanelStore {
   }
 
   setAllToolsExpanded(expanded: boolean) {
-    for (const t of this.tools) this.setToolExpanded(t.id, expanded);
+    for (const t of this.tools) {
+      if (expanded) delete this.toolExpandedMap[t.id];
+      else this.toolExpandedMap[t.id] = false;
+    }
+    saveJsonMap(LS_TOOL_EXPANDED, this.toolExpandedMap);
+    this.toolExpandedMap = { ...this.toolExpandedMap };
+    this.bump();
+    this.schedulePanelResize();
   }
 
   visibleTools(): Tool[] {
@@ -618,14 +627,15 @@ class PanelStore {
   }
 
   measurePanelHeight(): number {
+    // Content height only — do not use flex-stretched list viewport height.
     const titlebar = document.querySelector(".titlebar") as HTMLElement | null;
     const search = document.querySelector(".search-row") as HTMLElement | null;
     const footer = document.querySelector(".footer") as HTMLElement | null;
     const list = this.#listEl;
     const chrome =
-      (titlebar?.getBoundingClientRect().height || 0) +
-      (search?.getBoundingClientRect().height || 0) +
-      (footer?.getBoundingClientRect().height || 0);
+      (titlebar?.offsetHeight || 0) +
+      (search?.offsetHeight || 0) +
+      (footer?.offsetHeight || 0);
     let listH = 0;
     if (list) {
       const style = getComputedStyle(list);
@@ -642,7 +652,9 @@ class PanelStore {
         if (i > 0) listH += gap;
       });
     }
-    return Math.ceil(chrome + listH);
+    const raw = Math.ceil(chrome + listH);
+    // Match native clamp floor so headless + Rust stay aligned.
+    return Math.max(140, raw);
   }
 
   applyPanelResize() {
@@ -666,7 +678,10 @@ class PanelStore {
     if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
     this.#resizeTimer = setTimeout(() => {
       this.#resizeTimer = null;
-      this.applyPanelResize();
+      // Wait for Svelte paint after collapse/search before measuring.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => this.applyPanelResize());
+      });
     }, 16);
   }
 

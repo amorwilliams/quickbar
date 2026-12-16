@@ -30,10 +30,32 @@ assert(store.includes("resize_panel"), "store missing resize_panel");
 assert(store.includes("kb-focused") || store.includes("currentFocusKey"), "store missing focus helpers");
 assert(store.includes("if (inSearch) return"), "store missing search caret ←→ guard");
 assert(store.includes('ev.key === "Tab"'), "store missing Tab action cycle");
+assert(store.includes("schedulePanelResize"), "store missing schedulePanelResize");
+assert(
+  /setToolExpanded[\s\S]*schedulePanelResize/.test(store),
+  "collapse/expand should schedule resize"
+);
+assert(
+  /setAllToolsExpanded[\s\S]*schedulePanelResize/.test(store),
+  "setAllToolsExpanded should schedule resize"
+);
+assert(store.includes("Math.max(140") || store.includes("Math.max(140,"), "measure floor should be ~140");
+
+const appCss = read("web/src/panel/App.svelte");
+assert(appCss.includes("min-height: 100vh"), "panel-shell should min-height 100vh");
+assert(appCss.includes("flex: 1") || appCss.includes("flex:1"), "tool-list should flex");
+const footerCss = read("web/src/panel/components/Footer.svelte");
+assert(footerCss.includes("margin-top: auto"), "footer should margin-top auto");
+const tokens = read("web/src/shared/tokens.css");
+assert(tokens.includes("#app"), "tokens should size #app");
+assert(
+  read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 140"),
+  "resize_panel MIN_H should be 140"
+);
 
 const styles = [
   read("web/src/panel/components/ToolCard.svelte"),
-  read("web/src/shared/tokens.css"),
+  tokens,
 ].join("\n");
 assert(styles.includes("scrollbar-width: thin"), "tokens missing thin scrollbar");
 assert(styles.includes("rgba(110, 231, 183, 0.14)"), "soft kb-focused missing");
@@ -114,7 +136,7 @@ async function domCheck() {
     console.log("SKIP dom: " + err.message);
     return;
   }
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 300, height: 560 } });
   await page.addInitScript(() => {
     window.__resizeCalls = [];
     window.__QUICKBAR_ON_RESIZE_PANEL__ = (args) => window.__resizeCalls.push(args);
@@ -253,14 +275,64 @@ async function domCheck() {
     }
     search.blur();
 
+    const footerGap = () => {
+      const footer = document.querySelector('[data-testid="footer"]');
+      if (!footer) return 999;
+      return window.innerHeight - footer.getBoundingClientRect().bottom;
+    };
+    // Tall viewport: footer must stick to bottom (no blank under footer).
+    if (footerGap() > 2) {
+      fails.push("footer should stick to viewport bottom, gap=" + footerGap());
+    }
+
     const hBefore = ui.measurePanelHeight();
+    const resizeBefore = window.__resizeCalls.length;
     ui.setToolExpanded("links", false);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 80));
     if (!document.querySelector('.tool[data-tool-id="links"]')?.classList.contains("collapsed")) {
       fails.push("links should be collapsed");
     }
     const hAfter = ui.measurePanelHeight();
     if (!(hAfter <= hBefore)) fails.push("collapse should shrink height " + hBefore + "->" + hAfter);
+    if (!(window.__resizeCalls.length > resizeBefore)) {
+      fails.push("collapse should invoke resize_panel");
+    }
+
+    ui.setAllToolsExpanded(false);
+    await new Promise((r) => setTimeout(r, 100));
+    const hCollapsed = ui.measurePanelHeight();
+    if (!(hCollapsed <= hAfter)) {
+      fails.push("all-collapse should shrink further " + hAfter + "->" + hCollapsed);
+    }
+    // Fit viewport to measured content: still no blank under footer.
+    // (Playwright cannot resize OS window; emulate by checking layout at content height.)
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    if (shell) {
+      shell.style.minHeight = "0";
+      shell.style.height = hCollapsed + "px";
+      document.documentElement.style.height = hCollapsed + "px";
+      document.body.style.height = hCollapsed + "px";
+      const app = document.getElementById("app");
+      if (app) app.style.height = hCollapsed + "px";
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    if (footerGap() > 2) {
+      fails.push("collapsed content-height layout has footer gap " + footerGap());
+    }
+    const blankUnderFooter = footerGap();
+    if (blankUnderFooter > 2) {
+      fails.push("blank under footer after collapse fit " + blankUnderFooter);
+    }
+
+    // Restore flex fill for remaining tests.
+    if (shell) {
+      shell.style.minHeight = "";
+      shell.style.height = "";
+      document.documentElement.style.height = "";
+      document.body.style.height = "";
+      const app = document.getElementById("app");
+      if (app) app.style.height = "";
+    }
 
     ui.setToolExpanded("system", false);
     ui.setSearch("取消静音");
@@ -291,7 +363,7 @@ async function domCheck() {
     if (order()[0] !== "system") fails.push("reorder reopen expected system first got " + order());
 
     ui.applyPanelResize();
-    if (!ui.lastResizePanel?.height || ui.lastResizePanel.height < 160) {
+    if (!ui.lastResizePanel?.height || ui.lastResizePanel.height < 140) {
       fails.push("resize height missing " + JSON.stringify(ui.lastResizePanel));
     }
 

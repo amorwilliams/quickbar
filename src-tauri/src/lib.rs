@@ -199,7 +199,8 @@ fn resize_panel(app: AppHandle, height: f64) -> Result<(), String> {
         return Ok(());
     };
     const WIDTH: f64 = 300.0;
-    const MIN_H: f64 = 160.0;
+    /// Fit collapsed chrome without a large empty band under the footer.
+    const MIN_H: f64 = 140.0;
     const MAX_CAP: f64 = 640.0;
 
     let scale = panel.scale_factor().unwrap_or(1.0);
