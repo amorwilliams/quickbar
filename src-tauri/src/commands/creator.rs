@@ -113,6 +113,6 @@ pub(crate) async fn creator_install(
 #[tauri::command]
 pub(crate) fn resize_creator(app: AppHandle, height: f64) -> Result<(), String> {
     // Create tab lives inside Spotlight — reuse spotlight resize.
-    super::panel::resize_panel(app, height)
+    super::panel::resize_panel(app, height).map(|_| ())
 }
 

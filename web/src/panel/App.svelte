@@ -355,104 +355,109 @@
   {/if}
 
   {#if shellMode === "results"}
-    <ActionResults
-      results={actionResults}
-      selectedIndex={resultsFocus}
-      showAi={showAiCreate}
-      query={panel.searchQuery.trim()}
-      onselect={(i) => {
-        resultsFocus = i;
-        clampResultsFocus();
-      }}
-      onrun={(hit) => activateHit(hit)}
-      oncreate={() => goCreateWithQuery()}
-    />
+    <div class="spotlight-body" data-testid="spotlight-body">
+      <ActionResults
+        results={actionResults}
+        selectedIndex={resultsFocus}
+        showAi={showAiCreate}
+        query={panel.searchQuery.trim()}
+        onselect={(i) => {
+          resultsFocus = i;
+          clampResultsFocus();
+        }}
+        onrun={(hit) => activateHit(hit)}
+        oncreate={() => goCreateWithQuery()}
+      />
+    </div>
   {/if}
 
   {#if shellMode === "full"}
-    <nav class="tab-bar" data-testid="spotlight-tabs" aria-label="Spotlight tabs">
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === "tools"}
-        data-testid="tab-tools"
-        onclick={() => setTab("tools")}
-      >
-        工具
-        <kbd>⌘1</kbd>
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === "create"}
-        data-testid="tab-create"
-        onclick={() => {
-          if (panel.searchQuery.trim()) creator.prompt = panel.searchQuery.trim();
-          setTab("create");
-        }}
-      >
-        创建
-        {#if createBadge}
-          <span class="badge" class:run={createBadge === "run"} data-testid="create-badge"></span>
-        {/if}
-        <kbd>⌘2</kbd>
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === "history"}
-        data-testid="tab-history"
-        onclick={() => setTab("history")}
-      >
-        历史
-        <kbd>⌘3</kbd>
-      </button>
-    </nav>
+    <div class="spotlight-body" data-testid="spotlight-body">
+      <nav class="tab-bar" data-testid="spotlight-tabs" aria-label="Spotlight tabs">
+        <button
+          type="button"
+          class="tab"
+          class:active={activeTab === "tools"}
+          data-testid="tab-tools"
+          onclick={() => setTab("tools")}
+        >
+          工具
+          <kbd>⌘1</kbd>
+        </button>
+        <button
+          type="button"
+          class="tab"
+          class:active={activeTab === "create"}
+          data-testid="tab-create"
+          onclick={() => {
+            if (panel.searchQuery.trim()) creator.prompt = panel.searchQuery.trim();
+            setTab("create");
+          }}
+        >
+          创建
+          {#if createBadge}
+            <span class="badge" class:run={createBadge === "run"} data-testid="create-badge"></span>
+          {/if}
+          <kbd>⌘2</kbd>
+        </button>
+        <button
+          type="button"
+          class="tab"
+          class:active={activeTab === "history"}
+          data-testid="tab-history"
+          onclick={() => setTab("history")}
+        >
+          历史
+          <kbd>⌘3</kbd>
+        </button>
+      </nav>
 
-    {#if activeTab === "tools"}
-      <main
-        bind:this={listEl}
-        id="tool-list"
-        class="tool-list"
-        aria-live="polite"
-        data-testid="tool-list"
-      >
-        {#if emptyTools}
-          <p class="empty">tools/ 里还没有工具清单</p>
-        {:else if emptyMatched}
-          <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
-          <button
-            type="button"
-            class="ai-create"
-            data-testid="ai-create-cta"
-            onclick={() => goCreateWithQuery()}
-          >
-            ✦ 用 AI 创建「{panel.searchQuery.trim()}」
-          </button>
-        {:else}
-          {#each groups as group (group.name)}
-            <GroupSection {group} />
-          {/each}
-        {/if}
-      </main>
-      <Footer showExpand={true} />
-    {:else if activeTab === "create"}
-      <div class="tab-pane create-pane" data-testid="create-pane">
-        <CreateTab />
-      </div>
-      <Footer />
-    {:else}
-      <div class="tab-pane" data-testid="history-pane">
-        <HistoryTab />
-      </div>
-      <Footer />
-    {/if}
+      {#if activeTab === "tools"}
+        <main
+          bind:this={listEl}
+          id="tool-list"
+          class="tool-list"
+          aria-live="polite"
+          data-testid="tool-list"
+        >
+          {#if emptyTools}
+            <p class="empty">tools/ 里还没有工具清单</p>
+          {:else if emptyMatched}
+            <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
+            <button
+              type="button"
+              class="ai-create"
+              data-testid="ai-create-cta"
+              onclick={() => goCreateWithQuery()}
+            >
+              ✦ 用 AI 创建「{panel.searchQuery.trim()}」
+            </button>
+          {:else}
+            {#each groups as group (group.name)}
+              <GroupSection {group} />
+            {/each}
+          {/if}
+        </main>
+        <Footer showExpand={true} />
+      {:else if activeTab === "create"}
+        <div class="tab-pane create-pane" data-testid="create-pane">
+          <CreateTab />
+        </div>
+        <Footer />
+      {:else}
+        <div class="tab-pane" data-testid="history-pane">
+          <HistoryTab />
+        </div>
+        <Footer />
+      {/if}
+    </div>
   {/if}
 
   <Toast />
 </div>
 
 <style>
+  /* Outer shell is chrome-less: only the capsule (+hints) / body panel paint. */
   .panel-shell {
     display: flex;
     flex-direction: column;
@@ -460,13 +465,28 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg-spotlight, var(--bg));
-    box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
-    border-radius: 18px;
-    border: 1px solid var(--line);
-    backdrop-filter: blur(24px) saturate(140%);
-    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    border: 0;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     animation: panel-in var(--dur) var(--ease-out);
+  }
+  .spotlight-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    /* Top inset under capsule; flush bottom so footer sticks to shell edge. */
+    margin: 8px 10px 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-spotlight, var(--bg));
+    border-radius: 16px 16px 14px 14px;
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
+    backdrop-filter: blur(20px) saturate(140%);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
   }
   .spotlight-hints {
     display: flex;
@@ -583,7 +603,7 @@
   @keyframes panel-in {
     from {
       opacity: 0;
-      transform: translateY(-8px) scale(0.98);
+      transform: translateY(-6px);
     }
     to {
       opacity: 1;
@@ -601,9 +621,11 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .panel-shell {
+      animation: none;
+    }
+    .spotlight-body {
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-      animation: none;
     }
   }
 </style>

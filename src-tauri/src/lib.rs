@@ -17,7 +17,7 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     utils::config::Color,
-    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewWindow,
+    AppHandle, Emitter, Manager, RunEvent, WebviewWindow,
 };
 
 /// Match CSS `--bg` so window/webview growth never flashes the wrong underlay.
@@ -42,43 +42,10 @@ fn spotlight_theme_hint() -> &'static str {
     }
 }
 
-/// Apply macOS vibrancy to Spotlight; soft-fail elsewhere / on error.
-pub(crate) fn apply_spotlight_vibrancy(win: &WebviewWindow, resolved: &str) {
+/// Keep Spotlight window fully clear so only the search capsule / body paint chrome.
+/// (Window-level vibrancy draws a rounded frosted rect around the whole window — not Spotlight-like.)
+pub(crate) fn apply_spotlight_vibrancy(win: &WebviewWindow, _resolved: &str) {
     let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
-    #[cfg(target_os = "macos")]
-    {
-        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-        // light/dark come from webview; "follow" uses Hud until theme sync.
-        let material = if resolved.eq_ignore_ascii_case("light") {
-            NSVisualEffectMaterial::Popover
-        } else {
-            NSVisualEffectMaterial::HudWindow
-        };
-        if let Err(e) = apply_vibrancy(
-            win,
-            material,
-            Some(NSVisualEffectState::Active),
-            Some(18.0),
-        ) {
-            eprintln!("quickbar: spotlight vibrancy failed: {e}");
-            // Fall back to solid underlay so resize never flashes white.
-            let solid = if resolved.eq_ignore_ascii_case("light") {
-                "light"
-            } else {
-                "dark"
-            };
-            let _ = win.set_background_color(Some(window_bg_for_resolved(solid)));
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let solid = if resolved.eq_ignore_ascii_case("light") {
-            "light"
-        } else {
-            "dark"
-        };
-        let _ = win.set_background_color(Some(window_bg_for_resolved(solid)));
-    }
 }
 
 pub(crate) fn apply_windows_background(app: &AppHandle, resolved: &str) {
@@ -220,16 +187,12 @@ pub(crate) fn open_spotlight_tab(app: &AppHandle, tab: &str) {
     let _ = app.emit("spotlight-open-tab", tab);
 }
 
-pub(crate) fn center_spotlight_on_cursor_monitor(app: &AppHandle, win: &WebviewWindow) {
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let size = win.outer_size().ok();
-    let Some(size) = size else {
-        return;
-    };
-
-    // Prefer monitor under cursor (multi-display); fall back to current / primary.
-    let monitor = win
-        .cursor_position()
+/// Monitor under the cursor, else current / primary.
+pub(crate) fn spotlight_monitor_for(
+    app: &AppHandle,
+    win: &WebviewWindow,
+) -> Option<tauri::Monitor> {
+    win.cursor_position()
         .ok()
         .and_then(|pos| {
             app.available_monitors()
@@ -248,9 +211,19 @@ pub(crate) fn center_spotlight_on_cursor_monitor(app: &AppHandle, win: &WebviewW
                 })
         })
         .or_else(|| win.current_monitor().ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
 
-    let Some(monitor) = monitor else {
+/// Initial open: horizontally centered, top near the upper third (macOS Spotlight rest pose).
+/// Subsequent resizes must not call this — use top-anchored `resize_panel` instead.
+pub(crate) fn center_spotlight_on_cursor_monitor(app: &AppHandle, win: &WebviewWindow) {
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let size = win.outer_size().ok();
+    let Some(size) = size else {
+        return;
+    };
+
+    let Some(monitor) = spotlight_monitor_for(app, win) else {
         return;
     };
     let mp = monitor.position();
@@ -264,9 +237,18 @@ pub(crate) fn center_spotlight_on_cursor_monitor(app: &AppHandle, win: &WebviewW
         }));
     }
     let outer = win.outer_size().unwrap_or(size);
-    let x = mp.x + (ms.width as i32 - outer.width as i32) / 2;
-    let y = mp.y + (ms.height as i32 - outer.height as i32) / 3;
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let mon_x = mp.x as f64 / scale;
+    let mon_y = mp.y as f64 / scale;
+    let mon_w = ms.width as f64 / scale;
+    let mon_h = ms.height as f64 / scale;
+    let width = outer.width as f64 / scale;
+    let height = outer.height as f64 / scale;
+    // Rest pose: top edge at ~22% of monitor (not vertically centered on height).
+    let top_y = mon_y + mon_h * 0.22;
+    let x = mon_x + (mon_w - width) / 2.0;
+    let max_top = (mon_y + mon_h - height).max(mon_y);
+    let y = top_y.clamp(mon_y, max_top);
+    let _ = win.set_position(tauri::LogicalPosition::new(x, y));
 }
 
 /// Legacy name used by hotkey / tray callers.

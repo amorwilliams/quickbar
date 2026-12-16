@@ -38,6 +38,12 @@ assert(!read("src-tauri/src/core/suggest/splash.rs").includes("DEFAULT_SYSTEM"),
 assert(read("src-tauri/src/core/suggest/gate.rs").includes("SuggestGate"), "SuggestGate");
 assert(read("src-tauri/src/commands/tools.rs").includes("suggest_cancel"), "suggest_cancel command");
 assert(read("src-tauri/src/commands/panel.rs").includes("MIN_H: f64 = 64"), "MIN_H 64");
+assert(read("src-tauri/src/commands/panel.rs").includes("anchor_top"), "resize_panel top-anchored");
+assert(
+  !read("src-tauri/src/commands/panel.rs").includes("center_spotlight_on_cursor_monitor"),
+  "resize must not re-center vertically"
+);
+assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 {
   const bar = read("web/src/panel/components/SearchBar.svelte");
@@ -46,6 +52,10 @@ assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.m
   assert(/\.search-input[\s\S]*?background:\s*transparent/.test(bar), "input background transparent");
   assert(!/\.search-input[\s\S]*?background:\s*var\(--surface\)/.test(bar), "input must not use opaque --surface");
   assert(bar.includes("pointer-events: none"), "ghost pointer-events none");
+  const app = read("web/src/panel/App.svelte");
+  assert(/\.panel-shell[\s\S]*?background:\s*transparent/.test(app), "shell transparent");
+  assert(/\.panel-shell[\s\S]*?border:\s*0/.test(app), "shell no outer border");
+  assert(app.includes("spotlight-body"), "body panel under capsule");
 }
 console.log("PASS spotlight static collapsed + action search");
 
@@ -171,7 +181,18 @@ try {
       if (cmd === "get_audit_tail") return [];
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") return null;
-      if (cmd === "resize_panel") return null;
+      if (cmd === "resize_panel") {
+        const h = Number(args?.height) || 0;
+        // Simulate top-anchored native resize (y stays fixed across calls).
+        window.__QUICKBAR_TOP_Y__ = window.__QUICKBAR_TOP_Y__ ?? 120;
+        return {
+          height: h,
+          width: 680,
+          x: 100,
+          y: window.__QUICKBAR_TOP_Y__,
+          anchorTop: true,
+        };
+      }
       return null;
     };
   }, mockTools);
@@ -190,6 +211,36 @@ try {
   assert(
     (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed",
     "still collapsed"
+  );
+  // Collapsed: no outer card chrome on panel-shell (capsule owns its own look).
+  const shellChrome = await page.evaluate(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const st = getComputedStyle(shell);
+    const parseAlpha = (c) => {
+      if (!c || c === "transparent") return 0;
+      const m = c.match(/rgba?\(([^)]+)\)/);
+      if (!m) return c.startsWith("#") ? 1 : 1;
+      const p = m[1].split(",").map((x) => x.trim());
+      return p.length === 4 ? Number.parseFloat(p[3]) : 1;
+    };
+    return {
+      border: st.borderTopWidth,
+      radius: st.borderRadius,
+      bgAlpha: parseAlpha(st.backgroundColor),
+      shadow: st.boxShadow,
+    };
+  });
+  assert(
+    shellChrome.border === "0px" || shellChrome.border === "0",
+    `collapsed shell should have no border, got ${shellChrome.border}`
+  );
+  assert(
+    shellChrome.bgAlpha < 0.05,
+    `collapsed shell bg should be transparent, alpha=${shellChrome.bgAlpha}`
+  );
+  assert(
+    !shellChrome.shadow || shellChrome.shadow === "none",
+    `collapsed shell should have no outer box-shadow, got ${shellChrome.shadow}`
   );
   await page.screenshot({ path: join(shotDir, "collapsed.png") });
 
@@ -338,9 +389,23 @@ try {
   await page.keyboard.press("ArrowDown");
   await page.waitForSelector('[data-testid="tool-list"]');
 
-  // resize log present
+  // resize log present + top-anchored (y stable across height changes)
   const resizeLog = await page.evaluate(() => window.__QUICKBAR_RESIZE_LOG__ || []);
   assert(resizeLog.length >= 1, "resize_panel sync called");
+  const withY = resizeLog.filter((r) => typeof r?.y === "number");
+  if (withY.length >= 2) {
+    const ys = withY.map((r) => r.y);
+    const ymin = Math.min(...ys);
+    const ymax = Math.max(...ys);
+    assert(
+      ymax - ymin < 0.5,
+      `top-anchored y should stay fixed across resizes, got ${JSON.stringify(ys.slice(0, 8))}`
+    );
+  }
+  assert(
+    resizeLog.some((r) => r?.anchorTop === true),
+    `resize log should mark anchorTop, got ${JSON.stringify(resizeLog.slice(-3))}`
+  );
 
   await page.screenshot({ path: join(shotDir, "full-tools.png") });
   console.log(`PASS dom: collapsed/results/full + actions (shots → ${shotDir})`);

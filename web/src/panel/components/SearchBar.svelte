@@ -99,7 +99,7 @@
 
 <style>
   .search-hero {
-    padding: 12px 14px 0;
+    padding: 8px 12px 0;
     flex-shrink: 0;
   }
   .search-capsule {
@@ -109,13 +109,20 @@
     height: 44px;
     border-radius: 14px;
     background: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
     transition:
       background var(--dur-fast) var(--ease-out),
       box-shadow var(--dur-fast) var(--ease-out);
   }
   .search-capsule:focus-within {
     background: var(--surface-2);
-    box-shadow: inset 0 0 0 1px var(--accent-border), var(--focus-ring);
+    box-shadow:
+      inset 0 0 0 1px var(--accent-border),
+      var(--focus-ring),
+      0 10px 32px rgba(0, 0, 0, 0.28);
   }
   .search-icon {
     position: absolute;

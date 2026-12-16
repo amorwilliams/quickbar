@@ -1228,6 +1228,9 @@ class PanelStore {
     const results = document.querySelector(
       '[data-testid="action-results"]'
     ) as HTMLElement | null;
+    const bodyWrap = document.querySelector(
+      '[data-testid="spotlight-body"]'
+    ) as HTMLElement | null;
     const list = this.#listEl;
     const pane = document.querySelector(
       ".tab-pane:not([hidden])"
@@ -1252,23 +1255,54 @@ class PanelStore {
       body = Math.min(pane.scrollHeight || pane.offsetHeight || 0, 640);
     }
 
-    const raw = Math.ceil(chrome + body);
+    let bodyFrame = 0;
+    if (bodyWrap && getComputedStyle(bodyWrap).display !== "none") {
+      const st = getComputedStyle(bodyWrap);
+      bodyFrame =
+        (parseFloat(st.marginTop) || 0) +
+        (parseFloat(st.marginBottom) || 0) +
+        (parseFloat(st.paddingTop) || 0) +
+        (parseFloat(st.paddingBottom) || 0) +
+        (parseFloat(st.borderTopWidth) || 0) +
+        (parseFloat(st.borderBottomWidth) || 0);
+    }
+
+    const raw = Math.ceil(chrome + body + bodyFrame);
     // Match native clamp floor (collapsed search ~64–92).
     return Math.max(64, raw);
   }
 
   applyPanelResize() {
     const height = this.measurePanelHeight();
-    this.lastResizePanel = { height };
     this.#lastAppliedHeight = height;
-    try {
-      window.__QUICKBAR_ON_RESIZE_PANEL__?.(this.lastResizePanel);
-    } catch {
-      /* ignore */
-    }
+    const syncLog = (payload: Record<string, unknown>) => {
+      this.lastResizePanel = payload as { height: number };
+      try {
+        window.__QUICKBAR_ON_RESIZE_PANEL__?.(payload as { height: number });
+      } catch {
+        /* ignore */
+      }
+    };
+    syncLog({ height, anchorTop: true });
     try {
       if (window.__TAURI__?.core?.invoke) {
-        invoke("resize_panel", { height }).catch(() => {});
+        void invoke<{
+          height?: number;
+          x?: number;
+          y?: number;
+          anchorTop?: boolean;
+        }>("resize_panel", { height })
+          .then((res) => {
+            if (res && typeof res === "object") {
+              syncLog({
+                height: res.height ?? height,
+                x: res.x,
+                y: res.y,
+                anchorTop: res.anchorTop !== false,
+              });
+            }
+          })
+          .catch(() => {});
       }
     } catch {
       /* headless */

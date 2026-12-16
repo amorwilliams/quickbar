@@ -30,7 +30,7 @@
         "skipTaskbar": true,
         "focus": true,
         "center": true,
-        "shadow": true,
+        "shadow": false,
         "backgroundColor": "#00000000"
       },
       {

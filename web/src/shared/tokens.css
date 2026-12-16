@@ -162,7 +162,7 @@ body {
 html[data-spotlight="1"],
 html[data-spotlight="1"] body,
 html[data-spotlight="1"] #app {
-  background: transparent;
+  background: transparent !important;
 }
 
 /* Mount root must have a definite height so .panel-shell height:100% and
