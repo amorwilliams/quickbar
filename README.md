@@ -196,7 +196,18 @@ CI（`.github/workflows/build.yml`）在 `ubuntu-latest` 上跑上述检查，�
 ```bash
 npm install
 
-# 托盘 daemon（先起 Vite，再起 Tauri）
+# 推荐：debug 运行（不打包）。Vite 监听 127.0.0.1:1420（与 tauri.devUrl 一致）
+npm run dev:web
+# 另开终端：
+cargo build --manifest-path src-tauri/Cargo.toml --bin quickbar-app
+./src-tauri/target/debug/quickbar-app
+
+# 或一次性用已构建的 web/dist（改前端后需再 npm run build:web）：
+npm run build:web
+cargo build --manifest-path src-tauri/Cargo.toml --bin quickbar-app
+./src-tauri/target/debug/quickbar-app
+
+# 也可用 Tauri beforeDevCommand 一键（内部起 Vite + debug app，仍非打包）：
 npm run dev
 # 或
 cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app

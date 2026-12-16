@@ -26,7 +26,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "focus": true,
-        "shadow": true
+        "shadow": true,
+        "backgroundColor": "#15171c"
       },
       {
         "label": "settings",
@@ -41,7 +42,8 @@
         "visible": false,
         "skipTaskbar": false,
         "focus": true,
-        "shadow": true
+        "shadow": true,
+        "backgroundColor": "#15171c"
       },
       {
         "label": "wizard",
@@ -56,7 +58,8 @@
         "visible": false,
         "skipTaskbar": false,
         "focus": true,
-        "shadow": true
+        "shadow": true,
+        "backgroundColor": "#15171c"
       }
     ],
     "security": {

@@ -16,8 +16,12 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    utils::config::Color,
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewWindow,
 };
+
+/// Match CSS `--bg` (#15171c) so window/webview growth never flashes white.
+const PANEL_BG: Color = Color(0x15, 0x17, 0x1c, 0xff);
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
 #[cfg(desktop)]
@@ -1177,12 +1181,22 @@ pub fn run() {
                 .build(app)?;
 
             if let Some(panel) = app.get_webview_window("panel") {
+                // Native window + WKWebView underlay must match --bg so resize_panel
+                // growth during expand anim never reveals a white default surface.
+                if let Err(e) = panel.set_background_color(Some(PANEL_BG)) {
+                    eprintln!("quickbar: panel set_background_color failed: {e}");
+                }
                 let panel_for_event = panel.clone();
                 panel.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
                         let _ = panel_for_event.hide();
                     }
                 });
+            }
+            for label in ["settings", "wizard"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    let _ = win.set_background_color(Some(PANEL_BG));
+                }
             }
 
             if let Some(settings) = app.get_webview_window("settings") {

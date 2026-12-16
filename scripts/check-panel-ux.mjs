@@ -113,6 +113,24 @@ assert(
   read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 640"),
   "resize_panel MAX_CAP should be 640"
 );
+assert(
+  read("src-tauri/tauri.conf.json").includes('"backgroundColor": "#15171c"'),
+  "panel window should set dark backgroundColor matching --bg"
+);
+assert(
+  read("src-tauri/src/lib.rs").includes("set_background_color") &&
+    read("src-tauri/src/lib.rs").includes("PANEL_BG"),
+  "setup should set_background_color dark on panel webview"
+);
+assert(
+  /#app[\s\S]*background:\s*var\(--bg\)/.test(tokens),
+  "#app should paint dark --bg to avoid resize flash"
+);
+assert(
+  read("vite.config.ts").includes('host: "127.0.0.1"') ||
+    read("vite.config.ts").includes("host: '127.0.0.1'"),
+  "vite server.host should be 127.0.0.1 for tauri.devUrl"
+);
 
 const styles = [
   read("web/src/panel/components/ToolCard.svelte"),

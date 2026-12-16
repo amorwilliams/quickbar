@@ -77,6 +77,7 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    background: var(--bg);
     box-shadow: var(--shadow);
     animation: panel-in var(--dur) var(--ease-out);
   }
