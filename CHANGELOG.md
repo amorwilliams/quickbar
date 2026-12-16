@@ -13,7 +13,8 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（半透明 body、四角圆角）+ AI 创建兜底；`⌘1/2/3` 进完整工具/创建/历史。
 - **SearchIndex**：core 内存索引（description/keywords/aliases、拼音首字母）；`search_tools` / CLI `quickbar search`；Spotlight 走后端检索。
 - **检索建议**：搜索框 ghost 补全 + 本地历史；可选 AI 建议（设置默认关闭；Splash SuggestionProvider；`quickbar suggest`）。
-- **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（审计重跑）。
+- **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（选中行才显示 ↵ 重跑；↑/↓ 自动滚入视口）。
+- **键盘滚动**：动作结果 / 工具列表 / 历史在 ↑/↓ 选中时把当前行滚入列表可视区（`scrollIntoView({block:"nearest"})`）。
 - **创建 CTA**：工具搜索无匹配时「✦ 用 AI 创建「query」」跳转创建 tab 并预填。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。

@@ -111,6 +111,20 @@ assert(
   "spotlight window stays clear underlay"
 );
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
+assert(
+  read("web/src/panel/lib/scrollIntoView.ts").includes('block: "nearest"'),
+  "scrollRowIntoView nearest"
+);
+assert(
+  read("web/src/panel/components/HistoryTab.svelte").includes('data-testid="history-rerun"') &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("i === selected"),
+  "history Enter icon only on selected row"
+);
+assert(
+  read("web/src/panel/components/ActionResults.svelte").includes("scrollRowIntoView") &&
+    read("web/src/panel/store.svelte.ts").includes("scrollSelectedIntoView"),
+  "results + tools scroll selected into view"
+);
 {
   const bar = read("web/src/panel/components/SearchBar.svelte");
   assert(bar.includes("data-testid=\"search-ghost\""), "search-ghost testid");
@@ -274,7 +288,16 @@ try {
         };
       if (cmd === "get_creator_providers") return [];
       if (cmd === "get_creator_draft") return null;
-      if (cmd === "get_audit_tail") return [];
+      if (cmd === "get_audit_tail") {
+        return Array.from({ length: 28 }, (_, i) => ({
+          toolId: "system",
+          actionId: i % 2 === 0 ? "mute" : "unmute",
+          ok: true,
+          durationMs: 12 + i,
+          source: "panel",
+          tsEnd: 1_700_000_000 + i,
+        }));
+      }
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") return null;
       if (cmd === "resize_panel") {
@@ -652,9 +675,138 @@ try {
   await page.waitForSelector('[data-testid="tool-list"]');
   assert((await page.locator('[data-testid="spotlight-tabs"]').count()) === 1, "tabs in full");
 
-  // --- ⌘3 history ---
+  // --- tools list keyboard scroll ---
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="tool-list"]');
+    if (el) {
+      el.style.maxHeight = "160px";
+      el.style.height = "160px";
+      el.style.overflow = "auto";
+    }
+  });
+  const toolScrollBefore = await page.evaluate(
+    () => document.querySelector('[data-testid="tool-list"]')?.scrollTop ?? 0
+  );
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowDown");
+  const toolScroll = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="tool-list"]');
+    const sel =
+      list?.querySelector(".kb-focused") ||
+      list?.querySelector(".tool.kb-selected") ||
+      list?.querySelector('[data-testid="tool-card"].kb-selected');
+    if (!list || !sel) return { ok: false };
+    const lr = list.getBoundingClientRect();
+    const sr = sel.getBoundingClientRect();
+    return {
+      ok: true,
+      scrollTop: list.scrollTop,
+      visible: sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2,
+    };
+  });
+  assert(toolScroll.ok, `tools scroll probe failed: ${JSON.stringify(toolScroll)}`);
+  assert(
+    toolScroll.scrollTop > toolScrollBefore || toolScroll.visible,
+    `tools ArrowDown should scroll or keep selection visible (${toolScrollBefore} → ${toolScroll.scrollTop})`
+  );
+  assert(toolScroll.visible, "selected tool row should stay in list viewport");
+
+  // --- ⌘3 history: selected-only Enter icon + keyboard scroll ---
   await page.keyboard.press("Meta+3");
   await page.waitForSelector('[data-testid="history-tab"]');
+  await page.waitForSelector('[data-testid="history-list"]');
+  const historyChrome = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('[data-testid="history-row"]')];
+    const reruns = [...document.querySelectorAll('[data-testid="history-rerun"]')];
+    const selected = document.querySelector(".history-row.selected");
+    return {
+      rowCount: rows.length,
+      rerunCount: reruns.length,
+      selectedHasRerun: !!(selected && selected.querySelector('[data-testid="history-rerun"]')),
+      rerunLabel: reruns[0]?.getAttribute("aria-label") || "",
+    };
+  });
+  assert(historyChrome.rowCount > 5, `history should list many rows, got ${historyChrome.rowCount}`);
+  assert(
+    historyChrome.rerunCount === 1 && historyChrome.selectedHasRerun,
+    `only selected row shows Enter icon, got ${JSON.stringify(historyChrome)}`
+  );
+  assert(
+    historyChrome.rerunLabel.includes("Enter") || historyChrome.rerunLabel.includes("重跑"),
+    `rerun aria-label should mention Enter, got ${historyChrome.rerunLabel}`
+  );
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="history-list"]');
+    if (list) {
+      list.style.maxHeight = "140px";
+      list.style.height = "140px";
+    }
+  });
+  const histScrollBefore = await page.evaluate(
+    () => document.querySelector('[data-testid="history-list"]')?.scrollTop ?? 0
+  );
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowDown");
+  const histScroll = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="history-list"]');
+    const sel = document.querySelector(".history-row.selected");
+    if (!list || !sel) return { ok: false };
+    const lr = list.getBoundingClientRect();
+    const sr = sel.getBoundingClientRect();
+    return {
+      ok: true,
+      scrollTop: list.scrollTop,
+      visible: sr.top >= lr.top - 1 && sr.bottom <= lr.bottom + 1,
+      rerunCount: document.querySelectorAll('[data-testid="history-rerun"]').length,
+    };
+  });
+  assert(histScroll.ok, "history scroll probe failed");
+  assert(
+    histScroll.scrollTop > histScrollBefore,
+    `history ArrowDown should increase scrollTop (${histScrollBefore} → ${histScroll.scrollTop})`
+  );
+  assert(histScroll.visible, "selected history row should stay in list viewport");
+  assert(histScroll.rerunCount === 1, "still only one Enter icon after nav");
+
+  // --- results list keyboard scroll ---
+  await page.keyboard.press("Meta+1");
+  await page.waitForSelector('[data-testid="tool-list"]');
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  await page.fill('[data-testid="search-input"]', "a");
+  await page.waitForSelector('[data-testid="action-results"]');
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="action-results"]');
+    if (el) {
+      el.style.maxHeight = "110px";
+      el.style.height = "110px";
+    }
+  });
+  const resBefore = await page.evaluate(
+    () => document.querySelector('[data-testid="action-results"]')?.scrollTop ?? 0
+  );
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowDown");
+  const resScroll = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="action-results"]');
+    const sel = document.querySelector(".result-row.selected");
+    if (!list || !sel) return { ok: false };
+    const lr = list.getBoundingClientRect();
+    const sr = sel.getBoundingClientRect();
+    return {
+      ok: true,
+      scrollTop: list.scrollTop,
+      visible: sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2,
+      rows: document.querySelectorAll('[data-testid="action-result"]').length,
+    };
+  });
+  assert(resScroll.ok && resScroll.rows >= 2, `need enough action rows, got ${JSON.stringify(resScroll)}`);
+  assert(
+    resScroll.scrollTop > resBefore || resScroll.visible,
+    `action results should scroll or keep selection visible, got ${JSON.stringify(resScroll)} before=${resBefore}`
+  );
+  assert(resScroll.visible, "selected action result should be in viewport");
 
   // --- ↓ from collapsed ---
   await page.keyboard.press("Escape");

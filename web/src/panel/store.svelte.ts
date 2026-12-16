@@ -878,9 +878,11 @@ class PanelStore {
     const root = this.#listEl;
     if (!root) return;
     const focused =
-      root.querySelector(".kb-focused") || root.querySelector(".tool.kb-selected");
-    if (focused && "scrollIntoView" in focused) {
-      (focused as HTMLElement).scrollIntoView({ block: "nearest" });
+      root.querySelector(".kb-focused") ||
+      root.querySelector(".tool.kb-selected") ||
+      root.querySelector('[data-testid="tool-card"].kb-selected');
+    if (focused && focused instanceof HTMLElement) {
+      focused.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 

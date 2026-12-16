@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { ActionMatch } from "../../shared/types";
   import { toolInitial } from "../lib/helpers";
+  import { scrollRowIntoView } from "../lib/scrollIntoView";
 
   let {
     results,
@@ -21,9 +23,26 @@
   } = $props();
 
   const aiIndex = $derived(results.length);
+  let rootEl = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    const i = selectedIndex;
+    void tick().then(() => {
+      const row =
+        rootEl?.querySelector(`[data-result-index="${i}"]`) ||
+        rootEl?.querySelector(".result-row.selected");
+      scrollRowIntoView(row);
+    });
+  });
 </script>
 
-<div class="action-results" data-testid="action-results" role="listbox" aria-label="动作搜索结果">
+<div
+  class="action-results"
+  data-testid="action-results"
+  role="listbox"
+  aria-label="动作搜索结果"
+  bind:this={rootEl}
+>
   {#each results as hit, i (hit.key + hit.toolId)}
     <button
       type="button"
@@ -33,6 +52,7 @@
       role="option"
       aria-selected={selectedIndex === i}
       data-testid="action-result"
+      data-result-index={i}
       data-tool-id={hit.toolId}
       data-action-id={hit.actionId}
       data-kind={hit.kind || ""}
@@ -75,6 +95,7 @@
       role="option"
       aria-selected={selectedIndex === aiIndex}
       data-testid="ai-create-cta"
+      data-result-index={aiIndex}
       onclick={oncreate}
       onmouseenter={() => onselect(aiIndex)}
     >

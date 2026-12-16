@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { invoke } from "../../shared/tauri";
+  import { scrollRowIntoView } from "../lib/scrollIntoView";
 
   type AuditRow = {
     tool_id?: string;
@@ -24,6 +25,7 @@
   let error = $state<string | null>(null);
   let selected = $state(0);
   let confirmRow = $state<AuditRow | null>(null);
+  let listEl = $state<HTMLElement | null>(null);
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -87,15 +89,47 @@
     }
   }
 
+  function selectRow(i: number) {
+    if (!filtered.length) {
+      selected = 0;
+      return;
+    }
+    selected = Math.max(0, Math.min(filtered.length - 1, i));
+  }
+
+  function scrollSelected() {
+    const i = selected;
+    if (!filtered.length) return;
+    void tick().then(() => {
+      const row = listEl?.querySelector(`[data-history-index="${i}"]`);
+      scrollRowIntoView(row);
+    });
+  }
+
+  $effect(() => {
+    const _i = selected;
+    const _n = filtered.length;
+    void _i;
+    void _n;
+    scrollSelected();
+  });
+
   onMount(() => {
     void refresh();
     const onKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement | null;
+      const inField =
+        !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+      // Nav keys still move the list while the filter / spotlight search is focused.
+      const navKey =
+        ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Enter";
+      if (inField && !navKey && ev.key !== "Escape") return;
       if (ev.key === "ArrowDown") {
         ev.preventDefault();
-        selected = Math.min(filtered.length - 1, selected + 1);
+        selectRow(selected + 1);
       } else if (ev.key === "ArrowUp") {
         ev.preventDefault();
-        selected = Math.max(0, selected - 1);
+        selectRow(selected - 1);
       } else if (ev.key === "Enter" && filtered[selected]) {
         ev.preventDefault();
         void rerun(filtered[selected]);
@@ -127,7 +161,7 @@
   {:else if filtered.length === 0}
     <p class="empty" data-testid="history-empty">暂无执行记录 · 在「工具」里跑一次动作后再来</p>
   {:else}
-    <ul class="history-list" data-testid="history-list">
+    <ul class="history-list" data-testid="history-list" bind:this={listEl}>
       {#each filtered as row, i}
         <li
           class="history-row"
@@ -135,20 +169,32 @@
           class:ok={row.ok !== false}
           class:fail={row.ok === false}
           data-testid="history-row"
+          data-history-index={i}
         >
-          <button type="button" class="history-main" onclick={() => { selected = i; }}>
+          <button
+            type="button"
+            class="history-main"
+            onclick={() => selectRow(i)}
+            ondblclick={() => rerun(row)}
+          >
             <span class="dot" aria-hidden="true"></span>
             <span class="meta">
               <span class="line1">{toolOf(row)} / {actionOf(row)}</span>
               <span class="line2">{fmtTime(row)} · {durOf(row)}ms · {row.source || "—"}</span>
             </span>
           </button>
-          <button
-            class="btn small"
-            type="button"
-            data-testid="history-rerun"
-            onclick={() => rerun(row)}
-          >重跑</button>
+          {#if i === selected}
+            <button
+              class="enter-btn"
+              type="button"
+              data-testid="history-rerun"
+              title="重跑 (Enter)"
+              aria-label="重跑 (Enter)"
+              onclick={() => rerun(row)}
+            >
+              <span aria-hidden="true">↵</span>
+            </button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -202,10 +248,11 @@
   .history-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     border-radius: 10px;
     border: 1px solid transparent;
     background: var(--surface);
+    padding-right: 4px;
   }
   .history-row.selected {
     border-color: var(--accent);
@@ -221,6 +268,7 @@
     color: inherit;
     padding: 10px 12px;
     cursor: pointer;
+    min-width: 0;
   }
   .dot {
     width: 8px;
@@ -246,6 +294,24 @@
     font-size: 11px;
     opacity: 0.65;
   }
+  .enter-btn {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .enter-btn:hover {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
   .btn {
     border: 1px solid var(--border);
     background: var(--surface-2, var(--surface));
@@ -254,9 +320,6 @@
     padding: 6px 10px;
     font-size: 12px;
     cursor: pointer;
-  }
-  .btn.small {
-    margin-right: 8px;
   }
   .btn.primary {
     background: var(--accent);
