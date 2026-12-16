@@ -1,4 +1,4 @@
-//! OpenAI-compatible chat SuggestionProvider (Splash + pi models.json endpoints).
+//! OpenAI-compatible HTTP SuggestionProvider (local Splash fast path).
 
 use super::{
     is_cancelled, SuggestionCandidate, SuggestionProvider, SuggestionProviderStatus, SuggestRequest,
@@ -118,6 +118,25 @@ impl SuggestionProvider for HttpSuggestionProvider {
 
     fn display_name(&self) -> &str {
         &self.display_name
+    }
+
+    fn list_models(&self) -> Vec<super::SuggestionModelOption> {
+        let st = self.status();
+        vec![super::SuggestionModelOption {
+            id: "splash".into(),
+            label: "本地 Splash（默认）".into(),
+            kind: "splash".into(),
+            available: st.available,
+            detail: st.detail.or_else(|| {
+                if st.available {
+                    Some("OpenAI 兼容 · 127.0.0.1:11435".into())
+                } else {
+                    Some("Splash 不可用时仍可选，建议会静默跳过".into())
+                }
+            }),
+            locality: Some("local".into()),
+            group: None,
+        }]
     }
 
     fn status(&self) -> SuggestionProviderStatus {

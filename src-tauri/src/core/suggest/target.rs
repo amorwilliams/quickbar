@@ -4,7 +4,7 @@
 //! - `off` (default)
 //! - `splash` / `local` / `on` → local Splash HTTP (model `local`)
 //! - `splash:<model>` → Splash with explicit model id
-//! - `pi:<provider>/<model>` → OpenAI-compatible endpoint from `models.json` and/or `models-store.json`
+//! - `pi:<provider>/<model>` → pi CLI (`pi --list-models` / `pi --print --model …`)
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ pub enum SuggestionTarget {
     Splash {
         model: Option<String>,
     },
-    /// Model from pi `models.json` / `models-store.json` (provider id + model id).
+    /// Model from pi CLI (`provider` / `model` as listed by `pi --list-models`).
     Pi {
         provider: String,
         model: String,

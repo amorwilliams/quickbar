@@ -8,7 +8,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **纯 Spotlight 铬**：无窗口标题栏/logo/拖动条；窗口透明无外框，仅胶囊/展开 body 有背景；高度顶部锚定向下延展；设置/向导等在 footer。
 - **呼出动画**：每次显示 Spotlight（热键/托盘，非 mode 切换）对胶囊+内容做 ~260ms opacity/scale Q 弹（`spotlight-pop`）；隐藏可快速淡出；尊重 `prefers-reduced-motion`。
 - **半透明表面**：已移除原生 vibrancy / `NSVisualEffectView`；胶囊/body 由 `--spotlight-opacity` 驱动（默认约 93%）；设置 → 外观可调 55–100% 并持久化；外圈窗口全透明、无外阴影/整窗直角框。
-- **AI 建议模型**：设置可选关闭 / 本地 Splash / pi `models.json` + `models-store.json`（含 DeepSeek 等；`ai_suggestions` 兼容 `off`/`splash`，亦支持 `pi:<provider>/<model>`）；列表不泄露 apiKey；超时静默降级。
+- **AI 建议模型**：设置可选关闭 / 本地 Splash / `pi --list-models` 中的模型（含 DeepSeek 等；`ai_suggestions`：`off` / `splash` / `pi:<provider>/<model>`）；pi 联想走 CLI；列表不泄露密钥；超时静默降级。
 - **设置窗口**：默认约 920×720（最小 640×520），记住上次尺寸与位置（`window_state.json`，离屏 clamp）。
 - **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（半透明 body、四角圆角）+ AI 创建兜底；`⌘1/2/3` 进完整工具/创建/历史。
 - **SearchIndex**：core 内存索引（description/keywords/aliases、拼音首字母）；`search_tools` / CLI `quickbar search`；Spotlight 走后端检索。

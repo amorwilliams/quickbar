@@ -46,15 +46,21 @@ assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testi
 assert(app.includes('data-testid="ai-suggestions-select"'), "AI suggestions model select");
 assert(store.includes("list_suggestion_models"), "store lists suggestion models");
 assert(
-  readFileSync(join(root, "src-tauri/src/core/suggest/catalog.rs"), "utf8").includes(
-    "models-store.json"
+  readFileSync(join(root, "src-tauri/src/core/suggest/pi_cli.rs"), "utf8").includes(
+    "--list-models"
   ) &&
-    readFileSync(join(root, "src-tauri/src/core/pi.rs"), "utf8").includes(
-      "models_store_json_path"
+    readFileSync(join(root, "src-tauri/src/core/suggest/mod.rs"), "utf8").includes(
+      "fn list_models"
     ),
-  "suggestion catalog merges models-store.json"
+  "SuggestionProvider::list_models + pi --list-models"
 );
-assert(app.includes("models-store.json") || app.includes("DeepSeek"), "settings mentions store/DeepSeek");
+assert(
+  !readFileSync(join(root, "src-tauri/src/core/suggest/catalog.rs"), "utf8").includes(
+    "models-store.json"
+  ),
+  "catalog must not read models-store.json"
+);
+assert(app.includes("list-models") || app.includes("DeepSeek") || app.includes("pi --list"), "settings mentions pi list-models");
 assert(
   readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8").includes('"width": 920') &&
     readFileSync(join(root, "src-tauri/src/core/window_state.rs"), "utf8").includes(

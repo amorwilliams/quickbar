@@ -125,11 +125,6 @@ pub fn models_json_path() -> PathBuf {
     resolve_config_dir().0.join("models.json")
 }
 
-/// Pi 1.7+ curated / cloud model catalog (e.g. DeepSeek), separate from `models.json`.
-pub fn models_store_json_path() -> PathBuf {
-    resolve_config_dir().0.join("models-store.json")
-}
-
 fn read_models_doc(path: &Path) -> Result<Option<Value>, String> {
     if !path.exists() {
         return Ok(None);

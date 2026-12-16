@@ -334,8 +334,8 @@ impl Daemon {
     pub fn set_ai_suggestions(&self, provider: &str) -> Result<String, String> {
         use crate::core::suggest::SuggestionTarget;
         let target = SuggestionTarget::parse(provider);
-        // Validate pi targets exist when selected.
-        if let SuggestionTarget::Pi { .. } = &target {
+        // Ensure the target resolves to a known backend (selection may still be unavailable → soft degrade).
+        if !matches!(target, SuggestionTarget::Off) {
             let _ = crate::core::suggest::provider_for_target(&target)?;
         }
         let stored = target.as_storage_str();

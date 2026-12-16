@@ -152,7 +152,7 @@
       <h2>AI 建议</h2>
       <p class="help">
         Spotlight 弱匹配或自然语言查询时，可异步请求意图建议（只建议不执行；默认关闭）。
-        可选本地 Splash，或 pi 的 models.json / models-store.json（含 DeepSeek 等）；不上传剪贴板；短超时，不可用时静默降级。
+        可选本地 Splash，或 `pi --list-models` 中的模型（含 DeepSeek 等）；凭据由 pi 处理；不上传剪贴板；短超时，不可用时静默降级。
       </p>
       <label class="opacity-label" for="ai-suggestions-model">
         建议模型

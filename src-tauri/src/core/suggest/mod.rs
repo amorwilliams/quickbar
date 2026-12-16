@@ -3,12 +3,14 @@
 mod catalog;
 mod gate;
 mod http;
+mod pi_cli;
 mod splash;
 mod target;
 
 pub use catalog::{list_suggestion_models, provider_for_target};
 pub use gate::SuggestGate;
 pub use http::HttpSuggestionProvider;
+pub use pi_cli::PiSuggestionProvider;
 pub use splash::SplashSuggestionProvider;
 pub use target::{SuggestionModelOption, SuggestionTarget};
 
@@ -83,6 +85,10 @@ pub trait SuggestionProvider: Send + Sync {
     fn id(&self) -> &str;
     fn display_name(&self) -> &str;
     fn status(&self) -> SuggestionProviderStatus;
+    /// Models this backend can offer in settings (no secrets).
+    fn list_models(&self) -> Vec<SuggestionModelOption> {
+        Vec::new()
+    }
     fn suggest(
         &self,
         request: &SuggestRequest,
