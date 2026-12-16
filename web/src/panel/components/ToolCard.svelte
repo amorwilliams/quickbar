@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import type { Tool } from "../../shared/types";
   import Icon from "../../shared/icons/Icon.svelte";
   import { panel } from "../store.svelte";
+  import { snapCollapsed } from "../lib/heightAnim";
   import {
     progressStatus,
     shortModelLabel,
@@ -17,6 +19,8 @@
   }: {
     tool: Tool;
   } = $props();
+
+  let bodyEl: HTMLElement | undefined = $state();
 
   const busy = $derived.by(() => {
     void panel.tick;
@@ -64,6 +68,11 @@
       void panel.openSettings();
     }
   }
+
+  // Initial collapsed state without animation (height anim is store-driven).
+  onMount(() => {
+    if (!panel.isToolExpanded(tool.id)) snapCollapsed(bodyEl);
+  });
 </script>
 
 <section
@@ -154,7 +163,7 @@
       </button>
     {/if}
   </div>
-  <div class="tool-body">
+  <div class="tool-body" bind:this={bodyEl}>
     <div class="tool-body-inner">
     <div class="actions">
       {#if pinned}
@@ -266,31 +275,13 @@
     gap: 4px;
     min-width: 0;
   }
-  .tool:not(.collapsed) .tool-row {
-    margin-bottom: 6px;
-  }
-  /* Instant layout height; light fade only (no height transition → no clip/jank). */
+  /* Height open/close is JS rAF-driven (synced with resize_panel); no CSS height transition. */
   .tool-body {
     transform-origin: top center;
   }
   .tool-body-inner {
     min-height: 0;
-  }
-  .tool.collapsed .tool-body {
-    display: none;
-  }
-  .tool:not(.collapsed) .tool-body {
-    animation: tool-body-in 120ms var(--ease-out);
-  }
-  @keyframes tool-body-in {
-    from {
-      opacity: 0;
-      transform: translateY(-3px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
+    padding-top: 6px;
   }
   .collapse-btn,
   .pin-btn,

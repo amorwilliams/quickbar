@@ -40,8 +40,16 @@ assert(
   "schedulePanelResize should not dual-jump at 170ms"
 );
 assert(
-  /setToolExpanded[\s\S]*schedulePanelResize/.test(store),
-  "collapse/expand should schedule resize"
+  store.includes("#runHeightAnim") && store.includes("HEIGHT_ANIM_MS"),
+  "store should drive rAF-synced height animation"
+);
+assert(
+  store.includes("applyPanelResize") && /#runHeightAnim[\s\S]*applyPanelResize/.test(store),
+  "height anim frames should call applyPanelResize"
+);
+assert(
+  existsSync(join(root, "web/src/panel/lib/heightAnim.ts")),
+  "missing heightAnim helper"
 );
 assert(
   !read("web/src/panel/components/ToolCard.svelte").includes("grid-template-rows"),
@@ -52,24 +60,16 @@ assert(
   "GroupSection should not animate layout height via grid-template-rows"
 );
 assert(
-  read("web/src/panel/components/ToolCard.svelte").includes("display: none"),
-  "collapsed tool-body should display:none for instant layout"
+  !/tool-body-in\s+120ms/.test(read("web/src/panel/components/ToolCard.svelte")),
+  "tool height should not use CSS keyframe layout anim"
 );
 assert(
-  read("web/src/panel/components/GroupSection.svelte").includes("display: none"),
-  "collapsed group-body should display:none for instant layout"
+  !/group-body-in\s+120ms/.test(read("web/src/panel/components/GroupSection.svelte")),
+  "group height should not use CSS keyframe layout anim"
 );
 assert(
-  /tool-body-in\s+120ms/.test(read("web/src/panel/components/ToolCard.svelte")),
-  "tool expand fade should be ≤120ms opacity/translate"
-);
-assert(
-  /group-body-in\s+120ms/.test(read("web/src/panel/components/GroupSection.svelte")),
-  "group expand fade should be ≤120ms opacity/translate"
-);
-assert(
-  /setAllExpanded[\s\S]*schedulePanelResize/.test(store),
-  "setAllExpanded should schedule resize"
+  /setAllExpanded[\s\S]*#runHeightAnim|setAllExpanded[\s\S]*HEIGHT_ANIM/.test(store),
+  "setAllExpanded should use height anim"
 );
 assert(store.includes("anyCollapsed"), "store missing anyCollapsed");
 assert(
@@ -278,6 +278,14 @@ async function domCheck() {
     };
   });
 
+  const consoleErrors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => {
+    consoleErrors.push(String(err?.message || err));
+  });
+
   await page.goto(`http://127.0.0.1:${port}/index.html`, {
     waitUntil: "networkidle",
   });
@@ -356,95 +364,119 @@ async function domCheck() {
         };
         requestAnimationFrame(step);
       });
+    const waitAnim = () => new Promise((r) => setTimeout(r, 220));
+    const sampleAnim = async (n = 6) => {
+      const samples = [];
+      for (let i = 0; i < n; i++) {
+        await waitFrames(1);
+        const measure = ui.measurePanelHeight();
+        const resize = window.__resizeCalls.at(-1)?.height;
+        const body = document.querySelector('.tool[data-tool-id="links"] .tool-body');
+        samples.push({
+          measure,
+          resize,
+          bodyClient: body?.clientHeight ?? 0,
+          bodyScroll: body?.scrollHeight ?? 0,
+        });
+      }
+      return samples;
+    };
+    const isMonotonic = (vals, dir) => {
+      for (let i = 1; i < vals.length; i++) {
+        if (dir === "down" && vals[i] > vals[i - 1] + 1.5) return false;
+        if (dir === "up" && vals[i] < vals[i - 1] - 1.5) return false;
+      }
+      return true;
+    };
 
     const hBefore = ui.measurePanelHeight();
     const resizeBefore = window.__resizeCalls.length;
     ui.setToolExpanded("links", false);
-    // Layout height is final immediately; resize applies within 1–2 rAFs.
-    await waitFrames(2);
+    const collapseSamples = await sampleAnim(6);
+    if (!(window.__resizeCalls.length > resizeBefore)) {
+      fails.push("collapse should invoke resize_panel during anim");
+    }
+    if (!isMonotonic(collapseSamples.map((s) => s.measure), "down")) {
+      fails.push("collapse measure should be monotonic down " + collapseSamples.map((s) => s.measure).join(","));
+    }
+    for (const s of collapseSamples) {
+      if (s.resize != null && Math.abs(s.resize - s.measure) > 2) {
+        fails.push("collapse mid-frame resize!=measure " + s.resize + "/" + s.measure);
+        break;
+      }
+      // Body may overflow:hidden mid-anim; window tracks measure so panel does not clip.
+      if (s.bodyClient > s.bodyScroll + 2) {
+        fails.push("collapse body client taller than scroll (unexpected)");
+        break;
+      }
+    }
+    await waitAnim();
     if (!document.querySelector('.tool[data-tool-id="links"]')?.classList.contains("collapsed")) {
       fails.push("links should be collapsed");
     }
     const linksBody = document.querySelector('.tool[data-tool-id="links"] .tool-body');
     if (linksBody && getComputedStyle(linksBody).display !== "none") {
-      fails.push("collapsed tool-body should be display:none");
+      fails.push("collapsed tool-body should end display:none");
     }
     const hAfter = ui.measurePanelHeight();
     if (!(hAfter <= hBefore)) fails.push("collapse should shrink height " + hBefore + "->" + hAfter);
-    if (!(window.__resizeCalls.length > resizeBefore)) {
-      fails.push("collapse should invoke resize_panel within 2 frames");
-    }
     const resizeAtCollapse = window.__resizeCalls.at(-1)?.height;
     if (resizeAtCollapse !== hAfter) {
-      fails.push(
-        "collapse resize height should match measure within 2 frames got " +
-          resizeAtCollapse +
-          " vs " +
-          hAfter
-      );
-    }
-    // Height must already be final — no late jump after opacity settle.
-    await new Promise((r) => setTimeout(r, 150));
-    const hAfterSettle = ui.measurePanelHeight();
-    if (Math.abs(hAfterSettle - hAfter) > 1) {
-      fails.push("collapse height jumped after settle " + hAfter + "->" + hAfterSettle);
+      fails.push("collapse end resize should match measure " + resizeAtCollapse + " vs " + hAfter);
     }
 
-    // Expand: final height + visible unclipped body within 2 frames.
+    // Expand with synced height anim.
     const resizeBeforeExpand = window.__resizeCalls.length;
     ui.setToolExpanded("links", true);
-    await waitFrames(2);
+    const expandSamples = await sampleAnim(6);
+    if (!(window.__resizeCalls.length > resizeBeforeExpand)) {
+      fails.push("expand should invoke resize_panel during anim");
+    }
+    if (!isMonotonic(expandSamples.map((s) => s.measure), "up")) {
+      fails.push("expand measure should be monotonic up " + expandSamples.map((s) => s.measure).join(","));
+    }
+    for (const s of expandSamples) {
+      if (s.resize != null && Math.abs(s.resize - s.measure) > 2) {
+        fails.push("expand mid-frame resize!=measure " + s.resize + "/" + s.measure);
+        break;
+      }
+    }
+    await waitAnim();
     if (document.querySelector('.tool[data-tool-id="links"]')?.classList.contains("collapsed")) {
       fails.push("links should be expanded");
     }
-    const bodyRect = document
-      .querySelector('.tool[data-tool-id="links"] .tool-body')
-      ?.getBoundingClientRect();
+    const bodyEl = document.querySelector('.tool[data-tool-id="links"] .tool-body');
+    const bodyRect = bodyEl?.getBoundingClientRect();
     if (!bodyRect || bodyRect.height < 2) {
-      fails.push("expanded tool-body should be visible within 2 frames h=" + bodyRect?.height);
+      fails.push("expanded tool-body should be visible after anim h=" + bodyRect?.height);
     }
-    const hExpanded = ui.measurePanelHeight();
-    if (!(hExpanded >= hAfter)) {
-      fails.push("expand should grow height " + hAfter + "->" + hExpanded);
+    if (bodyEl && getComputedStyle(bodyEl).display === "none") {
+      fails.push("expanded tool-body must not be display:none");
     }
-    if (!(window.__resizeCalls.length > resizeBeforeExpand)) {
-      fails.push("expand should invoke resize_panel within 2 frames");
-    }
-    const resizeAtExpand = window.__resizeCalls.at(-1)?.height;
-    if (resizeAtExpand !== hExpanded) {
-      fails.push(
-        "expand resize height should match measure within 2 frames got " +
-          resizeAtExpand +
-          " vs " +
-          hExpanded
-      );
-    }
-    // Content not clipped: expanded body fully inside tool bounds (no mid-height squeeze).
     const toolEl = document.querySelector('.tool[data-tool-id="links"]');
-    const bodyEl = toolEl?.querySelector(".tool-body");
     if (toolEl && bodyEl) {
       const tr = toolEl.getBoundingClientRect();
       const br = bodyEl.getBoundingClientRect();
       if (br.bottom > tr.bottom + 1.5) {
         fails.push("expanded tool-body clipped by tool bounds");
       }
-      if (getComputedStyle(bodyEl).display === "none") {
-        fails.push("expanded tool-body must not be display:none");
-      }
     }
-    await new Promise((r) => setTimeout(r, 150));
-    const hExpandedSettle = ui.measurePanelHeight();
-    if (Math.abs(hExpandedSettle - hExpanded) > 1) {
-      fails.push("expand height jumped after settle " + hExpanded + "->" + hExpandedSettle);
+    const hExpanded = ui.measurePanelHeight();
+    if (!(hExpanded >= hAfter)) {
+      fails.push("expand should grow height " + hAfter + "->" + hExpanded);
+    }
+    const resizeAtExpand = window.__resizeCalls.at(-1)?.height;
+    if (resizeAtExpand !== hExpanded) {
+      fails.push("expand end resize should match measure " + resizeAtExpand + " vs " + hExpanded);
     }
 
     // Groups-only collapse: expand-all must restore tool visibility.
     ui.setAllExpanded(true);
-    await waitFrames(2);
+    await waitAnim();
     for (const g of ["链接", "系统", "其他"]) {
       ui.setGroupCollapsed(g, true);
     }
-    await waitFrames(2);
+    await waitAnim();
     for (const g of ["链接", "系统", "其他"]) {
       if (!ui.isGroupCollapsed(g)) fails.push("group should be collapsed: " + g);
       const el = document.querySelector(`.tool-group[data-group="${g}"]`);
@@ -453,7 +485,7 @@ async function domCheck() {
       }
       const gb = el?.querySelector(".group-body");
       if (gb && getComputedStyle(gb).display !== "none") {
-        fails.push("collapsed group-body should be display:none: " + g);
+        fails.push("collapsed group-body should end display:none: " + g);
       }
     }
     if (!ui.anyCollapsed()) fails.push("anyCollapsed should be true when groups collapsed");
@@ -463,7 +495,7 @@ async function domCheck() {
     }
     // Click titlebar control (same as user).
     btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await waitFrames(2);
+    await waitAnim();
     for (const g of ["链接", "系统", "其他"]) {
       if (ui.isGroupCollapsed(g)) fails.push("expand-all should uncollapse group " + g);
     }
@@ -476,7 +508,7 @@ async function domCheck() {
     if (ui.anyCollapsed()) fails.push("anyCollapsed should be false after expand-all");
 
     ui.setAllToolsExpanded(false);
-    await waitFrames(2);
+    await waitAnim();
     const hCollapsed = ui.measurePanelHeight();
     if (!(hCollapsed <= hAfter)) {
       fails.push("all-collapse should shrink further " + hAfter + "->" + hCollapsed);
@@ -513,8 +545,9 @@ async function domCheck() {
     }
 
     ui.setToolExpanded("system", false);
+    await waitAnim();
     ui.setSearch("取消静音");
-    await new Promise((r) => setTimeout(r, 30));
+    await waitAnim();
     if (!ui.actionMatchList?.length) fails.push("action search should match 取消静音");
     if (!ui.isToolExpanded("system")) fails.push("action search should auto-expand system");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -564,7 +597,7 @@ async function domCheck() {
     ui.sessionOrder = null;
     ui.renderTools(tallTools, { reorder: true });
     ui.setAllToolsExpanded(true);
-    await new Promise((r) => setTimeout(r, 80));
+    await waitAnim();
     const maxWin = 320;
     const measured = ui.measurePanelHeight();
     ui.applyPanelResize();
@@ -607,6 +640,10 @@ async function domCheck() {
   await browser.close();
   server.close();
   assert(String(result).startsWith("PASS"), "dom: " + result);
+  assert(
+    consoleErrors.length === 0,
+    "console errors during panel ux: " + consoleErrors.join(" | ")
+  );
   console.log("PASS dom: " + result);
 }
 

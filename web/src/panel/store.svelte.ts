@@ -23,6 +23,20 @@ import {
   toolMatches,
   toolNameMatches,
 } from "./lib/helpers";
+import {
+  HEIGHT_ANIM_ALL_MS,
+  HEIGHT_ANIM_MS,
+  type HeightAnimItem,
+  applyHeightFrame,
+  easeOutCubic,
+  finishClose,
+  finishOpen,
+  prepareCloseFrame,
+  prepareOpenFrame,
+  prefersReducedMotion,
+  snapCollapsed,
+  snapExpanded,
+} from "./lib/heightAnim";
 
 type ToastState = { message: string; error: boolean } | null;
 type UpdateState = { available: boolean; version?: string; notes?: string } | null;
@@ -60,6 +74,9 @@ class PanelStore {
   #resizeRaf = 0;
   #resizeCalibrateTimer: ReturnType<typeof setTimeout> | null = null;
   #lastAppliedHeight = 0;
+  #heightAnimRaf = 0;
+  #heightAnimGen = 0;
+  #heightAnimItems: HeightAnimItem[] = [];
   #listEl: HTMLElement | null = null;
   #searchEl: HTMLInputElement | null = null;
 
@@ -76,13 +93,136 @@ class PanelStore {
     return this.toolExpandedMap[toolId] !== false;
   }
 
-  setToolExpanded(toolId: string, expanded: boolean) {
+  #toolBodyEl(toolId: string): HTMLElement | null {
+    return document.querySelector(
+      `.tool[data-tool-id="${CSS.escape(toolId)}"] .tool-body`
+    ) as HTMLElement | null;
+  }
+
+  #groupBodyEl(name: string): HTMLElement | null {
+    return document.querySelector(
+      `.tool-group[data-group="${CSS.escape(name)}"] .group-body`
+    ) as HTMLElement | null;
+  }
+
+  #writeToolExpanded(toolId: string, expanded: boolean) {
     if (expanded) delete this.toolExpandedMap[toolId];
     else this.toolExpandedMap[toolId] = false;
     saveJsonMap(LS_TOOL_EXPANDED, this.toolExpandedMap);
     this.toolExpandedMap = { ...this.toolExpandedMap };
     this.bump();
-    this.schedulePanelResize();
+  }
+
+  #writeGroupCollapsed(name: string, collapsed: boolean) {
+    if (collapsed) this.groupCollapsedMap[name] = true;
+    else delete this.groupCollapsedMap[name];
+    saveJsonMap(LS_GROUP_COLLAPSED, this.groupCollapsedMap);
+    this.groupCollapsedMap = { ...this.groupCollapsedMap };
+    this.bump();
+  }
+
+  #cancelHeightAnim(finalize = false) {
+    this.#heightAnimGen += 1;
+    if (this.#heightAnimRaf) {
+      cancelAnimationFrame(this.#heightAnimRaf);
+      this.#heightAnimRaf = 0;
+    }
+    if (finalize) {
+      for (const it of this.#heightAnimItems) {
+        if (it.to <= 0) finishClose(it.el);
+        else finishOpen(it.el);
+      }
+    }
+    this.#heightAnimItems = [];
+  }
+
+  #cancelScheduledResize() {
+    if (this.#resizeRaf) {
+      cancelAnimationFrame(this.#resizeRaf);
+      this.#resizeRaf = 0;
+    }
+    if (this.#resizeCalibrateTimer) {
+      clearTimeout(this.#resizeCalibrateTimer);
+      this.#resizeCalibrateTimer = null;
+    }
+  }
+
+  /** Begin a new synced height anim; finalizes any in-flight targets first. */
+  #beginHeightAnim() {
+    this.#cancelScheduledResize();
+    this.#cancelHeightAnim(true);
+  }
+
+  /**
+   * rAF height animation: each frame updates body height + resize_panel so the
+   * window tracks content and never clips mid-transition.
+   * Caller must #beginHeightAnim() then prepare frames before calling this.
+   */
+  #runHeightAnim(
+    items: HeightAnimItem[],
+    durationMs: number,
+    onDone?: () => void
+  ) {
+    const gen = this.#heightAnimGen;
+    this.#heightAnimItems = items;
+    const reduced = prefersReducedMotion() || durationMs <= 0;
+    if (!items.length || reduced) {
+      for (const it of items) {
+        if (it.to <= 0) finishClose(it.el);
+        else finishOpen(it.el);
+      }
+      this.#heightAnimItems = [];
+      onDone?.();
+      this.applyPanelResize();
+      return;
+    }
+
+    const t0 = performance.now();
+    const step = (now: number) => {
+      if (gen !== this.#heightAnimGen) return;
+      const p = Math.min(1, (now - t0) / durationMs);
+      const e = easeOutCubic(p);
+      for (const it of items) {
+        const h = it.from + (it.to - it.from) * e;
+        const opening = it.to > it.from;
+        const opacity = opening ? e : 1 - e;
+        applyHeightFrame(it.el, h, opacity);
+      }
+      this.applyPanelResize();
+      if (p < 1) {
+        this.#heightAnimRaf = requestAnimationFrame(step);
+        return;
+      }
+      this.#heightAnimRaf = 0;
+      this.#heightAnimItems = [];
+      for (const it of items) {
+        if (it.to <= 0) finishClose(it.el);
+        else finishOpen(it.el);
+      }
+      onDone?.();
+      this.applyPanelResize();
+    };
+    this.#heightAnimRaf = requestAnimationFrame(step);
+  }
+
+  setToolExpanded(toolId: string, expanded: boolean) {
+    if (expanded === this.isToolExpanded(toolId)) return;
+    const el = this.#toolBodyEl(toolId);
+    if (!el) {
+      this.#writeToolExpanded(toolId, expanded);
+      this.schedulePanelResize();
+      return;
+    }
+    this.#beginHeightAnim();
+    if (expanded) {
+      this.#writeToolExpanded(toolId, true);
+      const to = prepareOpenFrame(el);
+      this.#runHeightAnim([{ el, from: 0, to }], HEIGHT_ANIM_MS);
+    } else {
+      const from = prepareCloseFrame(el);
+      this.#writeToolExpanded(toolId, false);
+      this.#runHeightAnim([{ el, from, to: 0 }], HEIGHT_ANIM_MS);
+    }
   }
 
   isGroupCollapsed(name: string): boolean {
@@ -90,11 +230,23 @@ class PanelStore {
   }
 
   setGroupCollapsed(name: string, collapsed: boolean) {
-    if (collapsed) this.groupCollapsedMap[name] = true;
-    else delete this.groupCollapsedMap[name];
-    saveJsonMap(LS_GROUP_COLLAPSED, this.groupCollapsedMap);
-    this.bump();
-    this.schedulePanelResize();
+    if (collapsed === this.isGroupCollapsed(name)) return;
+    const el = this.#groupBodyEl(name);
+    if (!el) {
+      this.#writeGroupCollapsed(name, collapsed);
+      this.schedulePanelResize();
+      return;
+    }
+    this.#beginHeightAnim();
+    if (collapsed) {
+      const from = prepareCloseFrame(el);
+      this.#writeGroupCollapsed(name, true);
+      this.#runHeightAnim([{ el, from, to: 0 }], HEIGHT_ANIM_MS);
+    } else {
+      this.#writeGroupCollapsed(name, false);
+      const to = prepareOpenFrame(el);
+      this.#runHeightAnim([{ el, from: 0, to }], HEIGHT_ANIM_MS);
+    }
   }
 
   anyToolCollapsed(): boolean {
@@ -110,11 +262,18 @@ class PanelStore {
 
   /** Expand/collapse all groups and tool cards together. */
   setAllExpanded(expanded: boolean) {
+    const groups = [...new Set(this.tools.map((t) => toolGroupName(t)))];
+    const wasGroupCollapsed = Object.fromEntries(
+      groups.map((g) => [g, this.isGroupCollapsed(g)])
+    );
+    const wasToolCollapsed = Object.fromEntries(
+      this.tools.map((t) => [t.id, !this.isToolExpanded(t.id)])
+    );
+
     for (const t of this.tools) {
       if (expanded) delete this.toolExpandedMap[t.id];
       else this.toolExpandedMap[t.id] = false;
     }
-    const groups = new Set(this.tools.map((t) => toolGroupName(t)));
     if (expanded) {
       for (const g of groups) delete this.groupCollapsedMap[g];
     } else {
@@ -125,7 +284,53 @@ class PanelStore {
     this.toolExpandedMap = { ...this.toolExpandedMap };
     this.groupCollapsedMap = { ...this.groupCollapsedMap };
     this.bump();
-    this.schedulePanelResize();
+
+    // Next frame: DOM class state is current; measure once, then rAF-sync resize.
+    requestAnimationFrame(() => {
+      this.#beginHeightAnim();
+      const items: HeightAnimItem[] = [];
+      if (expanded) {
+        for (const t of this.tools) {
+          const el = this.#toolBodyEl(t.id);
+          if (!el) continue;
+          const groupName = toolGroupName(t);
+          if (wasToolCollapsed[t.id] && !wasGroupCollapsed[groupName]) {
+            const to = prepareOpenFrame(el);
+            if (to > 0) items.push({ el, from: 0, to });
+          } else {
+            snapExpanded(el);
+          }
+        }
+        for (const g of groups) {
+          if (!wasGroupCollapsed[g]) continue;
+          const el = this.#groupBodyEl(g);
+          if (!el) continue;
+          const to = prepareOpenFrame(el);
+          if (to > 0) items.push({ el, from: 0, to });
+        }
+      } else {
+        // Animate open groups only (avoids nested tool+group double height).
+        // Tools stay mounted until the group finishes so measured height is stable.
+        for (const g of groups) {
+          if (wasGroupCollapsed[g]) {
+            snapCollapsed(this.#groupBodyEl(g));
+            continue;
+          }
+          const el = this.#groupBodyEl(g);
+          if (!el) continue;
+          const from = prepareCloseFrame(el);
+          if (from > 0) items.push({ el, from, to: 0 });
+          else snapCollapsed(el);
+        }
+      }
+
+      this.#runHeightAnim(items, HEIGHT_ANIM_ALL_MS, () => {
+        if (!expanded) {
+          for (const t of this.tools) snapCollapsed(this.#toolBodyEl(t.id));
+          for (const g of groups) snapCollapsed(this.#groupBodyEl(g));
+        }
+      });
+    });
   }
 
   /** @deprecated Prefer setAllExpanded — kept for tests/UI helpers. */
@@ -699,20 +904,21 @@ class PanelStore {
   }
 
   schedulePanelResize() {
+    // Height anim owns per-frame resize_panel; don't fight it.
+    if (this.#heightAnimRaf) return;
     if (this.#resizeRaf) cancelAnimationFrame(this.#resizeRaf);
     if (this.#resizeCalibrateTimer) {
       clearTimeout(this.#resizeCalibrateTimer);
       this.#resizeCalibrateTimer = null;
     }
-    // Next paint after Svelte DOM update — layout height is already final
-    // (no CSS height transition), so one resize avoids clip + double jump.
     this.#resizeRaf = requestAnimationFrame(() => {
       this.#resizeRaf = requestAnimationFrame(() => {
         this.#resizeRaf = 0;
+        if (this.#heightAnimRaf) return;
         this.applyPanelResize();
-        // Optional calibrate after opacity fade; skip if height unchanged.
         this.#resizeCalibrateTimer = setTimeout(() => {
           this.#resizeCalibrateTimer = null;
+          if (this.#heightAnimRaf) return;
           const h = this.measurePanelHeight();
           if (h !== this.#lastAppliedHeight) this.applyPanelResize();
         }, 130);
