@@ -7,7 +7,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **主窗口**：居中悬浮 Spotlight（约 680 宽，高度随内容、上限约屏幕 70%）；托盘左键 / `CmdOrCtrl+Shift+Space` 切换；失焦隐藏；多显示器跟随鼠标所在屏居中。
 - **纯 Spotlight 铬**：无窗口标题栏/logo/拖动条；窗口透明无外框，仅胶囊/展开 body 有背景；高度顶部锚定向下延展；设置/向导等在 footer。
 - **呼出动画**：每次显示 Spotlight（热键/托盘，非 mode 切换）对胶囊+内容做 ~260ms opacity/scale Q 弹（`spotlight-pop`）；隐藏可快速淡出；尊重 `prefers-reduced-motion`。
-- **半透明表面**：已移除原生 vibrancy / `NSVisualEffectView`；胶囊与展开 body 使用纯 CSS `--bg-spotlight`（深色约 0.78 / 浅色约 0.82）；外圈窗口全透明、无外阴影/整窗直角框。
+- **半透明表面**：已移除原生 vibrancy / `NSVisualEffectView`；展开 body 用纯 CSS `--bg-spotlight`（深色约 0.93 / 浅色约 0.95），搜索胶囊约 92%/94% surface mix；外圈窗口全透明、无外阴影/整窗直角框。
 - **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（半透明 body、四角圆角）+ AI 创建兜底；`⌘1/2/3` 进完整工具/创建/历史。
 - **SearchIndex**：core 内存索引（description/keywords/aliases、拼音首字母）；`search_tools` / CLI `quickbar search`；Spotlight 走后端检索。
 - **检索建议**：搜索框 ghost 补全 + 本地历史；可选 AI 建议（设置默认关闭；Splash SuggestionProvider；`quickbar suggest`）。

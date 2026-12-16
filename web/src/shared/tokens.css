@@ -6,8 +6,8 @@
 
   /* Flat surface layers */
   --bg: #15171c;
-  /* Spotlight capsule/body translucent surface (CSS only; no native blur). */
-  --bg-spotlight: rgba(21, 23, 28, 0.78);
+  /* Spotlight body translucent surface (CSS only; near-opaque for readability). */
+  --bg-spotlight: rgba(21, 23, 28, 0.93);
   --surface: #1e2128;
   --surface-2: #282c35;
   --surface-hover: #30353f;
@@ -49,7 +49,7 @@
   color-scheme: light;
 
   --bg: #f5f6f8;
-  --bg-spotlight: rgba(245, 246, 248, 0.82);
+  --bg-spotlight: rgba(245, 246, 248, 0.95);
   --surface: #ffffff;
   --surface-2: #eef1f5;
   --surface-hover: #e4e8ee;

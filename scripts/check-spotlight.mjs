@@ -71,14 +71,22 @@ assert(
 );
 assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "--bg-spotlight token");
 assert(
-  /rgba\(21,\s*23,\s*28,\s*0\.78\)/.test(read("web/src/shared/tokens.css")) &&
-    /rgba\(245,\s*246,\s*248,\s*0\.82\)/.test(read("web/src/shared/tokens.css")),
-  "spotlight translucent opacities 0.78 / 0.82"
+  /rgba\(21,\s*23,\s*28,\s*0\.93\)/.test(read("web/src/shared/tokens.css")) &&
+    /rgba\(245,\s*246,\s*248,\s*0\.95\)/.test(read("web/src/shared/tokens.css")),
+  "spotlight body opacities 0.93 / 0.95"
 );
 assert(
-  read("web/src/panel/App.svelte").includes("var(--bg-spotlight") &&
-    read("web/src/panel/components/SearchBar.svelte").includes("var(--bg-spotlight"),
-  "capsule + body use --bg-spotlight"
+  read("web/src/panel/App.svelte").includes("var(--bg-spotlight"),
+  "body uses --bg-spotlight"
+);
+assert(
+  /color-mix\(in srgb,\s*var\(--surface\)\s*92%/.test(
+    read("web/src/panel/components/SearchBar.svelte")
+  ) &&
+    /color-mix\(in srgb,\s*var\(--surface-2\)\s*94%/.test(
+      read("web/src/panel/components/SearchBar.svelte")
+    ),
+  "capsule surface mix ~92% / focus ~94%"
 );
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(
@@ -492,12 +500,12 @@ try {
     };
   });
   assert(
-    surfaceAlpha.body > 0.55 && surfaceAlpha.body < 0.95,
-    `body --bg-spotlight alpha ~0.78, got ${JSON.stringify(surfaceAlpha)}`
+    surfaceAlpha.body > 0.88 && surfaceAlpha.body <= 1,
+    `body --bg-spotlight alpha ~0.93, got ${JSON.stringify(surfaceAlpha)}`
   );
   assert(
-    surfaceAlpha.cap > 0.55 && surfaceAlpha.cap < 0.95,
-    `capsule --bg-spotlight alpha ~0.78, got ${JSON.stringify(surfaceAlpha)}`
+    surfaceAlpha.cap > 0.88 && surfaceAlpha.cap <= 1,
+    `capsule surface mix alpha ~0.92, got ${JSON.stringify(surfaceAlpha)}`
   );
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
