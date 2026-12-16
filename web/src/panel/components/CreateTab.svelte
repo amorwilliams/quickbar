@@ -2,6 +2,7 @@
   import "../../creator/creator.css";
   import { onMount } from "svelte";
   import { creator } from "../../creator/store.svelte";
+  import { panel } from "../store.svelte";
 
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
 
@@ -23,7 +24,7 @@
       creator.restorePromptDraft();
       void creator.refreshBootstrap();
       textareaEl?.focus();
-      void creator.fitHeight();
+      panel.schedulePanelResize();
     });
     const onKey = (ev: KeyboardEvent) => {
       // Escape handled by Spotlight shell (tab / hide).

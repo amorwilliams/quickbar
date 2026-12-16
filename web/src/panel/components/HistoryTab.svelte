@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { invoke } from "../../shared/tauri";
   import { scrollRowIntoView } from "../lib/scrollIntoView";
+  import { panel } from "../store.svelte";
 
   type AuditRow = {
     tool_id?: string;
@@ -41,6 +42,7 @@
   async function refresh() {
     loading = true;
     error = null;
+    panel.schedulePanelResize();
     try {
       const v = (await invoke("get_audit_tail", { limit: 80 })) as AuditRow[];
       rows = Array.isArray(v) ? v : [];
@@ -50,6 +52,8 @@
       rows = [];
     }
     loading = false;
+    await tick();
+    panel.schedulePanelResize();
   }
 
   function fmtTime(r: AuditRow): string {

@@ -45,6 +45,12 @@ assert(
   "creator prompt draft persistence wired"
 );
 assert(
+  read("web/src/panel/store.svelte.ts").includes("ResizeObserver") &&
+    !read("web/src/panel/store.svelte.ts").includes(", 640)") &&
+    read("web/src/panel/App.svelte").includes("creator-body-inner"),
+  "create pane uses intrinsic height + ResizeObserver (no 640 cap)"
+);
+assert(
   read("src-tauri/src/core/creator/pi.rs").includes("SuggestionTarget::Pi") &&
     read("src-tauri/src/core/creator/pi.rs").includes("splash_stopped") &&
     read("src-tauri/src/core/creator/pi.rs").includes(

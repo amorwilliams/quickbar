@@ -121,12 +121,41 @@
         panel.schedulePanelResize();
       });
     } else if (tab === "create") {
-      void creator.boot().then(() => creator.refreshBootstrap());
-      queueMicrotask(() => void creator.fitHeight());
+      void creator.boot().then(() => {
+        void creator.refreshBootstrap();
+        panel.schedulePanelResize();
+      });
+      queueMicrotask(() => panel.schedulePanelResize());
     } else {
-      panel.schedulePanelResize();
+      // History rows load async — ResizeObserver + calibrate remasure when they land.
+      queueMicrotask(() => panel.schedulePanelResize());
     }
   }
+
+  function syncResizeObservation() {
+    void shellMode;
+    void activeTab;
+    void panel.tick;
+    void creator.tick;
+    queueMicrotask(() => {
+      panel.setResizeObservationTargets([
+        document.querySelector('[data-testid="spotlight-body"]'),
+        document.querySelector('[data-testid="action-results"]'),
+        document.querySelector('[data-testid="tool-list"]'),
+        document.querySelector('[data-testid="create-pane"]'),
+        document.querySelector('[data-testid="history-pane"]'),
+        document.querySelector('[data-testid="history-list"]'),
+        document.querySelector('[data-testid="history-tab"]'),
+        document.querySelector(".creator-shell"),
+        document.querySelector(".creator-body-inner"),
+        document.querySelector('[data-testid="example-chips"]'),
+      ]);
+    });
+  }
+
+  $effect(() => {
+    syncResizeObservation();
+  });
 
   function goCreateWithQuery(q?: string) {
     const query = (q ?? panel.searchQuery).trim();
@@ -385,6 +414,7 @@
       document.removeEventListener("keydown", onKey);
       unsubs.forEach((u) => u());
       if (exitTimer) clearTimeout(exitTimer);
+      panel.clearResizeObservation();
     };
   });
 </script>
@@ -610,8 +640,15 @@
   }
   .create-pane :global(.creator-shell) {
     box-shadow: none;
+    /* Intrinsic height so measurePanelHeight sees chips/textarea/actions; window clamp handles max. */
     height: auto;
-    min-height: 100%;
+    min-height: 0;
+    overflow: visible;
+  }
+  .create-pane :global(.creator-body-inner) {
+    flex: 0 1 auto;
+    overflow: visible;
+    min-height: 0;
   }
   .empty {
     color: var(--muted);

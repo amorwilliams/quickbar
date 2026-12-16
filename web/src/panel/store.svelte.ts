@@ -102,6 +102,8 @@ class PanelStore {
   #heightProgress = tweened(0, { duration: HEIGHT_ANIM_MS, easing: cubicOut });
   #listEl: HTMLElement | null = null;
   #searchEl: HTMLInputElement | null = null;
+  #contentRo: ResizeObserver | null = null;
+  #observedEls = new Set<Element>();
 
   bump() {
     this.tick++;
@@ -1207,8 +1209,15 @@ class PanelStore {
   }
 
   measurePanelHeight(): number {
-    // Sum visible chrome + content height (not flex-stretched viewport).
-    const contentHeight = (el: HTMLElement | null, cap = Infinity) => {
+    // Sum visible chrome + intrinsic content height (not flex-stretched viewport).
+    // Walk constrained overflow/flex children so create/history aren't clipped to
+    // the current window size. Native resize_panel clamps to ~70% of the monitor —
+    // do not add a smaller artificial cap here.
+    const contentHeight = (
+      el: HTMLElement | null,
+      cap = Infinity,
+      depth = 0
+    ): number => {
       if (!el || getComputedStyle(el).display === "none") return 0;
       const style = getComputedStyle(el);
       const pad =
@@ -1218,9 +1227,31 @@ class PanelStore {
       const kids = [...el.children].filter((c) => {
         return getComputedStyle(c).display !== "none";
       }) as HTMLElement[];
+      if (kids.length === 0) {
+        return Math.min(el.offsetHeight || el.scrollHeight || 0, cap);
+      }
       let h = pad;
       kids.forEach((c, i) => {
-        h += c.offsetHeight;
+        const cs = getComputedStyle(c);
+        const oy = cs.overflowY;
+        const constrained =
+          depth < 8 &&
+          c.children.length > 0 &&
+          (oy === "auto" ||
+            oy === "scroll" ||
+            oy === "hidden" ||
+            cs.overflow === "auto" ||
+            cs.minHeight === "0px" ||
+            cs.height === "100%" ||
+            (parseFloat(cs.flexGrow) || 0) > 0);
+        let ch = c.offsetHeight;
+        if (constrained) {
+          const inner = contentHeight(c, Infinity, depth + 1);
+          ch = Math.max(inner, c.scrollHeight || 0);
+        } else if ((c.scrollHeight || 0) > ch + 2 && c.children.length > 0 && depth < 8) {
+          ch = Math.max(ch, contentHeight(c, Infinity, depth + 1));
+        }
+        h += ch;
         if (i > 0) h += gap;
       });
       return Math.min(h, cap);
@@ -1238,7 +1269,7 @@ class PanelStore {
     ) as HTMLElement | null;
     const list = this.#listEl;
     const pane = document.querySelector(
-      ".tab-pane:not([hidden])"
+      ".tab-pane:not([hidden]), [data-testid='create-pane'], [data-testid='history-pane']"
     ) as HTMLElement | null;
 
     const chrome =
@@ -1253,16 +1284,17 @@ class PanelStore {
 
     let body = 0;
     if (results && getComputedStyle(results).display !== "none") {
-      // Prefer full content height (all result-rows + AI create CTA). Native
-      // resize_panel clamps to ~70% of the monitor — do not artificially cap
-      // here or the list scrolls while unused window room remains.
+      // Prefer full content height (all result-rows + AI create CTA).
       const byKids = contentHeight(results);
       const byScroll = results.scrollHeight || 0;
       body = Math.max(byKids, byScroll);
     } else if (list && getComputedStyle(list).display !== "none") {
       body = contentHeight(list);
     } else if (pane && getComputedStyle(pane).display !== "none") {
-      body = Math.min(pane.scrollHeight || pane.offsetHeight || 0, 640);
+      const creatorShell = pane.querySelector(".creator-shell") as HTMLElement | null;
+      const historyTab = pane.querySelector(".history-tab") as HTMLElement | null;
+      const root = creatorShell || historyTab || pane;
+      body = Math.max(contentHeight(root), root.scrollHeight || 0);
     }
 
     let bodyFrame = 0;
@@ -1282,8 +1314,52 @@ class PanelStore {
     return Math.max(60, raw);
   }
 
+  /** Watch content boxes so async loads (history/AI/create) remasure the window. */
+  setResizeObservationTargets(els: Array<Element | null | undefined>) {
+    if (typeof ResizeObserver === "undefined") return;
+    if (!this.#contentRo) {
+      this.#contentRo = new ResizeObserver(() => {
+        if (this.#heightAnimating) return;
+        const next = this.measurePanelHeight();
+        if (next === this.#lastAppliedHeight) return;
+        this.schedulePanelResize();
+      });
+    }
+    const next = new Set(
+      els.filter((el): el is Element => !!el && el instanceof Element)
+    );
+    for (const el of this.#observedEls) {
+      if (!next.has(el)) {
+        try {
+          this.#contentRo.unobserve(el);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    for (const el of next) {
+      if (!this.#observedEls.has(el)) {
+        try {
+          this.#contentRo.observe(el);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    this.#observedEls = next;
+  }
+
+  clearResizeObservation() {
+    this.#contentRo?.disconnect();
+    this.#contentRo = null;
+    this.#observedEls = new Set();
+  }
+
   applyPanelResize() {
     const height = this.measurePanelHeight();
+    if (height === this.#lastAppliedHeight && this.#lastAppliedHeight > 0) {
+      return;
+    }
     this.#lastAppliedHeight = height;
     const syncLog = (payload: Record<string, unknown>) => {
       this.lastResizePanel = payload as { height: number };
@@ -1340,7 +1416,7 @@ class PanelStore {
           if (this.#heightAnimating) return;
           const h = this.measurePanelHeight();
           if (h !== this.#lastAppliedHeight) this.applyPanelResize();
-        }, 220);
+        }, 130);
       });
     });
   }
@@ -1524,6 +1600,9 @@ class PanelStore {
       measurePanelHeight: () => self.measurePanelHeight(),
       applyPanelResize: () => self.applyPanelResize(),
       schedulePanelResize: () => self.schedulePanelResize(),
+      setResizeObservationTargets: (els: Array<Element | null | undefined>) =>
+        self.setResizeObservationTargets(els),
+      clearResizeObservation: () => self.clearResizeObservation(),
       get selectedIndex() {
         return self.selectedIndex;
       },

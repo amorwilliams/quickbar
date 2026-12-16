@@ -37,6 +37,17 @@ assert(
     !/contentHeight\(results,\s*420\)/.test(read("web/src/panel/store.svelte.ts")),
   "results height remeasures without 420px artificial cap"
 );
+assert(
+  read("web/src/panel/store.svelte.ts").includes("ResizeObserver") &&
+    read("web/src/panel/store.svelte.ts").includes("setResizeObservationTargets") &&
+    !read("web/src/panel/store.svelte.ts").includes(", 640)"),
+  "ResizeObserver remasure + no 640 pane cap"
+);
+assert(
+  read("web/src/panel/App.svelte").includes("syncResizeObservation") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("schedulePanelResize"),
+  "spotlight observes content + history triggers resize"
+);
 assert(read("web/src/panel/App.svelte").includes('listen("spotlight-shown"'), "enter tied to spotlight-shown");
 assert(read("web/src/panel/App.svelte").includes("prefers-reduced-motion"), "respect reduced motion");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
@@ -350,7 +361,7 @@ try {
             ],
             defaultProvider: "pi",
             draft: null,
-            examplePrompts: [],
+            examplePrompts: ["示例清理缓存", "示例二维码工具"],
             defaultTimeoutSecs: 180,
             creatorShortcutDefault: "CommandOrControl+Shift+K",
           };
@@ -373,7 +384,7 @@ try {
           ],
           defaultProvider: "pi",
           draft: null,
-          examplePrompts: [],
+          examplePrompts: ["示例清理缓存", "示例二维码工具"],
           defaultTimeoutSecs: 180,
           creatorShortcutDefault: "CommandOrControl+Shift+K",
         };
@@ -381,7 +392,7 @@ try {
       if (cmd === "get_creator_providers") return [];
       if (cmd === "get_creator_draft") return null;
       if (cmd === "get_audit_tail") {
-        return Array.from({ length: 28 }, (_, i) => ({
+        const rows = Array.from({ length: 28 }, (_, i) => ({
           toolId: "system",
           actionId: i % 2 === 0 ? "mute" : "unmute",
           ok: true,
@@ -389,6 +400,11 @@ try {
           source: "panel",
           tsEnd: 1_700_000_000 + i,
         }));
+        const delay = Number(window.__QUICKBAR_AUDIT_DELAY_MS__ || 0);
+        if (delay > 0) {
+          return new Promise((resolve) => setTimeout(() => resolve(rows), delay));
+        }
+        return rows;
       }
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") return null;
@@ -880,6 +896,54 @@ try {
     "no provider-hints row for available deepseek"
   );
 
+  // Create tab default viewport: grow window so prompt/chips/generate fit (no premature scroll).
+  await page.waitForSelector('[data-testid="creator-generate"]');
+  await page.waitForSelector('[data-testid="example-chips"]');
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('[data-testid="create-pane"]');
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const ta = document.querySelector('[data-testid="creator-prompt"]');
+    const btn = document.querySelector('[data-testid="creator-generate"]');
+    const chips = document.querySelector('[data-testid="example-chips"]');
+    if (!pane || !body || !ta || !btn) return false;
+    const within = (el) => {
+      const er = el.getBoundingClientRect();
+      const rr = body.getBoundingClientRect();
+      return er.top >= rr.top - 2 && er.bottom <= rr.bottom + 2;
+    };
+    return (
+      pane.scrollHeight <= pane.clientHeight + 2 &&
+      within(ta) &&
+      within(btn) &&
+      (!chips || within(chips))
+    );
+  }, { timeout: 3000 });
+  const createFit = await page.evaluate(() => {
+    const pane = document.querySelector('[data-testid="create-pane"]');
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const ta = document.querySelector('[data-testid="creator-prompt"]');
+    const btn = document.querySelector('[data-testid="creator-generate"]');
+    const chips = document.querySelector('[data-testid="example-chips"]');
+    const within = (el) => {
+      if (!el || !body) return false;
+      const er = el.getBoundingClientRect();
+      const rr = body.getBoundingClientRect();
+      return er.top >= rr.top - 2 && er.bottom <= rr.bottom + 2;
+    };
+    return {
+      paneScrollOk: !!pane && pane.scrollHeight <= pane.clientHeight + 2,
+      ta: within(ta),
+      btn: within(btn),
+      chips: within(chips),
+      measured: window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0,
+    };
+  });
+  assert(
+    createFit.paneScrollOk && createFit.ta && createFit.btn && createFit.chips,
+    `create tab should fit without scroll, got ${JSON.stringify(createFit)}`
+  );
+  assert(createFit.measured >= 280, `create measurePanelHeight should grow, got ${createFit.measured}`);
+
   // --- Esc layers: full → collapsed ---
   await page.keyboard.press("Escape");
   await page.waitForFunction(
@@ -970,7 +1034,52 @@ try {
   );
   assert(toolScroll.visible, "selected tool row should stay in list viewport");
 
+  // --- History async load: height grows when rows arrive (ResizeObserver / remasure) ---
+  await page.evaluate(() => {
+    window.__QUICKBAR_AUDIT_DELAY_MS__ = 220;
+  });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  const histH0 = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0);
+  await page.keyboard.press("Meta+3");
+  await page.waitForSelector('[data-testid="history-tab"]');
+  // While loading, pane may be short; rows arriving must grow measured height.
+  await page.waitForSelector('[data-testid="history-row"]');
+  await page.waitForFunction(
+    (prev) => {
+      const h = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+      const rows = document.querySelectorAll('[data-testid="history-row"]').length;
+      const list = document.querySelector('[data-testid="history-list"]');
+      const row = document.querySelector('[data-testid="history-row"]');
+      const body = document.querySelector('[data-testid="spotlight-body"]');
+      if (!list || !row || !body || rows < 2) return false;
+      const rr = row.getBoundingClientRect();
+      const br = body.getBoundingClientRect();
+      const rowVisible = rr.top >= br.top - 2 && rr.bottom <= br.bottom + 2;
+      return h > prev + 40 && rowVisible;
+    },
+    histH0,
+    { timeout: 4000 }
+  );
+  const histAsync = await page.evaluate(() => ({
+    h: window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0,
+    rows: document.querySelectorAll('[data-testid="history-row"]').length,
+  }));
+  assert(
+    histAsync.h > histH0 + 40 && histAsync.rows >= 2,
+    `async history should grow height (${histH0} → ${JSON.stringify(histAsync)})`
+  );
+  await page.evaluate(() => {
+    window.__QUICKBAR_AUDIT_DELAY_MS__ = 0;
+  });
+
   // --- ⌘3 history: selected-only Enter icon + keyboard scroll ---
+  await page.keyboard.press("Meta+1");
+  await page.waitForSelector('[data-testid="tool-list"]');
   await page.keyboard.press("Meta+3");
   await page.waitForSelector('[data-testid="history-tab"]');
   await page.waitForSelector('[data-testid="history-list"]');
