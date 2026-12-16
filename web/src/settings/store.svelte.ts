@@ -79,6 +79,7 @@ class SettingsStore {
     available: boolean;
     detail?: string;
     locality?: string;
+    group?: string;
   }[] = $state([
     { id: "off", label: "关闭", kind: "off", available: true },
     { id: "splash", label: "本地 Splash（默认）", kind: "splash", available: true },
@@ -349,6 +350,7 @@ class SettingsStore {
           available: boolean;
           detail?: string;
           locality?: string;
+          group?: string;
         }[]
       >("list_suggestion_models")) || [];
       if (Array.isArray(models) && models.length) {

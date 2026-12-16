@@ -152,7 +152,7 @@
       <h2>AI 建议</h2>
       <p class="help">
         Spotlight 弱匹配或自然语言查询时，可异步请求意图建议（只建议不执行；默认关闭）。
-        可选本地 Splash，或 pi 配置（~/.pi/agent/models.json）中的其他模型；不上传剪贴板；短超时，不可用时静默降级。
+        可选本地 Splash，或 pi 的 models.json / models-store.json（含 DeepSeek 等）；不上传剪贴板；短超时，不可用时静默降级。
       </p>
       <label class="opacity-label" for="ai-suggestions-model">
         建议模型
@@ -175,14 +175,27 @@
           await settings.setAiSuggestions(v);
         }}
       >
-        {#each settings.aiSuggestionModels as opt}
+        {#each settings.aiSuggestionModels.filter((o) => !o.group) as opt}
           <option
             value={opt.id}
             data-testid={`ai-suggestions-${opt.id}`}
             disabled={opt.id !== "off" && !opt.available}
           >
-            {opt.label}{opt.locality === "cloud" ? " · 云端" : opt.locality === "local" && opt.kind === "pi" ? " · 本地" : ""}{!opt.available && opt.id !== "off" ? "（不可用）" : ""}
+            {opt.label}{!opt.available && opt.id !== "off" ? "（不可用）" : ""}
           </option>
+        {/each}
+        {#each [...new Set(settings.aiSuggestionModels.map((o) => o.group).filter(Boolean))] as groupName}
+          <optgroup label={groupName}>
+            {#each settings.aiSuggestionModels.filter((o) => o.group === groupName) as opt}
+              <option
+                value={opt.id}
+                data-testid={`ai-suggestions-${opt.id}`}
+                disabled={!opt.available}
+              >
+                {opt.label}{opt.locality === "cloud" ? " · 云端" : opt.locality === "local" ? " · 本地" : ""}{!opt.available ? "（不可用）" : ""}
+              </option>
+            {/each}
+          </optgroup>
         {/each}
       </select>
       {#if settings.aiSuggestionsDetail}

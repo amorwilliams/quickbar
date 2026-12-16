@@ -46,6 +46,16 @@ assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testi
 assert(app.includes('data-testid="ai-suggestions-select"'), "AI suggestions model select");
 assert(store.includes("list_suggestion_models"), "store lists suggestion models");
 assert(
+  readFileSync(join(root, "src-tauri/src/core/suggest/catalog.rs"), "utf8").includes(
+    "models-store.json"
+  ) &&
+    readFileSync(join(root, "src-tauri/src/core/pi.rs"), "utf8").includes(
+      "models_store_json_path"
+    ),
+  "suggestion catalog merges models-store.json"
+);
+assert(app.includes("models-store.json") || app.includes("DeepSeek"), "settings mentions store/DeepSeek");
+assert(
   readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8").includes('"width": 920') &&
     readFileSync(join(root, "src-tauri/src/core/window_state.rs"), "utf8").includes(
       "SETTINGS_DEFAULT_WIDTH"
@@ -131,10 +141,27 @@ async function domCheck() {
           },
           {
             id: "pi:demo/m1",
-            label: "Demo · Model One",
+            label: "Demo/Model One",
             kind: "pi",
             available: true,
             locality: "cloud",
+            group: "Demo",
+          },
+          {
+            id: "pi:deepseek/deepseek-flash",
+            label: "DeepSeek/DeepSeek V4.1 Flash",
+            kind: "pi",
+            available: true,
+            locality: "cloud",
+            group: "DeepSeek",
+          },
+          {
+            id: "pi:deepseek/deepseek-v4-pro",
+            label: "DeepSeek/DeepSeek V4 Pro",
+            kind: "pi",
+            available: true,
+            locality: "cloud",
+            group: "DeepSeek",
           },
         ];
       }
@@ -214,6 +241,11 @@ async function domCheck() {
   });
   assert(modelOpts.includes("off") && modelOpts.includes("splash"), "model select has off+splash");
   assert(modelOpts.includes("pi:demo/m1"), "model select includes pi model from list");
+  assert(
+    modelOpts.includes("pi:deepseek/deepseek-flash") &&
+      modelOpts.includes("pi:deepseek/deepseek-v4-pro"),
+    `model select should list DeepSeek models, got ${JSON.stringify(modelOpts)}`
+  );
   // Persist via store API (select change + Svelte binding is covered by unit/store path).
   const saved = await page.evaluate(async () => {
     const api = window.__TAURI__?.core?.invoke;

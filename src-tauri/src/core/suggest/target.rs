@@ -4,7 +4,7 @@
 //! - `off` (default)
 //! - `splash` / `local` / `on` → local Splash HTTP (model `local`)
 //! - `splash:<model>` → Splash with explicit model id
-//! - `pi:<provider>/<model>` → OpenAI-compatible endpoint from `~/.pi/agent/models.json`
+//! - `pi:<provider>/<model>` → OpenAI-compatible endpoint from `models.json` and/or `models-store.json`
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ pub enum SuggestionTarget {
     Splash {
         model: Option<String>,
     },
-    /// Model from pi `models.json` (provider id + model id).
+    /// Model from pi `models.json` / `models-store.json` (provider id + model id).
     Pi {
         provider: String,
         model: String,
@@ -92,6 +92,9 @@ pub struct SuggestionModelOption {
     /// Local vs cloud hint for UI.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locality: Option<String>,
+    /// Optional `<optgroup>` label in settings (e.g. provider display name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[cfg(test)]
