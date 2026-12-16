@@ -196,7 +196,8 @@ ToolPlugin（调度面；各后端实现）
 3. **插件安装与示例** — 安装到数据目录；hello 脚本插件 +（可选）外置进程示例；**不**把解释器发行版当「插件包」。  
 4. **MCP / AI / 跨平台** — 工具目录暴露为 MCP tools；Windows named pipe；Linux 托盘。  
 5. **更多脚本运行时（可选）** — 仅扩展 ScriptRuntime（如 python）；现有脚本插件清单字段不变。  
-6. **更多 generation providers** — 在 creator 下拉中切换。
+6. **更多 generation providers** — 在 creator 下拉中切换。  
+7. **UI 渲染（当前不变）** — 继续 **Tauri + Svelte**（展示层）；Rust daemon / CLI 不动。可选后续 **GPUI 对比 spike**（仅 Spotlight 窗口原型 vs 现实现：启动/内存/动画/IME/无障碍/毛玻璃/体积）；**先数据后决定，不整体重写**。详见 [`DECISIONS.md`](./DECISIONS.md) §7。
 
 ## 12. 为什么 Splash 先做内部插件
 

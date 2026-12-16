@@ -24,11 +24,12 @@
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
 - **轻量初始态**：呼出时只显示大搜索 + 低对比 ⌘1/2/3 提示（矮窗）；输入后展开**动作级**扁平结果（评分：完全/前缀/子串/模糊 + 收藏/常用/状态）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
-- 前端：**Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。
+- 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
 - 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
 - 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**打开期间冻结排序**（关闭重开才按偏好重排）；细滚动条、紧凑布局。
 - 快捷键：`CmdOrCtrl+Shift+Space` 切换 Spotlight；`CmdOrCtrl+Shift+K` 打开并定位「创建」；⌘1/2/3 切 tab；`Cmd+,` 开设置。
+- **不换渲染框架（当前）**；可选后续 **GPUI（Zed Rust GPU UI）对比 spike**（见 §7），**先数据后决定，不整体重写**。
 
 ## 4. 工具目录与 seed
 
@@ -67,6 +68,15 @@
 - 拆前端大组件：`settings/App`、`panel/store`、`wizard/App` 等。
 - daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
 - docs 目录图；评估 `cargo fmt` / `clippy` 门禁。
+
+### 可选：GPUI 对比 spike（未排期）
+
+主人决定：**现在不换渲染框架**；把 GPUI 实验写入计划，以后再 spike。
+
+- **现状**：继续 **Tauri + Svelte**；Rust daemon / CLI / IPC 不变，UI 只是展示层。
+- **Spike 范围（若做）**：仅用 GPUI 重写 **Spotlight 窗口**（搜索胶囊 + 结果列表 + 高度动画），与现实现对照，**不是**整仓重写。
+- **对比指标**：启动耗时、常驻内存、动画帧率/流畅度、中文 IME / 选区 / 粘贴、无障碍、窗口毛玻璃、跨平台打包体积。
+- **决策原则**：**先数据后决定**；即使 GPUI 胜出，也只考虑 Spotlight 展示层替换路径，**保留现有 Rust daemon / CLI**。
 
 ## 8. 文档索引
 
