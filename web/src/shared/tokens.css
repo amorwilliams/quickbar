@@ -19,6 +19,8 @@
 
   --text: #e8eaef;
   --muted: #9aa3b5;
+  /* Placeholders: ~55% of muted so search hints stay soft but readable. */
+  --placeholder: color-mix(in srgb, var(--muted) 55%, transparent);
 
   --accent: #7c8cff;
   --accent-dim: #5b6fd6;
@@ -61,6 +63,7 @@
 
   --text: #151922;
   --muted: #5b6578;
+  --placeholder: color-mix(in srgb, var(--muted) 55%, transparent);
 
   /* Deeper indigo for contrast on light surfaces */
   --accent: #4f5fd6;
@@ -169,6 +172,13 @@ textarea,
 [contenteditable=""] {
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* Shared soft placeholder (Firefox sets opacity ~0.54 by default — force 1 with a pre-faded color). */
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }
 
 /* Spotlight MPA: outer chrome clear; capsule/body paint --bg-spotlight. */

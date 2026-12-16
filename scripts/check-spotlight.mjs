@@ -134,6 +134,13 @@ assert(
   "capsule uses --spotlight-opacity"
 );
 assert(
+  read("web/src/shared/tokens.css").includes("--placeholder") &&
+    read("web/src/panel/components/SearchBar.svelte").includes("::placeholder") &&
+    read("web/src/panel/components/SearchBar.svelte").includes("var(--placeholder") &&
+    /color-mix\(in srgb,\s*var\(--muted\)\s+55%/.test(read("web/src/shared/tokens.css")),
+  "search placeholder uses faded --placeholder token"
+);
+assert(
   read("src-tauri/src/core/prefs.rs").includes("spotlight_opacity") &&
     read("src-tauri/src/core/prefs.rs").includes("DEFAULT_SPOTLIGHT_OPACITY"),
   "prefs spotlight_opacity field"

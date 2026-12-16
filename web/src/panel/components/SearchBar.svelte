@@ -191,7 +191,8 @@
     display: none;
   }
   .search-input::placeholder {
-    color: var(--muted);
+    color: var(--placeholder, color-mix(in srgb, var(--muted) 55%, transparent));
+    opacity: 1;
   }
   .search-input.ghost-active::placeholder {
     color: transparent;
