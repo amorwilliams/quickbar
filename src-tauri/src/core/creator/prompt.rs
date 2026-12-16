@@ -204,18 +204,32 @@ pub fn resolve_skill_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn loads_repo_templates() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Ensure a polluted env from another test cannot hide the repo prompts/.
+        let prev = std::env::var_os("QUICKBAR_PROMPTS");
+        std::env::remove_var("QUICKBAR_PROMPTS");
         let dir = resolve_prompts_dir().expect("prompts dir");
         assert!(dir.join("creator-system.md").is_file(), "{}", dir.display());
         let t = load_template("creator-system.md").unwrap();
         assert!(t.contains("{{staging}}"));
         assert!(t.contains("{{user_request}}"));
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_PROMPTS", v),
+            None => std::env::remove_var("QUICKBAR_PROMPTS"),
+        }
     }
 
     #[test]
     fn placeholder_replace_and_snapshot() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("QUICKBAR_PROMPTS");
+        std::env::remove_var("QUICKBAR_PROMPTS");
         let root = std::env::temp_dir().join(format!("qb-prompt-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
@@ -242,18 +256,27 @@ mod tests {
             let mode = fs::metadata(&assembled.snapshot_path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "snapshot should be 0600, got {mode:o}");
         }
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_PROMPTS", v),
+            None => std::env::remove_var("QUICKBAR_PROMPTS"),
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn missing_template_errors() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = std::env::temp_dir().join(format!("qb-prompts-empty-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
+        let prev = std::env::var_os("QUICKBAR_PROMPTS");
         std::env::set_var("QUICKBAR_PROMPTS", &tmp);
         let err = load_template("creator-system.md").unwrap_err();
         assert!(err.contains("missing prompt template"), "{err}");
-        std::env::remove_var("QUICKBAR_PROMPTS");
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_PROMPTS", v),
+            None => std::env::remove_var("QUICKBAR_PROMPTS"),
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }
