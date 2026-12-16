@@ -1,7 +1,8 @@
 //! Cached action-level semantic candidates.
 
 use super::embed::{
-    cosine, select_provider, EmbeddingProvider, LexicalEmbeddingProvider, OllamaEmbeddingProvider,
+    cosine, select_provider_with_keep_alive, EmbeddingProvider, LexicalEmbeddingProvider,
+    OllamaEmbeddingProvider,
 };
 use super::{MIN_CONFIDENCE, TOP_K};
 use crate::core::prefs::Prefs;
@@ -74,7 +75,10 @@ impl SemanticIndex {
     }
 
     pub fn rebuild(&mut self, tools: &[Tool], prefs: &Prefs) {
-        let provider = select_provider(prefs.embedding_model.as_deref());
+        let provider = select_provider_with_keep_alive(
+            prefs.embedding_model.as_deref(),
+            prefs.embedding_keep_alive.as_deref(),
+        );
         self.provider_id = provider.id().to_string();
         self.ollama_model = if self.provider_id == "ollama" {
             prefs

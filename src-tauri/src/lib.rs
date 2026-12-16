@@ -440,6 +440,7 @@ pub fn run() {
     // First-run / upgrade: copy missing default script tools into writable data dir.
     let _ = core::seed_from_paths(&tools_paths.builtin_dir, &tools_paths.data_dir);
     let daemon = Arc::new(Daemon::new(tools_paths));
+    daemon.schedule_semantic_warmup();
     let initial_shortcut = status_from_prefs(&Prefs::load(), false, None);
     let state = Arc::new(AppState {
         daemon: daemon.clone(),
@@ -492,7 +493,9 @@ pub fn run() {
             commands::set_ai_suggestions,
             commands::list_suggestion_models,
             commands::get_semantic_settings,
+            commands::refresh_semantic_settings,
             commands::set_semantic_settings,
+            commands::pull_embedding_model,
             commands::suggestion_status,
             commands::get_tool_status,
             commands::run_tool_action,

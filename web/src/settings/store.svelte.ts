@@ -121,9 +121,24 @@ class SettingsStore {
   ]);
   semanticRerank = $state(true);
   semanticEmbeddingModel = $state("");
+  semanticResolvedModel = $state("");
   semanticProvider = $state("lexical");
   semanticDetail = $state("");
   semanticModels: string[] = $state([]);
+  semanticRecommended: { id: string; label: string; sizeHint: string }[] = $state([
+    { id: "qwen3-embedding:0.6b", label: "Qwen3 Embedding 0.6B（推荐）", sizeHint: "约 639MB" },
+    { id: "bge-m3", label: "BGE-M3", sizeHint: "约 1.2GB" },
+  ]);
+  semanticKeepAlive = $state("30m");
+  ollamaRunning = $state(false);
+  ollamaBinaryFound = $state(false);
+  ollamaAutoStarted = $state(false);
+  ollamaDetail = $state("");
+  semanticPullBusy = $state(false);
+  semanticPullLog = $state("");
+  semanticPullError = $state("");
+  semanticDetectBusy = $state(false);
+  semanticCustomModel = $state("");
   shortcut = $state("");
   shortcutPlaceholder = $state("CommandOrControl+Shift+Space");
   shortcutStatus = $state("检测中…");
@@ -582,39 +597,75 @@ class SettingsStore {
   applySemanticSettings(st: {
     enabled?: boolean;
     embeddingModel?: string;
+    resolvedModel?: string;
     provider?: string;
     availableModels?: string[];
+    recommendedModels?: { id: string; label: string; sizeHint?: string; size_hint?: string }[];
+    keepAlive?: string;
+    ollamaRunning?: boolean;
+    ollamaBinaryFound?: boolean;
+    ollamaAutoStarted?: boolean;
+    ollamaDetail?: string;
     detail?: string;
   }) {
     this.semanticRerank = st.enabled !== false;
     this.semanticEmbeddingModel = st.embeddingModel || "";
+    this.semanticResolvedModel = st.resolvedModel || "";
     this.semanticProvider = st.provider || "lexical";
     this.semanticModels = Array.isArray(st.availableModels)
       ? st.availableModels
       : [];
+    if (Array.isArray(st.recommendedModels) && st.recommendedModels.length) {
+      this.semanticRecommended = st.recommendedModels.map((m) => ({
+        id: m.id,
+        label: m.label,
+        sizeHint: m.sizeHint || m.size_hint || "",
+      }));
+    }
+    this.semanticKeepAlive = st.keepAlive || "30m";
+    this.ollamaRunning = !!st.ollamaRunning;
+    this.ollamaBinaryFound = !!st.ollamaBinaryFound;
+    this.ollamaAutoStarted = !!st.ollamaAutoStarted;
+    this.ollamaDetail = st.ollamaDetail || "";
     this.semanticDetail = st.detail || "";
   }
 
   async refreshSemanticSettings() {
     try {
-      const st = (await invoke("get_semantic_settings")) as {
-        enabled?: boolean;
-        embeddingModel?: string;
-        provider?: string;
-        availableModels?: string[];
-        detail?: string;
-      };
-      this.applySemanticSettings(st || {});
+      const st = (await invoke("get_semantic_settings")) as Record<string, unknown>;
+      this.applySemanticSettings((st || {}) as Parameters<typeof this.applySemanticSettings>[0]);
     } catch {
       this.semanticRerank = true;
       this.semanticEmbeddingModel = "";
+      this.semanticResolvedModel = "";
       this.semanticProvider = "lexical";
       this.semanticModels = [];
       this.semanticDetail = "";
+      this.ollamaRunning = false;
+      this.ollamaBinaryFound = false;
+      this.ollamaAutoStarted = false;
+      this.ollamaDetail = "";
     }
   }
 
-  async setSemanticSettings( partial: {
+  async redetectSemantic() {
+    this.semanticDetectBusy = true;
+    try {
+      const st = (await invoke("refresh_semantic_settings")) as Record<string, unknown>;
+      this.applySemanticSettings((st || {}) as Parameters<typeof this.applySemanticSettings>[0]);
+      this.setStatus(
+        this.ollamaRunning
+          ? `Ollama 已检测${this.ollamaAutoStarted ? "（刚自动拉起）" : ""} · ${this.semanticProvider}`
+          : "Ollama 未就绪 · lexical fallback"
+      );
+    } catch (err) {
+      this.setStatus(`重新检测失败：${err}`, true);
+    } finally {
+      this.semanticDetectBusy = false;
+    }
+  }
+
+  async setSemanticSettings(partial: {
     enabled?: boolean;
     embeddingModel?: string;
   }) {
@@ -622,14 +673,8 @@ class SettingsStore {
       const st = (await invoke("set_semantic_settings", {
         enabled: partial.enabled,
         embeddingModel: partial.embeddingModel,
-      })) as {
-        enabled?: boolean;
-        embeddingModel?: string;
-        provider?: string;
-        availableModels?: string[];
-        detail?: string;
-      };
-      this.applySemanticSettings(st || {});
+      })) as Record<string, unknown>;
+      this.applySemanticSettings((st || {}) as Parameters<typeof this.applySemanticSettings>[0]);
       this.setStatus(
         this.semanticRerank
           ? `本地语义：${this.semanticProvider === "ollama" ? "Ollama" : "lexical fallback"}`
@@ -638,6 +683,45 @@ class SettingsStore {
     } catch (err) {
       this.setStatus(`设置本地语义失败：${err}`, true);
       await this.refreshSemanticSettings();
+    }
+  }
+
+  modelInstalled(id: string): boolean {
+    const needle = id.toLowerCase();
+    return this.semanticModels.some(
+      (m) => m.toLowerCase() === needle || m.toLowerCase().startsWith(`${needle}`)
+    );
+  }
+
+  async pullEmbeddingModel(model: string) {
+    const name = (model || "").trim();
+    if (!name) {
+      this.setStatus("请填写模型名", true);
+      return;
+    }
+    this.semanticPullBusy = true;
+    this.semanticPullError = "";
+    this.semanticPullLog = `正在下载 ${name}…\n`;
+    try {
+      const out = (await invoke("pull_embedding_model", { model: name })) as {
+        ok?: boolean;
+        model?: string;
+        log?: string;
+        error?: string;
+      };
+      this.semanticPullLog = out?.log || this.semanticPullLog;
+      if (out?.ok) {
+        this.setStatus(`已安装 embedding 模型：${out.model || name}`);
+        await this.redetectSemantic();
+      } else {
+        this.semanticPullError = out?.error || "下载失败";
+        this.setStatus(this.semanticPullError, true);
+      }
+    } catch (err) {
+      this.semanticPullError = String(err);
+      this.setStatus(`下载失败：${err}`, true);
+    } finally {
+      this.semanticPullBusy = false;
     }
   }
 

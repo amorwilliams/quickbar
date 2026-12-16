@@ -13,9 +13,16 @@ pub use gate::SuggestGate;
 pub use http::HttpSuggestionProvider;
 pub use pi_cli::PiSuggestionProvider;
 pub use semantic::{
-    has_strong_index_hit, looks_like_create_intent, run_suggest_pipeline, semantic_rerank_enabled,
-    semantic_settings_view, SemanticIndex, SemanticSettingsView, HIGH_CONFIDENCE,
+    ensure_running, has_strong_index_hit, looks_like_create_intent, pull_model,
+    recommended_models, run_suggest_pipeline, semantic_rerank_enabled, semantic_settings_view,
+    semantic_settings_view_ensuring, validate_model_name, warmup_embedding, OllamaEmbeddingProvider,
+    OllamaEnsureResult, OllamaPullResult, RecommendedEmbeddingModel, SemanticIndex,
+    SemanticSettingsView, DEFAULT_KEEP_ALIVE, HIGH_CONFIDENCE, RECOMMENDED_BGE, RECOMMENDED_QWEN,
 };
+
+pub fn ollama_keep_alive(prefs_override: Option<&str>) -> String {
+    semantic::ollama::keep_alive_value(prefs_override)
+}
 pub use splash::SplashSuggestionProvider;
 pub use target::{SuggestionModelOption, SuggestionTarget};
 

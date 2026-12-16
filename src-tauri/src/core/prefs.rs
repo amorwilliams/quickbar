@@ -74,6 +74,9 @@ pub struct Prefs {
     /// Optional Ollama embedding model name (empty / missing → auto or lexical fallback).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_model: Option<String>,
+    /// Ollama `/api/embed` keep_alive (e.g. `30m`). Missing → default 30m.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_keep_alive: Option<String>,
     /// Spotlight surface opacity percent (55–100). Missing → [`DEFAULT_SPOTLIGHT_OPACITY`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight_opacity: Option<u8>,

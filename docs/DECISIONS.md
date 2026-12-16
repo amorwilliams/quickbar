@@ -86,7 +86,9 @@
   1. **SearchIndex** 完全/前缀/高分命中 → 直接本地结果，不调模型。
   2. **本地语义层**（`SemanticIndex` + `EmbeddingProvider`）：候选 = tool/action name·id·description·keywords·aliases（含拼音）；Ollama `/api/embed` 或 `/v1/embeddings`（可配 / 自动选 bge-m3、qwen3-embedding 等）；不可用时 **lexical char-bigram+拼音 TF–IDF 余弦**（零下载）；短 TTL 查询缓存，registry reload 失效。高置信（≈0.48，含子串重叠 boost）直接展示 `source: semantic`，不调 LLM。
   3. **仅**低置信或「创建/帮我做/写一个/…工具」类新建意图 → 现有 `SuggestionProvider`（Splash/pi）。
-  - prefs：`semantic_rerank`（默认 true）、`embedding_model`（可选）；旧配置兼容。未来装上 embedding 模型即可自动升级，**禁止**应用擅自下载权重。
+  - prefs：`semantic_rerank`（默认 true）、`embedding_model` / `embedding_keep_alive`（可选，默认 keep_alive=`30m`）；旧配置兼容。
+  - **Ollama 自动拉起**：语义探测/重建/预热/设置「重新检测」时若 11434 不可达，detached `ollama serve`（enriched PATH；日志 `logs/ollama.log`；短超时；单飞）；不关闭已有进程；无二进制则 lexical。
+  - **不擅自下载**：仅设置页用户点击「下载」才 `ollama pull`（校验模型名）；推荐 `qwen3-embedding:0.6b`（约 639MB）与 `bge-m3`。
 
 ### 后续
 

@@ -1,7 +1,12 @@
 //! Embedding backends: Ollama (optional) + lexical TF–IDF fallback.
 
+use super::ollama::{
+    embed_request_body, ensure_running, keep_alive_value, list_embedding_models_http, ollama_base,
+    DEFAULT_KEEP_ALIVE,
+};
 use crate::core::search::pinyin;
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub trait EmbeddingProvider: Send + Sync {
     fn id(&self) -> &str;
@@ -68,65 +73,32 @@ impl EmbeddingProvider for LexicalEmbeddingProvider {
     }
 }
 
-/// Ollama `/api/embed` or OpenAI-compatible `/v1/embeddings`. Never downloads models.
+/// Ollama `/api/embed` or OpenAI-compatible `/v1/embeddings`.
+/// Does not download models; may auto-start `ollama serve` via [`ensure_running`].
 #[derive(Debug, Clone)]
 pub struct OllamaEmbeddingProvider {
     pub base: String,
     pub model: String,
+    pub keep_alive: String,
 }
 
 impl OllamaEmbeddingProvider {
     pub fn new(model: impl Into<String>) -> Self {
         Self {
-            base: std::env::var("OLLAMA_HOST")
-                .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
-                .trim_end_matches('/')
-                .to_string(),
+            base: ollama_base(),
             model: model.into(),
+            keep_alive: keep_alive_value(None),
         }
     }
 
-    /// List local tags that look like embedding models (name heuristics only).
+    pub fn with_keep_alive(mut self, keep_alive: impl Into<String>) -> Self {
+        self.keep_alive = keep_alive.into();
+        self
+    }
+
+    /// List local tags that look like embedding models (ensures API when possible).
     pub fn list_embedding_models() -> Vec<String> {
-        let base = std::env::var("OLLAMA_HOST")
-            .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
-            .trim_end_matches('/')
-            .to_string();
-        let url = format!("{base}/api/tags");
-        let Ok(resp) = ureq::get(&url).set("Accept", "application/json").call() else {
-            return vec![];
-        };
-        let Ok(text) = resp.into_string() else {
-            return vec![];
-        };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return vec![];
-        };
-        let mut out = Vec::new();
-        if let Some(arr) = v.get("models").and_then(|m| m.as_array()) {
-            for m in arr {
-                let name = m
-                    .get("name")
-                    .or_else(|| m.get("model"))
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("");
-                if name.is_empty() {
-                    continue;
-                }
-                let l = name.to_ascii_lowercase();
-                if l.contains("embed")
-                    || l.contains("bge")
-                    || l.contains("nomic")
-                    || l.contains("e5-")
-                    || l.contains("minilm")
-                {
-                    out.push(name.to_string());
-                }
-            }
-        }
-        out.sort();
-        out.dedup();
-        out
+        super::ollama::list_embedding_models()
     }
 
     pub fn auto_model(preferred: Option<&str>) -> Option<String> {
@@ -137,11 +109,13 @@ impl OllamaEmbeddingProvider {
     }
 
     fn embed_api_embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        let _ = ensure_running();
         let url = format!("{}/api/embed", self.base);
-        let body = serde_json::json!({ "model": self.model, "input": texts });
+        let body = embed_request_body(&self.model, texts, &self.keep_alive);
         let payload = serde_json::to_string(&body).map_err(|e| e.to_string())?;
         let resp = ureq::post(&url)
             .set("Content-Type", "application/json")
+            .timeout(Duration::from_secs(60))
             .send_string(&payload)
             .map_err(|e| format!("ollama embed: {e}"))?;
         let text = resp
@@ -161,6 +135,7 @@ impl OllamaEmbeddingProvider {
         let payload = serde_json::to_string(&body).map_err(|e| e.to_string())?;
         let resp = ureq::post(&url)
             .set("Content-Type", "application/json")
+            .timeout(Duration::from_secs(60))
             .send_string(&payload)
             .map_err(|e| format!("ollama v1 embeddings: {e}"))?;
         let text = resp
@@ -244,14 +219,31 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// Prefer Ollama when a model is available; otherwise lexical.
+#[allow(dead_code)]
 pub fn select_provider(prefs_model: Option<&str>) -> Box<dyn EmbeddingProvider> {
-    if let Some(model) = OllamaEmbeddingProvider::auto_model(prefs_model) {
-        // Probe with a tiny embed; on failure fall back.
-        let p = OllamaEmbeddingProvider::new(model);
-        if p.embed(&[String::from("ping")]).is_ok() {
-            return Box::new(p);
+    select_provider_with_keep_alive(prefs_model, None)
+}
+
+pub fn select_provider_with_keep_alive(
+    prefs_model: Option<&str>,
+    keep_alive: Option<&str>,
+) -> Box<dyn EmbeddingProvider> {
+    let ensure = ensure_running();
+    if ensure.running {
+        if let Some(model) = prefs_model
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| list_embedding_models_http(&ensure.base).into_iter().next())
+        {
+            let ka = keep_alive_value(keep_alive);
+            let p = OllamaEmbeddingProvider::new(model).with_keep_alive(ka);
+            if p.embed(&[String::from("ping")]).is_ok() {
+                return Box::new(p);
+            }
         }
     }
+    let _ = DEFAULT_KEEP_ALIVE;
     Box::new(LexicalEmbeddingProvider::new())
 }
 
@@ -266,5 +258,11 @@ mod tests {
         let c = LexicalEmbeddingProvider::embed_one("打开 GitHub");
         assert!(cosine(&a, &b) > cosine(&a, &c));
         assert!(cosine(&a, &b) > 0.2);
+    }
+
+    #[test]
+    fn keep_alive_default_is_30m() {
+        assert_eq!(keep_alive_value(None), "30m");
+        assert_eq!(keep_alive_value(Some("45m")), "45m");
     }
 }

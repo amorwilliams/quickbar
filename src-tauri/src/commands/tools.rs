@@ -99,13 +99,46 @@ pub(crate) async fn get_semantic_settings(
 }
 
 #[tauri::command]
+pub(crate) async fn refresh_semantic_settings(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::SemanticSettingsView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.refresh_semantic_settings())).await
+}
+
+#[tauri::command]
 pub(crate) async fn set_semantic_settings(
     state: State<'_, Arc<AppState>>,
     enabled: Option<bool>,
     embedding_model: Option<String>,
+    embedding_keep_alive: Option<String>,
 ) -> Result<core::SemanticSettingsView, String> {
     let daemon = state.daemon.clone();
-    blocking(move || daemon.set_semantic_settings(enabled, embedding_model)).await
+    blocking(move || daemon.set_semantic_settings(enabled, embedding_model, embedding_keep_alive))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn pull_embedding_model(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    model: String,
+) -> Result<crate::core::suggest::OllamaPullResult, String> {
+    let daemon = state.daemon.clone();
+    let _ = app.emit(
+        "ollama-pull-progress",
+        serde_json::json!({ "phase": "start", "model": model }),
+    );
+    let result = blocking(move || daemon.pull_embedding_model(&model)).await?;
+    let _ = app.emit(
+        "ollama-pull-progress",
+        serde_json::json!({
+            "phase": if result.ok { "done" } else { "error" },
+            "model": result.model,
+            "ok": result.ok,
+        }),
+    );
+    Ok(result)
 }
 
 #[tauri::command]

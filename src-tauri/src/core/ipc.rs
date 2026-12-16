@@ -185,6 +185,9 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
         }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
+        "refresh_semantic_settings" | "semantic_settings_refresh" => {
+            ser(daemon.refresh_semantic_settings())
+        }
         "set_semantic_settings" | "semantic_settings_set" => {
             let enabled = params.get("enabled").and_then(|v| v.as_bool());
             let embedding_model = params
@@ -192,7 +195,19 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .or_else(|| params.get("embedding_model"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            ser(daemon.set_semantic_settings(enabled, embedding_model)?)
+            let embedding_keep_alive = params
+                .get("embeddingKeepAlive")
+                .or_else(|| params.get("embedding_keep_alive"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.set_semantic_settings(enabled, embedding_model, embedding_keep_alive)?)
+        }
+        "pull_embedding_model" | "ollama_pull_embedding" => {
+            let model = params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.pull_embedding_model(model)?)
         }
         "status" => {
             let tool = params

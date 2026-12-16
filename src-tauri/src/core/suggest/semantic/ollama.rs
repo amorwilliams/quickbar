@@ -1,0 +1,679 @@
+//! Ollama process ensure, embedding model list/pull, and HTTP helpers.
+//!
+//! Never downloads models unless the user explicitly pulls. Never kills an
+//! existing Ollama process — only detached `ollama serve` when the API is down.
+
+use crate::core::logging;
+use crate::core::platform::enriched_path;
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::json;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Default model stay-loaded duration for `/api/embed` (avoids 5m unload thrash).
+pub const DEFAULT_KEEP_ALIVE: &str = "30m";
+pub const RECOMMENDED_QWEN: &str = "qwen3-embedding:0.6b";
+pub const RECOMMENDED_BGE: &str = "bge-m3";
+const READY_TIMEOUT: Duration = Duration::from_secs(5);
+const READY_POLL: Duration = Duration::from_millis(200);
+
+static ENSURE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static SPAWNING: AtomicBool = AtomicBool::new(false);
+static LAST_AUTO_START: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn ensure_lock() -> &'static Mutex<()> {
+    ENSURE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendedEmbeddingModel {
+    pub id: String,
+    pub label: String,
+    pub size_hint: String,
+}
+
+pub fn recommended_models() -> Vec<RecommendedEmbeddingModel> {
+    vec![
+        RecommendedEmbeddingModel {
+            id: RECOMMENDED_QWEN.into(),
+            label: "Qwen3 Embedding 0.6B（推荐）".into(),
+            size_hint: "约 639MB".into(),
+        },
+        RecommendedEmbeddingModel {
+            id: RECOMMENDED_BGE.into(),
+            label: "BGE-M3".into(),
+            size_hint: "约 1.2GB".into(),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaEnsureResult {
+    pub running: bool,
+    pub binary_found: bool,
+    pub auto_started: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaPullResult {
+    pub ok: bool,
+    pub model: String,
+    pub log: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Resolve Ollama HTTP base (`OLLAMA_HOST` / test override).
+pub fn ollama_base() -> String {
+    if let Ok(v) = std::env::var("QUICKBAR_OLLAMA_BASE") {
+        let t = v.trim().trim_end_matches('/');
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    std::env::var("OLLAMA_HOST")
+        .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
+        .trim()
+        .trim_end_matches('/')
+        .to_string()
+}
+
+pub fn keep_alive_value(prefs_override: Option<&str>) -> String {
+    if let Some(v) = prefs_override.map(str::trim).filter(|s| !s.is_empty()) {
+        return v.to_string();
+    }
+    if let Ok(v) = std::env::var("QUICKBAR_OLLAMA_KEEP_ALIVE") {
+        let t = v.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    DEFAULT_KEEP_ALIVE.into()
+}
+
+/// Reject shell metacharacters / path traversal; allow `name:tag` and org/name.
+pub fn validate_model_name(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("模型名不能为空".into());
+    }
+    if s.len() > 128 {
+        return Err("模型名过长".into());
+    }
+    if s.starts_with('-') || s.contains("..") {
+        return Err("非法模型名".into());
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'))
+    {
+        return Err("模型名含非法字符".into());
+    }
+    Ok(s.to_string())
+}
+
+fn auto_spawn_enabled() -> bool {
+    // Lib unit tests default off so lexical tests never detach-spawn a real serve.
+    #[cfg(test)]
+    {
+        return std::env::var("QUICKBAR_OLLAMA_AUTOSTART")
+            .map(|v| v != "0" && !v.is_empty())
+            .unwrap_or(false);
+    }
+    #[cfg(not(test))]
+    {
+        std::env::var("QUICKBAR_OLLAMA_AUTOSTART")
+            .map(|v| v != "0")
+            .unwrap_or(true)
+    }
+}
+
+pub fn find_ollama_bin() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("QUICKBAR_OLLAMA_BIN") {
+        let t = p.trim();
+        if t.is_empty() || t.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let pb = PathBuf::from(t);
+        // Explicit override: do not fall through to PATH if missing.
+        return pb.is_file().then_some(pb);
+    }
+    which_in_enriched("ollama")
+}
+
+fn which_in_enriched(name: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let sep = ';';
+    #[cfg(not(target_os = "windows"))]
+    let sep = ':';
+    for dir in enriched_path().split(sep) {
+        if dir.is_empty() {
+            continue;
+        }
+        let cand = PathBuf::from(dir).join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let exe = PathBuf::from(dir).join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+pub fn probe_reachable(base: &str) -> bool {
+    let url = format!("{}/api/tags", base.trim_end_matches('/'));
+    ureq::get(&url)
+        .set("Accept", "application/json")
+        .timeout(Duration::from_secs(1))
+        .call()
+        .is_ok()
+}
+
+fn ollama_log_path() -> PathBuf {
+    crate::core::logging::logs_dir().join("ollama.log")
+}
+
+fn append_ollama_log(line: &str) {
+    let path = ollama_log_path();
+    let _ = fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EnsureOpts {
+    pub base: Option<String>,
+    /// `None` → discover via PATH; `Some(None)` → force missing; `Some(Some(path))` → use path.
+    pub bin_override: Option<Option<PathBuf>>,
+    /// `None` → follow [`auto_spawn_enabled`]; `Some(false)` never spawn.
+    pub allow_spawn: Option<bool>,
+}
+
+impl Default for EnsureOpts {
+    fn default() -> Self {
+        Self {
+            base: None,
+            bin_override: None,
+            allow_spawn: None,
+        }
+    }
+}
+
+/// Ensure Ollama HTTP API is up; optionally detached-spawn `ollama serve` once.
+pub fn ensure_running() -> OllamaEnsureResult {
+    ensure_running_with(EnsureOpts::default())
+}
+
+pub fn ensure_running_with(opts: EnsureOpts) -> OllamaEnsureResult {
+    let _guard = ensure_lock().lock();
+    let base = opts.base.unwrap_or_else(ollama_base);
+    let binary = match opts.bin_override {
+        Some(v) => v,
+        None => find_ollama_bin(),
+    };
+    let binary_found = binary.is_some();
+    let allow_spawn = opts.allow_spawn.unwrap_or_else(auto_spawn_enabled);
+
+    if probe_reachable(&base) {
+        return OllamaEnsureResult {
+            running: true,
+            binary_found,
+            auto_started: false,
+            detail: Some("Ollama 服务已在运行".into()),
+            base,
+        };
+    }
+
+    // Avoid rapid re-spawn storms (single-flight + cooldown).
+    if let Some(t) = *LAST_AUTO_START.lock() {
+        if t.elapsed() < Duration::from_secs(8) && SPAWNING.load(Ordering::SeqCst) {
+            let ready = wait_until_ready(&base, READY_TIMEOUT);
+            return OllamaEnsureResult {
+                running: ready,
+                binary_found,
+                auto_started: true,
+                detail: Some(if ready {
+                    "正在等待刚拉起的 Ollama…".into()
+                } else {
+                    "Ollama 启动中，尚未就绪".into()
+                }),
+                base,
+            };
+        }
+    }
+
+    let Some(bin) = binary else {
+        return OllamaEnsureResult {
+            running: false,
+            binary_found: false,
+            auto_started: false,
+            detail: Some("未找到 ollama 二进制（已查 enriched PATH）；将使用 lexical fallback".into()),
+            base,
+        };
+    };
+
+    if !allow_spawn {
+        return OllamaEnsureResult {
+            running: false,
+            binary_found: true,
+            auto_started: false,
+            detail: Some("Ollama 未运行（自动拉起已禁用）；将使用 lexical fallback".into()),
+            base,
+        };
+    }
+
+    match spawn_serve(&bin) {
+        Ok(()) => {
+            *LAST_AUTO_START.lock() = Some(Instant::now());
+            let ready = wait_until_ready(&base, READY_TIMEOUT);
+            logging::info(
+                "ollama_ensure",
+                json!({
+                    "auto_started": true,
+                    "ready": ready,
+                    "bin": bin.display().to_string(),
+                }),
+            );
+            OllamaEnsureResult {
+                running: ready,
+                binary_found: true,
+                auto_started: true,
+                detail: Some(if ready {
+                    "已自动拉起 Ollama 服务".into()
+                } else {
+                    format!(
+                        "已尝试拉起 Ollama（日志 {}），但仍未就绪；将使用 lexical fallback",
+                        ollama_log_path().display()
+                    )
+                }),
+                base,
+            }
+        }
+        Err(e) => {
+            logging::warn("ollama_ensure_failed", json!({ "error": e }));
+            OllamaEnsureResult {
+                running: false,
+                binary_found: true,
+                auto_started: false,
+                detail: Some(format!("拉起 Ollama 失败：{e}；将使用 lexical fallback")),
+                base,
+            }
+        }
+    }
+}
+
+fn spawn_serve(bin: &Path) -> Result<(), String> {
+    if SPAWNING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let log_path = ollama_log_path();
+    let _ = fs::create_dir_all(log_path.parent().unwrap_or(Path::new(".")));
+    append_ollama_log(&format!(
+        "---- spawn ollama serve {} ----",
+        chrono_stamp()
+    ));
+    let log_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("open ollama.log: {e}"))?;
+    let log_err = log_file
+        .try_clone()
+        .map_err(|e| format!("clone ollama.log: {e}"))?;
+
+    let mut cmd = Command::new(bin);
+    cmd.arg("serve")
+        .env("PATH", enriched_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(log_err));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Detach from controlling terminal / process group so we never reap/kill it.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+
+    match cmd.spawn() {
+        Ok(_child) => {
+            // Intentionally leak/drop without kill — leave Ollama running.
+            SPAWNING.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+        Err(e) => {
+            SPAWNING.store(false, Ordering::SeqCst);
+            Err(format!("spawn ollama serve: {e}"))
+        }
+    }
+}
+
+fn wait_until_ready(base: &str, timeout: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if probe_reachable(base) {
+            return true;
+        }
+        thread::sleep(READY_POLL);
+    }
+    probe_reachable(base)
+}
+
+fn chrono_stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Parse `/api/tags` JSON and keep embedding-looking model names.
+pub fn filter_embedding_model_names(tags_json: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(arr) = tags_json.get("models").and_then(|m| m.as_array()) {
+        for m in arr {
+            let name = m
+                .get("name")
+                .or_else(|| m.get("model"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            if is_embedding_model_name(name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn is_embedding_model_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.contains("embed")
+        || l.contains("bge")
+        || l.contains("nomic")
+        || l.contains("e5-")
+        || l.contains("minilm")
+}
+
+pub fn list_embedding_models_http(base: &str) -> Vec<String> {
+    let url = format!("{}/api/tags", base.trim_end_matches('/'));
+    let Ok(resp) = ureq::get(&url)
+        .set("Accept", "application/json")
+        .timeout(Duration::from_secs(2))
+        .call()
+    else {
+        return vec![];
+    };
+    let Ok(text) = resp.into_string() else {
+        return vec![];
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return vec![];
+    };
+    filter_embedding_model_names(&v)
+}
+
+pub fn list_embedding_models() -> Vec<String> {
+    let ensure = ensure_running();
+    if !ensure.running {
+        return vec![];
+    }
+    list_embedding_models_http(&ensure.base)
+}
+
+/// Build `ollama pull <model>` argv (tests / dry-run).
+pub fn pull_argv(bin: &Path, model: &str) -> Result<Vec<String>, String> {
+    let m = validate_model_name(model)?;
+    Ok(vec![
+        bin.display().to_string(),
+        "pull".into(),
+        m,
+    ])
+}
+
+/// Run `ollama pull` after ensure; optional line callback for UI progress.
+pub fn pull_model(
+    model: &str,
+    mut on_line: Option<&mut dyn FnMut(&str)>,
+) -> Result<OllamaPullResult, String> {
+    let model = validate_model_name(model)?;
+    let ensure = ensure_running();
+    if !ensure.running {
+        return Ok(OllamaPullResult {
+            ok: false,
+            model: model.clone(),
+            log: ensure.detail.clone().unwrap_or_default(),
+            error: Some(
+                ensure
+                    .detail
+                    .unwrap_or_else(|| "Ollama 不可用，无法下载模型".into()),
+            ),
+        });
+    }
+    let Some(bin) = find_ollama_bin() else {
+        return Ok(OllamaPullResult {
+            ok: false,
+            model,
+            log: String::new(),
+            error: Some("未找到 ollama 二进制".into()),
+        });
+    };
+    let argv = pull_argv(&bin, &model)?;
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .env("PATH", enriched_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("spawn ollama pull: {e}"))?;
+
+    let mut log = String::new();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    // Read stderr in a thread so pipes don't deadlock.
+    let err_handle = stderr.map(|err| {
+        thread::spawn(move || drain_pull_stream(err, true))
+    });
+    if let Some(out) = stdout {
+        let chunk = drain_pull_stream(out, false);
+        for line in chunk.lines() {
+            if let Some(cb) = on_line.as_mut() {
+                cb(line);
+            }
+        }
+        log.push_str(&chunk);
+    }
+    if let Some(h) = err_handle {
+        if let Ok(err_log) = h.join() {
+            for line in err_log.lines() {
+                if let Some(cb) = on_line.as_mut() {
+                    cb(line);
+                }
+            }
+            log.push_str(&err_log);
+        }
+    }
+
+    let status = child.wait().map_err(|e| format!("wait ollama pull: {e}"))?;
+    if status.success() {
+        Ok(OllamaPullResult {
+            ok: true,
+            model,
+            log,
+            error: None,
+        })
+    } else {
+        Ok(OllamaPullResult {
+            ok: false,
+            model,
+            log: log.clone(),
+            error: Some(format!(
+                "ollama pull 失败（exit {:?}）",
+                status.code()
+            )),
+        })
+    }
+}
+
+fn drain_pull_stream(stream: impl Read, is_err: bool) -> String {
+    let mut log = String::new();
+    let reader = BufReader::new(stream);
+    for line in reader.lines().flatten() {
+        let prefix = if is_err { "[err] " } else { "" };
+        let row = format!("{prefix}{line}");
+        append_ollama_log(&row);
+        log.push_str(&row);
+        log.push('\n');
+    }
+    log
+}
+
+/// Build `/api/embed` JSON body including keep_alive.
+pub fn embed_request_body(model: &str, texts: &[String], keep_alive: &str) -> serde_json::Value {
+    json!({
+        "model": model,
+        "input": texts,
+        "keep_alive": keep_alive,
+    })
+}
+
+/// Light warmup: ensure + embed ping (never downloads).
+pub fn warmup_embedding(model: Option<&str>, keep_alive: &str) -> Result<String, String> {
+    let ensure = ensure_running();
+    if !ensure.running {
+        return Err(ensure
+            .detail
+            .unwrap_or_else(|| "Ollama 不可用".into()));
+    }
+    let models = list_embedding_models_http(&ensure.base);
+    let chosen = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| models.first().cloned())
+        .ok_or_else(|| "无可用 embedding 模型".to_string())?;
+    let body = embed_request_body(&chosen, &[String::from("ping")], keep_alive);
+    let url = format!("{}/api/embed", ensure.base);
+    let payload = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+    let resp = ureq::post(&url)
+        .set("Content-Type", "application/json")
+        .timeout(Duration::from_secs(60))
+        .send_string(&payload)
+        .map_err(|e| format!("warmup embed: {e}"))?;
+    let _ = resp.into_string();
+    logging::info(
+        "ollama_warmup",
+        json!({ "model": chosen, "keep_alive": keep_alive }),
+    );
+    Ok(chosen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_model_rejects_injection() {
+        assert!(validate_model_name("qwen3-embedding:0.6b").is_ok());
+        assert!(validate_model_name("bge-m3").is_ok());
+        assert!(validate_model_name("nomic-ai/nomic-embed-text").is_ok());
+        assert!(validate_model_name("bad;rm -rf").is_err());
+        assert!(validate_model_name("x && reboot").is_err());
+        assert!(validate_model_name("../etc/passwd").is_err());
+        assert!(validate_model_name("").is_err());
+        assert!(validate_model_name(&"a".repeat(200)).is_err());
+    }
+
+    #[test]
+    fn filter_keeps_embedding_names() {
+        let v = json!({
+            "models": [
+                {"name": "qwen3-embedding:0.6b"},
+                {"name": "llama3.2:latest"},
+                {"name": "bge-m3"},
+                {"name": "nomic-embed-text"},
+                {"name": "d3"},
+            ]
+        });
+        let names = filter_embedding_model_names(&v);
+        assert_eq!(
+            names,
+            vec![
+                "bge-m3".to_string(),
+                "nomic-embed-text".to_string(),
+                "qwen3-embedding:0.6b".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn embed_body_includes_keep_alive() {
+        let body = embed_request_body("bge-m3", &[String::from("ping")], "30m");
+        assert_eq!(body["keep_alive"], "30m");
+        assert_eq!(body["model"], "bge-m3");
+        assert_eq!(body["input"][0], "ping");
+    }
+
+    #[test]
+    fn pull_argv_safe() {
+        let bin = PathBuf::from("/usr/local/bin/ollama");
+        let argv = pull_argv(&bin, "qwen3-embedding:0.6b").unwrap();
+        assert_eq!(argv, vec!["/usr/local/bin/ollama", "pull", "qwen3-embedding:0.6b"]);
+        assert!(pull_argv(&bin, "x;y").is_err());
+    }
+
+    #[test]
+    fn ensure_when_unreachable_without_bin_falls_back() {
+        let r = ensure_running_with(EnsureOpts {
+            base: Some("http://127.0.0.1:1".into()),
+            bin_override: Some(None),
+            allow_spawn: Some(true),
+        });
+        assert!(!r.running);
+        assert!(!r.binary_found);
+        assert!(!r.auto_started);
+    }
+
+    #[test]
+    fn ensure_skips_spawn_when_autostart_disabled() {
+        let r = ensure_running_with(EnsureOpts {
+            base: Some("http://127.0.0.1:1".into()),
+            bin_override: Some(Some(PathBuf::from("/usr/local/bin/ollama"))),
+            allow_spawn: Some(false),
+        });
+        assert!(!r.running);
+        assert!(r.binary_found);
+        assert!(!r.auto_started);
+    }
+}

@@ -372,10 +372,25 @@ impl Daemon {
         crate::core::suggest::semantic_settings_view(&Prefs::load())
     }
 
+    /// Re-detect: ensure Ollama + refresh lists (and light warmup when possible).
+    pub fn refresh_semantic_settings(&self) -> crate::core::SemanticSettingsView {
+        let prefs = Prefs::load();
+        let view = crate::core::suggest::semantic_settings_view_ensuring(&prefs, true);
+        if view.enabled && view.provider == "ollama" && !view.resolved_model.is_empty() {
+            let model = view.resolved_model.clone();
+            let ka = view.keep_alive.clone();
+            std::thread::spawn(move || {
+                let _ = crate::core::suggest::warmup_embedding(Some(&model), &ka);
+            });
+        }
+        view
+    }
+
     pub fn set_semantic_settings(
         &self,
         enabled: Option<bool>,
         embedding_model: Option<String>,
+        embedding_keep_alive: Option<String>,
     ) -> Result<crate::core::SemanticSettingsView, String> {
         let mut prefs = Prefs::load();
         if let Some(on) = enabled {
@@ -383,7 +398,16 @@ impl Daemon {
         }
         if let Some(model) = embedding_model {
             let trimmed = model.trim().to_string();
-            prefs.embedding_model = if trimmed.is_empty() {
+            if trimmed.is_empty() {
+                prefs.embedding_model = None;
+            } else {
+                let validated = crate::core::suggest::validate_model_name(&trimmed)?;
+                prefs.embedding_model = Some(validated);
+            }
+        }
+        if let Some(ka) = embedding_keep_alive {
+            let trimmed = ka.trim().to_string();
+            prefs.embedding_keep_alive = if trimmed.is_empty() {
                 None
             } else {
                 Some(trimmed)
@@ -391,7 +415,48 @@ impl Daemon {
         }
         prefs.save().map_err(|e| e.to_string())?;
         self.semantic_index.write().invalidate();
-        Ok(crate::core::suggest::semantic_settings_view(&prefs))
+        Ok(self.refresh_semantic_settings())
+    }
+
+    pub fn pull_embedding_model(
+        &self,
+        model: &str,
+    ) -> Result<crate::core::suggest::OllamaPullResult, String> {
+        let result = crate::core::suggest::pull_model(model, None)?;
+        if result.ok {
+            let mut prefs = Prefs::load();
+            if prefs.embedding_model.as_deref().unwrap_or("").is_empty() {
+                prefs.embedding_model = Some(result.model.clone());
+                let _ = prefs.save();
+            }
+            self.semantic_index.write().invalidate();
+        }
+        Ok(result)
+    }
+
+    /// Fire-and-forget warmup after daemon boot (does not download models).
+    pub fn schedule_semantic_warmup(&self) {
+        let prefs = Prefs::load();
+        if !crate::core::suggest::semantic_rerank_enabled(&prefs) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let ensure = crate::core::suggest::ensure_running();
+            if !ensure.running {
+                return;
+            }
+            let models = crate::core::suggest::OllamaEmbeddingProvider::list_embedding_models();
+            let model = prefs
+                .embedding_model
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| models.into_iter().next());
+            let Some(model) = model else {
+                return;
+            };
+            let ka = crate::core::suggest::ollama_keep_alive(prefs.embedding_keep_alive.as_deref());
+            let _ = crate::core::suggest::warmup_embedding(Some(&model), &ka);
+        });
     }
 
     pub fn creator_provider_context(&self) -> ProviderContext {
@@ -1044,6 +1109,7 @@ impl Daemon {
             ai_suggestions: None,
             semantic_rerank: None,
             embedding_model: None,
+            embedding_keep_alive: None,
             spotlight_opacity: None,
         };
         prefs.save().map_err(|e| e.to_string())?;

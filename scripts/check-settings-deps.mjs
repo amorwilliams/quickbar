@@ -94,6 +94,27 @@ assert(
   app.includes("AI 模型（联想与创建）") || app.includes("联想与创建"),
   "settings label covers suggest + create"
 );
+assert(app.includes('data-testid="panel-semantic-rerank"'), "semantic rerank panel");
+assert(app.includes('data-testid="semantic-status"'), "semantic status block");
+assert(app.includes('data-testid="btn-semantic-redetect"'), "semantic redetect button");
+assert(app.includes('data-testid="semantic-install-guide"') || app.includes('data-testid="semantic-models-installed"'), "semantic install/download UI");
+assert(app.includes("btn-pull-embedding-"), "embedding pull buttons");
+assert(
+  (app.includes("qwen3-embedding:0.6b") || store.includes("qwen3-embedding:0.6b")) &&
+    (app.includes("639MB") || store.includes("639MB")),
+  "recommended qwen embedding size hint"
+);
+assert(store.includes("refresh_semantic_settings") || store.includes("redetectSemantic"), "store redetect semantic");
+assert(store.includes("pull_embedding_model") || store.includes("pullEmbeddingModel"), "store pull embedding");
+assert(
+  readFileSync(join(root, "src-tauri/permissions/quickbar.toml"), "utf8").includes(
+    "pull_embedding_model"
+  ) &&
+    readFileSync(join(root, "src-tauri/permissions/quickbar.toml"), "utf8").includes(
+      "refresh_semantic_settings"
+    ),
+  "ACL pull/refresh semantic"
+);
 assert(
   app.includes("compact-select") &&
     app.includes("select-wrap") &&

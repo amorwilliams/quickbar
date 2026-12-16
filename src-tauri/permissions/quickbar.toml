@@ -24,7 +24,9 @@ commands.allow = [
   "suggestion_status",
   "list_suggestion_models",
   "get_semantic_settings",
+  "refresh_semantic_settings",
   "set_semantic_settings",
+  "pull_embedding_model",
 ]
 
 [[permission]]

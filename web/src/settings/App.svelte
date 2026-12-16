@@ -179,7 +179,7 @@
       <h2>本地语义重排</h2>
       <p class="help">
         SearchIndex 未强命中时，先用本地 embedding / lexical 向量重排已有动作（不调用 LLM）；仅低置信或「想新建工具」才走下方 AI 模型。
-        默认开启；无 Ollama embedding 时自动用零下载 lexical/拼音 fallback，不下载大模型。
+        默认开启；需要时会自动拉起本机 Ollama（不杀已有进程）；无 embedding 模型时用 lexical fallback，<strong>不会</strong>自动下载权重。
       </p>
       <label class="toggle" data-testid="semantic-rerank-toggle">
         <input
@@ -193,6 +193,39 @@
         />
         <span>启用本地语义重排（推荐）</span>
       </label>
+
+      <div class="semantic-status" data-testid="semantic-status">
+        <p class="help" data-testid="semantic-ollama-status">
+          Ollama：
+          {#if settings.ollamaRunning}
+            运行中{settings.ollamaAutoStarted ? "（已自动拉起）" : ""}
+          {:else if settings.ollamaBinaryFound}
+            未就绪
+          {:else}
+            未安装 / 未找到二进制
+          {/if}
+          · 后端 <span data-testid="semantic-provider">{settings.semanticProvider}</span>
+          {#if settings.semanticResolvedModel}
+            · 模型 <code data-testid="semantic-resolved-model">{settings.semanticResolvedModel}</code>
+          {/if}
+          · keep_alive <code>{settings.semanticKeepAlive}</code>
+        </p>
+        {#if settings.ollamaDetail}
+          <p class="help" data-testid="semantic-ollama-detail">{settings.ollamaDetail}</p>
+        {/if}
+        <div class="row">
+          <button
+            type="button"
+            class="btn"
+            data-testid="btn-semantic-redetect"
+            disabled={settings.semanticDetectBusy || settings.semanticPullBusy}
+            onclick={() => settings.redetectSemantic()}
+          >
+            {settings.semanticDetectBusy ? "检测中…" : "重新检测"}
+          </button>
+        </div>
+      </div>
+
       <div class="ai-model-row" data-testid="semantic-model-row">
         <label class="ai-model-label" for="semantic-embedding-model">Embedding 模型</label>
         <div class="select-wrap">
@@ -214,6 +247,71 @@
           </select>
         </div>
       </div>
+
+      {#if !settings.semanticModels.length || settings.semanticProvider === "lexical"}
+        <div class="semantic-guide" data-testid="semantic-install-guide">
+          <p class="help">
+            未检测到可用 embedding 模型时，可一键用 Ollama 下载推荐模型（仅在你点击后下载）：
+          </p>
+          <div class="row semantic-pull-actions">
+            {#each settings.semanticRecommended as rec}
+              <button
+                type="button"
+                class="btn"
+                data-testid={`btn-pull-embedding-${rec.id}`}
+                disabled={settings.semanticPullBusy || !settings.ollamaBinaryFound}
+                onclick={() => settings.pullEmbeddingModel(rec.id)}
+              >
+                {#if settings.modelInstalled(rec.id)}
+                  已安装 {rec.id}
+                {:else}
+                  下载 {rec.label}（{rec.sizeHint}）
+                {/if}
+              </button>
+            {/each}
+          </div>
+          <div class="row" style="margin-top: 8px; gap: 8px; flex-wrap: wrap;">
+            <input
+              class="input"
+              type="text"
+              spellcheck="false"
+              placeholder="自定义模型名，如 qwen3-embedding:0.6b"
+              data-testid="semantic-custom-model-input"
+              bind:value={settings.semanticCustomModel}
+            />
+            <button
+              type="button"
+              class="btn"
+              data-testid="btn-pull-embedding-custom"
+              disabled={settings.semanticPullBusy || !settings.semanticCustomModel.trim()}
+              onclick={() => settings.pullEmbeddingModel(settings.semanticCustomModel)}
+            >
+              下载自定义
+            </button>
+          </div>
+        </div>
+      {:else}
+        <div class="row semantic-pull-actions" data-testid="semantic-models-installed">
+          {#each settings.semanticRecommended as rec}
+            <button
+              type="button"
+              class="btn"
+              data-testid={`btn-pull-embedding-${rec.id}`}
+              disabled={settings.semanticPullBusy || settings.modelInstalled(rec.id)}
+              onclick={() => settings.pullEmbeddingModel(rec.id)}
+            >
+              {settings.modelInstalled(rec.id) ? `已安装 ${rec.id}` : `下载 ${rec.id}（${rec.sizeHint}）`}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if settings.semanticPullBusy || settings.semanticPullLog}
+        <pre class="semantic-pull-log" data-testid="semantic-pull-log">{settings.semanticPullBusy ? "下载中…" : ""}{settings.semanticPullLog}</pre>
+      {/if}
+      {#if settings.semanticPullError}
+        <p class="help" data-testid="semantic-pull-error" style="color: var(--danger);">{settings.semanticPullError}</p>
+      {/if}
       {#if settings.semanticDetail}
         <p class="help" data-testid="semantic-detail">{settings.semanticDetail}</p>
       {/if}
@@ -1229,6 +1327,32 @@
     font-size: 11px;
     color: var(--muted);
     line-height: 1.4;
+  }
+  .semantic-status {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 8px 0;
+  }
+  .semantic-guide {
+    margin-top: 8px;
+  }
+  .semantic-pull-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .semantic-pull-log {
+    margin: 8px 0 0;
+    max-height: 120px;
+    overflow: auto;
+    padding: 8px;
+    font-size: 10px;
+    line-height: 1.35;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .row {
     display: flex;

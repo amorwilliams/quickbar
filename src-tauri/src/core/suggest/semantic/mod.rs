@@ -6,10 +6,16 @@
 mod embed;
 mod index;
 mod intent;
+pub mod ollama;
 
 pub use embed::{EmbeddingProvider, LexicalEmbeddingProvider, OllamaEmbeddingProvider};
 pub use index::{SemanticHit, SemanticIndex};
 pub use intent::looks_like_create_intent;
+pub use ollama::{
+    ensure_running, pull_model, recommended_models, validate_model_name, warmup_embedding,
+    OllamaEnsureResult, OllamaPullResult, RecommendedEmbeddingModel, DEFAULT_KEEP_ALIVE,
+    RECOMMENDED_BGE, RECOMMENDED_QWEN,
+};
 
 use super::{SuggestionCandidate, SuggestionProvider, SuggestRequest};
 use crate::core::prefs::Prefs;
@@ -26,36 +32,71 @@ pub struct SemanticSettingsView {
     pub enabled: bool,
     /// Empty → auto-select Ollama embedding model or lexical fallback.
     pub embedding_model: String,
+    /// Resolved model actually used when provider is ollama (may differ from prefs when auto).
+    pub resolved_model: String,
     /// Active backend id: `ollama` | `lexical`.
     pub provider: String,
     pub available_models: Vec<String>,
+    pub recommended_models: Vec<RecommendedEmbeddingModel>,
+    pub keep_alive: String,
+    pub ollama_running: bool,
+    pub ollama_binary_found: bool,
+    pub ollama_auto_started: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ollama_detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
 
+/// Probe Ollama (optionally ensure serve) and build settings view.
 pub fn semantic_settings_view(prefs: &Prefs) -> SemanticSettingsView {
+    semantic_settings_view_ensuring(prefs, true)
+}
+
+pub fn semantic_settings_view_ensuring(prefs: &Prefs, do_ensure: bool) -> SemanticSettingsView {
     let enabled = semantic_rerank_enabled(prefs);
-    let available = OllamaEmbeddingProvider::list_embedding_models();
+    let ensure = if do_ensure {
+        ensure_running()
+    } else {
+        let base = ollama::ollama_base();
+        let running = ollama::probe_reachable(&base);
+        OllamaEnsureResult {
+            running,
+            binary_found: ollama::find_ollama_bin().is_some(),
+            auto_started: false,
+            detail: None,
+            base,
+        }
+    };
+    let available = if ensure.running {
+        ollama::list_embedding_models_http(&ensure.base)
+    } else {
+        vec![]
+    };
     let preferred = prefs
         .embedding_model
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
-    let provider = select_provider_id(preferred.as_deref());
+    let keep_alive = ollama::keep_alive_value(prefs.embedding_keep_alive.as_deref());
+    let (provider, resolved) = select_provider_status(preferred.as_deref(), &available, &ensure);
     let detail = if !enabled {
         Some("本地语义重排已关闭；弱匹配时仍可走 AI 建议。".into())
     } else if provider == "ollama" {
-        Some(format!(
-            "使用 Ollama embedding（{}）。",
-            preferred
+        Some(format!("使用 Ollama embedding（{resolved}，keep_alive={keep_alive}）。"))
+    } else if !ensure.binary_found {
+        Some("未找到 ollama；当前 lexical fallback。可安装 Ollama 后点「重新检测」。".into())
+    } else if !ensure.running {
+        Some(
+            ensure
+                .detail
                 .clone()
-                .or_else(|| available.first().cloned())
-                .unwrap_or_else(|| "auto".into())
-        ))
+                .unwrap_or_else(|| "Ollama 未就绪；当前 lexical fallback。".into()),
+        )
     } else if available.is_empty() {
         Some(
-            "Ollama 未运行或无 embedding 模型；当前使用零下载 lexical/拼音向量 fallback。可安装 bge-m3 / qwen3-embedding 后自动升级。"
+            "Ollama 已运行但无 embedding 模型；可一键下载 qwen3-embedding:0.6b（约 639MB）。"
                 .into(),
         )
     } else {
@@ -64,20 +105,40 @@ pub fn semantic_settings_view(prefs: &Prefs) -> SemanticSettingsView {
     SemanticSettingsView {
         enabled,
         embedding_model: preferred.unwrap_or_default(),
+        resolved_model: resolved,
         provider: provider.into(),
         available_models: available,
+        recommended_models: recommended_models(),
+        keep_alive,
+        ollama_running: ensure.running,
+        ollama_binary_found: ensure.binary_found,
+        ollama_auto_started: ensure.auto_started,
+        ollama_detail: ensure.detail,
         detail,
     }
 }
 
-fn select_provider_id(prefs_model: Option<&str>) -> &'static str {
-    if let Some(model) = OllamaEmbeddingProvider::auto_model(prefs_model) {
-        let p = OllamaEmbeddingProvider::new(model);
-        if EmbeddingProvider::embed(&p, &[String::from("ping")]).is_ok() {
-            return "ollama";
-        }
+fn select_provider_status(
+    prefs_model: Option<&str>,
+    available: &[String],
+    ensure: &OllamaEnsureResult,
+) -> (&'static str, String) {
+    if !ensure.running {
+        return ("lexical", String::new());
     }
-    "lexical"
+    let model = prefs_model
+        .map(|s| s.to_string())
+        .or_else(|| available.first().cloned());
+    let Some(model) = model else {
+        return ("lexical", String::new());
+    };
+    let p = OllamaEmbeddingProvider::new(model.clone())
+        .with_keep_alive(ollama::keep_alive_value(None));
+    if EmbeddingProvider::embed(&p, &[String::from("ping")]).is_ok() {
+        ("ollama", model)
+    } else {
+        ("lexical", String::new())
+    }
 }
 
 /// Minimum cosine score to treat a semantic hit as high-confidence (skip LLM).

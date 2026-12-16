@@ -6,6 +6,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 
 - **两段式联想**：SearchIndex 强命中直接用本地结果；否则先本地语义重排（Ollama embedding 可选，默认零下载 lexical/拼音向量 fallback，topK≤5）；仅低置信或自然语言新建意图才调用 Splash/pi LLM。`source: semantic` 标「本地语义」（青/蓝 token），不冒充 AI；高置信时可附带「用 AI 创建」兜底行且不自动执行。设置可开关语义重排 / 选 embedding 模型；`quickbar suggest` 走同一管线。
 - **拼音检索**：SearchIndex / 语义 lexical 改用 `pinyin` crate 全汉字表（仅 `plain` feature）；索引预计算首字母与无调全拼，覆盖自定义中文工具名/标签（不再硬编码几十个字）。
+- **Ollama 语义保活**：需要 embedding 时自动 detached `ollama serve`（日志 `logs/ollama.log`，不杀已有进程）；`/api/embed` 带 `keep_alive: 30m`；启动/重新检测后台预热；设置可检测状态、一键下载 `qwen3-embedding:0.6b`（约 639MB）/ `bge-m3`（仅用户点击，模型名校验）。
 
 - **主窗口**：居中悬浮 Spotlight（约 680 宽，高度随内容、上限约屏幕 70%）；托盘左键 / `CmdOrCtrl+Shift+Space` 切换；失焦隐藏；多显示器跟随鼠标所在屏居中。
 - **纯 Spotlight 铬**：无窗口标题栏/logo/拖动条；窗口透明无外框，仅胶囊/展开 body 有背景；高度顶部锚定向下延展；设置/向导等在 footer。
