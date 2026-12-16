@@ -109,8 +109,12 @@
     align-items: center;
     height: 44px;
     border-radius: 14px;
-    /* Near-opaque fill: slight translucency, text stays readable. */
-    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    /* Driven by --spotlight-opacity (settings); slight translucency only. */
+    background: color-mix(
+      in srgb,
+      var(--surface) calc(var(--spotlight-opacity, 0.93) * 100%),
+      transparent
+    );
     border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
     /* No outer drop-shadow: clips to a dark rectangular window frame. */
     box-shadow: none;
@@ -120,7 +124,11 @@
       box-shadow var(--dur-fast) var(--ease-out);
   }
   .search-capsule:focus-within {
-    background: color-mix(in srgb, var(--surface-2) 94%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--surface-2) calc(min(1, var(--spotlight-opacity, 0.93) + 0.02) * 100%),
+      transparent
+    );
     /* Inset-only focus — never an outer shadow that fills the window margin. */
     box-shadow:
       inset 0 0 0 1px var(--accent-border),

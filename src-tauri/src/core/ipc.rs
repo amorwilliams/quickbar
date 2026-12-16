@@ -305,6 +305,20 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             })?;
             ser(daemon.set_theme(preference)?)
         }
+        "spotlight_opacity_get" | "get_spotlight_opacity" => {
+            ser(daemon.get_spotlight_opacity())
+        }
+        "spotlight_opacity_set" | "set_spotlight_opacity" => {
+            let percent = params
+                .get("percent")
+                .or_else(|| params.get("opacity"))
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| "params.percent u8 required (55–100)".to_string())?;
+            if percent > 100 {
+                return Err("params.percent must be 0–100".into());
+            }
+            ser(daemon.set_spotlight_opacity(percent as u8)?)
+        }
         "reload" => ser(daemon.reload()?),
         "load_errors" => ser(daemon.load_errors()),
         "tooldev_validate" => {

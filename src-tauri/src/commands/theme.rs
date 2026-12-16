@@ -54,3 +54,27 @@ pub(crate) fn set_window_background(app: AppHandle, theme: String) -> Result<(),
     apply_windows_background(&app, resolved);
     Ok(())
 }
+
+/// Spotlight surface opacity percent (55–100).
+#[tauri::command]
+pub(crate) async fn get_spotlight_opacity(
+    state: State<'_, Arc<AppState>>,
+) -> Result<u8, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.get_spotlight_opacity())).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_spotlight_opacity(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    percent: u8,
+) -> Result<u8, String> {
+    let daemon = state.daemon.clone();
+    let next = blocking(move || daemon.set_spotlight_opacity(percent)).await?;
+    let _ = app.emit(
+        "spotlight-opacity-changed",
+        serde_json::json!({ "percent": next, "opacity": next }),
+    );
+    Ok(next)
+}

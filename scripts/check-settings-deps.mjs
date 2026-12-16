@@ -108,6 +108,8 @@ async function domCheck() {
           preferenceId: args?.preference || "follow_system",
         };
       }
+      if (cmd === "get_spotlight_opacity") return 93;
+      if (cmd === "set_spotlight_opacity") return Number(args?.percent) || 93;
       if (cmd === "set_window_background") return null;
       if (cmd === "get_global_shortcut") {
         return {

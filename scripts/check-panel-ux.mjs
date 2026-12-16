@@ -317,6 +317,8 @@ async function domCheck() {
       if (cmd === "get_theme") {
         return { preference: "follow_system", preferenceId: "follow_system" };
       }
+      if (cmd === "get_spotlight_opacity") return 93;
+      if (cmd === "set_spotlight_opacity") return Number(args?.percent) || 93;
       if (cmd === "set_theme") {
         return {
           preference: args?.preference || "follow_system",

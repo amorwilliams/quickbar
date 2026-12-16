@@ -71,22 +71,39 @@ assert(
 );
 assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "--bg-spotlight token");
 assert(
-  /rgba\(21,\s*23,\s*28,\s*0\.93\)/.test(read("web/src/shared/tokens.css")) &&
-    /rgba\(245,\s*246,\s*248,\s*0\.95\)/.test(read("web/src/shared/tokens.css")),
-  "spotlight body opacities 0.93 / 0.95"
+  read("web/src/shared/tokens.css").includes("--spotlight-opacity") &&
+    /rgba\(21,\s*23,\s*28,\s*var\(--spotlight-opacity\)\)/.test(
+      read("web/src/shared/tokens.css")
+    ),
+  "body fill uses --spotlight-opacity"
 );
 assert(
   read("web/src/panel/App.svelte").includes("var(--bg-spotlight"),
   "body uses --bg-spotlight"
 );
 assert(
-  /color-mix\(in srgb,\s*var\(--surface\)\s*92%/.test(
-    read("web/src/panel/components/SearchBar.svelte")
-  ) &&
-    /color-mix\(in srgb,\s*var\(--surface-2\)\s*94%/.test(
-      read("web/src/panel/components/SearchBar.svelte")
-    ),
-  "capsule surface mix ~92% / focus ~94%"
+  read("web/src/panel/components/SearchBar.svelte").includes("--spotlight-opacity"),
+  "capsule uses --spotlight-opacity"
+);
+assert(
+  read("src-tauri/src/core/prefs.rs").includes("spotlight_opacity") &&
+    read("src-tauri/src/core/prefs.rs").includes("DEFAULT_SPOTLIGHT_OPACITY"),
+  "prefs spotlight_opacity field"
+);
+assert(
+  read("src-tauri/src/commands/theme.rs").includes("get_spotlight_opacity") &&
+    read("src-tauri/src/commands/theme.rs").includes("set_spotlight_opacity") &&
+    read("src-tauri/src/commands/theme.rs").includes("spotlight-opacity-changed"),
+  "opacity get/set + event"
+);
+assert(
+  read("web/src/shared/spotlightOpacity.ts").includes("bootSpotlightOpacity") &&
+    read("web/src/panel/main.ts").includes("bootSpotlightOpacity"),
+  "panel boots spotlight opacity"
+);
+assert(
+  read("web/src/settings/App.svelte").includes('data-testid="spotlight-opacity"'),
+  "settings opacity slider"
 );
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(
@@ -208,6 +225,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 720, height: 800 } });
   const invokes = [];
   await page.addInitScript((tools) => {
+    try {
+      localStorage.setItem("quickbar.spotlightOpacity", "93");
+    } catch (_) {}
     window.__QUICKBAR_RESIZE_LOG__ = [];
     window.__QUICKBAR_ON_RESIZE_PANEL__ = (p) => {
       window.__QUICKBAR_RESIZE_LOG__.push(p);
@@ -217,21 +237,6 @@ try {
       for (const h of window.__QUICKBAR_EVENT_HANDLERS__[event] || []) {
         h({ payload });
       }
-    };
-    window.__TAURI__ = {
-      core: { invoke: async () => null },
-      event: {
-        listen: async (event, handler) => {
-          const bag = window.__QUICKBAR_EVENT_HANDLERS__;
-          bag[event] = bag[event] || [];
-          bag[event].push(handler);
-          return () => {
-            const arr = bag[event] || [];
-            const i = arr.indexOf(handler);
-            if (i >= 0) arr.splice(i, 1);
-          };
-        },
-      },
     };
     window.__QUICKBAR_MOCK_INVOKE__ = async (cmd, args) => {
       window.__QUICKBAR_INVOKES__ = window.__QUICKBAR_INVOKES__ || [];
@@ -250,6 +255,8 @@ try {
       if (cmd === "get_app_version") return "0.4.0";
       if (cmd === "get_theme")
         return { preference: "dark", preferenceId: "dark", resolved: "dark" };
+      if (cmd === "get_spotlight_opacity") return 93;
+      if (cmd === "set_spotlight_opacity") return Number(args?.percent) || 93;
       if (cmd === "get_creator_bootstrap")
         return {
           providers: [{ id: "pi", displayName: "Pi", available: false, hints: [] }],
@@ -277,6 +284,24 @@ try {
         };
       }
       return null;
+    };
+    // Wire invoke to mock immediately so bootSpotlightOpacity sees real prefs.
+    window.__TAURI__ = {
+      core: {
+        invoke: (cmd, args) => window.__QUICKBAR_MOCK_INVOKE__(cmd, args),
+      },
+      event: {
+        listen: async (event, handler) => {
+          const bag = window.__QUICKBAR_EVENT_HANDLERS__;
+          bag[event] = bag[event] || [];
+          bag[event].push(handler);
+          return () => {
+            const arr = bag[event] || [];
+            const i = arr.indexOf(handler);
+            if (i >= 0) arr.splice(i, 1);
+          };
+        },
+      },
     };
   }, mockTools);
 
@@ -501,11 +526,18 @@ try {
   });
   assert(
     surfaceAlpha.body > 0.88 && surfaceAlpha.body <= 1,
-    `body --bg-spotlight alpha ~0.93, got ${JSON.stringify(surfaceAlpha)}`
+    `body --spotlight-opacity alpha ~0.93, got ${JSON.stringify(surfaceAlpha)}`
   );
   assert(
     surfaceAlpha.cap > 0.88 && surfaceAlpha.cap <= 1,
-    `capsule surface mix alpha ~0.92, got ${JSON.stringify(surfaceAlpha)}`
+    `capsule --spotlight-opacity alpha ~0.93, got ${JSON.stringify(surfaceAlpha)}`
+  );
+  const cssOp = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--spotlight-opacity").trim()
+  );
+  assert(
+    Math.abs(Number.parseFloat(cssOp) - 0.93) < 0.02,
+    `--spotlight-opacity default ~0.93, got ${cssOp}`
   );
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();

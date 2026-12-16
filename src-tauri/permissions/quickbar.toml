@@ -60,8 +60,14 @@ commands.allow = ["get_autostart", "set_autostart"]
 
 [[permission]]
 identifier = "allow-theme"
-description = "Allows reading/setting appearance theme and syncing window background"
-commands.allow = ["get_theme", "set_theme", "set_window_background"]
+description = "Allows reading/setting appearance theme, Spotlight opacity, and syncing window background"
+commands.allow = [
+  "get_theme",
+  "set_theme",
+  "set_window_background",
+  "get_spotlight_opacity",
+  "set_spotlight_opacity",
+]
 
 [[permission]]
 identifier = "allow-updater-cmds"

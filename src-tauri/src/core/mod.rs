@@ -46,9 +46,10 @@ pub use plugin::{
     PluginRuntime, ToolPlugin, ViewEnrichment,
 };
 pub use prefs::{
-    record_usage, resolved_creator_shortcut, resolved_global_shortcut, resolved_theme_preference,
-    sort_tools, Prefs, PrefsError, ThemePreference, ThemeStatus, ToolScore,
-    DEFAULT_CREATOR_SHORTCUT, DEFAULT_GLOBAL_SHORTCUT,
+    clamp_spotlight_opacity, record_usage, resolved_creator_shortcut, resolved_global_shortcut,
+    resolved_spotlight_opacity, resolved_theme_preference, sort_tools, Prefs, PrefsError,
+    ThemePreference, ThemeStatus, ToolScore, DEFAULT_CREATOR_SHORTCUT, DEFAULT_GLOBAL_SHORTCUT,
+    DEFAULT_SPOTLIGHT_OPACITY, MAX_SPOTLIGHT_OPACITY, MIN_SPOTLIGHT_OPACITY,
 };
 pub use registry::{
     load_tools, load_tools_merged, Tool, ToolAction, ToolLoadError, ToolRegistry, ToolSource,

@@ -120,6 +120,32 @@
           </label>
         {/each}
       </div>
+      <div class="opacity-row" data-testid="spotlight-opacity-row">
+        <label class="opacity-label" for="spotlight-opacity">
+          Spotlight 不透明度
+          <strong data-testid="spotlight-opacity-value">{settings.spotlightOpacity}%</strong>
+        </label>
+        <input
+          id="spotlight-opacity"
+          class="opacity-slider"
+          type="range"
+          min="55"
+          max="100"
+          step="1"
+          value={settings.spotlightOpacity}
+          data-testid="spotlight-opacity"
+          aria-valuemin={55}
+          aria-valuemax={100}
+          aria-valuenow={settings.spotlightOpacity}
+          aria-label="Spotlight 不透明度"
+          oninput={(e) => {
+            const v = Number((e.currentTarget as HTMLInputElement).value);
+            settings.spotlightOpacity = v;
+            void settings.setSpotlightOpacityPercent(v);
+          }}
+        />
+        <p class="help opacity-help">55% 更透 · 100% 不透明；拖动即时生效并保存。</p>
+      </div>
     </section>
 
     <section class="card" data-testid="panel-ai-suggestions">
@@ -760,6 +786,27 @@
   }
   .theme-option input {
     accent-color: var(--accent);
+  }
+  .opacity-row {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .opacity-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: var(--fs-base);
+    color: var(--text);
+  }
+  .opacity-slider {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  .opacity-help {
+    margin: 0;
   }
   .settings-tab {
     border: 0;

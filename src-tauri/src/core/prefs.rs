@@ -68,6 +68,23 @@ pub struct Prefs {
     /// Spotlight AI suggestions provider: `off` (default) | `splash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_suggestions: Option<String>,
+    /// Spotlight surface opacity percent (55–100). Missing → [`DEFAULT_SPOTLIGHT_OPACITY`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotlight_opacity: Option<u8>,
+}
+
+/// Default Spotlight fill opacity (near-opaque, slight translucency).
+pub const DEFAULT_SPOTLIGHT_OPACITY: u8 = 93;
+pub const MIN_SPOTLIGHT_OPACITY: u8 = 55;
+pub const MAX_SPOTLIGHT_OPACITY: u8 = 100;
+
+/// Clamp and resolve Spotlight opacity percent (legacy / missing → default 93).
+pub fn resolved_spotlight_opacity(prefs: &Prefs) -> u8 {
+    clamp_spotlight_opacity(prefs.spotlight_opacity.unwrap_or(DEFAULT_SPOTLIGHT_OPACITY))
+}
+
+pub fn clamp_spotlight_opacity(raw: u8) -> u8 {
+    raw.clamp(MIN_SPOTLIGHT_OPACITY, MAX_SPOTLIGHT_OPACITY)
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
@@ -184,6 +201,10 @@ impl Prefs {
             preference,
             preference_id: preference.as_str().to_string(),
         }
+    }
+
+    pub fn spotlight_opacity_percent(&self) -> u8 {
+        resolved_spotlight_opacity(self)
     }
 
     pub fn path() -> PathBuf {
@@ -448,6 +469,20 @@ mod tests {
         let mut prefs = Prefs::default();
         prefs.theme = Some(ThemePreference::Light);
         assert_eq!(prefs.theme_status().preference_id, "light");
+    }
+
+    #[test]
+    fn spotlight_opacity_default_and_clamp() {
+        let prefs = Prefs::default();
+        assert_eq!(resolved_spotlight_opacity(&prefs), DEFAULT_SPOTLIGHT_OPACITY);
+        assert_eq!(clamp_spotlight_opacity(10), MIN_SPOTLIGHT_OPACITY);
+        assert_eq!(clamp_spotlight_opacity(200), MAX_SPOTLIGHT_OPACITY);
+        assert_eq!(clamp_spotlight_opacity(80), 80);
+        let mut prefs = Prefs::default();
+        prefs.spotlight_opacity = Some(40);
+        assert_eq!(resolved_spotlight_opacity(&prefs), MIN_SPOTLIGHT_OPACITY);
+        prefs.spotlight_opacity = Some(94);
+        assert_eq!(resolved_spotlight_opacity(&prefs), 94);
     }
 
     fn tool(id: &str) -> Tool {

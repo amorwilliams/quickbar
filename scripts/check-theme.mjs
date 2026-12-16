@@ -79,6 +79,16 @@ assert(
   read("README.md").includes("外观") || read("README.md").includes("主题"),
   "README should mention theme"
 );
+assert(
+  read("src-tauri/src/core/prefs.rs").includes("spotlight_opacity") &&
+    read("src-tauri/permissions/quickbar.toml").includes("get_spotlight_opacity"),
+  "spotlight_opacity prefs + ACL"
+);
+assert(
+  read("web/src/settings/App.svelte").includes('data-testid="spotlight-opacity"') &&
+    read("web/src/shared/spotlightOpacity.ts").includes("--spotlight-opacity"),
+  "settings slider + CSS var helper"
+);
 console.log("PASS theme symbols + tokens + ACL surface");
 
 const distIndex = join(root, "web/dist/index.html");
@@ -138,12 +148,20 @@ async function domCheck() {
 
   await page.addInitScript(() => {
     let pref = "follow_system";
+    let opacity = 93;
     window.__themeCalls = [];
+    window.__opacityCalls = [];
     window.__QUICKBAR_MOCK_INVOKE__ = async (cmd, args) => {
       if (cmd === "get_theme") return { preference: pref, preferenceId: pref };
       if (cmd === "set_theme") {
         pref = String(args?.preference || "follow_system");
         return { preference: pref, preferenceId: pref };
+      }
+      if (cmd === "get_spotlight_opacity") return opacity;
+      if (cmd === "set_spotlight_opacity") {
+        opacity = Math.min(100, Math.max(55, Number(args?.percent) || 93));
+        window.__opacityCalls.push(opacity);
+        return opacity;
       }
       if (cmd === "set_window_background") {
         window.__themeCalls.push(args);
@@ -245,6 +263,42 @@ async function domCheck() {
   // Settings UI: manual override + native bg sync
   await page.goto(`http://127.0.0.1:${port}/settings.html`, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="panel-appearance"]', { timeout: 10000 });
+  await page.waitForSelector('[data-testid="spotlight-opacity"]', { timeout: 10000 });
+  const opacityUi = await page.evaluate(() => {
+    const slider = document.querySelector('[data-testid="spotlight-opacity"]');
+    const label = document.querySelector('[data-testid="spotlight-opacity-value"]');
+    return {
+      value: Number(slider?.value),
+      label: label?.textContent?.trim(),
+      css: getComputedStyle(document.documentElement)
+        .getPropertyValue("--spotlight-opacity")
+        .trim(),
+    };
+  });
+  assert(opacityUi.value === 93, `default opacity slider 93, got ${opacityUi.value}`);
+  assert(opacityUi.label === "93%", `opacity label 93%, got ${opacityUi.label}`);
+  assert(
+    Math.abs(Number.parseFloat(opacityUi.css) - 0.93) < 0.02,
+    `--spotlight-opacity ~0.93, got ${opacityUi.css}`
+  );
+  await page.fill('[data-testid="spotlight-opacity"]', "80");
+  await page.waitForTimeout(80);
+  const afterOpacity = await page.evaluate(() => ({
+    value: Number(document.querySelector('[data-testid="spotlight-opacity"]')?.value),
+    label: document.querySelector('[data-testid="spotlight-opacity-value"]')?.textContent?.trim(),
+    css: getComputedStyle(document.documentElement)
+      .getPropertyValue("--spotlight-opacity")
+      .trim(),
+    saved: (window.__opacityCalls || []).at(-1),
+  }));
+  assert(afterOpacity.value === 80, `slider 80, got ${afterOpacity.value}`);
+  assert(afterOpacity.label === "80%", `label 80%, got ${afterOpacity.label}`);
+  assert(
+    Math.abs(Number.parseFloat(afterOpacity.css) - 0.8) < 0.02,
+    `css var 0.8, got ${afterOpacity.css}`
+  );
+  assert(afterOpacity.saved === 80, `set_spotlight_opacity saved 80, got ${afterOpacity.saved}`);
+
   await page.click('[data-testid="theme-light"]');
   await page.waitForTimeout(100);
   const afterLight = await page.evaluate(() => ({

@@ -6,6 +6,11 @@ import {
   type ThemePreference,
   type ResolvedTheme,
 } from "../shared/theme";
+import {
+  DEFAULT_SPOTLIGHT_OPACITY,
+  applySpotlightOpacity,
+  setSpotlightOpacity,
+} from "../shared/spotlightOpacity";
 
 export type TabId =
   | "general"
@@ -63,6 +68,7 @@ class SettingsStore {
   autostartDisabled = $state(false);
   themePreference: ThemePreference = $state("follow_system");
   themeResolved: ResolvedTheme = $state("dark");
+  spotlightOpacity = $state(DEFAULT_SPOTLIGHT_OPACITY);
   aiSuggestions = $state("off");
   aiSuggestionsDetail = $state("");
   shortcut = $state("");
@@ -259,6 +265,7 @@ class SettingsStore {
       this.refreshConfig(),
       this.refreshAutostart(),
       this.refreshTheme(),
+      this.refreshSpotlightOpacity(),
       this.refreshAiSuggestions(),
       this.refreshShortcut(),
       this.refreshDeps(),
@@ -296,6 +303,28 @@ class SettingsStore {
           ? "深色"
           : "跟随系统";
     this.setStatus(`外观已设为${label}（当前 ${result.resolved === "light" ? "浅色" : "深色"}）`);
+  }
+
+  async refreshSpotlightOpacity() {
+    try {
+      const percent = await invoke<number>("get_spotlight_opacity");
+      const n = Number(percent);
+      this.spotlightOpacity = applySpotlightOpacity(
+        Number.isFinite(n) && n > 0 ? n : DEFAULT_SPOTLIGHT_OPACITY
+      );
+    } catch {
+      this.spotlightOpacity = applySpotlightOpacity(DEFAULT_SPOTLIGHT_OPACITY);
+    }
+  }
+
+  /** Live preview while dragging; persists on input/change. */
+  async setSpotlightOpacityPercent(percent: number) {
+    try {
+      const next = await setSpotlightOpacity(percent);
+      this.spotlightOpacity = next;
+    } catch (err) {
+      this.setStatus(`设置 Spotlight 不透明度失败：${err}`, true);
+    }
   }
 
   async refreshAiSuggestions() {

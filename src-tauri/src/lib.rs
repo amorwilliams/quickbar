@@ -420,6 +420,8 @@ pub fn run() {
             commands::get_theme,
             commands::set_theme,
             commands::set_window_background,
+            commands::get_spotlight_opacity,
+            commands::set_spotlight_opacity,
             commands::get_app_version,
             commands::check_update,
             commands::install_update,

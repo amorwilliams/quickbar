@@ -19,6 +19,13 @@
           // Outer window clear; capsule/body paint CSS translucent fills.
           document.documentElement.style.background = "transparent";
           document.documentElement.dataset.spotlight = "1";
+          var op = localStorage.getItem("quickbar.spotlightOpacity");
+          var pct = op != null && op !== "" ? parseInt(op, 10) : 93;
+          if (!(pct >= 55 && pct <= 100)) pct = 93;
+          document.documentElement.style.setProperty(
+            "--spotlight-opacity",
+            String(pct / 100)
+          );
         } catch (e) {}
       })();
     </script>

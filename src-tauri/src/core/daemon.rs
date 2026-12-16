@@ -962,6 +962,7 @@ impl Daemon {
             theme: None,
             creator_shortcut: None,
             ai_suggestions: None,
+            spotlight_opacity: None,
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
@@ -1106,6 +1107,18 @@ impl Daemon {
         prefs.theme = Some(preference);
         prefs.save().map_err(|e| e.to_string())?;
         Ok(prefs.theme_status())
+    }
+
+    pub fn get_spotlight_opacity(&self) -> u8 {
+        Prefs::load().spotlight_opacity_percent()
+    }
+
+    pub fn set_spotlight_opacity(&self, percent: u8) -> Result<u8, String> {
+        let clamped = crate::core::prefs::clamp_spotlight_opacity(percent);
+        let mut prefs = Prefs::load();
+        prefs.spotlight_opacity = Some(clamped);
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(clamped)
     }
 
     pub fn reload(&self) -> Result<Vec<ToolView>, String> {
