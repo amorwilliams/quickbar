@@ -36,8 +36,17 @@ assert(
   "collapse/expand should schedule resize"
 );
 assert(
-  /setAllToolsExpanded[\s\S]*schedulePanelResize/.test(store),
-  "setAllToolsExpanded should schedule resize"
+  /setAllExpanded[\s\S]*schedulePanelResize/.test(store),
+  "setAllExpanded should schedule resize"
+);
+assert(store.includes("anyCollapsed"), "store missing anyCollapsed");
+assert(
+  store.includes("groupCollapsedMap") && /setAllExpanded[\s\S]*GROUP_COLLAPSED|setAllExpanded[\s\S]*groupCollapsedMap/.test(store),
+  "setAllExpanded should update groupCollapsedMap"
+);
+assert(
+  read("web/src/panel/components/Titlebar.svelte").includes("anyCollapsed"),
+  "titlebar should use anyCollapsed"
 );
 assert(store.includes("Math.max(140") || store.includes("Math.max(140,"), "measure floor should be ~140");
 
@@ -319,12 +328,46 @@ async function domCheck() {
       fails.push("collapse should invoke resize_panel");
     }
 
+    // Groups-only collapse: expand-all must restore tool visibility.
+    ui.setAllExpanded(true);
+    await new Promise((r) => setTimeout(r, 180));
+    for (const g of ["链接", "系统", "其他"]) {
+      ui.setGroupCollapsed(g, true);
+    }
+    await new Promise((r) => setTimeout(r, 180));
+    for (const g of ["链接", "系统", "其他"]) {
+      if (!ui.isGroupCollapsed(g)) fails.push("group should be collapsed: " + g);
+      const el = document.querySelector(`.tool-group[data-group="${g}"]`);
+      if (!el?.classList.contains("collapsed")) {
+        fails.push("group DOM missing collapsed class: " + g);
+      }
+    }
+    if (!ui.anyCollapsed()) fails.push("anyCollapsed should be true when groups collapsed");
+    const btn = document.querySelector('[data-testid="btn-expand-toggle"]');
+    if (btn && btn.getAttribute("title") !== "全部展开") {
+      fails.push("tooltip should be 全部展开 when groups collapsed, got " + btn.getAttribute("title"));
+    }
+    // Click titlebar control (same as user).
+    btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 180));
+    for (const g of ["链接", "系统", "其他"]) {
+      if (ui.isGroupCollapsed(g)) fails.push("expand-all should uncollapse group " + g);
+    }
+    const visibleAfterExpand = [...document.querySelectorAll("[data-tool-id]")].filter(
+      (el) => el.getBoundingClientRect().height > 2
+    ).length;
+    if (visibleAfterExpand < 3) {
+      fails.push("expand-all should show tools after group collapse, visible=" + visibleAfterExpand);
+    }
+    if (ui.anyCollapsed()) fails.push("anyCollapsed should be false after expand-all");
+
     ui.setAllToolsExpanded(false);
     await new Promise((r) => setTimeout(r, 180));
     const hCollapsed = ui.measurePanelHeight();
     if (!(hCollapsed <= hAfter)) {
       fails.push("all-collapse should shrink further " + hAfter + "->" + hCollapsed);
     }
+    if (!ui.anyCollapsed()) fails.push("anyCollapsed should be true after all-collapse");
     // Fit viewport to measured content: still no blank under footer.
     // (Playwright cannot resize OS window; emulate by checking layout at content height.)
     const shell = document.querySelector('[data-testid="panel-shell"]');

@@ -8,6 +8,11 @@
   }: {
     onreload: () => void;
   } = $props();
+
+  const anyCollapsed = $derived.by(() => {
+    void panel.tick;
+    return panel.anyCollapsed();
+  });
 </script>
 
 <header class="titlebar" data-tauri-drag-region data-testid="titlebar">
@@ -19,10 +24,10 @@
     <button
       class="icon-btn"
       type="button"
-      title={panel.anyToolCollapsed() ? "全部展开" : "全部收起"}
+      title={anyCollapsed ? "全部展开" : "全部收起"}
       aria-label="全部展开或收起"
       data-testid="btn-expand-toggle"
-      onclick={() => panel.setAllToolsExpanded(panel.anyToolCollapsed())}
+      onclick={() => panel.setAllExpanded(panel.anyCollapsed())}
     >
       <Icon name="chevrons-up-down" size={15} />
     </button>

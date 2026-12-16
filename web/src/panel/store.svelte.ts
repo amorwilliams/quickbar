@@ -99,15 +99,36 @@ class PanelStore {
     return this.tools.some((t) => !this.isToolExpanded(t.id));
   }
 
-  setAllToolsExpanded(expanded: boolean) {
+  /** True if any group is collapsed or any tool card is collapsed. */
+  anyCollapsed(): boolean {
+    const groups = new Set(this.tools.map((t) => toolGroupName(t)));
+    const anyGroup = [...groups].some((g) => this.isGroupCollapsed(g));
+    return anyGroup || this.anyToolCollapsed();
+  }
+
+  /** Expand/collapse all groups and tool cards together. */
+  setAllExpanded(expanded: boolean) {
     for (const t of this.tools) {
       if (expanded) delete this.toolExpandedMap[t.id];
       else this.toolExpandedMap[t.id] = false;
     }
+    const groups = new Set(this.tools.map((t) => toolGroupName(t)));
+    if (expanded) {
+      for (const g of groups) delete this.groupCollapsedMap[g];
+    } else {
+      for (const g of groups) this.groupCollapsedMap[g] = true;
+    }
     saveJsonMap(LS_TOOL_EXPANDED, this.toolExpandedMap);
+    saveJsonMap(LS_GROUP_COLLAPSED, this.groupCollapsedMap);
     this.toolExpandedMap = { ...this.toolExpandedMap };
+    this.groupCollapsedMap = { ...this.groupCollapsedMap };
     this.bump();
     this.schedulePanelResize();
+  }
+
+  /** @deprecated Prefer setAllExpanded — kept for tests/UI helpers. */
+  setAllToolsExpanded(expanded: boolean) {
+    this.setAllExpanded(expanded);
   }
 
   visibleTools(): Tool[] {
@@ -838,7 +859,10 @@ class PanelStore {
       isGroupCollapsed: (n: string) => self.isGroupCollapsed(n),
       setGroupCollapsed: (n: string, c: boolean) => self.setGroupCollapsed(n, c),
       toggleSelectedToolExpanded: () => self.toggleSelectedToolExpanded(),
-      setAllToolsExpanded: (e: boolean) => self.setAllToolsExpanded(e),
+      setAllToolsExpanded: (e: boolean) => self.setAllExpanded(e),
+      setAllExpanded: (e: boolean) => self.setAllExpanded(e),
+      anyCollapsed: () => self.anyCollapsed(),
+      anyToolCollapsed: () => self.anyToolCollapsed(),
       measurePanelHeight: () => self.measurePanelHeight(),
       applyPanelResize: () => self.applyPanelResize(),
       schedulePanelResize: () => self.schedulePanelResize(),
