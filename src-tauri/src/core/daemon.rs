@@ -22,7 +22,7 @@ use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::rotate;
 use crate::core::search::{SearchHit, SearchIndex};
 use crate::core::status::{probe_tool_status, StatusKind, ToolRuntimeStatus};
-use crate::core::suggest::SuggestGate;
+use crate::core::suggest::{SemanticIndex, SuggestGate};
 use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -51,6 +51,7 @@ pub struct Daemon {
     actions_denied: AtomicU64,
     last_action_unix: Mutex<Option<u64>>,
     suggest_gate: SuggestGate,
+    semantic_index: RwLock<SemanticIndex>,
 }
 
 #[derive(Clone, Serialize)]
@@ -187,6 +188,7 @@ impl Daemon {
             actions_denied: AtomicU64::new(0),
             last_action_unix: Mutex::new(None),
             suggest_gate: SuggestGate::new(),
+            semantic_index: RwLock::new(SemanticIndex::new()),
         }
     }
 
@@ -226,8 +228,8 @@ impl Daemon {
         query: &str,
     ) -> Result<Vec<crate::core::suggest::SuggestionCandidate>, String> {
         use crate::core::suggest::{
-            catalog_summary, is_cancelled, provider_for_target, resolved_target,
-            validate_candidates, SuggestionProvider, SuggestRequest, SuggestGate,
+            catalog_summary, provider_for_target, resolved_target, run_suggest_pipeline,
+            SuggestRequest, SuggestGate,
         };
         let q = query.trim();
         if q.is_empty() {
@@ -236,14 +238,22 @@ impl Daemon {
         }
         let prefs = Prefs::load();
         let target = resolved_target(&prefs);
-        if target.is_off() {
-            self.suggest_cancel();
-            return Ok(vec![]);
-        }
         let (tools, pinned_top) = {
             let reg = self.registry.read();
             let pinned = prefs.pinned.iter().take(8).cloned().collect::<Vec<_>>();
             (reg.tools.clone(), pinned)
+        };
+        let index_hits = {
+            let statuses: HashMap<String, ToolRuntimeStatus> = {
+                let reg = self.registry.read();
+                reg.tools
+                    .iter()
+                    .map(|t| (t.id.clone(), probe_tool_status(t)))
+                    .collect()
+            };
+            self.search_index
+                .read()
+                .search(q, 8, &prefs, &statuses)
         };
         let recent: Vec<String> = audit::tail(12)
             .unwrap_or_default()
@@ -261,9 +271,15 @@ impl Daemon {
             .collect();
         let catalog = catalog_summary(&tools, 24);
         let cache_key = format!(
-            "{}|{}",
-            target.as_storage_str(),
-            SuggestGate::cache_key(q, &catalog, &pinned_top, &recent)
+            "sem:{}|{}|{}",
+            prefs.semantic_rerank.unwrap_or(true),
+            prefs.embedding_model.as_deref().unwrap_or(""),
+            SuggestGate::cache_key(
+                &format!("{}|{}", target.as_storage_str(), q),
+                &catalog,
+                &pinned_top,
+                &recent
+            )
         );
         if let Some(hits) = self.suggest_gate.get_cached(&cache_key) {
             return Ok(hits);
@@ -275,29 +291,26 @@ impl Daemon {
             pinned_top,
             recent_actions: recent,
         };
-        let provider = match provider_for_target(&target) {
-            Ok(p) => p,
-            Err(_) => return Ok(vec![]),
+        let provider = if target.is_off() {
+            None
+        } else {
+            provider_for_target(&target).ok()
         };
-        let st = provider.status();
-        if !st.available {
-            return Ok(vec![]);
-        }
-        let raw = match provider.suggest(&req, &cancel) {
-            Ok(v) => v,
-            Err(e) => {
-                if is_cancelled(&cancel) {
-                    return Ok(vec![]);
-                }
-                // Soft-fail: don't block manual search.
-                let _ = e;
-                return Ok(vec![]);
-            }
-        };
-        if is_cancelled(&cancel) {
-            return Ok(vec![]);
-        }
-        let hits = validate_candidates(&tools, raw);
+        let mut llm_calls = 0u32;
+        let mut sem = self.semantic_index.write();
+        let hits = run_suggest_pipeline(
+            q,
+            &tools,
+            &prefs,
+            &index_hits,
+            &mut sem,
+            provider.as_deref(),
+            &req,
+            &cancel,
+            &mut llm_calls,
+        )?;
+        drop(sem);
+        let _ = llm_calls;
         self.suggest_gate.put_cached(cache_key, hits.clone());
         Ok(hits)
     }
@@ -310,7 +323,7 @@ impl Daemon {
         &self,
     ) -> crate::core::suggest::SuggestionProviderStatus {
         use crate::core::suggest::{
-            provider_for_target, resolved_target, SuggestionProvider as _, SuggestionTarget,
+            provider_for_target, resolved_target, SuggestionTarget,
         };
         let prefs = Prefs::load();
         match resolved_target(&prefs) {
@@ -353,6 +366,32 @@ impl Daemon {
         prefs.ai_suggestions = Some(stored.clone());
         prefs.save().map_err(|e| e.to_string())?;
         Ok(stored)
+    }
+
+    pub fn get_semantic_settings(&self) -> crate::core::SemanticSettingsView {
+        crate::core::suggest::semantic_settings_view(&Prefs::load())
+    }
+
+    pub fn set_semantic_settings(
+        &self,
+        enabled: Option<bool>,
+        embedding_model: Option<String>,
+    ) -> Result<crate::core::SemanticSettingsView, String> {
+        let mut prefs = Prefs::load();
+        if let Some(on) = enabled {
+            prefs.semantic_rerank = Some(on);
+        }
+        if let Some(model) = embedding_model {
+            let trimmed = model.trim().to_string();
+            prefs.embedding_model = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.semantic_index.write().invalidate();
+        Ok(crate::core::suggest::semantic_settings_view(&prefs))
     }
 
     pub fn creator_provider_context(&self) -> ProviderContext {
@@ -458,6 +497,9 @@ impl Daemon {
         {
             let mut index = self.search_index.write();
             Self::fill_search_index(&mut index, &reg.tools);
+        }
+        {
+            self.semantic_index.write().invalidate();
         }
         *self.registry.write() = reg;
         Ok(())
@@ -1000,6 +1042,8 @@ impl Daemon {
             theme: None,
             creator_shortcut: None,
             ai_suggestions: None,
+            semantic_rerank: None,
+            embedding_model: None,
             spotlight_opacity: None,
         };
         prefs.save().map_err(|e| e.to_string())?;

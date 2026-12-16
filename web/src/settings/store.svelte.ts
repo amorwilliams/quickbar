@@ -119,6 +119,11 @@ class SettingsStore {
     { id: "off", label: "关闭", kind: "off", available: true },
     { id: "splash", label: "本地 Splash（默认）", kind: "splash", available: true },
   ]);
+  semanticRerank = $state(true);
+  semanticEmbeddingModel = $state("");
+  semanticProvider = $state("lexical");
+  semanticDetail = $state("");
+  semanticModels: string[] = $state([]);
   shortcut = $state("");
   shortcutPlaceholder = $state("CommandOrControl+Shift+Space");
   shortcutStatus = $state("检测中…");
@@ -328,6 +333,7 @@ class SettingsStore {
       this.refreshTheme(),
       this.refreshSpotlightOpacity(),
       this.refreshAiSuggestions(),
+      this.refreshSemanticSettings(),
       this.refreshShortcut(),
       this.refreshDeps(),
       this.refreshToolsDirs(),
@@ -570,6 +576,68 @@ class SettingsStore {
       this.aiSuggestions = prev;
       this.setStatus(`设置 AI 建议失败：${err}`, true);
       await this.refreshAiSuggestions();
+    }
+  }
+
+  applySemanticSettings(st: {
+    enabled?: boolean;
+    embeddingModel?: string;
+    provider?: string;
+    availableModels?: string[];
+    detail?: string;
+  }) {
+    this.semanticRerank = st.enabled !== false;
+    this.semanticEmbeddingModel = st.embeddingModel || "";
+    this.semanticProvider = st.provider || "lexical";
+    this.semanticModels = Array.isArray(st.availableModels)
+      ? st.availableModels
+      : [];
+    this.semanticDetail = st.detail || "";
+  }
+
+  async refreshSemanticSettings() {
+    try {
+      const st = (await invoke("get_semantic_settings")) as {
+        enabled?: boolean;
+        embeddingModel?: string;
+        provider?: string;
+        availableModels?: string[];
+        detail?: string;
+      };
+      this.applySemanticSettings(st || {});
+    } catch {
+      this.semanticRerank = true;
+      this.semanticEmbeddingModel = "";
+      this.semanticProvider = "lexical";
+      this.semanticModels = [];
+      this.semanticDetail = "";
+    }
+  }
+
+  async setSemanticSettings( partial: {
+    enabled?: boolean;
+    embeddingModel?: string;
+  }) {
+    try {
+      const st = (await invoke("set_semantic_settings", {
+        enabled: partial.enabled,
+        embeddingModel: partial.embeddingModel,
+      })) as {
+        enabled?: boolean;
+        embeddingModel?: string;
+        provider?: string;
+        availableModels?: string[];
+        detail?: string;
+      };
+      this.applySemanticSettings(st || {});
+      this.setStatus(
+        this.semanticRerank
+          ? `本地语义：${this.semanticProvider === "ollama" ? "Ollama" : "lexical fallback"}`
+          : "已关闭本地语义重排"
+      );
+    } catch (err) {
+      this.setStatus(`设置本地语义失败：${err}`, true);
+      await this.refreshSemanticSettings();
     }
   }
 

@@ -68,6 +68,6 @@ pub use crate::plugins::splash::{list_models as list_splash_models, SplashConfig
 pub use search::{MatchKind, SearchHit, SearchIndex};
 pub use status::{probe_tool_status, ToolRuntimeStatus};
 pub use suggest::{
-    SuggestionCandidate, SuggestionModelOption, SuggestionProviderId, SuggestionProviderStatus,
-    SuggestionTarget,
+    SemanticSettingsView, SuggestionCandidate, SuggestionModelOption, SuggestionProviderId,
+    SuggestionProviderStatus, SuggestionTarget,
 };

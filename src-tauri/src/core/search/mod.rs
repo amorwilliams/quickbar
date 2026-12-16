@@ -1,7 +1,7 @@
 //! In-memory action-level SearchIndex (rebuilt on registry reload).
 //! Ranking overlays pin / usage / status at query time — no external index crate.
 
-mod pinyin;
+pub mod pinyin;
 
 use crate::core::prefs::Prefs;
 use crate::core::registry::{Tool, ToolAction};

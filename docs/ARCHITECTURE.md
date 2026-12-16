@@ -218,7 +218,8 @@ ToolPlugin（调度面；各后端实现）
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
 | `web/src/panel/` | 纯 Spotlight（折叠搜索 → 动作级结果 → 完整三 tab；无标题栏） |
 | `core/search/` | 内存 SearchIndex（YAML description/keywords/aliases；拼音首字母；pin/usage/status 查询时叠加） |
-| `core/suggest/` | SuggestionProvider（Splash HTTP 意图建议；校验 tool/action；默认关闭） |
+| `core/suggest/` | 两段式建议：SearchIndex → `semantic/`（EmbeddingProvider：Ollama 可选 + lexical fallback）→ SuggestionProvider（Splash/pi LLM；仅低置信/新建意图） |
+| `core/suggest/semantic/` | SemanticIndex + embed/intent；prefs `semantic_rerank` / `embedding_model`；结果 `source: semantic` |
 | `web/src/panel/lib/actionSearch.ts` | 前端本地兜底评分 + AI 创建启发式；正式候选走 `search_tools` |
 | `web/src/panel/lib/searchHistory.ts` | 本地查询历史（ghost 补全源） |
 | `web/src/creator/` | 创建 tab / 调试用 `creator.html` |

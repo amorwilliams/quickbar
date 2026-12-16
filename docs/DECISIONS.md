@@ -34,7 +34,7 @@
 - **设置窗口几何**：默认约 920×720、最小 640×520；尺寸/位置写入数据目录 `window_state.json`，下次打开恢复并 clamp 到当前显示器。
 - **历史重跑交互**：列表不常驻「重跑」按钮；仅选中行显示 ↵（Enter）图标；点击 / 双击 / Enter 重跑；↑/↓ 选中时滚入视口（动作结果与工具列表同理）。
 - **轻量初始态**：呼出时**只显示搜索胶囊**（无 ⌘ 提示条）；输入后展开**动作级**扁平结果（半透明 body，四角圆角 + 底 padding）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
-- **结果来源色**：ActionResults 用语义 token（`--cat-local` / `--cat-ai` / `--cat-create` / `--cat-cta` / `--cat-model`）区分本地命中、AI 建议、AI 新建、AI 创建兜底、模型动作；保留文字 badge，不只靠颜色；选中态仍用 accent focus ring。
+- **结果来源色**：ActionResults 用语义 token（`--cat-local` / `--cat-semantic` / `--cat-ai` / `--cat-create` / `--cat-cta` / `--cat-model`）区分本地命中、本地语义、AI 建议、AI 新建、AI 创建兜底、模型动作；保留文字 badge，不只靠颜色；选中态仍用 accent focus ring。
 - **创建输入边框 / running 高度**：textarea/input 未聚焦也有淡边框（`--line`）；搜索胶囊自有铬不受影响；running 的 chat-pane 按内容增高（不上拉空 flex），窗口高度贴合内容并仍受屏高约 70% 上限。
 - **细滚动条稳定宽**：结果 / 工具 / 历史 / 创建日志 / 设置用 `overflow-y: scroll` + `::-webkit-scrollbar` 6px（透明轨道、`--scrollbar-thumb`）；**禁止**在 WebKit/Chromium 上设 `scrollbar-width`/`scrollbar-color`（会强制原生亮白轨）；Firefox 仅用 `@-moz-document`；避免宽 `scrollbar-gutter`；行宽不因可否滚动而抖。
 - **切 tab 高度**：`beginTabHeightHold` + coalesced `schedulePanelResize`；loading/空态不缩小；异步只向上校准；不观察 `.spotlight-body` 自身以免反馈环。
@@ -82,6 +82,11 @@
 - 版本 **0.4.0**；本仓库推送 / tag 仍由主人执行。
 - **SearchIndex**：daemon 内存索引 + `search_tools` IPC/Tauri/CLI；Spotlight 动作候选走后端。
 - **检索建议**：ghost text + 本地历史；可选 `SuggestionProvider`（默认 off，本地 Splash）；模型只建议不执行。
+- **两段式建议管线（省钱又快）**：
+  1. **SearchIndex** 完全/前缀/高分命中 → 直接本地结果，不调模型。
+  2. **本地语义层**（`SemanticIndex` + `EmbeddingProvider`）：候选 = tool/action name·id·description·keywords·aliases（含拼音）；Ollama `/api/embed` 或 `/v1/embeddings`（可配 / 自动选 bge-m3、qwen3-embedding 等）；不可用时 **lexical char-bigram+拼音 TF–IDF 余弦**（零下载）；短 TTL 查询缓存，registry reload 失效。高置信（≈0.48，含子串重叠 boost）直接展示 `source: semantic`，不调 LLM。
+  3. **仅**低置信或「创建/帮我做/写一个/…工具」类新建意图 → 现有 `SuggestionProvider`（Splash/pi）。
+  - prefs：`semantic_rerank`（默认 true）、`embedding_model`（可选）；旧配置兼容。未来装上 embedding 模型即可自动升级，**禁止**应用擅自下载权重。
 
 ### 后续
 

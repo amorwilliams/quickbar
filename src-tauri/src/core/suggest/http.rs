@@ -105,6 +105,11 @@ impl HttpSuggestionProvider {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string()),
                 confidence: item.get("confidence").and_then(|v| v.as_f64()),
+                source: item
+                    .get("source")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .or_else(|| Some("ai".into())),
             });
         }
         Ok(out)

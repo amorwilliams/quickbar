@@ -491,6 +491,8 @@ pub fn run() {
             commands::get_ai_suggestions,
             commands::set_ai_suggestions,
             commands::list_suggestion_models,
+            commands::get_semantic_settings,
+            commands::set_semantic_settings,
             commands::suggestion_status,
             commands::get_tool_status,
             commands::run_tool_action,

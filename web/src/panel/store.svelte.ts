@@ -638,13 +638,17 @@ class PanelStore {
           label: string;
           reason?: string;
           confidence?: number;
+          source?: string;
         }>
       >("suggest_tools", { query })) as unknown;
       if (gen !== this.#suggestGen || searchGen !== this.#searchGen) return;
       if (!Array.isArray(rows)) return;
       this.aiSuggestions = rows.flatMap((r) => {
         const kind = (r.kind || "").toLowerCase();
-        const reason = r.reason || "AI 建议";
+        const src =
+          r.source === "semantic" ? ("semantic" as const) : ("ai" as const);
+        const reason =
+          r.reason || (src === "semantic" ? "本地语义" : "AI 建议");
         const score = (r.confidence || 0) * 100;
         if (kind === "create_tool") {
           const prompt = (r.label && r.label.trim()) || query;
@@ -690,30 +694,38 @@ class PanelStore {
               actionId: r.actionId,
               model,
               label,
-              key: `ai:${kind}:${r.toolId}:${r.actionId}:${model || ""}`,
-              kind: kind === "fill_args" ? "fill_args" : "ai_suggest",
+              key: `${src}:${kind}:${r.toolId}:${r.actionId}:${model || ""}`,
+              kind:
+                src === "semantic"
+                  ? "ai_suggest"
+                  : kind === "fill_args"
+                    ? "fill_args"
+                    : "ai_suggest",
               score,
               statusText: argsHint ? `${reason} · ${argsHint}` : reason,
-              statusKind: "ai",
-              source: "ai" as const,
+              statusKind: src === "semantic" ? "semantic" : "ai",
+              source: src,
               argsHint,
             } satisfies ActionMatch,
           ];
         }
         return [];
       });
+      const isSuggestRow = (m: ActionMatch) =>
+        m.source === "ai" || m.source === "semantic";
       if (!this.searchFrozen) {
         const local = collectActionMatches(this.tools, query.toLowerCase(), (id) =>
           this.isToolExpanded(id)
         );
-        // Prefer current backend list if present.
-        const base = this.actionMatchList?.filter((m) => m.source !== "ai") || local;
+        // Prefer current backend list if present; drop prior suggest rows before merge.
+        const base =
+          this.actionMatchList?.filter((m) => !isSuggestRow(m)) || local;
         this.applyActionMatches(base, {});
         this.bump();
       } else if (this.aiSuggestions.length) {
-        // Frozen: append AI rows without resetting focus.
+        // Frozen: append suggest rows without resetting focus.
         this.applyActionMatches(
-          this.actionMatchList?.filter((m) => m.source !== "ai") || null,
+          this.actionMatchList?.filter((m) => !isSuggestRow(m)) || null,
           {}
         );
         this.bump();

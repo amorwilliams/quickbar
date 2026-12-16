@@ -91,6 +91,24 @@ pub(crate) async fn list_suggestion_models(
 }
 
 #[tauri::command]
+pub(crate) async fn get_semantic_settings(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::SemanticSettingsView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.get_semantic_settings())).await
+}
+
+#[tauri::command]
+pub(crate) async fn set_semantic_settings(
+    state: State<'_, Arc<AppState>>,
+    enabled: Option<bool>,
+    embedding_model: Option<String>,
+) -> Result<core::SemanticSettingsView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.set_semantic_settings(enabled, embedding_model)).await
+}
+
+#[tauri::command]
 pub(crate) async fn get_tool_status(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,

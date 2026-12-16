@@ -175,10 +175,54 @@
       </div>
     </section>
 
+    <section class="card" data-testid="panel-semantic-rerank">
+      <h2>本地语义重排</h2>
+      <p class="help">
+        SearchIndex 未强命中时，先用本地 embedding / lexical 向量重排已有动作（不调用 LLM）；仅低置信或「想新建工具」才走下方 AI 模型。
+        默认开启；无 Ollama embedding 时自动用零下载 lexical/拼音 fallback，不下载大模型。
+      </p>
+      <label class="toggle" data-testid="semantic-rerank-toggle">
+        <input
+          type="checkbox"
+          checked={settings.semanticRerank}
+          onchange={async (e) => {
+            const on = (e.currentTarget as HTMLInputElement).checked;
+            settings.semanticRerank = on;
+            await settings.setSemanticSettings({ enabled: on });
+          }}
+        />
+        <span>启用本地语义重排（推荐）</span>
+      </label>
+      <div class="ai-model-row" data-testid="semantic-model-row">
+        <label class="ai-model-label" for="semantic-embedding-model">Embedding 模型</label>
+        <div class="select-wrap">
+          <select
+            id="semantic-embedding-model"
+            class="compact-select"
+            data-testid="semantic-embedding-select"
+            value={settings.semanticEmbeddingModel || ""}
+            onchange={async (e) => {
+              const v = (e.currentTarget as HTMLSelectElement).value;
+              settings.semanticEmbeddingModel = v;
+              await settings.setSemanticSettings({ embeddingModel: v });
+            }}
+          >
+            <option value="">自动（Ollama 有则用 / 否则 lexical）</option>
+            {#each settings.semanticModels as m}
+              <option value={m}>{m}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
+      {#if settings.semanticDetail}
+        <p class="help" data-testid="semantic-detail">{settings.semanticDetail}</p>
+      {/if}
+    </section>
+
     <section class="card" data-testid="panel-ai-suggestions">
       <h2>AI 模型</h2>
       <p class="help">
-        用于 Spotlight AI 联想（弱匹配 / 自然语言；关闭时仅本地检索）与「用 AI 创建工具」。
+        用于 Spotlight 第三段 AI 联想（语义低置信 / 自然语言新建；关闭时仍可用本地 SearchIndex + 语义重排）与「用 AI 创建工具」。
         可选本地 Splash，或 `pi --list-models` 中的模型（含 DeepSeek 等）；凭据由 pi 处理；不上传剪贴板；联想短超时不可用时静默降级。
       </p>
       <div class="ai-model-row" data-testid="ai-model-row">

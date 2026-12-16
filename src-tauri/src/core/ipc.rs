@@ -184,6 +184,16 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             ser(daemon.set_ai_suggestions(provider)?)
         }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
+        "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
+        "set_semantic_settings" | "semantic_settings_set" => {
+            let enabled = params.get("enabled").and_then(|v| v.as_bool());
+            let embedding_model = params
+                .get("embeddingModel")
+                .or_else(|| params.get("embedding_model"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.set_semantic_settings(enabled, embedding_model)?)
+        }
         "status" => {
             let tool = params
                 .get("tool")

@@ -4,6 +4,7 @@ mod catalog;
 mod gate;
 mod http;
 mod pi_cli;
+pub mod semantic;
 mod splash;
 mod target;
 
@@ -11,6 +12,10 @@ pub use catalog::{list_suggestion_models, provider_for_target};
 pub use gate::SuggestGate;
 pub use http::HttpSuggestionProvider;
 pub use pi_cli::PiSuggestionProvider;
+pub use semantic::{
+    has_strong_index_hit, looks_like_create_intent, run_suggest_pipeline, semantic_rerank_enabled,
+    semantic_settings_view, SemanticIndex, SemanticSettingsView, HIGH_CONFIDENCE,
+};
 pub use splash::SplashSuggestionProvider;
 pub use target::{SuggestionModelOption, SuggestionTarget};
 
@@ -61,6 +66,9 @@ pub struct SuggestionCandidate {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
+    /// Origin marker: `semantic` (local rerank) or `ai` (LLM SuggestionProvider).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -249,6 +257,7 @@ mod tests {
                 label: "静音".into(),
                 reason: Some("match".into()),
                 confidence: Some(0.9),
+                source: None,
             },
             SuggestionCandidate {
                 kind: "run_action".into(),
@@ -259,6 +268,7 @@ mod tests {
                 label: "x".into(),
                 reason: None,
                 confidence: None,
+                source: None,
             },
             SuggestionCandidate {
                 kind: "create_tool".into(),
@@ -269,6 +279,7 @@ mod tests {
                 label: "".into(),
                 reason: None,
                 confidence: Some(0.5),
+                source: None,
             },
         ];
         let out = validate_candidates(&tools, raw);

@@ -23,6 +23,8 @@ commands.allow = [
   "set_ai_suggestions",
   "suggestion_status",
   "list_suggestion_models",
+  "get_semantic_settings",
+  "set_semantic_settings",
 ]
 
 [[permission]]

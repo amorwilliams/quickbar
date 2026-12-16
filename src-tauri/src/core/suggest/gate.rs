@@ -103,6 +103,7 @@ mod tests {
             label: label.into(),
             reason: None,
             confidence: Some(0.9),
+            source: None,
         }
     }
 

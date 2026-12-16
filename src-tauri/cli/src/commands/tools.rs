@@ -22,7 +22,7 @@ pub fn suggest(cli: &Cli, client: &ApiClient, query: &str) -> Result<(), ApiErro
         println!("{}", pretty(&v));
     } else if let Some(arr) = v.as_array() {
         if arr.is_empty() {
-            println!("(no suggestions — enable AI suggestions / start Splash)");
+            println!("(no suggestions — weak match + semantic/LLM pipeline returned empty)");
         } else {
             for hit in arr {
                 let kind = hit.get("kind").and_then(|x| x.as_str()).unwrap_or("?");
@@ -31,10 +31,12 @@ pub fn suggest(cli: &Cli, client: &ApiClient, query: &str) -> Result<(), ApiErro
                 let action = hit.get("actionId").or_else(|| hit.get("action_id")).and_then(|x| x.as_str()).unwrap_or("");
                 let conf = hit.get("confidence").and_then(|x| x.as_f64()).unwrap_or(0.0);
                 let reason = hit.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+                let source = hit.get("source").and_then(|x| x.as_str()).unwrap_or("");
+                let src = if source.is_empty() { "" } else { &format!(" [{source}]") };
                 if tool.is_empty() {
-                    println!("[{kind}] {label}  ({conf:.2}) {reason}");
+                    println!("[{kind}]{src} {label}  ({conf:.2}) {reason}");
                 } else {
-                    println!("[{kind}] {label}  {tool}/{action}  ({conf:.2}) {reason}");
+                    println!("[{kind}]{src} {label}  {tool}/{action}  ({conf:.2}) {reason}");
                 }
             }
         }

@@ -63,8 +63,8 @@ export type ActionMatch = {
   usageScore?: number;
   statusKind?: string;
   statusText?: string;
-  /** Ranking source: SearchIndex vs AI SuggestionProvider. */
-  source?: "index" | "ai" | "local";
+  /** Ranking source: SearchIndex / local semantic / AI SuggestionProvider. */
+  source?: "index" | "ai" | "local" | "semantic";
   /** create_tool: prefill create tab (do not auto-submit). */
   createPrompt?: string;
   /** fill_args hint when runtime cannot apply structured args. */

@@ -68,6 +68,12 @@ pub struct Prefs {
     /// Spotlight AI suggestions provider: `off` (default) | `splash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_suggestions: Option<String>,
+    /// Local semantic rerank before LLM (default true when missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_rerank: Option<bool>,
+    /// Optional Ollama embedding model name (empty / missing → auto or lexical fallback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_model: Option<String>,
     /// Spotlight surface opacity percent (55–100). Missing → [`DEFAULT_SPOTLIGHT_OPACITY`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight_opacity: Option<u8>,

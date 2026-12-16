@@ -26,9 +26,12 @@
   let rootEl = $state<HTMLElement | null>(null);
 
   /** Visual/semantic category for result rows (tokens + badge text). */
-  function resultCategory(hit: ActionMatch): "local" | "ai" | "create" | "model" {
+  function resultCategory(
+    hit: ActionMatch
+  ): "local" | "ai" | "create" | "model" | "semantic" {
     if (hit.kind === "create_tool" || hit.actionId === "__create_tool__") return "create";
     if (hit.kind === "model" || (hit.actionId || "").startsWith("start:")) return "model";
+    if (hit.source === "semantic") return "semantic";
     if (hit.source === "ai" || hit.kind === "ai_suggest" || hit.kind === "fill_args") return "ai";
     return "local";
   }
@@ -41,6 +44,8 @@
         return "AI 新建";
       case "model":
         return "模型";
+      case "semantic":
+        return "本地语义";
       default:
         return null;
     }
@@ -110,7 +115,9 @@
             <span class="cat-tag" data-testid="result-cat-tag">{badge}</span>
           {/if}
           {hit.toolName || hit.toolId}
-          {#if hit.statusText && cat !== "local"}
+          {#if hit.statusText && cat !== "local" && cat !== "semantic"}
+            · {hit.statusText}
+          {:else if hit.statusText && cat === "semantic" && hit.statusText !== "本地语义"}
             · {hit.statusText}
           {/if}
         </span>
@@ -213,6 +220,10 @@
     color: var(--cat-model);
     background: var(--cat-model-soft);
   }
+  .cat-semantic .icon {
+    color: var(--cat-semantic);
+    background: var(--cat-semantic-soft);
+  }
   .cat-cta {
     border: 1px dashed var(--cat-cta-border);
   }
@@ -240,6 +251,9 @@
   }
   .cat-model .label {
     color: var(--cat-model);
+  }
+  .cat-semantic .label {
+    color: var(--cat-semantic);
   }
   .sub {
     font-size: 11px;
@@ -275,6 +289,11 @@
     color: var(--cat-model);
     background: var(--cat-model-soft);
     border-color: var(--cat-model-border);
+  }
+  .cat-semantic .cat-tag {
+    color: var(--cat-semantic);
+    background: var(--cat-semantic-soft);
+    border-color: var(--cat-semantic-border);
   }
   .dot {
     width: 7px;

@@ -14,7 +14,7 @@ pub fn list_suggestion_models() -> Vec<SuggestionModelOption> {
         label: "关闭".into(),
         kind: "off".into(),
         available: true,
-        detail: Some("仅本地 SearchIndex / ghost 补全".into()),
+        detail: Some("关闭 LLM；仍可用 SearchIndex + 本地语义重排 / ghost".into()),
         locality: None,
         group: None,
     });
