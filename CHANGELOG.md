@@ -28,6 +28,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **滚动不抖 / 展开动画**：细 6px 常驻滚动条稳住行宽；Spotlight 高度 tween + body 轻动效；历史行更紧凑、↵ 更低调。
 - **单一下拉壳 + 内边距**：Spotlight 展开面板共用一个 `.spotlight-body`；结果/工具/历史补 padding。
 - **设置工具编辑弹窗**：元数据编辑与删除确认改为居中 modal，不再列表内联展开。
+- **内置工具瘦身**：`system` / `links` / `test` 移出内置包；示例在 `tools/examples/`，本地用户工具放 `~/.quickbar/tools`；空 builtin 时 seed 正常返回。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 

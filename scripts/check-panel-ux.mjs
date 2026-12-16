@@ -171,11 +171,15 @@ assert(
     read("web/src/panel/components/Footer.svelte").includes("settings"),
   "footer missing action icons"
 );
-assert(existsSync(join(root, "tools/system/icon.svg")), "system icon.svg missing");
-assert(existsSync(join(root, "tools/links/icon.svg")), "links icon.svg missing");
-assert(existsSync(join(root, "tools/test/icon.svg")), "test icon.svg missing");
-assert(read("tools/system/tool.yaml").includes("icon.svg"), "system yaml should use icon.svg");
-assert(!read("tools/test/tool.yaml").includes("🧪"), "test yaml still has emoji icon");
+assert(existsSync(join(root, "tools/splash.svg")), "splash.svg missing");
+assert(existsSync(join(root, "tools/splash.yaml")), "splash.yaml missing");
+assert(existsSync(join(root, "tools/examples/hello-bash/tool.yaml")), "hello-bash example missing");
+assert(
+  !existsSync(join(root, "tools/system")) &&
+    !existsSync(join(root, "tools/links")) &&
+    !existsSync(join(root, "tools/test")),
+  "system/links/test should be removed from builtin tools/"
+);
 console.log("PASS web panel symbols + soft focus + scrollbar + icon system");
 
 const distIndex = join(root, "web/dist/index.html");

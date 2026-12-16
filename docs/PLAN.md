@@ -66,7 +66,7 @@ YAML 清单适合**声明式**的简单工具（上面四类）。但工具会�
 | 层 | 接入方式 | 适用 | 例子 |
 |---|---|---|---|
 | ① 声明式插件 | YAML `command` / `app` / `url`；由**声明式适配器**执行 | 一键命令、开应用、开网页 | 常用链接 |
-| ② 脚本插件 | `type: script` + 外部脚本；**ScriptRuntime** 跑 bash/node/deno（运行时 ≠ 插件） | 可编辑的本地脚本工具 | test / system / links |
+| ② 脚本插件 | `type: script` + 外部脚本；**ScriptRuntime** 跑 bash/node/deno（运行时 ≠ 插件） | 可编辑的本地脚本工具 | `tools/examples/`、`~/.quickbar/tools`（system/links/test 已移出内置） |
 | ③ 内置 Rust 插件 | 清单 `plugin: <id>`，逻辑在主程序；**in-process 适配** | 和面板关系紧密 | Splash（已落地） |
 | ④ 外部进程插件 | `plugin: <可执行文件>` + JSON 协议；**Process adapter**（未实现） | 复杂工具、独立迭代 | 以后带交互的工具 |
 

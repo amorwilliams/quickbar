@@ -51,7 +51,8 @@
 ## 4. 工具目录与 seed
 
 - 优先级（低 → 高）：**builtin &lt; `{data}/tools` &lt; `~/.quickbar/tools`（或 `QUICKBAR_USER_TOOLS`）**。
-- 默认脚本工具 **seed + hash 清单**：升级可刷新未改过的 seed 文件，**不覆盖用户修改**。
+- **`system` / `links` / `test` 已移出内置包**：示例保留在 `tools/examples/`，本地用户工具放 `~/.quickbar/tools`；内置仅 Splash。
+- Seed + hash 清单仍可用（若 bundle 含对应目录则同步到 data；空 builtin 正常返回）；**不覆盖用户修改**。
 
 ## 5. 明确不做
 

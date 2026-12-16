@@ -10,7 +10,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Default tool folder names shipped in the bundle (script tools).
+/// Tool folder names that seed will copy when present under the builtin dir.
+/// Shipped bundle no longer includes `system` / `links` / `test` (moved to
+/// `~/.quickbar/tools`; examples stay in `tools/examples/`). Missing dirs are
+/// skipped — empty or absent builtin never errors.
 pub const DEFAULT_SEED_TOOLS: &[&str] = &["test", "system", "links"];
 
 const MANIFEST_NAME: &str = ".quickbar-seed.json";
@@ -77,14 +80,13 @@ pub fn seed_default_tools(builtin_dir: &Path, data_tools_dir: &Path) -> Result<S
     let hint = data_tools_dir.join("README-defaults.txt");
     if !hint.exists() {
         let body = "\
-Quickbar 默认脚本工具（test / system / links）
-============================================
-这些目录从应用内置 resources 首次复制到此处，便于直接修改。
-未改动的 seed 文件会在内置版本升级时自动更新；你改过的文件不会被覆盖。
-删除某个目录后重启会从内置版本重新 seed。
+Quickbar 数据目录 tools/
+=======================
+system / links / test 已移出内置包：示例保留在应用内 tools/examples/，
+本地用户工具请放 ~/.quickbar/tools（最高优先级）。
+本目录可放可写副本；若内置 bundle 仍含可 seed 的工具目录，未改动的
+seed 文件会在升级时自动更新，你改过的文件不会被覆盖。
 优先级：内置 bundle < 本数据目录 < ~/.quickbar/tools
-
-更多示例（不会自动 seed）：应用内 tools/examples/hello-{bash,node,deno}/
 ";
         let _ = fs::write(&hint, body);
     }
@@ -472,7 +474,29 @@ mod tests {
     }
 
     #[test]
+    fn empty_or_missing_builtin_returns_ok() {
+        let root = std::env::temp_dir().join(format!("qb-seed-empty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("data");
+        fs::create_dir_all(&data).unwrap();
+
+        let missing = root.join("no-such-builtin");
+        let r_missing = seed_default_tools(&missing, &data).unwrap();
+        assert!(r_missing.created_dirs.is_empty());
+        assert!(r_missing.copied_files.is_empty());
+
+        let empty = root.join("empty-builtin");
+        fs::create_dir_all(&empty).unwrap();
+        let r_empty = seed_default_tools(&empty, &data).unwrap();
+        assert!(r_empty.created_dirs.is_empty());
+        assert!(r_empty.copied_files.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn seeds_missing_writes_manifest_and_is_idempotent() {
+        // Temp fixture dirs (not repo tools/); names match DEFAULT_SEED_TOOLS.
         let root = std::env::temp_dir().join(format!("qb-seed-new-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let builtin = root.join("builtin");

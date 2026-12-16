@@ -13,8 +13,8 @@ Splash 是第一个**内置 Rust 插件**；`type: script` 工具是**脚本插�
 
 | 术语 | 是什么 | 不是什么 | 例子 |
 |---|---|---|---|
-| **插件（Plugin）** | 工具能力的**声明 + 实现归属**（清单 YAML / 内置 Rust / 外置可执行文件） | 不是 bash/node/deno 本身 | Splash；`tools/test/`；未来独立 `.exe` 插件 |
-| **清单（Manifest）** | 描述 id/名称/动作/入口的 YAML（或目录下 `tool.yaml`） | 不是执行器 | `tools/splash.yaml`、`tools/test/tool.yaml` |
+| **插件（Plugin）** | 工具能力的**声明 + 实现归属**（清单 YAML / 内置 Rust / 外置可执行文件） | 不是 bash/node/deno 本身 | Splash；`tools/examples/`；`~/.quickbar/tools`；未来独立 `.exe` 插件 |
+| **清单（Manifest）** | 描述 id/名称/动作/入口的 YAML（或目录下 `tool.yaml`） | 不是执行器 | `tools/splash.yaml`、`tools/examples/*/tool.yaml` |
 | **运行时 / 适配器（Runtime / Adapter）** | host **内置**的执行与探测机制 | 不是用户安装的「工具」 | ScriptRuntime、声明式适配器、进程插件适配器 |
 | **脚本运行时** | ScriptRuntime 可调用的解释器/壳 | **不是插件** | `bash` / `node` / `deno`（YAML 字段 `runtime:`） |
 | **PluginRuntime** | 按工具匹配到哪个插件后端、统一 `run`/`probe`/`models` 的调度表 | 不是具体业务插件 | `core::plugin::PluginRuntime` |
@@ -77,7 +77,7 @@ Splash 是第一个**内置 Rust 插件**；`type: script` 工具是**脚本插�
 | 种类 | 清单怎么写 | 实现放哪 | 状态 |
 |---|---|---|---|
 | **内置 Rust 插件** | `type: builtin` + `plugin: splash` | 主程序 `plugins/splash/` | ✅ Splash |
-| **脚本插件** | `type: script` + `runtime` + `entry` | 与 YAML 同目录的 `.sh` / `.js` / `.mjs` / `.ts` | ✅ test/system/links、examples |
+| **脚本插件** | `type: script` + `runtime` + `entry` | 与 YAML 同目录的 `.sh` / `.js` / `.mjs` / `.ts` | ✅ `tools/examples/`、用户 `~/.quickbar/tools` |
 | **声明式工具** | `type: command` \| `app` \| `url` | 无独立实现文件；动作写在 YAML | ✅ |
 | **外部进程插件** | 预留 `plugin: <可执行路径或 id>` | 独立二进制，JSON Lines 协议 | ⏳ |
 
@@ -120,7 +120,7 @@ entry: ./run.mjs       # ← 插件实现（外部文件）
 | Host core | ✅ | registry、daemon/IPC、prefs、seed、icons、hotkey、updater |
 | PluginRuntime 统一调度 | ✅ | `ToolPlugin` 面：匹配后委托 run/probe/models/enrich |
 | Splash 内置插件 | ✅ | 模型发现、启停、别名、休眠、日志、配置覆盖 |
-| 脚本插件 + ScriptRuntime | ✅ | bash/node/deno；默认工具 seed 到数据目录 |
+| 脚本插件 + ScriptRuntime | ✅ | bash/node/deno；可选 seed 到数据目录（system/links/test 已移出内置包） |
 | 声明式插件 + 适配器 | ✅ | command/app/url |
 | 外部进程插件 + Process adapter | ⏳ | 协议草案见 §8 |
 | 插件安装/分发 | ⏳ | 路线图 §9 |
@@ -222,8 +222,8 @@ ToolPlugin（调度面；各后端实现）
 | `web/src/panel/lib/actionSearch.ts` | 前端本地兜底评分 + AI 创建启发式；正式候选走 `search_tools` |
 | `web/src/panel/lib/searchHistory.ts` | 本地查询历史（ghost 补全源） |
 | `web/src/creator/` | 创建 tab / 调试用 `creator.html` |
-| `tools/splash.yaml` | Splash 插件清单 |
-| `tools/{test,system,links}/` | 脚本插件（可 seed） |
+| `tools/splash.yaml` | Splash 插件清单（内置） |
+| `~/.quickbar/tools/{system,links,test}/` | 用户脚本工具（已移出内置包） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |
 | `skills/quickbar-tool-maker/` | AI 工具作者 skill（bundle 资源） |
 | `prompts/` | creator 提示词模板（bundle → `Resources/prompts/`） |

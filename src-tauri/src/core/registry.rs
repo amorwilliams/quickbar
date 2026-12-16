@@ -437,7 +437,7 @@ pub fn load_tools_merged(paths: &ToolsPaths) -> Result<ToolRegistry, RegistryErr
     }
 
     let (mut builtin, mut load_errors) = if paths.builtin_dir.is_dir() {
-        // Nested so tools/test/tool.yaml works; tools/examples/ is skipped by name.
+        // Nested so tools/<id>/tool.yaml works; tools/examples/ is skipped by name.
         load_tools_from_dir_ex(&paths.builtin_dir, true)?
     } else {
         eprintln!(
@@ -672,14 +672,15 @@ mod tests {
             "nested.yaml",
             "id: nested\nname: Nested\ntype: command\nactions: []\n",
         );
+        // Temp fixture (not repo tools/test): nested tool.yaml under a sample id dir.
         write_yaml(
-            &root.join("test"),
+            &root.join("sample"),
             "tool.yaml",
-            "id: test\nname: Test\ntype: script\nruntime: bash\nentry: ./run.sh\nactions: []\n",
+            "id: sample\nname: Sample\ntype: script\nruntime: bash\nentry: ./run.sh\nactions: []\n",
         );
         let (tools, _) = load_tools_from_dir_ex(&root, true).unwrap();
         assert!(tools.iter().any(|t| t.id == "top"));
-        assert!(tools.iter().any(|t| t.id == "test"));
+        assert!(tools.iter().any(|t| t.id == "sample"));
         assert!(!tools.iter().any(|t| t.id == "nested"));
         let _ = fs::remove_dir_all(&root);
     }

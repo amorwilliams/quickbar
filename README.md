@@ -45,12 +45,13 @@ quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
 - 设置窗口可分别打开两处目录；`quickbar doctor` 显示路径、yaml 数量与加载错误。
 - 首次创建家目录 tools 时会写入 `README.txt`（若已存在则不覆盖）。
 
-内置默认脚本工具（目录形式）：`tools/{test,system,links}/`（`tool.yaml` + `run.sh`）。Splash 仍为 `tools/splash.yaml`（Rust builtin）。  
+内置包仅保留 Splash：`tools/splash.yaml` + `tools/splash.svg`（Rust builtin）。  
+`system` / `links` / `test` **已移出内置包**；示例保留在 `tools/examples/`，本地用户工具放 `~/.quickbar/tools`。  
 参照模板：`tools/examples/custom.example.yaml` —— 复制到 `~/.quickbar/tools/` 并去掉 `.example` 后缀即可。  
 脚本示例（**不会**自动加载）：`tools/examples/hello-{bash,node,deno}/`（说明见 `docs/examples/README.md`）。
 
-**默认工具 seed：** 启动时会把 `test` / `system` / `links` 从 app bundle 同步到可写数据目录  
-`~/Library/Application Support/com.quickbar.app/tools/`（`QUICKBAR_DATA` 可覆盖）。数据目录用 `.quickbar-seed.json` 记录各文件 sha256：缺失则复制；**未改动的 seed 文件**在内置升级时可自动更新；**你改过的文件不覆盖**。无清单的旧 emoji/无 group 遗留目录会先备份到 `.quickbar-backup/` 再替换。删掉某个工具目录后重启会重新 seed。优先级不变：内置 bundle &lt; 数据目录 &lt; `~/.quickbar/tools`。
+**Seed：** 若 app bundle 仍含可 seed 的脚本工具目录，启动时会同步到可写数据目录  
+`~/Library/Application Support/com.quickbar.app/tools/`（`QUICKBAR_DATA` 可覆盖）。数据目录用 `.quickbar-seed.json` 记录各文件 sha256：缺失则复制；**未改动的 seed 文件**在内置升级时可自动更新；**你改过的文件不覆盖**。无清单的旧 emoji/无 group 遗留目录会先备份到 `.quickbar-backup/` 再替换。当前发行包不再内置 `system`/`links`/`test`，空 builtin 时 seed 正常返回、不报错。优先级不变：内置 bundle &lt; 数据目录 &lt; `~/.quickbar/tools`。
 
 **icon** 支持：相对 **YAML 所在目录** 的 `png` / `svg` / `ico` / `webp`（及 jpg/gif）、`https://` 远程图（CSP 允许 `https:`，失败回退首字母/emoji）、或直接写 emoji。无 icon 时用名称首字母。
 
@@ -83,7 +84,7 @@ YAML **只声明插件能力**，实现放在同目录独立文件；由 host **
 
 | 字段 | 说明 |
 |---|---|
-| `group` | 可选字符串；面板按组显示标题（无则归入「其他」）。内置：splash→AI、system→系统、links→链接、test→测试 |
+| `group` | 可选字符串；面板按组显示标题（无则归入「其他」）。内置 splash→AI；用户工具（如 system/links/test）自行分组 |
 | `runtime` | 脚本运行时：`bash` \| `node` \| `deno` |
 | `entry` | 相对 YAML 目录，如 `./run.sh`；若为目录则尝试 `run.sh` / `index.js` / `main.ts` 等 |
 | `timeout` | 默认 30s（可被 action.timeout 覆盖） |
@@ -380,7 +381,7 @@ quickbar uninstall my-tool --json                 # 不能删 builtin
 ## 自组织 / Splash / 测试工具
 
 见既有 M3 规则（收藏 → 常用度半衰期 → 状态提醒）。面板按 `group` 分组（组序随工具排序首次出现上浮，「其他」置底）；打开期间**冻结卡片顺序**（点动作不跳位），关闭再开或 pin/move/工具集合变化后按 daemon 排序重排。设置窗口按「通用 / Splash / 工具与目录 / 依赖 / Pi / 维护」分页。  
-Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。测试工具：内置/seed 的 `tools/test/`（`type: script`）。
+Splash：内置 `tools/splash.yaml` + 动态扫模型（mtime 缓存）；用户可在家目录/数据目录 tools 覆盖。`system` / `links` / `test` 已移出内置包，放 `~/.quickbar/tools`（或从 `tools/examples` 复制）。
 
 ### Splash 新旧模型名
 
