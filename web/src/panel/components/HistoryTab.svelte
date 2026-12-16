@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import Icon from "../../shared/icons/Icon.svelte";
   import { invoke } from "../../shared/tauri";
   import { scrollRowIntoView } from "../lib/scrollIntoView";
   import { panel } from "../store.svelte";
@@ -159,8 +160,17 @@
       placeholder="过滤工具 / 动作 / 来源"
       bind:value={query}
     />
-    <button class="btn" type="button" data-testid="history-refresh" onclick={() => refresh()}>
-      {loading ? "刷新中…" : "刷新"}
+    <button
+      class="history-refresh"
+      class:spinning={loading}
+      type="button"
+      data-testid="history-refresh"
+      title="刷新 (⌘R)"
+      aria-label="刷新"
+      disabled={loading}
+      onclick={() => refresh()}
+    >
+      <Icon name="refresh-cw" size={14} />
     </button>
   </div>
 
@@ -230,12 +240,14 @@
   }
   .history-toolbar {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
     padding: 0 2px;
+    min-height: 32px;
   }
   .history-search {
     flex: 1;
+    min-width: 0;
     border: 1px solid var(--line, var(--border));
     background: var(--surface);
     color: var(--text, var(--fg));
@@ -244,6 +256,54 @@
     font-size: 12px;
     height: 32px;
     box-sizing: border-box;
+  }
+  .history-refresh {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.9;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+  .history-refresh:hover:not(:disabled) {
+    color: var(--text, var(--fg));
+    background: var(--surface-2, var(--surface));
+    border-color: var(--line-strong, var(--line));
+    opacity: 1;
+  }
+  .history-refresh:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+    opacity: 1;
+  }
+  .history-refresh:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+  .history-refresh.spinning :global(.qb-icon) {
+    animation: history-refresh-spin 0.85s linear infinite;
+  }
+  @keyframes history-refresh-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .history-refresh.spinning :global(.qb-icon) {
+      animation: none;
+    }
   }
   .history-list {
     list-style: none;

@@ -205,6 +205,22 @@ assert(
   "history compact rows + subtle enter + thin scroll"
 );
 {
+  const hist = read("web/src/panel/components/HistoryTab.svelte");
+  assert(
+    hist.includes('data-testid="history-refresh"') &&
+      hist.includes('name="refresh-cw"') &&
+      hist.includes('title="刷新 (⌘R)"') &&
+      hist.includes('aria-label="刷新"') &&
+      hist.includes("history-refresh-spin") &&
+      hist.includes("prefers-reduced-motion") &&
+      /history-refresh[\s\S]*width:\s*32px/.test(hist) &&
+      /history-refresh[\s\S]*height:\s*32px/.test(hist) &&
+      !/>\s*\{loading \? "刷新中…" : "刷新"\}\s*</.test(hist) &&
+      !/class="btn"[^>]*history-refresh/.test(hist),
+    "history-refresh must be compact icon button (no text label)"
+  );
+}
+{
   const tok = read("web/src/shared/tokens.css");
   assert(
     tok.includes("overflow-y: scroll") &&
@@ -1432,14 +1448,42 @@ try {
     const rows = [...document.querySelectorAll('[data-testid="history-row"]')];
     const reruns = [...document.querySelectorAll('[data-testid="history-rerun"]')];
     const selected = document.querySelector(".history-row.selected");
+    const refresh = document.querySelector('[data-testid="history-refresh"]');
+    const rcs = refresh ? getComputedStyle(refresh) : null;
+    const search = document.querySelector('[data-testid="history-search"]');
     return {
       rowCount: rows.length,
       rerunCount: reruns.length,
       selectedHasRerun: !!(selected && selected.querySelector('[data-testid="history-rerun"]')),
       rerunLabel: reruns[0]?.getAttribute("aria-label") || "",
+      refresh: refresh
+        ? {
+            label: refresh.getAttribute("aria-label") || "",
+            title: refresh.getAttribute("title") || "",
+            text: (refresh.textContent || "").replace(/\s+/g, "").trim(),
+            hasSvg: !!refresh.querySelector("svg.qb-icon, svg"),
+            w: refresh.getBoundingClientRect().width,
+            h: refresh.getBoundingClientRect().height,
+            searchH: search?.getBoundingClientRect().height || 0,
+            pad: rcs?.padding,
+          }
+        : null,
     };
   });
   assert(historyChrome.rowCount > 5, `history should list many rows, got ${historyChrome.rowCount}`);
+  assert(
+    historyChrome.refresh &&
+      historyChrome.refresh.hasSvg &&
+      historyChrome.refresh.label === "刷新" &&
+      historyChrome.refresh.title.includes("⌘R") &&
+      !historyChrome.refresh.text.includes("刷新") &&
+      historyChrome.refresh.w >= 28 &&
+      historyChrome.refresh.w <= 36 &&
+      historyChrome.refresh.h >= 28 &&
+      historyChrome.refresh.h <= 36 &&
+      Math.abs(historyChrome.refresh.h - historyChrome.refresh.searchH) <= 2,
+    `history-refresh must be compact icon button, got ${JSON.stringify(historyChrome.refresh)}`
+  );
   assert(
     historyChrome.rerunCount === 1 && historyChrome.selectedHasRerun,
     `only selected row shows Enter icon, got ${JSON.stringify(historyChrome)}`

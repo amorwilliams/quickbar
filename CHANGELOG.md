@@ -32,6 +32,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **滚动条**：去掉 WebKit 上会强制原生亮白轨的 `scrollbar-width`/`scrollbar-color`；统一 `::-webkit-scrollbar` 6px + 透明轨道与暗色 thumb。
 - **切 tab 高度**：合并 resize、tab 切换保持高度至内容就绪、校准只向上增长，避免下拉框上下抖。
 - **设置工具图标**：已安装列表用 `icon_url`/`img` 显示 SVG，不再把 `icon.svg` 当文字叠到名称上。
+- **历史刷新**：过滤框旁改为 32px 图标按钮（`refresh-cw`），loading 旋转，无大块文字按钮。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 
