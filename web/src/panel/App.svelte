@@ -73,13 +73,14 @@
   .panel-shell {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 100vh;
+    flex: 1 1 auto;
     height: 100%;
+    min-height: 0;
+    overflow: hidden;
     box-shadow: var(--shadow);
   }
   .tool-list {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     overflow: auto;
     padding: 8px;
     display: flex;

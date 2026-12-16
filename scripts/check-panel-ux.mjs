@@ -42,15 +42,23 @@ assert(
 assert(store.includes("Math.max(140") || store.includes("Math.max(140,"), "measure floor should be ~140");
 
 const appCss = read("web/src/panel/App.svelte");
-assert(appCss.includes("min-height: 100vh"), "panel-shell should min-height 100vh");
-assert(appCss.includes("flex: 1") || appCss.includes("flex:1"), "tool-list should flex");
+assert(/\.panel-shell[\s\S]*height:\s*100%/.test(appCss), "panel-shell should height 100%");
+assert(/\.panel-shell[\s\S]*min-height:\s*0/.test(appCss), "panel-shell should min-height 0");
+assert(/\.tool-list[\s\S]*overflow:\s*auto/.test(appCss), "tool-list should overflow auto");
+assert(/\.tool-list[\s\S]*min-height:\s*0/.test(appCss), "tool-list should min-height 0");
 const footerCss = read("web/src/panel/components/Footer.svelte");
 assert(footerCss.includes("margin-top: auto"), "footer should margin-top auto");
 const tokens = read("web/src/shared/tokens.css");
-assert(tokens.includes("#app"), "tokens should size #app");
+assert(/#app[\s\S]*height:\s*100%/.test(tokens), "#app should height 100%");
+assert(/#app[\s\S]*overflow:\s*hidden/.test(tokens), "#app should overflow hidden");
+assert(/html,\s*body[\s\S]*height:\s*100%/.test(tokens), "html,body should height 100%");
 assert(
   read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 140"),
   "resize_panel MIN_H should be 140"
+);
+assert(
+  read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 640"),
+  "resize_panel MAX_CAP should be 640"
 );
 
 const styles = [
@@ -275,14 +283,20 @@ async function domCheck() {
     }
     search.blur();
 
+    // Gap under footer relative to panel-shell (not Playwright viewport).
     const footerGap = () => {
       const footer = document.querySelector('[data-testid="footer"]');
-      if (!footer) return 999;
-      return window.innerHeight - footer.getBoundingClientRect().bottom;
+      const sh = document.querySelector('[data-testid="panel-shell"]');
+      if (!footer || !sh) return 999;
+      return sh.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom;
     };
-    // Tall viewport: footer must stick to bottom (no blank under footer).
+    const appH = document.getElementById("app")?.getBoundingClientRect().height || 0;
+    if (appH < window.innerHeight - 2) {
+      fails.push("#app should fill viewport height app=" + appH + " win=" + window.innerHeight);
+    }
+    // Tall viewport: footer must stick to shell bottom (no blank under footer).
     if (footerGap() > 2) {
-      fails.push("footer should stick to viewport bottom, gap=" + footerGap());
+      fails.push("footer should stick to shell bottom, gap=" + footerGap());
     }
 
     const hBefore = ui.measurePanelHeight();
@@ -365,6 +379,62 @@ async function domCheck() {
     ui.applyPanelResize();
     if (!ui.lastResizePanel?.height || ui.lastResizePanel.height < 140) {
       fails.push("resize height missing " + JSON.stringify(ui.lastResizePanel));
+    }
+
+    // Content taller than max window: tool-list must scroll (not clip via body).
+    const tallTools = Array.from({ length: 14 }, (_, i) => ({
+      id: `tall-${i}`,
+      name: `Tall Tool ${i}`,
+      group: `组${i}`,
+      busy: false,
+      pinned: false,
+      usage_score: 0,
+      status: { kind: "unknown", label: "无状态" },
+      models: [],
+      actions: Array.from({ length: 6 }, (_, j) => ({
+        id: `act-${j}`,
+        label: `动作 ${j}`,
+      })),
+    }));
+    ui.forceReorder = true;
+    ui.sessionOrder = null;
+    ui.renderTools(tallTools, { reorder: true });
+    ui.setAllToolsExpanded(true);
+    await new Promise((r) => setTimeout(r, 80));
+    const maxWin = 320;
+    const measured = ui.measurePanelHeight();
+    ui.applyPanelResize();
+    if (!(measured > maxWin)) {
+      fails.push("tall content measure should exceed maxWin " + measured);
+    }
+    // Emulate native clamp: window capped, flex chain fills, list scrolls.
+    document.documentElement.style.height = maxWin + "px";
+    document.body.style.height = maxWin + "px";
+    const appEl = document.getElementById("app");
+    if (appEl) appEl.style.height = maxWin + "px";
+    if (shell) {
+      shell.style.minHeight = "0";
+      shell.style.height = maxWin + "px";
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    const list = document.getElementById("tool-list");
+    if (!list) {
+      fails.push("tool-list missing for scroll check");
+    } else if (!(list.scrollHeight > list.clientHeight + 8)) {
+      fails.push(
+        "tool-list should scroll when content exceeds max height sh=" +
+          list.scrollHeight +
+          " ch=" +
+          list.clientHeight
+      );
+    } else {
+      list.scrollTop = 60;
+      if (list.scrollTop < 20) {
+        fails.push("tool-list scrollTop not applied");
+      }
+    }
+    if (footerGap() > 2) {
+      fails.push("footer should stay at bottom while list scrolls, gap=" + footerGap());
     }
 
     return fails.length ? "FAIL " + fails.join("; ") : "PASS svelte-panel-ux";
