@@ -94,7 +94,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    padding: 4px 8px 8px;
+    padding: 4px 8px 4px;
     display: flex;
     flex-direction: column;
     gap: 2px;

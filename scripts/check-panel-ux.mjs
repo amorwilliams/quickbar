@@ -93,7 +93,7 @@ assert(
     read("web/src/panel/components/Footer.svelte").includes("btn-expand-toggle"),
   "footer should host expand toggle"
 );
-assert(store.includes("Math.max(64") || store.includes("Math.max(64,"), "measure floor should be 64");
+assert(store.includes("Math.max(60") || store.includes("Math.max(60,"), "measure floor should be 60");
 
 const appCss = read("web/src/panel/App.svelte");
 assert(/\.panel-shell[\s\S]*height:\s*100%/.test(appCss), "panel-shell should height 100%");
@@ -390,18 +390,29 @@ async function domCheck() {
     }
     search.blur();
 
-    // Gap under footer relative to panel-shell (not Playwright viewport).
+    // Gap under footer relative to spotlight-body content box (body may have
+    // outer margin for rounded corners/shadow; padding is intentional inset).
     const footerGap = () => {
       const footer = document.querySelector('[data-testid="footer"]');
+      const body = document.querySelector('[data-testid="spotlight-body"]');
       const sh = document.querySelector('[data-testid="panel-shell"]');
-      if (!footer || !sh) return 999;
+      if (!footer) return 999;
+      const box = body || sh;
+      if (!box) return 999;
+      if (body) {
+        const st = getComputedStyle(body);
+        const padB = parseFloat(st.paddingBottom) || 0;
+        const borderB = parseFloat(st.borderBottomWidth) || 0;
+        const contentBottom = body.getBoundingClientRect().bottom - borderB - padB;
+        return contentBottom - footer.getBoundingClientRect().bottom;
+      }
       return sh.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom;
     };
     const appH = document.getElementById("app")?.getBoundingClientRect().height || 0;
     if (appH < window.innerHeight - 2) {
       fails.push("#app should fill viewport height app=" + appH + " win=" + window.innerHeight);
     }
-    // Tall viewport: footer must stick to shell bottom (no blank under footer).
+    // Tall viewport: footer must sit on the body content bottom (above body padding).
     if (footerGap() > 2) {
       fails.push("footer should stick to shell bottom, gap=" + footerGap());
     }

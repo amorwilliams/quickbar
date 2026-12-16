@@ -99,7 +99,8 @@
 
 <style>
   .search-hero {
-    padding: 8px 12px 0;
+    /* Symmetric inset: room for capsule shadow without a blank hints band. */
+    padding: 8px 12px;
     flex-shrink: 0;
   }
   .search-capsule {

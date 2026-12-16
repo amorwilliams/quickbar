@@ -26,7 +26,8 @@ assert(read("package.json").includes('"version": "0.4.0"'), "package 0.4.0");
 assert(read("src-tauri/tauri.conf.json").includes('"label": "spotlight"'), "spotlight label");
 assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "no Titlebar");
 assert(read("web/src/panel/App.svelte").includes('data-mode={shellMode}'), "shell mode");
-assert(read("web/src/panel/App.svelte").includes("spotlight-hints"), "collapsed hints");
+assert(!read("web/src/panel/App.svelte").includes("spotlight-hints"), "no collapsed hints");
+assert(read("web/src/panel/App.svelte").includes("border-radius: 16px"), "body equal corner radius");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
 assert(read("web/src/panel/lib/searchHistory.ts").includes("pushActionHistory"), "pushActionHistory");
@@ -202,12 +203,13 @@ try {
 
   // --- collapsed ---
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed", "initial collapsed");
-  assert((await page.locator('[data-testid="spotlight-hints"]').count()) === 1, "hints visible");
+  assert((await page.locator('[data-testid="spotlight-hints"]').count()) === 0, "no collapsed hints");
   assert((await page.locator('[data-testid="spotlight-tabs"]').count()) === 0, "no tabs collapsed");
   assert((await page.locator('[data-testid="tool-list"]').count()) === 0, "no tool list collapsed");
   assert((await page.locator('[data-testid="action-results"]').count()) === 0, "no results collapsed");
+  assert((await page.locator('[data-testid="spotlight-body"]').count()) === 0, "no body collapsed");
   const measured = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 999);
-  assert(measured < 120, `collapsed measurePanelHeight should be short, got ${measured}`);
+  assert(measured <= 72, `collapsed measurePanelHeight should be capsule-tight, got ${measured}`);
   assert(
     (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed",
     "still collapsed"
@@ -297,12 +299,34 @@ try {
   assert(afterTab === "静音", `Tab accepts ghost to 静音, got "${afterTab}"`);
   // Reset shell (Tab may move focus; Esc returns to collapsed search).
   await page.keyboard.press("Escape");
-  await page.waitForSelector('[data-testid="spotlight-hints"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
 
   // --- type 静音 (re-assert Enter path) ---
   await page.fill('[data-testid="search-input"]', "静音");
   await page.waitForSelector('[data-testid="action-results"]');
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "results", "results mode");
+  const bodyChrome = await page.evaluate(() => {
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    if (!body) return null;
+    const st = getComputedStyle(body);
+    return {
+      radius: st.borderRadius,
+      padBottom: parseFloat(st.paddingBottom) || 0,
+      marginBottom: parseFloat(st.marginBottom) || 0,
+      overflow: st.overflow,
+    };
+  });
+  assert(bodyChrome, "results mode has spotlight-body");
+  assert(
+    bodyChrome.radius === "16px" || /^16px( 16px){0,3}$/.test(bodyChrome.radius),
+    `body should have equal 16px corners, got ${bodyChrome.radius}`
+  );
+  assert(bodyChrome.padBottom >= 10, `body bottom padding, got ${bodyChrome.padBottom}`);
+  assert(bodyChrome.marginBottom >= 6, `body bottom margin for shadow, got ${bodyChrome.marginBottom}`);
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
   await page.keyboard.press("Enter");
@@ -371,8 +395,13 @@ try {
 
   // --- Esc layers: full → collapsed ---
   await page.keyboard.press("Escape");
-  await page.waitForSelector('[data-testid="spotlight-hints"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed", "esc to collapsed");
+  assert((await page.locator('[data-testid="spotlight-hints"]').count()) === 0, "esc collapsed has no hints");
 
   // --- ⌘1 full tools ---
   await page.keyboard.press("Meta+1");
@@ -385,7 +414,11 @@ try {
 
   // --- ↓ from collapsed ---
   await page.keyboard.press("Escape");
-  await page.waitForSelector('[data-testid="spotlight-hints"]');
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
   await page.keyboard.press("ArrowDown");
   await page.waitForSelector('[data-testid="tool-list"]');
 

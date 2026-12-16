@@ -338,22 +338,6 @@
     onacceptghost={() => goCreateWithQuery()}
   />
 
-  {#if shellMode === "collapsed"}
-    <div class="spotlight-hints" data-testid="spotlight-hints">
-      <button type="button" class="hint" data-testid="hint-tools" onclick={() => enterFull("tools")}>
-        ⌘1 工具
-      </button>
-      <span class="hint-sep" aria-hidden="true">·</span>
-      <button type="button" class="hint" data-testid="hint-create" onclick={() => goCreateWithQuery()}>
-        ⌘2 创建
-      </button>
-      <span class="hint-sep" aria-hidden="true">·</span>
-      <button type="button" class="hint" data-testid="hint-history" onclick={() => enterFull("history")}>
-        ⌘3 历史
-      </button>
-    </div>
-  {/if}
-
   {#if shellMode === "results"}
     <div class="spotlight-body" data-testid="spotlight-body">
       <ActionResults
@@ -457,7 +441,7 @@
 </div>
 
 <style>
-  /* Outer shell is chrome-less: only the capsule (+hints) / body panel paint. */
+  /* Outer shell is chrome-less: only the capsule / body panel paint. */
   .panel-shell {
     display: flex;
     flex-direction: column;
@@ -473,49 +457,25 @@
     -webkit-backdrop-filter: none;
     animation: panel-in var(--dur) var(--ease-out);
   }
+  .panel-shell[data-mode="collapsed"] {
+    /* Capsule-only: no leftover blank band under the search field. */
+    justify-content: flex-start;
+  }
   .spotlight-body {
     flex: 1 1 auto;
     min-height: 0;
-    /* Top inset under capsule; flush bottom so footer sticks to shell edge. */
-    margin: 8px 10px 0;
+    /* Transparent inset so bottom radius + shadow are not clipped by the window. */
+    margin: 8px;
+    padding: 4px 0 12px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
     background: var(--bg-spotlight, var(--bg));
-    border-radius: 16px 16px 14px 14px;
+    border-radius: 16px;
     border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
     box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
     backdrop-filter: blur(20px) saturate(140%);
     -webkit-backdrop-filter: blur(20px) saturate(140%);
-  }
-  .spotlight-hints {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 6px 14px 10px;
-    flex-shrink: 0;
-  }
-  .hint {
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: 11px;
-    opacity: 0.55;
-    cursor: pointer;
-    padding: 2px 4px;
-    border-radius: 6px;
-  }
-  .hint:hover {
-    opacity: 0.9;
-    color: var(--text);
-    background: var(--surface);
-  }
-  .hint-sep {
-    opacity: 0.35;
-    color: var(--muted);
-    font-size: 11px;
   }
   .tab-bar {
     display: flex;

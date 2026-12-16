@@ -1268,8 +1268,8 @@ class PanelStore {
     }
 
     const raw = Math.ceil(chrome + body + bodyFrame);
-    // Match native clamp floor (collapsed search ~64–92).
-    return Math.max(64, raw);
+    // Collapsed capsule-only ≈ 8+44+8; expanded includes body margin/padding.
+    return Math.max(60, raw);
   }
 
   applyPanelResize() {
