@@ -368,7 +368,8 @@ class SettingsStore {
         displayName?: string;
       };
       if (provider === "off") {
-        this.aiSuggestionsDetail = "默认关闭：仅本地 SearchIndex / ghost 补全。";
+        this.aiSuggestionsDetail =
+          "联想关闭：仅本地 SearchIndex / ghost 补全；创建工具仍可用本地 Splash。";
       } else if (!selected?.available || st?.available === false) {
         this.aiSuggestionsDetail =
           st?.detail || selected?.detail || "所选模型当前不可用，建议会静默跳过";

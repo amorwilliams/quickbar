@@ -9,6 +9,7 @@ use super::provider::{
 };
 use crate::core::pi::probe_pi;
 use crate::core::platform::enriched_path;
+use crate::core::suggest::SuggestionTarget;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,27 @@ pub struct PiProvider;
 impl Default for PiProvider {
     fn default() -> Self {
         Self
+    }
+}
+
+/// Creation uses Splash when prefs are `off` or `splash`; otherwise the selected pi model.
+fn uses_local_splash(target: &SuggestionTarget) -> bool {
+    !matches!(target, SuggestionTarget::Pi { .. })
+}
+
+fn title_case_provider(id: &str) -> String {
+    match id {
+        "deepseek" => "DeepSeek".into(),
+        "openai" => "OpenAI".into(),
+        "ollama" => "Ollama".into(),
+        "splash" => "Splash".into(),
+        _ => {
+            let mut chars = id.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                None => id.to_string(),
+            }
+        }
     }
 }
 
@@ -48,10 +70,8 @@ impl ToolGenerationProvider for PiProvider {
         let probe = probe_pi();
         let mut hints = Vec::new();
         let mut available = probe.found;
-        let mut detail = None;
 
         if !probe.found {
-            available = false;
             hints.push(ProviderHint {
                 code: "pi_missing".into(),
                 message: "未找到 pi。安装：npm i -g @mariozechner/pi-coding-agent".into(),
@@ -59,6 +79,29 @@ impl ToolGenerationProvider for PiProvider {
             });
         }
 
+        if let SuggestionTarget::Pi {
+            provider,
+            model: model_id,
+        } = &ctx.ai_target
+        {
+            // Cloud / non-splash pi models: only need the pi binary (credentials via pi).
+            return ProviderStatus {
+                id: self.id().into(),
+                display_name: self.display_name().into(),
+                available,
+                model: Some(format!("{provider}/{model_id}")),
+                model_label: Some(format!(
+                    "{}/{}",
+                    title_case_provider(provider),
+                    model_id
+                )),
+                detail: available.then(|| format!("pi · {provider}/{model_id}")),
+                hints,
+                capabilities: self.capabilities(),
+            };
+        }
+
+        // Local Splash path (prefs splash or off).
         let pi_status = crate::core::pi::status();
         if probe.found && !pi_status.splash_configured {
             available = false;
@@ -82,20 +125,32 @@ impl ToolGenerationProvider for PiProvider {
             });
         }
 
-        if ctx.splash_running {
-            detail = Some(if ctx.splash_weights_released {
+        let detail = ctx.splash_running.then(|| {
+            if ctx.splash_weights_released {
                 "Splash 运行中（已休眠）".into()
             } else {
                 "Splash 运行中".into()
+            }
+        });
+        let model = ctx.splash_model.clone();
+        let model_label = ctx
+            .splash_model_label
+            .clone()
+            .or_else(|| ctx.splash_model.clone())
+            .map(|m| {
+                if m.contains('/') {
+                    format!("Splash {m}")
+                } else {
+                    format!("Splash · {m}")
+                }
             });
-        }
 
         ProviderStatus {
             id: self.id().into(),
             display_name: self.display_name().into(),
             available: available && ctx.splash_running,
-            model: ctx.splash_model.clone(),
-            model_label: ctx.splash_model_label.clone(),
+            model,
+            model_label,
             detail,
             hints,
             capabilities: self.capabilities(),
@@ -107,9 +162,13 @@ impl ToolGenerationProvider for PiProvider {
         let handle = JobHandle::new(cancel.clone());
         let skill = resolve_skill_path();
         let (cmd, snapshot) = build_pi_command(&req, skill.as_deref())?;
+        let model_disp = match (&req.model_provider, &req.model) {
+            (Some(p), Some(m)) => format!("{p}/{m}"),
+            (_, Some(m)) => m.clone(),
+            _ => "(default)".into(),
+        };
         sink(CreatorEvent::status(format!(
-            "启动 pi · model={} · prompt={}",
-            req.model.as_deref().unwrap_or("(default)"),
+            "启动 pi · model={model_disp} · prompt={}",
             snapshot.display()
         )));
         sink(CreatorEvent::FileWritten {
@@ -169,11 +228,13 @@ pub fn build_pi_command(
         cmd.arg("--no-skills");
     }
 
+    let provider = req
+        .model_provider
+        .as_deref()
+        .unwrap_or("splash");
+    cmd.arg("--provider").arg(provider);
     if let Some(model) = &req.model {
-        cmd.arg("--provider").arg("splash");
         cmd.arg("--model").arg(model);
-    } else {
-        cmd.arg("--provider").arg("splash");
     }
 
     cmd.arg("--").arg(user_message);
@@ -206,7 +267,6 @@ pub fn pi_argv_for_test(req: &GenerateRequest, skill: Option<&Path>) -> Result<V
     out.push(format!("#snapshot={}", snapshot.display()));
     Ok(out)
 }
-
 fn run_pi_job(mut cmd: Command, req: GenerateRequest, sink: EventSink, cancel: Arc<AtomicBool>) {
     let started = Instant::now();
     let timeout = Duration::from_secs(req.timeout_secs.max(30));
@@ -394,23 +454,27 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    #[test]
-    fn argv_includes_safety_flags() {
-        let dir = std::env::temp_dir().join(format!("qb-pi-argv-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let req = GenerateRequest {
+    fn base_req(dir: PathBuf, model_provider: Option<&str>, model: Option<&str>) -> GenerateRequest {
+        GenerateRequest {
             draft_id: "d1".into(),
-            draft_dir: dir.clone(),
+            draft_dir: dir,
             prompt: "make a hello tool".into(),
             retry_errors: None,
             runtime_pref: Some("bash".into()),
             tool_id_hint: Some("hello".into()),
             name_hint: None,
-            model: Some("local/demo".into()),
+            model_provider: model_provider.map(|s| s.to_string()),
+            model: model.map(|s| s.to_string()),
             timeout_secs: 180,
             cancel: Arc::new(AtomicBool::new(false)),
-        };
-        // May fail if pi missing — still test build when found
+        }
+    }
+
+    #[test]
+    fn argv_includes_safety_flags_for_splash() {
+        let dir = std::env::temp_dir().join(format!("qb-pi-argv-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let req = base_req(dir.clone(), None, Some("local/demo"));
         if probe_pi().found {
             let argv = pi_argv_for_test(&req, None).expect("argv");
             let joined = argv.join(" ");
@@ -434,7 +498,24 @@ mod tests {
     }
 
     #[test]
-    fn status_hints_when_pi_missing_or_splash_down() {
+    fn argv_uses_deepseek_provider_and_model() {
+        let dir = std::env::temp_dir().join(format!("qb-pi-argv-ds-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let req = base_req(dir.clone(), Some("deepseek"), Some("deepseek-flash"));
+        if probe_pi().found {
+            let argv = pi_argv_for_test(&req, None).expect("argv");
+            let joined = argv.join(" ");
+            assert!(joined.contains("--provider"));
+            assert!(joined.contains("deepseek"));
+            assert!(joined.contains("--model"));
+            assert!(joined.contains("deepseek-flash"));
+            assert!(!joined.contains("--provider splash"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn status_available_for_pi_deepseek_without_splash() {
         let p = PiProvider;
         let st = p.status(&ProviderContext {
             splash_running: false,
@@ -442,8 +523,56 @@ mod tests {
             splash_model: None,
             splash_model_label: None,
             skill_path: None,
+            ai_target: SuggestionTarget::Pi {
+                provider: "deepseek".into(),
+                model: "deepseek-flash".into(),
+            },
+        });
+        if probe_pi().found {
+            assert!(st.available, "deepseek should not require splash_running");
+            assert!(
+                !st.hints.iter().any(|h| h.code == "splash_stopped"),
+                "no splash_stopped hint for pi models"
+            );
+            assert_eq!(st.model.as_deref(), Some("deepseek/deepseek-flash"));
+            assert!(st.model_label.as_deref().unwrap_or("").contains("DeepSeek"));
+        } else {
+            assert!(!st.available);
+            assert!(st.hints.iter().any(|h| h.code == "pi_missing"));
+        }
+    }
+
+    #[test]
+    fn status_hints_when_splash_path_and_splash_down() {
+        let p = PiProvider;
+        let st = p.status(&ProviderContext {
+            splash_running: false,
+            splash_weights_released: false,
+            splash_model: None,
+            splash_model_label: None,
+            skill_path: None,
+            ai_target: SuggestionTarget::Off,
         });
         assert!(!st.available);
         assert!(!st.hints.is_empty());
+        assert!(
+            st.hints.iter().any(|h| {
+                h.code == "splash_stopped"
+                    || h.code == "pi_missing"
+                    || h.code == "pi_splash_unconfigured"
+            }),
+            "expected splash/pi hint, got {:?}",
+            st.hints
+        );
+    }
+
+    #[test]
+    fn uses_local_splash_for_off_and_splash_only() {
+        assert!(uses_local_splash(&SuggestionTarget::Off));
+        assert!(uses_local_splash(&SuggestionTarget::Splash { model: None }));
+        assert!(!uses_local_splash(&SuggestionTarget::Pi {
+            provider: "deepseek".into(),
+            model: "deepseek-flash".into(),
+        }));
     }
 }

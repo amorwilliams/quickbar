@@ -300,7 +300,7 @@ impl Daemon {
         &self,
     ) -> crate::core::suggest::SuggestionProviderStatus {
         use crate::core::suggest::{
-            provider_for_target, resolved_target, SuggestionProvider, SuggestionTarget,
+            provider_for_target, resolved_target, SuggestionProvider as _, SuggestionTarget,
         };
         let prefs = Prefs::load();
         match resolved_target(&prefs) {
@@ -360,12 +360,14 @@ impl Daemon {
                 extras: None,
             });
         let running = status.kind == StatusKind::Running;
+        let ai_target = crate::core::suggest::resolved_target(&Prefs::load());
         ProviderContext {
             splash_running: running,
             splash_weights_released: status.weights_released,
             splash_model: status.model.clone(),
             splash_model_label: status.model.clone(),
             skill_path: crate::core::creator::resolve_skill_path(),
+            ai_target,
         }
     }
 

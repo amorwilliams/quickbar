@@ -47,7 +47,7 @@
     if (!provider) return "检测中…";
     const model = provider.modelLabel || provider.model || "";
     if (provider.available) {
-      return model ? `Pi · Splash ${model}` : "Pi · Splash 就绪";
+      return model ? `Pi · ${model}` : "Pi 就绪";
     }
     const hint = provider.hints?.[0]?.message || provider.detail || "不可用";
     return `Pi · ${hint}`;

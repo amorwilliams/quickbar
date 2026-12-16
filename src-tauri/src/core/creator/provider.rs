@@ -105,7 +105,9 @@ pub struct GenerateRequest {
     pub runtime_pref: Option<String>,
     pub tool_id_hint: Option<String>,
     pub name_hint: Option<String>,
-    /// Splash model id e.g. `local/qwen4-35b-a3b` when known.
+    /// pi `--provider` (defaults to `splash` when unset).
+    pub model_provider: Option<String>,
+    /// Model id within the provider (e.g. `deepseek-flash` or `local/qwen4-35b-a3b`).
     pub model: Option<String>,
     pub timeout_secs: u64,
     pub cancel: Arc<AtomicBool>,
@@ -139,6 +141,9 @@ pub struct ProviderContext {
     pub splash_model: Option<String>,
     pub splash_model_label: Option<String>,
     pub skill_path: Option<PathBuf>,
+    /// From prefs `ai_suggestions` — shared with Spotlight suggest.
+    /// `Off` still uses local Splash for creation (off only disables suggest).
+    pub ai_target: crate::core::suggest::SuggestionTarget,
 }
 
 /// Frontend-agnostic generation backend.

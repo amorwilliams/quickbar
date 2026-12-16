@@ -112,7 +112,7 @@ quickbar run hello-bash run --yes
 ### 面板交互
 
 - **外观主题**：默认 **跟随系统**（`follow_system`），也可固定浅色 / 深色。写入 `preferences.json` 的 `theme`；面板 / 设置 / 向导共享，设置变更通过 `theme-changed` 事件即时同步。CLI：`quickbar theme` / `quickbar theme follow|light|dark`（`--json`）。原生窗口背景会随生效主题切换（`#f5f6f8` / `#15171c`），避免 resize 露底。设置窗口默认约 920×720（最小 640×520），会记住上次尺寸与位置。
-- **AI 建议模型**：设置 → 外观可选关闭 / 本地 Splash / `pi --list-models`（含 DeepSeek 等；偏好 `ai_suggestions`：`off` / `splash` / `pi:<provider>/<model>`）；紧凑自定义下拉（非全宽原生 select）；pi 调用走 CLI；列表不暴露密钥；不可用时静默降级。
+- **AI 模型（联想与创建）**：设置 → 外观可选关闭 / 本地 Splash / `pi --list-models`（含 DeepSeek 等；偏好 `ai_suggestions`：`off` / `splash` / `pi:<provider>/<model>`）；Spotlight 联想与 AI 创建共用；选 pi 模型时创建不要求 Splash 运行；紧凑自定义下拉；列表不暴露密钥；联想不可用时静默降级。
 - **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
 - **Spotlight 主窗**：无系统标题栏 / logo / 外框；**初始仅搜索胶囊**悬浮（无底部快捷键提示）；呼出时胶囊+内容 ~260ms Q 弹渐入（`spotlight-shown` 重播；mode 切换不触发；尊重减少动态效果）；窗口外圈全透明，胶囊与展开 body 用纯 CSS 近实色半透明底（`--spotlight-opacity`，默认约 93%；设置 → 外观可调 55–100%；无原生 vibrancy/毛玻璃、无外阴影）；输入后走后端 SearchIndex 动作级推荐（ghost 补全 / 可选 AI 建议；展开 body 四角圆角 + 底 padding；↑/↓ 选中自动滚入视口）；`⌘1`/`↓` 进完整工具、`⌘2` 创建、`⌘3` 历史（选中行才显示 ↵ 重跑）。宽约 680；高度顶部锚定向下延展（约 64–900，≤ 屏高 70%），`resize_panel` 同步。
 - **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化）；footer ⇅ 全部展开/收起；设置 / 向导 / 刷新也在 footer 或托盘菜单。

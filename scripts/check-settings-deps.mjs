@@ -45,6 +45,10 @@ assert(
 assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testid="btn-rerun-wizard"'), "wizard entry missing in settings");
 assert(app.includes('data-testid="ai-suggestions-select"'), "AI suggestions model select");
 assert(
+  app.includes("AI 模型（联想与创建）") || app.includes("联想与创建"),
+  "settings label covers suggest + create"
+);
+assert(
   app.includes("compact-select") &&
     app.includes("select-wrap") &&
     app.includes("appearance: none") &&

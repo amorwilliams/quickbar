@@ -218,7 +218,15 @@ impl CreatorService {
             cancel: cancel.clone(),
         });
 
-        let model = model.or_else(|| ctx.splash_model.clone());
+        let (model_provider, model) = match &ctx.ai_target {
+            crate::core::suggest::SuggestionTarget::Pi { provider, model } => {
+                (Some(provider.clone()), Some(model.clone()))
+            }
+            _ => (
+                Some("splash".into()),
+                model.or_else(|| ctx.splash_model.clone()),
+            ),
+        };
         let req = GenerateRequest {
             draft_id: draft_id.clone(),
             draft_dir: draft_dir.clone(),
@@ -227,6 +235,7 @@ impl CreatorService {
             runtime_pref,
             tool_id_hint,
             name_hint,
+            model_provider,
             model,
             timeout_secs: timeout_secs.unwrap_or(180),
             cancel: cancel.clone(),

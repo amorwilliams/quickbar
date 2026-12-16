@@ -8,8 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SuggestionTarget {
+    #[default]
     Off,
     Splash {
         model: Option<String>,

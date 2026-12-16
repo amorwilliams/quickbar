@@ -21,7 +21,23 @@ function read(rel) {
 assert(existsSync(join(root, "skills/quickbar-tool-maker/SKILL.md")), "skill missing");
 assert(read("src-tauri/src/core/creator/provider.rs").includes("ToolGenerationProvider"), "provider trait");
 assert(read("src-tauri/src/core/creator/pi.rs").includes("PiProvider"), "pi provider");
+assert(
+  read("src-tauri/src/core/creator/pi.rs").includes("SuggestionTarget::Pi") &&
+    read("src-tauri/src/core/creator/pi.rs").includes("model_provider") &&
+    read("src-tauri/src/core/creator/pi.rs").includes("deepseek"),
+  "creator pi uses prefs AI model / deepseek path"
+);
+assert(
+  read("src-tauri/src/core/creator/mod.rs").includes("SuggestionTarget::Pi") &&
+    read("src-tauri/src/core/daemon.rs").includes("ai_target"),
+  "creator start + context wire ai_target from prefs"
+);
 assert(read("src-tauri/src/core/creator/mod.rs").includes("CreatorService"), "creator service");
+assert(
+  read("web/src/panel/components/CreateTab.svelte").includes("Pi · ${model}") &&
+    !read("web/src/panel/components/CreateTab.svelte").includes("Pi · Splash 就绪"),
+  "create tab pill shows selected model, not Splash-only ready"
+);
 assert(
   read("src-tauri/src/lib.rs").includes("open_creator_window") ||
     read("src-tauri/src/commands/windows.rs").includes("open_creator_window"),

@@ -149,14 +149,14 @@
     </section>
 
     <section class="card" data-testid="panel-ai-suggestions">
-      <h2>AI 建议</h2>
+      <h2>AI 模型</h2>
       <p class="help">
-        Spotlight 弱匹配或自然语言查询时，可异步请求意图建议（只建议不执行；默认关闭）。
-        可选本地 Splash，或 `pi --list-models` 中的模型（含 DeepSeek 等）；凭据由 pi 处理；不上传剪贴板；短超时，不可用时静默降级。
+        用于 Spotlight AI 联想（弱匹配 / 自然语言；关闭时仅本地检索）与「用 AI 创建工具」。
+        可选本地 Splash，或 `pi --list-models` 中的模型（含 DeepSeek 等）；凭据由 pi 处理；不上传剪贴板；联想短超时不可用时静默降级。
       </p>
       <div class="ai-model-row" data-testid="ai-model-row">
         <label class="ai-model-label" for="ai-suggestions-model">
-          建议模型
+          AI 模型（联想与创建）
           {#if settings.aiSuggestionsLocality}
             <span class="help ai-model-locality"
               >{settings.aiSuggestionsLocality === "local" ? "本地" : "云端"}</span
