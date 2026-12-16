@@ -3,9 +3,9 @@
   import { panel } from "../store.svelte";
 
   let {
-    onactivate,
+    oninput,
   }: {
-    onactivate?: () => void;
+    oninput?: (value: string) => void;
   } = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
@@ -25,20 +25,20 @@
       id="search-input"
       class="search-input"
       type="search"
-      placeholder="搜索工具 / 动作 · 回车执行"
+      placeholder="搜索工具 / 动作… 输入需求可创建工具"
       autocomplete="off"
       spellcheck="false"
       data-testid="search-input"
       value={panel.searchQuery}
-      onfocus={() => onactivate?.()}
       oninput={(e) => {
-        onactivate?.();
-        panel.searchQuery = (e.currentTarget as HTMLInputElement).value;
+        const v = (e.currentTarget as HTMLInputElement).value;
+        panel.searchQuery = v;
         panel.selectedIndex = 0;
         panel.actionMatchIndex = 0;
         panel.syncSearchMode({ resetAction: true });
         panel.bump();
         panel.schedulePanelResize();
+        oninput?.(v);
       }}
     />
     {#if panel.searchQuery}
@@ -56,6 +56,7 @@
           panel.bump();
           panel.focusSearch();
           panel.schedulePanelResize();
+          oninput?.("");
         }}
       >
         <Icon name="x" size={14} />
@@ -66,7 +67,7 @@
 
 <style>
   .search-hero {
-    padding: 14px 14px 0;
+    padding: 12px 14px 0;
     flex-shrink: 0;
   }
   .search-capsule {

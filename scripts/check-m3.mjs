@@ -118,7 +118,7 @@ async function domCheck() {
     const search = document.getElementById("search-input");
     search.focus();
     ui.setSearch("Go");
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 40));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await new Promise((r) => setTimeout(r, 40));
     if (!window.__lastRun || window.__lastRun.actionId !== "go") {
@@ -127,6 +127,8 @@ async function domCheck() {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await new Promise((r) => setTimeout(r, 20));
     if (search.value) return "FAIL esc clear";
+    ui.expandFullTools?.();
+    await new Promise((r) => setTimeout(r, 40));
     const pin = document.querySelector('[data-testid="pin-b"]');
     pin?.click();
     await new Promise((r) => setTimeout(r, 40));

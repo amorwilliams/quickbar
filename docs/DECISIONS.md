@@ -22,7 +22,8 @@
 ## 3. UI / UX
 
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
-- **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；顶部大搜索 → 分段 tab → 内容；辅助操作在 footer 低对比图标与托盘菜单；macOS 上 Spotlight 窗用 `window-vibrancy`（Hud/Popover/AppearanceBased）+ 半透明壳，失败则回退纯色防闪白。
+- **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；macOS vibrancy（失败回退纯色防闪白）。
+- **轻量初始态**：呼出时只显示大搜索 + 低对比 ⌘1/2/3 提示（矮窗）；输入后展开**动作级**扁平结果（评分：完全/前缀/子串/模糊 + 收藏/常用/状态）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
 - 前端：**Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
 - 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。

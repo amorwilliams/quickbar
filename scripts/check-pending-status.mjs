@@ -189,6 +189,8 @@ async function domCheck() {
   await page.waitForFunction(() => window.__QUICKBAR_UI__, null, { timeout: 8000 });
   const result = await page.evaluate(async () => {
     const ui = window.__QUICKBAR_UI__;
+    ui.expandFullTools?.();
+    await new Promise((r) => setTimeout(r, 40));
     const btn = document.querySelector('[data-action="start"][data-model="qwen3.8-27b-q8"]');
     if (!btn) return "FAIL missing model button";
     btn.click();

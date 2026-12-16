@@ -93,7 +93,7 @@ assert(
     read("web/src/panel/components/Footer.svelte").includes("btn-expand-toggle"),
   "footer should host expand toggle"
 );
-assert(store.includes("Math.max(280") || store.includes("Math.max(280,"), "measure floor should be 280");
+assert(store.includes("Math.max(64") || store.includes("Math.max(64,"), "measure floor should be 64");
 
 const appCss = read("web/src/panel/App.svelte");
 assert(/\.panel-shell[\s\S]*height:\s*100%/.test(appCss), "panel-shell should height 100%");
@@ -108,9 +108,9 @@ assert(/#app[\s\S]*overflow:\s*hidden/.test(tokens), "#app should overflow hidde
 assert(/html,\s*body[\s\S]*height:\s*100%/.test(tokens), "html,body should height 100%");
 const panelCmd = read("src-tauri/src/commands/panel.rs");
 assert(
-  panelCmd.includes("MIN_H: f64 = 280") ||
-    read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 280"),
-  "resize_panel MIN_H should be 280"
+  panelCmd.includes("MIN_H: f64 = 64") ||
+    read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 64"),
+  "resize_panel MIN_H should be 64"
 );
 assert(
   panelCmd.includes("MAX_CAP: f64 = 900") ||
@@ -355,6 +355,7 @@ async function domCheck() {
 
     localStorage.removeItem("quickbar.toolExpanded");
     localStorage.removeItem("quickbar.groupCollapsed");
+    ui.expandFullTools?.();
     await new Promise((r) => setTimeout(r, 80));
 
     if (order()[0] !== "links") fails.push("initial order expected links first got " + order());

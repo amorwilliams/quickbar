@@ -67,6 +67,9 @@ class PanelStore {
   toast: ToastState = $state(null);
   lastResizePanel: { height: number } | null = $state(null);
   tick = $state(0);
+  /** Set by App.svelte — expands collapsed Spotlight into full tools tab. */
+  expandFullToolsHandler: (() => void) | null = null;
+  spotlightMode: "collapsed" | "results" | "full" = $state("collapsed");
 
   toolExpandedMap: Record<string, unknown> = loadJsonMap(LS_TOOL_EXPANDED);
   groupCollapsedMap: Record<string, unknown> = loadJsonMap(LS_GROUP_COLLAPSED);
@@ -877,34 +880,59 @@ class PanelStore {
   }
 
   measurePanelHeight(): number {
-    // Content height only — do not use flex-stretched list viewport height.
-    const search = document.querySelector(".search-hero, .search-row") as HTMLElement | null;
-    const tabs = document.querySelector(".tab-bar") as HTMLElement | null;
-    const footer = document.querySelector(".footer") as HTMLElement | null;
-    const list = this.#listEl;
-    const chrome =
-      (search?.offsetHeight || 0) +
-      (tabs?.offsetHeight || 0) +
-      (footer?.offsetHeight || 0);
-    let listH = 0;
-    if (list) {
-      const style = getComputedStyle(list);
+    // Sum visible chrome + content height (not flex-stretched viewport).
+    const contentHeight = (el: HTMLElement | null, cap = Infinity) => {
+      if (!el || getComputedStyle(el).display === "none") return 0;
+      const style = getComputedStyle(el);
       const pad =
         (parseFloat(style.paddingTop) || 0) +
         (parseFloat(style.paddingBottom) || 0);
       const gap = parseFloat(style.rowGap || style.gap) || 0;
-      const kids = [...list.children].filter((el) => {
-        return getComputedStyle(el).display !== "none";
+      const kids = [...el.children].filter((c) => {
+        return getComputedStyle(c).display !== "none";
       }) as HTMLElement[];
-      listH = pad;
-      kids.forEach((el, i) => {
-        listH += el.offsetHeight;
-        if (i > 0) listH += gap;
+      let h = pad;
+      kids.forEach((c, i) => {
+        h += c.offsetHeight;
+        if (i > 0) h += gap;
       });
+      return Math.min(h, cap);
+    };
+
+    const search = document.querySelector(".search-hero, .search-row") as HTMLElement | null;
+    const hints = document.querySelector(".spotlight-hints") as HTMLElement | null;
+    const tabs = document.querySelector(".tab-bar") as HTMLElement | null;
+    const footer = document.querySelector(".footer") as HTMLElement | null;
+    const results = document.querySelector(
+      '[data-testid="action-results"]'
+    ) as HTMLElement | null;
+    const list = this.#listEl;
+    const pane = document.querySelector(
+      ".tab-pane:not([hidden])"
+    ) as HTMLElement | null;
+
+    const chrome =
+      (search?.offsetHeight || 0) +
+      (hints && getComputedStyle(hints).display !== "none"
+        ? hints.offsetHeight
+        : 0) +
+      (tabs && getComputedStyle(tabs).display !== "none" ? tabs.offsetHeight : 0) +
+      (footer && getComputedStyle(footer).display !== "none"
+        ? footer.offsetHeight
+        : 0);
+
+    let body = 0;
+    if (results && getComputedStyle(results).display !== "none") {
+      body = contentHeight(results, 420);
+    } else if (list && getComputedStyle(list).display !== "none") {
+      body = contentHeight(list);
+    } else if (pane && getComputedStyle(pane).display !== "none") {
+      body = Math.min(pane.scrollHeight || pane.offsetHeight || 0, 640);
     }
-    const raw = Math.ceil(chrome + listH);
-    // Match native clamp floor so headless + Rust stay aligned.
-    return Math.max(280, raw);
+
+    const raw = Math.ceil(chrome + body);
+    // Match native clamp floor (collapsed search ~64–92).
+    return Math.max(64, raw);
   }
 
   applyPanelResize() {
@@ -1159,6 +1187,10 @@ class PanelStore {
         return FALLBACK_REFRESH_MS;
       },
       setSearch: (q: string) => self.setSearch(q),
+      expandFullTools: () => self.expandFullToolsHandler?.(),
+      get spotlightMode() {
+        return self.spotlightMode;
+      },
       renderTools: (tools: Tool[], opts?: { reorder?: boolean }) =>
         self.applyTools(tools, opts),
       progressStatus,

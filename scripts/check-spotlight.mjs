@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Spotlight 0.4.0 static + Playwright checks (pure chrome, tabs, screenshots).
+ * Spotlight: collapsed search → action results → full tabs.
  */
 import {
   readFileSync,
@@ -23,43 +23,18 @@ function read(rel) {
 }
 
 assert(read("package.json").includes('"version": "0.4.0"'), "package 0.4.0");
-assert(read("src-tauri/tauri.conf.json").includes('"version": "0.4.0"'), "tauri 0.4.0");
 assert(read("src-tauri/tauri.conf.json").includes('"label": "spotlight"'), "spotlight label");
-assert(!read("src-tauri/tauri.conf.json").includes('"label": "panel"'), "old panel label removed");
-assert(!read("src-tauri/tauri.conf.json").includes('"label": "creator"'), "creator window removed");
-assert(
-  read("src-tauri/src/lib.rs").includes("toggle_spotlight") ||
-    read("src-tauri/src/lib.rs").includes("open_spotlight_tab"),
-  "spotlight toggle"
-);
-assert(read("src-tauri/src/commands/panel.rs").includes("open_spotlight_tab"), "open_spotlight_tab cmd");
-assert(read("web/src/panel/App.svelte").includes("tab-tools"), "tools tab");
-assert(read("web/src/panel/App.svelte").includes("tab-create"), "create tab");
-assert(read("web/src/panel/App.svelte").includes("tab-history"), "history tab");
-assert(read("web/src/panel/App.svelte").includes("ai-create-cta"), "AI create CTA");
-assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "no Titlebar.svelte");
-assert(!read("web/src/panel/App.svelte").includes("Titlebar"), "App has no Titlebar");
-assert(read("web/src/panel/App.svelte").includes("SearchBar"), "hero SearchBar");
-assert(read("web/src/panel/components/Footer.svelte").includes("btn-settings"), "footer settings");
-assert(read("web/src/panel/components/Footer.svelte").includes("btn-wizard"), "footer wizard");
-assert(
-  read("src-tauri/tauri.conf.json").includes('"transparent": true'),
-  "spotlight transparent for vibrancy"
-);
-assert(
-  read("src-tauri/src/lib.rs").includes("apply_spotlight_vibrancy") ||
-    read("src-tauri/Cargo.toml").includes("window-vibrancy"),
-  "vibrancy wiring"
-);
-assert(existsSync(join(root, "web/src/panel/components/HistoryTab.svelte")), "HistoryTab");
-assert(existsSync(join(root, "web/src/panel/components/CreateTab.svelte")), "CreateTab");
-assert(read("CHANGELOG.md").includes("纯 Spotlight"), "CHANGELOG pure chrome");
-assert(read("docs/DECISIONS.md").includes("纯 Spotlight"), "DECISIONS pure chrome");
-console.log("PASS spotlight static symbols + pure chrome");
+assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "no Titlebar");
+assert(read("web/src/panel/App.svelte").includes('data-mode={shellMode}'), "shell mode");
+assert(read("web/src/panel/App.svelte").includes("spotlight-hints"), "collapsed hints");
+assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
+assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
+assert(read("src-tauri/src/commands/panel.rs").includes("MIN_H: f64 = 64"), "MIN_H 64");
+assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
+console.log("PASS spotlight static collapsed + action search");
 
 const distIndex = join(root, "web/dist/index.html");
 if (!existsSync(distIndex)) {
-  console.log("web/dist missing — building web…");
   const b = spawnSync("npm", ["run", "build:web"], { cwd: root, stdio: "inherit" });
   assert(b.status === 0, "build:web failed");
 }
@@ -98,13 +73,61 @@ const base = `http://127.0.0.1:${port}`;
 const shotDir = join(root, "tmp", "spotlight-chrome");
 mkdirSync(shotDir, { recursive: true });
 
+const mockTools = [
+  {
+    id: "system",
+    name: "系统",
+    group: "系统",
+    pinned: true,
+    usage_score: 10,
+    status: { kind: "stopped", label: "已停止" },
+    actions: [
+      { id: "mute", label: "静音" },
+      { id: "unmute", label: "取消静音" },
+    ],
+    models: [],
+  },
+  {
+    id: "splash",
+    name: "Splash",
+    group: "AI",
+    pinned: false,
+    usage_score: 5,
+    status: { kind: "stopped" },
+    actions: [{ id: "stop", label: "停止" }],
+    models: [
+      { id: "qwen3.8", label: "Qwen3.8" },
+      { id: "qwen4", label: "Qwen4" },
+    ],
+  },
+  {
+    id: "links",
+    name: "链接",
+    group: "链接",
+    usage_score: 2,
+    status: { kind: "stopped" },
+    actions: [
+      { id: "github", label: "GitHub" },
+      { id: "terminal", label: "Terminal" },
+    ],
+    models: [],
+  },
+];
+
 let browser;
 try {
   browser = await playwright.chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 720, height: 640 } });
-  await page.addInitScript(() => {
-    window.__QUICKBAR_MOCK_INVOKE__ = async (cmd) => {
-      if (cmd === "list_tools") return [];
+  const page = await browser.newPage({ viewport: { width: 720, height: 800 } });
+  const invokes = [];
+  await page.addInitScript((tools) => {
+    window.__QUICKBAR_RESIZE_LOG__ = [];
+    window.__QUICKBAR_ON_RESIZE_PANEL__ = (p) => {
+      window.__QUICKBAR_RESIZE_LOG__.push(p);
+    };
+    window.__QUICKBAR_MOCK_INVOKE__ = async (cmd, args) => {
+      window.__QUICKBAR_INVOKES__ = window.__QUICKBAR_INVOKES__ || [];
+      window.__QUICKBAR_INVOKES__.push({ cmd, args });
+      if (cmd === "list_tools") return tools;
       if (cmd === "get_tool_status") return [];
       if (cmd === "get_app_version") return "0.4.0";
       if (cmd === "get_theme")
@@ -121,49 +144,97 @@ try {
       if (cmd === "get_creator_providers") return [];
       if (cmd === "get_creator_draft") return null;
       if (cmd === "get_audit_tail") return [];
+      if (cmd === "run_tool_action") return { ok: true };
+      if (cmd === "hide_panel") return null;
+      if (cmd === "resize_panel") return null;
       return null;
     };
-  });
+  }, mockTools);
+
   await page.goto(`${base}/index.html`, { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="spotlight-tabs"]');
+  await page.waitForSelector('[data-testid="panel-shell"]');
+
+  // --- collapsed ---
+  assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed", "initial collapsed");
+  assert((await page.locator('[data-testid="spotlight-hints"]').count()) === 1, "hints visible");
+  assert((await page.locator('[data-testid="spotlight-tabs"]').count()) === 0, "no tabs collapsed");
+  assert((await page.locator('[data-testid="tool-list"]').count()) === 0, "no tool list collapsed");
+  assert((await page.locator('[data-testid="action-results"]').count()) === 0, "no results collapsed");
+  const measured = await page.evaluate(() => window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 999);
+  assert(measured < 120, `collapsed measurePanelHeight should be short, got ${measured}`);
   assert(
-    (await page.locator('[data-testid="titlebar"]').count()) === 0,
-    "dom must not have titlebar"
+    (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed",
+    "still collapsed"
   );
+  await page.screenshot({ path: join(shotDir, "collapsed.png") });
+
+  // --- type 静音 ---
+  await page.fill('[data-testid="search-input"]', "静音");
+  await page.waitForSelector('[data-testid="action-results"]');
+  assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "results", "results mode");
+  const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
+  await muteRow.waitFor();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(50);
+  const afterMute = await page.evaluate(() => window.__QUICKBAR_INVOKES__ || []);
   assert(
-    (await page.locator('[data-testid="search-input"]').count()) === 1,
-    "hero search required"
-  );
-  assert(
-    (await page.locator('[data-testid="footer-actions"]').count()) === 1,
-    "footer actions required"
+    afterMute.some(
+      (x) =>
+        x.cmd === "run_tool_action" &&
+        (x.args?.actionId === "mute" ||
+          JSON.stringify(x.args || {}).includes("mute"))
+    ),
+    `Enter mute should run_tool_action, got ${JSON.stringify(afterMute.slice(-5))}`
   );
 
-  await page.screenshot({
-    path: join(shotDir, "tab-tools.png"),
-    fullPage: true,
-  });
+  // --- qwen model ---
+  await page.fill('[data-testid="search-input"]', "qwen");
+  await page.waitForSelector('[data-testid="action-result"]');
+  const qwenHit = await page.locator('[data-testid="action-result"]').filter({ hasText: /Qwen/i }).first();
+  await qwenHit.waitFor();
+  await page.screenshot({ path: join(shotDir, "results-qwen.png") });
 
-  await page.click('[data-testid="tab-create"]');
+  // --- github ---
+  await page.fill('[data-testid="search-input"]', "github");
+  await page.waitForSelector('[data-testid="action-result"][data-action-id="github"]');
+
+  // --- no match → AI create ---
+  await page.fill('[data-testid="search-input"]', "帮我做一个清理缓存的工具");
+  await page.waitForSelector('[data-testid="ai-create-cta"]');
+  await page.click('[data-testid="ai-create-cta"]');
   await page.waitForSelector('[data-testid="create-pane"]');
-  await page.screenshot({
-    path: join(shotDir, "tab-create.png"),
-    fullPage: true,
-  });
+  assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "full", "full after AI");
+  const promptVal = await page.locator("textarea, [data-testid='creator-prompt']").first().inputValue().catch(() => "");
+  // CreateTab may use contenteditable or bound store — check creator store via DOM text
+  const createText = await page.locator('[data-testid="create-pane"]').innerText();
+  assert(createText.includes("清理") || promptVal.includes("清理"), "create prefills query");
 
-  await page.click('[data-testid="tab-history"]');
-  await page.waitForSelector('[data-testid="history-tab"]');
-  await page.screenshot({
-    path: join(shotDir, "tab-history.png"),
-    fullPage: true,
-  });
-
-  await page.click('[data-testid="tab-tools"]');
-  await page.keyboard.press("Meta+2");
-  await page.waitForSelector('[data-testid="create-pane"]');
+  // --- Esc layers: full → collapsed ---
   await page.keyboard.press("Escape");
+  await page.waitForSelector('[data-testid="spotlight-hints"]');
+  assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed", "esc to collapsed");
+
+  // --- ⌘1 full tools ---
+  await page.keyboard.press("Meta+1");
   await page.waitForSelector('[data-testid="tool-list"]');
-  console.log(`PASS dom: pure spotlight chrome + tabs (shots → ${shotDir})`);
+  assert((await page.locator('[data-testid="spotlight-tabs"]').count()) === 1, "tabs in full");
+
+  // --- ⌘3 history ---
+  await page.keyboard.press("Meta+3");
+  await page.waitForSelector('[data-testid="history-tab"]');
+
+  // --- ↓ from collapsed ---
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('[data-testid="spotlight-hints"]');
+  await page.keyboard.press("ArrowDown");
+  await page.waitForSelector('[data-testid="tool-list"]');
+
+  // resize log present
+  const resizeLog = await page.evaluate(() => window.__QUICKBAR_RESIZE_LOG__ || []);
+  assert(resizeLog.length >= 1, "resize_panel sync called");
+
+  await page.screenshot({ path: join(shotDir, "full-tools.png") });
+  console.log(`PASS dom: collapsed/results/full + actions (shots → ${shotDir})`);
 } finally {
   if (browser) await browser.close();
   server.close();

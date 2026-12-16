@@ -215,7 +215,8 @@ ToolPlugin（调度面；各后端实现）
 | `plugins/script.rs` + `core/script.rs` | 脚本插件入口 + **ScriptRuntime** |
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
-| `web/src/panel/` | 纯 Spotlight 主窗（大搜索 + 工具/创建/历史；无标题栏） |
+| `web/src/panel/` | 纯 Spotlight（折叠搜索 → 动作级结果 → 完整三 tab；无标题栏） |
+| `web/src/panel/lib/actionSearch.ts` | 动作级检索评分与 AI 创建兜底启发式 |
 | `web/src/creator/` | 创建 tab / 调试用 `creator.html` |
 | `tools/splash.yaml` | Splash 插件清单 |
 | `tools/{test,system,links}/` | 脚本插件（可 seed） |

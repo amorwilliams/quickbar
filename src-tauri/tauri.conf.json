@@ -20,7 +20,7 @@
         "width": 680,
         "height": 420,
         "minWidth": 520,
-        "minHeight": 280,
+        "minHeight": 64,
         "maxHeight": 900,
         "resizable": false,
         "decorations": false,

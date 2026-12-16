@@ -1,4 +1,4 @@
-import type { ActionMatch, ActionTarget, Tool, ToolGroup } from "../../shared/types";
+import type { ActionTarget, Tool, ToolGroup } from "../../shared/types";
 
 export const OTHER_GROUP = "其他";
 export const LS_TOOL_EXPANDED = "quickbar.toolExpanded";
@@ -209,30 +209,13 @@ export function defaultActionIndex(
   return idx >= 0 ? idx : 0;
 }
 
-export function collectActionMatches(
-  tools: Tool[],
-  q: string,
-  isExpanded: (id: string) => boolean
-): ActionMatch[] | null {
-  if (!q) return null;
-  const hits: ActionMatch[] = [];
-  for (const tool of tools) {
-    for (const t of actionTargets(tool, isExpanded)) {
-      if (t.kind === "log") continue;
-      const hay = `${t.label} ${t.actionId} ${t.model || ""}`.toLowerCase();
-      if (hay.includes(q)) {
-        hits.push({
-          toolId: tool.id,
-          actionId: t.actionId,
-          model: t.model,
-          label: t.label,
-          key: t.key,
-        });
-      }
-    }
-  }
-  return hits.length ? hits : null;
-}
+export {
+  collectActionMatches,
+  rankActionMatches,
+  looksLikeNaturalLanguage,
+  shouldShowAiCreate,
+  matchScore,
+} from "./actionSearch";
 
 export function sameIdSet(a: Tool[], b: Tool[]): boolean {
   if (!a || !b || a.length !== b.length) return false;

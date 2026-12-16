@@ -50,10 +50,19 @@ export type ActionTarget = {
 
 export type ActionMatch = {
   toolId: string;
+  toolName?: string;
+  iconUrl?: string | null;
+  iconGlyph?: string | null;
   actionId: string;
   model?: string;
   label: string;
   key: string;
+  kind?: string;
+  score?: number;
+  pinned?: boolean;
+  usageScore?: number;
+  statusKind?: string;
+  statusText?: string;
 };
 
 export type ToolGroup = {

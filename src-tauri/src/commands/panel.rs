@@ -19,7 +19,8 @@ pub(crate) fn resize_panel(app: AppHandle, height: f64) -> Result<(), String> {
         return Ok(());
     };
     const WIDTH: f64 = 680.0;
-    const MIN_H: f64 = 280.0;
+    /// Collapsed search-only Spotlight is ~72px; full tools still grow up to MAX.
+    const MIN_H: f64 = 64.0;
     const MAX_CAP: f64 = 900.0;
 
     let scale = win.scale_factor().unwrap_or(1.0);
