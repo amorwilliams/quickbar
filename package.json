@@ -1,7 +1,7 @@
 {
   "name": "quickbar",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Personal tool tray panel (Tauri 2)",
   "scripts": {

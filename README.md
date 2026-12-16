@@ -208,7 +208,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.3.0**。
+当前版本：**0.3.1**。
 
 ```bash
 # 本机架构（通常 arm64）：Vite 前端 → CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater
@@ -220,7 +220,7 @@ npm run build
 # Universal（arm64 + x86_64，需 rustup target add x86_64-apple-darwin）：
 npm run build:universal
 # → …/universal-apple-darwin/release/bundle/macos/Quickbar.app
-# → DMG 名含 universal（如 Quickbar_0.3.0_universal.dmg）
+# → DMG 名含 universal（如 Quickbar_0.3.1_universal.dmg）
 
 # 仅重签/重打产物：npm run package:macos
 ```
@@ -264,10 +264,10 @@ npm run build
 
 ```bash
 npm run generate-latest-json -- \
-  --version 0.3.0 \
+  --version 0.3.1 \
   --notes "..." \
   --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.3.0/Quickbar.app.tar.gz \
+  --url https://github.com/amorwilliams/quickbar/releases/download/v0.3.1/Quickbar.app.tar.gz \
   --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
   --out dist/latest.json
 ```

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+
+0.3.0 之后的体验与发布修补：
+
+- **安装向导**：首次依赖 onboarding wizard（探测 / 安装 brew·splash·node·deno，完成引导）。
+- **扁平圆角 UI**：面板与设置改为克制的 flat indigo 视觉，配合轻量 transition。
+- **面板布局**：`#app` 真实高度与列表滚动；footer 贴底，收起时窗口高度跟着收缩、无底部空白。
+- **全部展开/收起**：titlebar 开关同时作用于工具卡片与分组折叠状态。
+- **展开动画**：去掉 `grid-template-rows` 高度过渡，布局高度瞬时落地并由下一帧 resize；仅保留 ≤120ms opacity/translateY，避免裁切与二次跳动。
+- **CI / 测试**：`cargo test` + Playwright `check:ui` 覆盖向导、面板 UX、footer/展开等回归。
+
 ## 0.3.0
 
 本批面向面板体验与可维护性的大版本：
