@@ -157,32 +157,23 @@
 
 * {
   box-sizing: border-box;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
+/**
+ * Custom thin scrollbars via ::-webkit-scrollbar only.
+ * Do NOT set scrollbar-width / scrollbar-color on WebKit — those force the
+ * native (often bright white) track and suppress the custom pseudo-elements.
+ */
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-/**
- * Vertical scroll regions: always reserve a thin 6px bar so rows don't
- * reflow when content becomes scrollable (avoids wide scrollbar-gutter).
- */
-.scroll-stable {
-  overflow-y: scroll;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-.scroll-stable::-webkit-scrollbar {
-  width: 6px;
-}
-.scroll-stable::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
-*::-webkit-scrollbar-track {
+*::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -193,6 +184,35 @@
 
 *::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
+}
+
+/**
+ * Vertical scroll regions: always reserve a thin 6px bar so rows don't
+ * reflow when content becomes scrollable (avoids wide scrollbar-gutter).
+ */
+.scroll-stable {
+  overflow-y: scroll;
+}
+.scroll-stable::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll-stable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/*
+ * Firefox-only thin bars. Do not use @supports not selector(::-webkit-scrollbar):
+ * Chromium still enters that branch and then scrollbar-width forces a native track.
+ */
+@-moz-document url-prefix() {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  .scroll-stable {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
 }
 
 html,

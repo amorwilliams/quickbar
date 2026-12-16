@@ -112,7 +112,7 @@
   {/each}
 </nav>
 
-<main class="settings-main" data-testid="settings-main">
+<main class="settings-main scroll-stable" data-testid="settings-main">
   {#if settings.tab === "general"}
     <section class="card" data-testid="panel-appearance">
       <h2>外观</h2>
@@ -857,7 +857,7 @@
           onclick={() => settings.cancelEditTool()}
         >×</button>
       </header>
-      <div class="modal-body tool-edit-form" data-testid="tool-edit-form">
+      <div class="modal-body scroll-stable tool-edit-form" data-testid="tool-edit-form">
         <label>名称
           <input
             bind:this={editNameInput}
@@ -923,7 +923,7 @@
       <header class="modal-head">
         <h3 id="tool-delete-title">删除工具</h3>
       </header>
-      <div class="modal-body">
+      <div class="modal-body scroll-stable">
         <p data-testid="tool-delete-message">
           确定删除工具「{settings.deletingTool.name}」({settings.deletingTool.id})？会先备份到
           .quickbar-backup，内置工具不可删除。

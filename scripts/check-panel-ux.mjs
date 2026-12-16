@@ -141,7 +141,22 @@ const styles = [
   read("web/src/panel/components/ToolCard.svelte"),
   tokens,
 ].join("\n");
-assert(styles.includes("scrollbar-width: thin"), "tokens missing thin scrollbar");
+{
+  const tokWebkit = tokens.split("@-moz-document")[0];
+  assert(
+    tokens.includes("::-webkit-scrollbar") && tokens.includes("width: 6px"),
+    "tokens missing 6px ::-webkit-scrollbar"
+  );
+  assert(
+    !/\*\s*\{[^}]*scrollbar-width:/s.test(tokWebkit) &&
+      !/\.scroll-stable\s*\{[^}]*scrollbar-width:/s.test(tokWebkit),
+    "WebKit must not set scrollbar-width outside @-moz-document (causes bright native track)"
+  );
+  assert(
+    tokens.includes("scrollbar-thumb") && tokens.includes("transparent"),
+    "tokens missing transparent track / thumb tokens"
+  );
+}
 assert(
   styles.includes("accent-soft") || styles.includes("--accent-soft") || styles.includes("rgba(124, 140, 255"),
   "soft kb-focused accent missing"

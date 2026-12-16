@@ -198,13 +198,30 @@ assert(
     read("web/src/panel/components/HistoryTab.svelte").includes("scroll-stable"),
   "history compact rows + subtle enter + thin scroll"
 );
-assert(
-  read("web/src/shared/tokens.css").includes("overflow-y: scroll") &&
-    read("web/src/shared/tokens.css").includes("width: 6px") &&
-    read("web/src/panel/components/ActionResults.svelte").includes("scroll-stable") &&
-    read("web/src/panel/App.svelte").includes("scroll-stable"),
-  "thin always-on scrollbar for stable row width"
-);
+{
+  const tok = read("web/src/shared/tokens.css");
+  assert(
+    tok.includes("overflow-y: scroll") &&
+      tok.includes("::-webkit-scrollbar") &&
+      tok.includes("width: 6px") &&
+      tok.includes("::-webkit-scrollbar-track") &&
+      tok.includes("background: transparent") &&
+      read("web/src/panel/components/ActionResults.svelte").includes("scroll-stable") &&
+      read("web/src/panel/App.svelte").includes("scroll-stable") &&
+      read("web/src/panel/components/CreateTab.svelte").includes("scroll-stable") &&
+      read("web/src/settings/App.svelte").includes('settings-main scroll-stable'),
+    "thin always-on webkit scrollbar + scroll-stable on results/tools/create/settings"
+  );
+  assert(
+    !/\*\s*\{[^}]*scrollbar-width:/s.test(tok.split("@-moz-document")[0]) &&
+      !/\.scroll-stable\s*\{[^}]*scrollbar-width:/s.test(tok.split("@-moz-document")[0]),
+    "scrollbar-width must not apply on WebKit (native white track)"
+  );
+  assert(
+    !/scrollbar-gutter\s*:/.test(tok),
+    "must not use wide scrollbar-gutter property"
+  );
+}
 assert(
   read("web/src/panel/App.svelte").includes('shellMode !== "collapsed"') &&
     read("web/src/panel/App.svelte").includes("spotlight-panel-inner") &&
@@ -1622,30 +1639,31 @@ try {
     `mode expand should tween through intermediate heights, got ${JSON.stringify(tweenLog)}`
   );
 
-  // Thin always-on scrollbar: content width stable; bar ~6px.
+  // Thin always-on scrollbar: content width stable; bar ~6px; no bright native track.
   const gutterStable = await page.evaluate(() => {
     const list = document.querySelector('[data-testid="action-results"]');
     const row = document.querySelector('[data-testid="action-result"]');
     const body = document.querySelector('[data-testid="spotlight-body"]');
     if (!list || !row || !body) return null;
+    const measureSb = (el) => {
+      const cs = getComputedStyle(el);
+      return {
+        overflowY: cs.overflowY,
+        sbWidthProp: cs.scrollbarWidth || "",
+        sbColorProp: cs.scrollbarColor || "",
+        gutter: cs.scrollbarGutter || "",
+        reserved: el.offsetWidth - el.clientWidth,
+      };
+    };
     const before = {
       listW: list.clientWidth,
       rowW: row.getBoundingClientRect().width,
-      sbW: (() => {
-        const probe = document.createElement("div");
-        probe.style.cssText =
-          "width:100px;height:100px;overflow:scroll;position:absolute;top:-9999px";
-        document.body.appendChild(probe);
-        const w = probe.offsetWidth - probe.clientWidth;
-        probe.remove();
-        return w;
-      })(),
+      sb: measureSb(list),
       padL: getComputedStyle(body).paddingLeft,
       padR: getComputedStyle(body).paddingRight,
-      webkitSb: (() => {
-        // Best-effort: custom rule is 6px in tokens.
-        return 6;
-      })(),
+      theme: document.documentElement.getAttribute("data-theme") || "dark",
+      colorScheme: getComputedStyle(document.documentElement).colorScheme,
+      bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
     };
     const prevMax = list.style.maxHeight;
     list.style.maxHeight = "72px";
@@ -1653,6 +1671,7 @@ try {
     const after = {
       listW: list.clientWidth,
       rowW: row.getBoundingClientRect().width,
+      sb: measureSb(list),
     };
     list.style.maxHeight = prevMax;
     return {
@@ -1661,11 +1680,25 @@ try {
       same: before.listW === after.listW && Math.abs(before.rowW - after.rowW) < 1,
       bodyPadOk:
         Number.parseFloat(before.padL) >= 8 && Number.parseFloat(before.padR) >= 8,
+      thinOk: before.sb.reserved <= 8 && after.sb.reserved <= 8,
+      noGutter: !String(before.sb.gutter).includes("stable"),
+      noNativeSbProps:
+        (!before.sb.sbWidthProp || before.sb.sbWidthProp === "auto") &&
+        (!before.sb.sbColorProp || before.sb.sbColorProp === "auto"),
+      darkOk:
+        before.colorScheme.includes("dark") ||
+        before.bg.toLowerCase().startsWith("#15") ||
+        before.bg.toLowerCase().startsWith("rgb(21"),
     };
   });
   assert(
-    gutterStable?.same && gutterStable.bodyPadOk && gutterStable.before.webkitSb <= 8,
-    `scrollbar must stay thin and not shift row width, got ${JSON.stringify(gutterStable)}`
+    gutterStable?.same &&
+      gutterStable.bodyPadOk &&
+      gutterStable.thinOk &&
+      gutterStable.noGutter &&
+      gutterStable.noNativeSbProps &&
+      gutterStable.darkOk,
+    `scrollbar must stay thin webkit (no native white track), got ${JSON.stringify(gutterStable)}`
   );
 
   // Single persistent dropdown shell across mode switches.

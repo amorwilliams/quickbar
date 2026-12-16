@@ -71,7 +71,7 @@
     <button class="creator-close no-drag" type="button" aria-label="关闭" onclick={() => creator.close()}>×</button>
   </header>
 
-  <div class="creator-body-inner">
+  <div class="creator-body-inner scroll-stable">
     {#if creator.error}
       <div class="validate-box bad" data-testid="creator-error">{creator.error}</div>
     {/if}
@@ -143,7 +143,7 @@
         <span class="creator-spacer"></span>
         <button class="btn" type="button" data-testid="creator-cancel" onclick={() => creator.cancel()}>取消</button>
       </div>
-      <div class="chat-pane" data-testid="creator-log">
+      <div class="chat-pane scroll-stable" data-testid="creator-log">
         {#if chatLines.length === 0}
           <div class="chat-line system">正在连接模型…</div>
         {:else}

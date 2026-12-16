@@ -88,7 +88,7 @@
 .creator-body-inner {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-y: scroll;
   padding: 4px 14px 14px;
   display: flex;
   flex-direction: column;
@@ -206,7 +206,7 @@
   flex: 0 1 auto;
   min-height: 0;
   max-height: 320px;
-  overflow: auto;
+  overflow-y: scroll;
   border-radius: 12px;
   background: color-mix(in srgb, var(--text, var(--fg, #e8eaef)) 4%, transparent);
   padding: 10px 12px;
@@ -326,7 +326,7 @@
 .code {
   margin: 0;
   max-height: 180px;
-  overflow: auto;
+  overflow-y: scroll;
   border-radius: 8px;
   padding: 10px;
   background: color-mix(in srgb, var(--text, var(--fg, #e8eaef)) 6%, transparent);
