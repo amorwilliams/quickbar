@@ -69,7 +69,7 @@
 </script>
 
 <div
-  class="action-results"
+  class="action-results scroll-stable"
   data-testid="action-results"
   role="listbox"
   aria-label="动作搜索结果"

@@ -166,6 +166,14 @@
   height: 5px;
 }
 
+/**
+ * Vertical scroll regions: reserve gutter so rows don't reflow when the
+ * scrollbar appears/disappears (WebKit classic + Firefox).
+ */
+.scroll-stable {
+  scrollbar-gutter: stable;
+}
+
 *::-webkit-scrollbar-track {
   background: transparent;
 }

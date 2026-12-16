@@ -2,6 +2,9 @@
 
 export const HEIGHT_ANIM_MS = 180;
 export const HEIGHT_ANIM_ALL_MS = 140;
+/** Spotlight window height (collapsed ↔ results ↔ full / tab). */
+export const WINDOW_HEIGHT_ANIM_MS = 200;
+export const WINDOW_HEIGHT_ANIM_SHORT_MS = 120;
 
 export type HeightAnimItem = {
   el: HTMLElement;

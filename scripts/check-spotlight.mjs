@@ -192,6 +192,26 @@ assert(
   "history Enter icon only on selected row"
 );
 assert(
+  read("web/src/panel/components/HistoryTab.svelte").includes("min-height: 52px") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("max-height: 60px") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("width: 24px") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("scrollbar-gutter: stable"),
+  "history compact rows + subtle enter + stable gutter"
+);
+assert(
+  read("web/src/shared/tokens.css").includes("scrollbar-gutter: stable") &&
+    read("web/src/panel/components/ActionResults.svelte").includes("scroll-stable") &&
+    read("web/src/panel/App.svelte").includes("scrollbar-gutter: stable"),
+  "stable scrollbar gutter on results/tools lists"
+);
+assert(
+  read("web/src/panel/store.svelte.ts").includes("WINDOW_HEIGHT_ANIM_MS") &&
+    read("web/src/panel/store.svelte.ts").includes("#animateWindowTo") &&
+    read("web/src/panel/App.svelte").includes("body-rise") &&
+    read("web/src/panel/lib/heightAnim.ts").includes("WINDOW_HEIGHT_ANIM_MS"),
+  "spotlight window height tween + body rise"
+);
+assert(
   read("web/src/panel/components/ActionResults.svelte").includes("scrollRowIntoView") &&
     read("web/src/panel/store.svelte.ts").includes("scrollSelectedIntoView"),
   "results + tools scroll selected into view"
@@ -1396,6 +1416,29 @@ try {
     historyChrome.rerunLabel.includes("Enter") || historyChrome.rerunLabel.includes("重跑"),
     `rerun aria-label should mention Enter, got ${historyChrome.rerunLabel}`
   );
+  const historyCompact = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="history-row"]');
+    const rerun = document.querySelector('[data-testid="history-rerun"]');
+    if (!row || !rerun) return null;
+    const rr = row.getBoundingClientRect();
+    const br = rerun.getBoundingClientRect();
+    const cs = getComputedStyle(rerun);
+    return {
+      rowH: rr.height,
+      rerunW: br.width,
+      rerunH: br.height,
+      bg: cs.backgroundColor,
+      borderW: cs.borderTopWidth,
+    };
+  });
+  assert(
+    historyCompact &&
+      historyCompact.rowH >= 48 &&
+      historyCompact.rowH <= 64 &&
+      historyCompact.rerunW <= 28 &&
+      historyCompact.rerunH <= 28,
+    `history rows/enter icon should be compact, got ${JSON.stringify(historyCompact)}`
+  );
   await page.evaluate(() => {
     const list = document.querySelector('[data-testid="history-list"]');
     if (list) {
@@ -1523,6 +1566,109 @@ try {
     resizeLog.some((r) => r?.anchorTop === true),
     `resize log should mark anchorTop, got ${JSON.stringify(resizeLog.slice(-3))}`
   );
+
+  // Back to collapsed, then results — for gutter + height-tween checks.
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  // Wait until window height has settled near capsule size (tween may still be running).
+  await page.waitForFunction(() => {
+    const h = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 9999;
+    const last = window.__QUICKBAR_RESIZE_LOG__?.at?.(-1)?.height;
+    return h < 120 && (last == null || last < 140);
+  }, { timeout: 3000 });
+
+  // Mode switch height tween: collapsed → results should log intermediate heights.
+  await page.evaluate(() => {
+    window.__QUICKBAR_RESIZE_LOG__ = [];
+  });
+  await page.fill('[data-testid="search-input"]', "静音");
+  await page.waitForSelector('[data-testid="action-results"]');
+  await page.waitForFunction(() => {
+    const heights = (window.__QUICKBAR_RESIZE_LOG__ || [])
+      .map((r) => Number(r?.height))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const unique = [...new Set(heights.map((n) => Math.round(n / 4) * 4))];
+    const measured = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+    const last = heights[heights.length - 1] || 0;
+    return unique.length >= 3 && measured > 120 && measured < 900 && Math.abs(last - measured) < 40;
+  }, { timeout: 4000 });
+  const tweenLog = await page.evaluate(() => {
+    const heights = (window.__QUICKBAR_RESIZE_LOG__ || [])
+      .map((r) => Number(r?.height))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const unique = [...new Set(heights)];
+    const measured = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+    const last = heights[heights.length - 1] || 0;
+    return { count: heights.length, unique: unique.length, last, measured, heights: heights.slice(0, 16) };
+  });
+  assert(
+    tweenLog.unique >= 3 &&
+      tweenLog.measured > 120 &&
+      tweenLog.measured < 900 &&
+      Math.abs(tweenLog.last - tweenLog.measured) < 40,
+    `mode expand should tween through intermediate heights, got ${JSON.stringify(tweenLog)}`
+  );
+
+  // Stable scrollbar gutter: forcing overflow must not change row clientWidth.
+  const gutterStable = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="action-results"]');
+    const row = document.querySelector('[data-testid="action-result"]');
+    if (!list || !row) return null;
+    const before = {
+      listW: list.clientWidth,
+      rowW: row.getBoundingClientRect().width,
+      gutter: getComputedStyle(list).scrollbarGutter,
+    };
+    const prevMax = list.style.maxHeight;
+    list.style.maxHeight = "72px";
+    list.style.overflowY = "scroll";
+    void list.offsetHeight;
+    const after = {
+      listW: list.clientWidth,
+      rowW: row.getBoundingClientRect().width,
+    };
+    list.style.maxHeight = prevMax;
+    list.style.overflowY = "";
+    return {
+      before,
+      after,
+      same: before.listW === after.listW && Math.abs(before.rowW - after.rowW) < 1,
+    };
+  });
+  assert(
+    gutterStable?.before?.gutter?.includes("stable") && gutterStable.same,
+    `scrollbar must not shift row width, got ${JSON.stringify(gutterStable)}`
+  );
+
+  // prefers-reduced-motion: jump without intermediate steps.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  await page.evaluate(() => {
+    window.__QUICKBAR_RESIZE_LOG__ = [];
+  });
+  await page.fill('[data-testid="search-input"]', "github");
+  await page.waitForSelector('[data-testid="action-results"]');
+  await page.waitForTimeout(280);
+  const reducedTween = await page.evaluate(() => {
+    const heights = (window.__QUICKBAR_RESIZE_LOG__ || [])
+      .map((r) => Number(r?.height))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    return { count: heights.length, unique: [...new Set(heights)].length, heights };
+  });
+  assert(
+    reducedTween.unique <= 5 && reducedTween.count <= 12,
+    `reduced-motion should snap (not a long tween), got ${JSON.stringify(reducedTween)}`
+  );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
 
   await page.screenshot({ path: join(shotDir, "full-tools.png") });
   console.log(`PASS dom: collapsed/results/full + actions (shots → ${shotDir})`);

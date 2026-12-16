@@ -223,66 +223,72 @@
   .history-tab {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-height: 0;
     flex: 1;
     padding: 0 4px 8px;
   }
   .history-toolbar {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
   }
   .history-search {
     flex: 1;
-    border: 1px solid var(--border);
+    border: 1px solid var(--line, var(--border));
     background: var(--surface);
-    color: var(--fg);
+    color: var(--text, var(--fg));
     border-radius: 10px;
-    padding: 8px 12px;
-    font-size: 13px;
+    padding: 6px 10px;
+    font-size: 12px;
+    height: 32px;
+    box-sizing: border-box;
   }
   .history-list {
     list-style: none;
     margin: 0;
     padding: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     min-height: 0;
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
   }
   .history-row {
     display: flex;
     align-items: center;
-    gap: 4px;
-    border-radius: 10px;
+    gap: 2px;
+    border-radius: 11px;
     border: 1px solid transparent;
-    background: var(--surface);
-    padding-right: 4px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    padding-right: 6px;
+    min-height: 52px;
+    max-height: 60px;
   }
   .history-row.selected {
-    border-color: var(--accent);
+    border-color: var(--accent-border, var(--accent));
+    background: var(--row-selected, var(--surface));
   }
   .history-main {
     flex: 1;
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     text-align: left;
     background: transparent;
     border: 0;
     color: inherit;
-    padding: 10px 12px;
+    padding: 8px 10px;
     cursor: pointer;
     min-width: 0;
   }
   .dot {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background: var(--ok, #3ecf8e);
+    background: var(--status-ok, var(--ok, #3ecf8e));
     flex: 0 0 auto;
   }
   .history-row.fail .dot {
@@ -291,43 +297,56 @@
   .meta {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
   }
   .line1 {
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 560;
+    color: var(--text, var(--fg));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .line2 {
-    font-size: 11px;
-    opacity: 0.65;
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .enter-btn {
     flex-shrink: 0;
-    width: 32px;
-    height: 32px;
-    border: 0;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-    color: var(--accent);
-    font-size: 16px;
+    width: 24px;
+    height: 24px;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
     line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    opacity: 0.85;
   }
   .enter-btn:hover {
-    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    color: var(--accent);
+    border-color: var(--accent-border, var(--accent));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    opacity: 1;
   }
   .btn {
-    border: 1px solid var(--border);
+    border: 1px solid var(--line, var(--border));
     background: var(--surface-2, var(--surface));
-    color: var(--fg);
+    color: var(--text, var(--fg));
     border-radius: 8px;
-    padding: 6px 10px;
+    padding: 0 10px;
+    height: 32px;
     font-size: 12px;
     cursor: pointer;
+    box-sizing: border-box;
   }
   .btn.primary {
     background: var(--accent);

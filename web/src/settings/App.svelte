@@ -1029,6 +1029,7 @@
   .settings-main {
     flex: 1;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 12px 16px 16px;
     display: flex;
     flex-direction: column;

@@ -27,9 +27,21 @@
   let enterGen = $state(0);
   let exitTimer: ReturnType<typeof setTimeout> | null = null;
   let revealing = false;
+  /** Brief body enter motion on mode/tab change (not window show pop). */
+  let bodyMotionOn = $state(false);
 
   function prefersReducedMotion(): boolean {
     return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+  }
+
+  function bumpBodyMotion() {
+    if (prefersReducedMotion()) return;
+    bodyMotionOn = false;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        bodyMotionOn = true;
+      });
+    });
   }
 
   function playSpotlightEnter() {
@@ -105,17 +117,21 @@
     activeTab = "tools";
     resultsFocus = 0;
     panel.actionMatchIndex = 0;
+    bumpBodyMotion();
     resizeSoon();
   }
 
   function enterFull(tab: TabId = "tools") {
     shellMode = "full";
     panel.spotlightMode = "full";
+    bumpBodyMotion();
     setTab(tab);
   }
 
   function setTab(tab: TabId) {
+    const tabChanged = activeTab !== tab;
     activeTab = tab;
+    if (tabChanged && shellMode === "full") bumpBodyMotion();
     if (tab === "tools") {
       queueMicrotask(() => {
         panel.focusSearch();
@@ -486,7 +502,11 @@
   />
 
   {#if shellMode === "results"}
-    <div class="spotlight-body" data-testid="spotlight-body">
+    <div
+      class="spotlight-body"
+      class:is-body-motion={bodyMotionOn}
+      data-testid="spotlight-body"
+    >
       <ActionResults
         results={actionResults}
         selectedIndex={resultsFocus}
@@ -503,7 +523,11 @@
   {/if}
 
   {#if shellMode === "full"}
-    <div class="spotlight-body" data-testid="spotlight-body">
+    <div
+      class="spotlight-body"
+      class:is-body-motion={bodyMotionOn}
+      data-testid="spotlight-body"
+    >
       <nav class="tab-bar" data-testid="spotlight-tabs" aria-label="Spotlight tabs">
         <button
           type="button"
@@ -637,6 +661,19 @@
     /* No outer box-shadow: large shadows clip at the window rect and look like a dark square frame. */
     box-shadow: none;
   }
+  .spotlight-body.is-body-motion {
+    animation: body-rise 200ms var(--ease-out) both;
+  }
+  @keyframes body-rise {
+    from {
+      opacity: 0.72;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
   .tab-bar {
     display: flex;
     gap: 2px;
@@ -683,6 +720,7 @@
   .tool-list {
     flex: 1 1 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 4px 10px 8px;
     display: flex;
     flex-direction: column;
@@ -693,6 +731,7 @@
     flex: 1 1 0;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
   }
@@ -763,7 +802,8 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .panel-shell.is-entering,
-    .panel-shell.is-exiting {
+    .panel-shell.is-exiting,
+    .spotlight-body.is-body-motion {
       animation: none;
     }
   }
