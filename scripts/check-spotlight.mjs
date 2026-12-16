@@ -57,6 +57,12 @@ assert(read("src-tauri/src/spotlight_glass.rs").includes("TAG_CAPSULE") || read(
 assert(read("src-tauri/permissions/quickbar.toml").includes("set_spotlight_glass"), "ACL for glass");
 assert(read("web/src/panel/lib/spotlightGlass.ts").includes("set_spotlight_glass"), "frontend glass sync");
 assert(read("web/src/panel/store.svelte.ts").includes("syncSpotlightGlass"), "resize syncs glass");
+assert(
+  read("web/src/panel/App.svelte").includes('data-native-glass="1"') &&
+    /native-glass[\s\S]*?background:\s*transparent/.test(read("web/src/panel/App.svelte")),
+  "body transparent under native glass"
+);
+assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "fallback --bg-spotlight");
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 {
@@ -219,7 +225,8 @@ try {
       if (cmd === "set_spotlight_glass") {
         window.__QUICKBAR_GLASS_LOG__ = window.__QUICKBAR_GLASS_LOG__ || [];
         window.__QUICKBAR_GLASS_LOG__.push(args);
-        return null;
+        // Simulate successful macOS shaped glass so CSS drops the body tint.
+        return true;
       }
       if (cmd === "resize_panel") {
         const h = Number(args?.height) || 0;
@@ -413,6 +420,45 @@ try {
     Number(glassExpanded.body.radius) >= 15,
     `body glass radius ~16, got ${glassExpanded.body?.radius}`
   );
+  await page.waitForFunction(
+    () => document.documentElement.getAttribute("data-native-glass") === "1"
+  );
+  const bodyBg = await page.evaluate(() => {
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const st = getComputedStyle(body);
+    const parseAlpha = (c) => {
+      if (!c || c === "transparent") return 0;
+      const m = c.match(/rgba?\(([^)]+)\)/);
+      if (!m) return c.startsWith("#") ? 1 : 1;
+      const p = m[1].split(",").map((x) => x.trim());
+      return p.length === 4 ? Number.parseFloat(p[3]) : 1;
+    };
+    return { alpha: parseAlpha(st.backgroundColor), bg: st.backgroundColor };
+  });
+  assert(
+    bodyBg.alpha < 0.05,
+    `native-glass body bg should be transparent, got ${JSON.stringify(bodyBg)}`
+  );
+  // Fallback path: without native-glass, body keeps readable tint.
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.nativeGlass;
+  });
+  const fallbackBg = await page.evaluate(() => {
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const st = getComputedStyle(body);
+    const parseAlpha = (c) => {
+      if (!c || c === "transparent") return 0;
+      const m = c.match(/rgba?\(([^)]+)\)/);
+      if (!m) return 1;
+      const p = m[1].split(",").map((x) => x.trim());
+      return p.length === 4 ? Number.parseFloat(p[3]) : 1;
+    };
+    return parseAlpha(st.backgroundColor);
+  });
+  assert(fallbackBg > 0.5, `fallback body tint should be opaque-ish, alpha=${fallbackBg}`);
+  await page.evaluate(() => {
+    document.documentElement.dataset.nativeGlass = "1";
+  });
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
   await page.keyboard.press("Enter");

@@ -38,16 +38,19 @@ export function syncSpotlightGlass(): void {
       document.querySelector('[data-testid="spotlight-body"]'),
       16
     );
-    void invoke("set_spotlight_glass", {
+    void invoke<boolean>("set_spotlight_glass", {
       theme: resolvedTheme(),
       windowHeight: window.innerHeight,
       capsule,
       body,
-    }).then(() => {
-      document.documentElement.dataset.nativeGlass = "1";
-    }).catch(() => {
-      /* soft-fail: CSS translucent fills remain */
-    });
+    })
+      .then((applied) => {
+        if (applied) document.documentElement.dataset.nativeGlass = "1";
+        else delete document.documentElement.dataset.nativeGlass;
+      })
+      .catch(() => {
+        delete document.documentElement.dataset.nativeGlass;
+      });
   } catch {
     /* headless */
   }

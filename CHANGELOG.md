@@ -7,7 +7,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **主窗口**：居中悬浮 Spotlight（约 680 宽，高度随内容、上限约屏幕 70%）；托盘左键 / `CmdOrCtrl+Shift+Space` 切换；失焦隐藏；多显示器跟随鼠标所在屏居中。
 - **纯 Spotlight 铬**：无窗口标题栏/logo/拖动条；窗口透明无外框，仅胶囊/展开 body 有背景；高度顶部锚定向下延展；设置/向导等在 footer。
 - **呼出动画**：每次显示 Spotlight（热键/托盘，非 mode 切换）对胶囊+内容做 ~260ms opacity/scale Q 弹（`spotlight-pop`）；隐藏可快速淡出；尊重 `prefers-reduced-motion`。
-- **成形毛玻璃**：macOS 用原生 `NSVisualEffectView` 只铺在搜索胶囊与展开 body 圆角区域（非整窗）；resize/mode 同步 mask；非 macOS / 失败回退半透明色。
+- **成形毛玻璃**：macOS 用原生 `NSVisualEffectView` 只铺在搜索胶囊与展开 body 圆角区域（非整窗）；展开 body 在原生玻璃生效时背景透明；resize/mode 同步 mask；非 macOS / 失败回退 `--bg-spotlight`。
 - **轻量搜索**：初始仅搜索胶囊（无 ⌘ 提示条）；输入后动作级扁平结果（毛玻璃 body、四角圆角）+ AI 创建兜底；`⌘1/2/3` 进完整工具/创建/历史。
 - **SearchIndex**：core 内存索引（description/keywords/aliases、拼音首字母）；`search_tools` / CLI `quickbar search`；Spotlight 走后端检索。
 - **检索建议**：搜索框 ghost 补全 + 本地历史；可选 AI 建议（设置默认关闭；Splash SuggestionProvider；`quickbar suggest`）。

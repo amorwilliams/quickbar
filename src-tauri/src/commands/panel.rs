@@ -111,22 +111,22 @@ pub(crate) fn place_spotlight_top_anchored(
 }
 
 /// Sync native NSVisualEffectView frames to the search capsule + optional body.
-/// Collapsed: capsule only. Results/full: capsule + body. Non-macOS soft-fails.
+/// Returns `true` when shaped glass was applied (macOS success); `false` keeps CSS tint fallback.
 #[tauri::command]
 pub(crate) fn set_spotlight_glass(
     app: AppHandle,
     args: SpotlightGlassArgs,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let Some(win) = app.get_webview_window("spotlight") else {
-        return Ok(());
+        return Ok(false);
     };
     let _ = win.set_background_color(Some(crate::WINDOW_BG_CLEAR));
     match spotlight_glass::apply_shaped_glass(&win, &args) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(true),
         Err(e) => {
             // Soft-fail: CSS translucent fills remain the fallback.
             eprintln!("quickbar: set_spotlight_glass failed: {e}");
-            Ok(())
+            Ok(false)
         }
     }
 }

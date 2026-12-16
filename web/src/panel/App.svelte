@@ -537,12 +537,15 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    /* Non-macOS / glass failure: readable translucent fill. */
     background: var(--bg-spotlight, var(--bg));
     border-radius: 16px;
     border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
     box-shadow: var(--shadow-spotlight, 0 18px 48px rgba(0, 0, 0, 0.42));
-    backdrop-filter: blur(20px) saturate(140%);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
+  }
+  /* Native shaped vibrancy paints desktop blur; drop the CSS tint wash. */
+  :global(html[data-native-glass="1"]) .spotlight-body {
+    background: transparent;
   }
   .tab-bar {
     display: flex;
@@ -665,10 +668,6 @@
     .panel-shell.is-entering,
     .panel-shell.is-exiting {
       animation: none;
-    }
-    .spotlight-body {
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
     }
   }
 </style>
