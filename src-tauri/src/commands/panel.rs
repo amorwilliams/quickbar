@@ -121,14 +121,21 @@ pub(crate) fn set_spotlight_glass(
         return Ok(false);
     };
     let _ = win.set_background_color(Some(crate::WINDOW_BG_CLEAR));
-    match spotlight_glass::apply_shaped_glass(&win, &args) {
-        Ok(()) => Ok(true),
-        Err(e) => {
-            // Soft-fail: CSS translucent fills remain the fallback.
-            eprintln!("quickbar: set_spotlight_glass failed: {e}");
-            Ok(false)
-        }
-    }
+    // AppKit vibrancy / layer mask must run on the main thread.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let win2 = win.clone();
+    app.run_on_main_thread(move || {
+        let ok = match spotlight_glass::apply_shaped_glass(&win2, &args) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("quickbar: set_spotlight_glass failed: {e}");
+                false
+            }
+        };
+        let _ = tx.send(ok);
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(rx.recv().unwrap_or(false))
 }
 
 #[tauri::command]

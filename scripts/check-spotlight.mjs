@@ -51,6 +51,10 @@ assert(
   "resize must not re-center vertically"
 );
 assert(read("src-tauri/src/commands/panel.rs").includes("set_spotlight_glass"), "set_spotlight_glass command");
+assert(
+  read("src-tauri/src/commands/panel.rs").includes("run_on_main_thread"),
+  "glass applied on AppKit main thread"
+);
 assert(existsSync(join(root, "src-tauri/src/spotlight_glass.rs")), "shaped glass module");
 assert(read("src-tauri/src/spotlight_glass.rs").includes("css_rect_to_ns_origin"), "css→ns rect helper");
 assert(read("src-tauri/src/spotlight_glass.rs").includes("TAG_CAPSULE") || read("src-tauri/src/spotlight_glass.rs").includes("0x515F_4753"), "capsule glass tag");
@@ -59,10 +63,22 @@ assert(read("web/src/panel/lib/spotlightGlass.ts").includes("set_spotlight_glass
 assert(read("web/src/panel/store.svelte.ts").includes("syncSpotlightGlass"), "resize syncs glass");
 assert(
   read("web/src/panel/App.svelte").includes('data-native-glass="1"') &&
-    /native-glass[\s\S]*?background:\s*transparent/.test(read("web/src/panel/App.svelte")),
-  "body transparent under native glass"
+    /native-glass[\s\S]*?color-mix\(in srgb,\s*var\(--bg\)\s*18%/.test(
+      read("web/src/panel/App.svelte")
+    ),
+  "body light tint under native glass (blur does the frost)"
 );
 assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "fallback --bg-spotlight");
+assert(
+  read("src-tauri/src/spotlight_glass.rs").includes("CAShapeLayer") &&
+    read("src-tauri/src/spotlight_glass.rs").includes("BehindWindow"),
+  "masked full-window NSVisualEffectView behind webview"
+);
+assert(
+  read("src-tauri/src/spotlight_glass.rs").includes("setOpaque(false)") &&
+    read("src-tauri/src/spotlight_glass.rs").includes("clearColor"),
+  "window opaque=false + clear background"
+);
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 {
@@ -471,6 +487,9 @@ try {
     const st = getComputedStyle(body);
     const parseAlpha = (c) => {
       if (!c || c === "transparent") return 0;
+      // Modern: color(srgb r g b / 0.18)
+      const slash = c.match(/\/\s*([0-9.]+)\s*\)/);
+      if (slash) return Number.parseFloat(slash[1]);
       const m = c.match(/rgba?\(([^)]+)\)/);
       if (!m) return c.startsWith("#") ? 1 : 1;
       const p = m[1].split(",").map((x) => x.trim());
@@ -479,8 +498,8 @@ try {
     return { alpha: parseAlpha(st.backgroundColor), bg: st.backgroundColor };
   });
   assert(
-    bodyBg.alpha < 0.05,
-    `native-glass body bg should be transparent, got ${JSON.stringify(bodyBg)}`
+    bodyBg.alpha > 0.05 && bodyBg.alpha < 0.35,
+    `native-glass body should be light tint (blur-backed), got ${JSON.stringify(bodyBg)}`
   );
   // Fallback path: without native-glass, body keeps readable tint.
   await page.evaluate(() => {

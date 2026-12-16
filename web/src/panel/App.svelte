@@ -544,9 +544,9 @@
     /* No outer box-shadow: large shadows clip at the window rect and look like a dark square frame. */
     box-shadow: none;
   }
-  /* Native shaped vibrancy paints desktop blur; drop the CSS tint wash. */
+  /* Native masked vibrancy paints real desktop blur; keep a light tint for text. */
   :global(html[data-native-glass="1"]) .spotlight-body {
-    background: transparent;
+    background: color-mix(in srgb, var(--bg) 18%, transparent);
   }
   .tab-bar {
     display: flex;

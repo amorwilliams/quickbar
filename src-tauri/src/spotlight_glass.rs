@@ -1,5 +1,9 @@
-//! Shaped macOS vibrancy for Spotlight: glass only under the search capsule
-//! and expanded body — not a full-window frosted rectangle.
+//! Shaped macOS vibrancy for Spotlight: real desktop blur under the search
+//! capsule and expanded body only — never a full-window frosted rectangle.
+//!
+//! Strategy: one full-bounds `NSVisualEffectView` (same insertion path as
+//! window-vibrancy) placed **behind** the WKWebView in the content view, then
+//! clipped with a `CAShapeLayer` mask of the capsule (+ body) rounded rects.
 
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +23,7 @@ pub struct GlassRect {
 pub struct SpotlightGlassArgs {
     /// `light` | `dark` | anything else → Hud (dark-leaning).
     pub theme: String,
-    /// Logical window height (CSS px); used to flip Y into AppKit coords.
+    /// Logical window height from JS (fallback if NSView bounds unavailable).
     pub window_height: f64,
     pub capsule: Option<GlassRect>,
     pub body: Option<GlassRect>,
@@ -54,13 +58,11 @@ mod tests {
         assert!((x - 12.0).abs() < 1e-9);
         assert!((w - 656.0).abs() < 1e-9);
         assert!((h - 44.0).abs() < 1e-9);
-        // bottom of capsule at CSS y=52 → NS y = 72-52 = 20
         assert!((y - 20.0).abs() < 1e-9);
     }
 
     #[test]
     fn body_margin_shape() {
-        // 680×300 window, body margin 8px, radius 16.
         let r = GlassRect {
             x: 8.0,
             y: 60.0,
@@ -70,21 +72,39 @@ mod tests {
         };
         let (x, y, w, h) = css_rect_to_ns_origin(300.0, &r);
         assert!((x - 8.0).abs() < 1e-9);
-        assert!((y - 8.0).abs() < 1e-9); // 300 - 60 - 232 = 8
+        assert!((y - 8.0).abs() < 1e-9);
         assert!((w - 664.0).abs() < 1e-9);
         assert!((h - 232.0).abs() < 1e-9);
         assert_eq!(r.radius, 16.0);
+    }
+
+    #[test]
+    fn prefers_ns_bounds_height_over_js() {
+        let r = GlassRect {
+            x: 8.0,
+            y: 60.0,
+            width: 100.0,
+            height: 40.0,
+            radius: 16.0,
+        };
+        let (_x, y_js, _, _) = css_rect_to_ns_origin(288.0, &r);
+        let (_x, y_ns, _, _) = css_rect_to_ns_origin(300.0, &r);
+        assert!((y_ns - y_js).abs() > 1.0);
+        assert!((y_ns - 200.0).abs() < 1e-9);
     }
 }
 
 #[cfg(target_os = "macos")]
 mod macos_impl {
     use super::*;
+    use objc2::rc::Retained;
+    use objc2::{msg_send, ClassType};
     use objc2_app_kit::{
-        NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-        NSVisualEffectState, NSWindowOrderingMode,
+        NSAutoresizingMaskOptions, NSBezierPath, NSColor, NSView, NSVisualEffectBlendingMode,
+        NSVisualEffectMaterial, NSVisualEffectState, NSWindowOrderingMode,
     };
     use objc2_foundation::{MainThreadMarker, NSInteger, NSPoint, NSRect, NSSize};
+    use objc2_quartz_core::{CALayer, CAShapeLayer};
     use parking_lot::Mutex;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::c_void;
@@ -92,10 +112,12 @@ mod macos_impl {
     use tauri::WebviewWindow;
     use window_vibrancy::NSVisualEffectViewTagged;
 
-    const TAG_CAPSULE: NSInteger = 0x515F_4753; // 'Q_GS'
-    const TAG_BODY: NSInteger = 0x515F_4754; // 'Q_GT'
-    /// window-vibrancy full-window tag — clear so we never leave a whole-window frosted rect.
-    const TAG_FULL_WINDOW: NSInteger = 91376254;
+    /// Full-window (masked) glass view tag.
+    const TAG_GLASS: NSInteger = 0x515F_4756; // 'Q_GV'
+    /// Legacy tags from the multi-view approach — always clear.
+    const TAG_CAPSULE: NSInteger = 0x515F_4753;
+    const TAG_BODY: NSInteger = 0x515F_4754;
+    const TAG_FULL_WINDOW_LEGACY: NSInteger = 91376254;
 
     static LAST_ARGS: Mutex<Option<SpotlightGlassArgs>> = Mutex::new(None);
 
@@ -105,34 +127,6 @@ mod macos_impl {
         } else {
             NSVisualEffectMaterial::HUDWindow
         }
-    }
-
-    unsafe fn remove_tagged(view: &NSView, tag: NSInteger) {
-        if let Some(sub) = view.viewWithTag(tag) {
-            sub.removeFromSuperview();
-        }
-    }
-
-    unsafe fn upsert_effect(
-        parent: &NSView,
-        mtm: MainThreadMarker,
-        tag: NSInteger,
-        frame: NSRect,
-        radius: f64,
-        material: NSVisualEffectMaterial,
-    ) {
-        remove_tagged(parent, tag);
-        if frame.size.width < 1.0 || frame.size.height < 1.0 {
-            return;
-        }
-        let effect = NSVisualEffectViewTagged::initWithFrame(mtm.alloc(), frame, tag);
-        effect.setMaterial(material);
-        effect.setCornerRadius(radius.max(0.0));
-        effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-        effect.setState(NSVisualEffectState::Active);
-        // Fixed frames — frontend resyncs on resize / mode change.
-        effect.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
-        parent.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, None);
     }
 
     fn ns_view_ptr(win: &WebviewWindow) -> Result<NonNull<c_void>, String> {
@@ -146,6 +140,103 @@ mod macos_impl {
         }
     }
 
+    unsafe fn remove_tagged(view: &NSView, tag: NSInteger) {
+        if let Some(sub) = view.viewWithTag(tag) {
+            sub.removeFromSuperview();
+        }
+    }
+
+    unsafe fn clear_legacy(webview: &NSView) {
+        for tag in [TAG_CAPSULE, TAG_BODY, TAG_FULL_WINDOW_LEGACY, TAG_GLASS] {
+            remove_tagged(webview, tag);
+        }
+        if let Some(super_v) = webview.superview() {
+            for tag in [TAG_CAPSULE, TAG_BODY, TAG_FULL_WINDOW_LEGACY, TAG_GLASS] {
+                remove_tagged(&super_v, tag);
+            }
+        }
+    }
+
+    unsafe fn prepare_window(webview: &NSView) {
+        if let Some(window) = webview.window() {
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+        }
+    }
+
+    unsafe fn append_rounded(path: &NSBezierPath, rect: NSRect, radius: f64) {
+        if rect.size.width < 1.0 || rect.size.height < 1.0 {
+            return;
+        }
+        let r = radius
+            .max(0.0)
+            .min(rect.size.width / 2.0)
+            .min(rect.size.height / 2.0);
+        let piece = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, r, r);
+        path.appendBezierPath(&piece);
+    }
+
+    unsafe fn ns_rect_from_css(height: f64, r: &GlassRect) -> NSRect {
+        let (x, y, w, h) = css_rect_to_ns_origin(height, r);
+        NSRect {
+            origin: NSPoint { x, y },
+            size: NSSize {
+                width: w,
+                height: h,
+            },
+        }
+    }
+
+    unsafe fn apply_mask(
+        effect: &Retained<NSVisualEffectViewTagged>,
+        host_h: f64,
+        args: &SpotlightGlassArgs,
+    ) {
+        let path = NSBezierPath::bezierPath();
+        if let Some(cap) = &args.capsule {
+            append_rounded(&path, ns_rect_from_css(host_h, cap), cap.radius);
+        }
+        if let Some(body) = &args.body {
+            append_rounded(&path, ns_rect_from_css(host_h, body), body.radius);
+        }
+
+        // NSVisualEffectViewTagged → NSView methods via msg_send.
+        let (): () = msg_send![&**effect, setWantsLayer: true];
+        let layer: Option<Retained<CALayer>> = msg_send![&**effect, layer];
+        let Some(layer) = layer else {
+            return;
+        };
+
+        let mask = CAShapeLayer::layer();
+        mask.setFrame(layer.bounds());
+        let cg = path.CGPath();
+        mask.setPath(Some(&cg));
+        layer.setMask(Some(ClassType::as_super(&*mask)));
+    }
+
+    unsafe fn install_effect(
+        mtm: MainThreadMarker,
+        host: &NSView,
+        below: Option<&NSView>,
+        material: NSVisualEffectMaterial,
+        host_h: f64,
+        args: &SpotlightGlassArgs,
+    ) {
+        remove_tagged(host, TAG_GLASS);
+        let bounds = host.bounds();
+        let effect = NSVisualEffectViewTagged::initWithFrame(mtm.alloc(), bounds, TAG_GLASS);
+        effect.setMaterial(material);
+        effect.setCornerRadius(0.0);
+        effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        effect.setState(NSVisualEffectState::Active);
+        effect.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        apply_mask(&effect, host_h, args);
+        host.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, below);
+    }
+
     pub fn apply_shaped_glass(win: &WebviewWindow, args: &SpotlightGlassArgs) -> Result<(), String> {
         let mtm = MainThreadMarker::new()
             .ok_or_else(|| "set_spotlight_glass must run on the main thread".to_string())?;
@@ -153,36 +244,26 @@ mod macos_impl {
         let material = material_for_theme(&args.theme);
 
         unsafe {
-            let view: &NSView = ns_view.cast().as_ref();
-            // Drop any legacy full-window vibrancy from window-vibrancy.
-            remove_tagged(view, TAG_FULL_WINDOW);
+            let webview: &NSView = ns_view.cast().as_ref();
+            prepare_window(webview);
+            clear_legacy(webview);
 
-            if let Some(cap) = &args.capsule {
-                let (x, y, w, h) = css_rect_to_ns_origin(args.window_height, cap);
-                let frame = NSRect {
-                    origin: NSPoint { x, y },
-                    size: NSSize {
-                        width: w,
-                        height: h,
-                    },
+            if let Some(super_v) = webview.superview() {
+                let host_h = if super_v.bounds().size.height > 1.0 {
+                    super_v.bounds().size.height
+                } else if webview.bounds().size.height > 1.0 {
+                    webview.bounds().size.height
+                } else {
+                    args.window_height
                 };
-                upsert_effect(view, mtm, TAG_CAPSULE, frame, cap.radius, material);
+                install_effect(mtm, &super_v, Some(webview), material, host_h, args);
             } else {
-                remove_tagged(view, TAG_CAPSULE);
-            }
-
-            if let Some(body) = &args.body {
-                let (x, y, w, h) = css_rect_to_ns_origin(args.window_height, body);
-                let frame = NSRect {
-                    origin: NSPoint { x, y },
-                    size: NSSize {
-                        width: w,
-                        height: h,
-                    },
+                let host_h = if webview.bounds().size.height > 1.0 {
+                    webview.bounds().size.height
+                } else {
+                    args.window_height
                 };
-                upsert_effect(view, mtm, TAG_BODY, frame, body.radius, material);
-            } else {
-                remove_tagged(view, TAG_BODY);
+                install_effect(mtm, webview, None, material, host_h, args);
             }
         }
 
@@ -194,9 +275,7 @@ mod macos_impl {
         if let Ok(ns_view) = ns_view_ptr(win) {
             unsafe {
                 let view: &NSView = ns_view.cast().as_ref();
-                remove_tagged(view, TAG_FULL_WINDOW);
-                remove_tagged(view, TAG_CAPSULE);
-                remove_tagged(view, TAG_BODY);
+                clear_legacy(view);
             }
         }
         *LAST_ARGS.lock() = None;
