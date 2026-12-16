@@ -18,6 +18,7 @@ const checks = [
   "check-panel-ux.mjs",
   "check-pending-status.mjs",
   "check-settings-deps.mjs",
+  "check-wizard.mjs",
 ];
 
 let failed = 0;

@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Quickbar panel and settings",
-  "windows": ["panel", "settings"],
+  "description": "Default capabilities for the Quickbar panel, settings, and wizard",
+  "windows": ["panel", "settings", "wizard"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -33,6 +33,7 @@
     "allow-updater-cmds",
     "allow-splash-config",
     "allow-settings-window",
+    "allow-wizard",
     "allow-deps",
     "allow-observability",
     "allow-pi",

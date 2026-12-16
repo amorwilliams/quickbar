@@ -56,6 +56,9 @@ pub struct Prefs {
     /// Tool ids whose dangerous script permissions were acknowledged (first-run confirm).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acked_dangerous: Vec<String>,
+    /// Install wizard finished or skipped (`true` suppresses auto-open).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wizard_completed: Option<bool>,
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";

@@ -142,9 +142,9 @@ enum ConfigCmd {
 enum DepsCmd {
     /// Show Splash / Homebrew detection
     Status,
-    /// Install a dependency (currently: splash via brew)
+    /// Install a dependency (splash / brew / node / deno via brew when needed)
     Install {
-        /// Package name (splash)
+        /// Package name: splash | brew | node | deno
         package: String,
     },
 }

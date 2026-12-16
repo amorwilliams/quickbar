@@ -106,7 +106,7 @@ quickbar run hello-bash run --yes
 
 换行分隔 JSON。请求：`{"method":"list_tools","params":{}}`；响应：`{"ok":true,"result":...}` 或 `{"ok":false,"error":"..."}`。
 
-方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `pi_status` / `pi_configure` / `tools_dirs` / `autostart_get` / `autostart_set` / `reload`。
+方法：`ping` / `list_tools` / `status` / `models` / `run` / `pin` / `unpin` / `move` / `stats` / `stats_clear` / `prefs` / `config_get` / `config_set` / `config_unset` / `deps_status` / `doctor` / `deps_install` / `wizard_status` / `wizard_complete` / `pi_status` / `pi_configure` / `tools_dirs` / `autostart_get` / `autostart_set` / `reload`。
 
 ### 面板交互
 
@@ -117,12 +117,18 @@ quickbar run hello-bash run --yes
 - **状态刷新**：工具列表/偏好/动作完成后通过 `tools-changed` 事件推送刷新；打开面板时刷新；另有约 45s 慢速兜底。Splash 模型目录扫描按目录 mtime 缓存，设置变更时清缓存。
 - **Splash 日志**：面板 Splash 卡片在有日志时显示「日志」；设置窗口也可打开。路径形如 `/tmp/splash-<slug>.log`。CLI：`quickbar logs splash`（`--open` 打开最新一份）。
 
+### 安装向导（推荐首次使用）
+
+独立窗口「Quickbar 安装向导」（约 560×620）：托盘菜单「安装向导…」、面板标题栏、设置 → **依赖 / 维护** 均可打开。首次启动若核心依赖缺失（Homebrew / Splash 未装，或没有可用模型）且 prefs 无 `wizard_completed`，会自动弹出；已装好的用户不会被打扰。完成或跳过会写入 `wizard_completed=true`；设置 → 维护可「重新运行向导」。
+
+步骤：环境检测 → Homebrew → Splash → 可选 Node/Deno → 模型目录 → 可选 Pi → 完成。Homebrew 安装在应用内尝试非交互脚本；若需管理员密码会给出终端命令。Splash 走 `brew install incoai/tap/splash`。
+
 ### 首次使用 Splash
 
 1. 安装 **Quickbar**（DMG / `npm run build` 产物），打开托盘应用。
-2. 打开设置（面板齿轮或托盘「设置…」）→ **依赖** 区块：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`（实际执行 `brew install incoai/tap/splash`，第三方 tap，非 homebrew-core）。
-3. 在同一设置窗口选择 **Splash 模型目录**（每个子目录放 `.gguf`；可选 Draft = HF hub 缓存）。
-4. （可选）设置窗口 **Pi 集成** →「配置 Pi」，把当前扫到的 Splash 模型写入 `~/.pi/agent/models.json` 的 `providers.splash`（其它 provider 不动；写入前备份为 `models.json.quickbar.bak`）。也可用 `PI_CODING_AGENT_DIR` 指向测试目录。CLI：`quickbar pi status` / `quickbar pi configure`。
+2. 优先走 **安装向导**；或打开设置 → **依赖**：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`（实际执行 `brew install incoai/tap/splash`，第三方 tap，非 homebrew-core）。另支持 `quickbar deps install brew|node|deno`。
+3. 在向导或设置窗口选择 **Splash 模型目录**（每个子目录放 `.gguf`；可选 Draft = HF hub 缓存）。
+4. （可选）向导或设置窗口 **Pi 集成** →「配置 Pi」，把当前扫到的 Splash 模型写入 `~/.pi/agent/models.json` 的 `providers.splash`（其它 provider 不动；写入前备份为 `models.json.quickbar.bak`）。也可用 `PI_CODING_AGENT_DIR` 指向测试目录。CLI：`quickbar pi status` / `quickbar pi configure`。
 5. 回到面板启动/切换模型。诊断：`quickbar doctor` / `quickbar doctor --json`。
 
 **打包后的 `.app` 里 `tools/` 是只读资源**，YAML 里写死的外置盘路径对别人无效，请用设置或 CLI 覆盖：
@@ -131,6 +137,9 @@ quickbar run hello-bash run --yes
 quickbar doctor                 # Splash/brew、路径、daemon
 quickbar deps status            # 仅依赖探测
 quickbar deps install splash    # brew install incoai/tap/splash
+quickbar deps install brew      # 官方非交互安装脚本（可能需终端手动）
+quickbar deps install node      # brew install node
+quickbar deps install deno      # brew install deno
 quickbar pi status              # pi 二进制 + models.json / splash provider
 quickbar pi configure           # 写入 providers.splash（先备份 .quickbar.bak）
 quickbar config get
@@ -144,7 +153,7 @@ quickbar models
 
 ## 前端（`web/`）
 
-面板与设置是 **Svelte 5 + Vite** 多页面应用（无 CDN / 无重型 UI 库），构建产物写入 `web/dist/`，Tauri `frontendDist` 指向该目录；窗口 URL 仍为 `index.html` / `settings.html`。
+面板、设置与安装向导是 **Svelte 5 + Vite** 多页面应用（无 CDN / 无重型 UI 库），构建产物写入 `web/dist/`，Tauri `frontendDist` 指向该目录；窗口 URL 为 `index.html` / `settings.html` / `wizard.html`。
 
 ```
 web/

@@ -29,6 +29,16 @@
     <button
       class="icon-btn"
       type="button"
+      title="安装向导"
+      aria-label="安装向导"
+      data-testid="btn-wizard"
+      onclick={() => panel.openWizard()}
+    >
+      <Icon name="sparkles" size={15} />
+    </button>
+    <button
+      class="icon-btn"
+      type="button"
       title="设置"
       aria-label="设置"
       data-testid="btn-settings"

@@ -687,6 +687,14 @@ class PanelStore {
     }
   }
 
+  async openWizard() {
+    try {
+      await invoke("open_wizard_window");
+    } catch (err) {
+      this.footerNote = `打开安装向导失败：${err}`;
+    }
+  }
+
   async runUpdateCheck({ installIfAvailable = false } = {}) {
     if (this.updateBusy) return;
     this.updateBusy = true;

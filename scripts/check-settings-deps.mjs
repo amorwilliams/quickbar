@@ -38,10 +38,11 @@ assert(store.includes("get_pi_status"), "store missing get_pi_status");
 assert(store.includes("configure_pi") || app.includes("configure_pi"), "configure_pi missing");
 assert(
   readFileSync(join(root, "web/src/panel/components/ToolCard.svelte"), "utf8").includes(
-    "打开设置安装 Splash"
+    "打开安装向导"
   ),
   "panel splash hint missing"
 );
+assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testid="btn-rerun-wizard"'), "wizard entry missing in settings");
 console.log("PASS settings deps+pi symbols");
 
 async function domCheck() {

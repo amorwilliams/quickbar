@@ -704,6 +704,259 @@ fn tail_lines(text: &str, n: usize) -> String {
     lines[start..].join("\n").trim().to_string()
 }
 
+/// Install Homebrew via the official non-interactive script when possible.
+/// Needs network + often admin rights; failures return the manual command.
+pub fn install_homebrew() -> InstallResult {
+    let deps_now = deps_status();
+    if deps_now.brew.found {
+        return InstallResult {
+            ok: true,
+            message: format!(
+                "Homebrew 已安装：{}",
+                deps_now.brew.path.as_deref().unwrap_or("brew")
+            ),
+            output_tail: String::new(),
+            deps: deps_now,
+        };
+    }
+
+    crate::core::logging::info(
+        "deps.install",
+        serde_json::json!({ "package": "brew", "mode": "noninteractive" }),
+    );
+
+    let script = format!(
+        "NONINTERACTIVE=1 CI=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+    );
+    let mut cmd = Command::new("/bin/bash");
+    cmd.arg("-lc").arg(&script).env("PATH", enriched_path());
+    let output = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            return InstallResult {
+                ok: false,
+                message: format!(
+                    "无法启动 Homebrew 安装脚本：{e}。请在「终端」手动执行：{BREW_INSTALL_CMD}"
+                ),
+                output_tail: format!("官方说明：{BREW_INSTALL_URL}"),
+                deps: deps_status(),
+            };
+        }
+    };
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tail = tail_lines(&combined, 50);
+    let deps = deps_status();
+    if output.status.success() && deps.brew.found {
+        return InstallResult {
+            ok: true,
+            message: format!(
+                "Homebrew 已安装：{}",
+                deps.brew.path.as_deref().unwrap_or("brew")
+            ),
+            output_tail: tail,
+            deps,
+        };
+    }
+    if output.status.success() {
+        return InstallResult {
+            ok: false,
+            message: format!(
+                "安装脚本退出码为 0，但 PATH 中仍找不到 brew。请新开终端或确认 /opt/homebrew/bin 在 PATH，也可打开 {BREW_INSTALL_URL}"
+            ),
+            output_tail: tail,
+            deps,
+        };
+    }
+    let code = output.status.code().unwrap_or(-1);
+    let lower = combined.to_ascii_lowercase();
+    let hint = if lower.contains("password")
+        || lower.contains("sudo")
+        || lower.contains("need the administrator")
+        || lower.contains("permission")
+    {
+        format!(
+            "需要管理员权限，无法在应用内非交互完成。请打开「终端」粘贴执行：\n{BREW_INSTALL_CMD}\n说明：{BREW_INSTALL_URL}"
+        )
+    } else {
+        format!("请打开「终端」手动安装：\n{BREW_INSTALL_CMD}\n说明：{BREW_INSTALL_URL}")
+    };
+    InstallResult {
+        ok: false,
+        message: format!("Homebrew 安装失败（exit {code}）。{hint}"),
+        output_tail: tail,
+        deps,
+    }
+}
+
+fn install_via_brew_formula(formula: &str, display_cmd: &str) -> InstallResult {
+    let deps_now = deps_status();
+    let already = match formula {
+        "node" => deps_now.node.found,
+        "deno" => deps_now.deno.found,
+        _ => false,
+    };
+    if already {
+        let probe = if formula == "node" {
+            &deps_now.node
+        } else {
+            &deps_now.deno
+        };
+        return InstallResult {
+            ok: true,
+            message: format!(
+                "{formula} 已安装：{}",
+                probe.path.as_deref().unwrap_or(formula)
+            ),
+            output_tail: String::new(),
+            deps: deps_now,
+        };
+    }
+    if !deps_now.brew.found {
+        return InstallResult {
+            ok: false,
+            message: format!(
+                "未找到 Homebrew，无法安装 {formula}。请先安装 Homebrew：{BREW_INSTALL_URL}"
+            ),
+            output_tail: format!("提示命令：\n{BREW_INSTALL_CMD}\n然后：\n{display_cmd}"),
+            deps: deps_now,
+        };
+    }
+    let brew_path = deps_now.brew.path.clone().unwrap_or_else(|| "brew".into());
+    crate::core::logging::info(
+        "deps.install",
+        serde_json::json!({ "package": formula, "cmd": display_cmd }),
+    );
+    let output = match run_brew(&brew_path, &["install", formula]) {
+        Ok(o) => o,
+        Err(e) => {
+            return InstallResult {
+                ok: false,
+                message: e,
+                output_tail: String::new(),
+                deps: deps_status(),
+            };
+        }
+    };
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tail = tail_lines(&combined, 40);
+    let deps = deps_status();
+    let found = match formula {
+        "node" => deps.node.found,
+        "deno" => deps.deno.found,
+        _ => false,
+    };
+    if output.status.success() && found {
+        InstallResult {
+            ok: true,
+            message: format!("{formula} 已安装"),
+            output_tail: tail,
+            deps,
+        }
+    } else if output.status.success() {
+        InstallResult {
+            ok: false,
+            message: format!(
+                "{display_cmd} 退出码为 0，但仍找不到 {formula}；请确认 PATH 或重开 Quickbar"
+            ),
+            output_tail: tail,
+            deps,
+        }
+    } else {
+        let code = output.status.code().unwrap_or(-1);
+        let brew_bits = brew_error_lines(&combined, 6);
+        InstallResult {
+            ok: false,
+            message: format!(
+                "{display_cmd} 失败（exit {code}）{}",
+                if brew_bits.is_empty() {
+                    String::new()
+                } else {
+                    format!("。brew：{}", brew_bits.replace('\n', " | "))
+                }
+            ),
+            output_tail: tail,
+            deps,
+        }
+    }
+}
+
+/// Install a supported dependency package: `splash` | `brew` | `node` | `deno`.
+pub fn install_dep(package: &str) -> InstallResult {
+    match package.trim().to_ascii_lowercase().as_str() {
+        "splash" => install_splash_via_brew(),
+        "brew" | "homebrew" => install_homebrew(),
+        "node" => install_via_brew_formula("node", "brew install node"),
+        "deno" => install_via_brew_formula("deno", "brew install deno"),
+        other => InstallResult {
+            ok: false,
+            message: format!(
+                "不支持的依赖 `{other}`（可选：splash / brew / node / deno）"
+            ),
+            output_tail: String::new(),
+            deps: deps_status(),
+        },
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WizardStatus {
+    pub wizard_completed: bool,
+    /// Auto-open when incomplete and core deps/models are missing.
+    pub should_auto_open: bool,
+    pub deps: DepsStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models_root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models_root_source: Option<String>,
+    pub models_count: usize,
+    pub model_names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_root: Option<String>,
+    pub pi: crate::core::pi::PiStatus,
+}
+
+pub fn wizard_status_from(
+    deps: DepsStatus,
+    models_root: Option<String>,
+    models_root_source: Option<String>,
+    models_count: usize,
+    model_names: Vec<String>,
+    models_error: Option<String>,
+    draft_root: Option<String>,
+    pi: crate::core::pi::PiStatus,
+) -> WizardStatus {
+    let prefs = Prefs::load();
+    let wizard_completed = prefs.wizard_completed.unwrap_or(false);
+    let core_missing = !deps.brew.found
+        || !deps.splash.found
+        || models_count == 0
+        || models_root.as_ref().is_none_or(|p| p.is_empty());
+    let should_auto_open = !wizard_completed && core_missing;
+    WizardStatus {
+        wizard_completed,
+        should_auto_open,
+        deps,
+        models_root,
+        models_root_source,
+        models_count,
+        model_names,
+        models_error,
+        draft_root,
+        pi,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

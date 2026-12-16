@@ -46,8 +46,8 @@ pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
 };
 pub use deps::{
-    deps_status, doctor_report, install_splash_via_brew, DepsStatus, DoctorReport, InstallResult,
-    ToolsDirsView,
+    deps_status, doctor_report, install_dep, install_splash_via_brew, wizard_status_from,
+    DepsStatus, DoctorReport, InstallResult, ToolsDirsView, WizardStatus,
 };
 pub use pi::{configure as pi_configure, status as pi_status, PiConfigureResult, PiStatus};
 pub use crate::plugins::splash::{list_models as list_splash_models, SplashConfigView};

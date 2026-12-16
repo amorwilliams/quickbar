@@ -287,11 +287,85 @@ impl Daemon {
     }
 
     pub fn install_splash(&self) -> InstallResult {
-        let result = deps::install_splash_via_brew();
+        self.install_dep("splash")
+    }
+
+    pub fn install_dep(&self, package: &str) -> InstallResult {
+        let result = deps::install_dep(package);
+        crate::core::audit::append(&crate::core::audit::AuditRecord {
+            ts_start: crate::core::audit::now_secs(),
+            ts_end: crate::core::audit::now_secs(),
+            duration_ms: 0,
+            source: crate::core::audit::ActionSource::Internal,
+            tool_id: "deps".into(),
+            action_id: format!("install:{package}"),
+            model: None,
+            args_summary: vec![package.into()],
+            runtime: Some("brew".into()),
+            declared_permissions: vec![],
+            requires_confirm: false,
+            confirmed: true,
+            outcome: if result.ok { "ok".into() } else { "error".into() },
+            exit_code: None,
+            error: if result.ok {
+                None
+            } else {
+                Some(result.message.clone())
+            },
+            message: Some(result.message.clone()),
+        });
         if result.ok {
             self.bump();
         }
         result
+    }
+
+    pub fn wizard_status(&self) -> deps::WizardStatus {
+        let deps = deps::deps_status();
+        let config = self.splash_config(None).ok();
+        let models_root = config
+            .as_ref()
+            .and_then(|c| c.splash_models_root.value.clone());
+        let models_root_source = config
+            .as_ref()
+            .map(|c| c.splash_models_root.source.clone());
+        let draft_root = config
+            .as_ref()
+            .and_then(|c| c.splash_draft_root.value.clone());
+        let (models_count, model_names, models_error) = match self.list_models("splash") {
+            Ok(list) => {
+                let names: Vec<String> = list
+                    .into_iter()
+                    .map(|m| {
+                        if m.label.is_empty() {
+                            m.id
+                        } else {
+                            m.label
+                        }
+                    })
+                    .collect();
+                (names.len(), names, None)
+            }
+            Err(e) => (0, vec![], Some(e)),
+        };
+        let pi = pi::status();
+        deps::wizard_status_from(
+            deps,
+            models_root,
+            models_root_source,
+            models_count,
+            model_names,
+            models_error,
+            draft_root,
+            pi,
+        )
+    }
+
+    pub fn set_wizard_completed(&self, completed: bool) -> Result<deps::WizardStatus, String> {
+        let mut prefs = Prefs::load();
+        prefs.wizard_completed = Some(completed);
+        prefs.save().map_err(|e| e.to_string())?;
+        Ok(self.wizard_status())
     }
 
     pub fn pi_status(&self) -> PiStatus {
@@ -616,6 +690,7 @@ impl Daemon {
             splash_draft_root: None,
             global_shortcut: None,
             acked_dangerous: vec![],
+            wizard_completed: None,
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();

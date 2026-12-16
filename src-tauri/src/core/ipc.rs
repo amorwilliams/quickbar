@@ -242,10 +242,15 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .get("package")
                 .and_then(|p| p.as_str())
                 .unwrap_or("splash");
-            if pkg != "splash" {
-                return Err(format!("unsupported package `{pkg}` (only splash)"));
-            }
-            ser(daemon.install_splash())
+            ser(daemon.install_dep(pkg))
+        }
+        "wizard_status" => ser(daemon.wizard_status()),
+        "wizard_complete" => {
+            let completed = params
+                .get("completed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.set_wizard_completed(completed)?)
         }
         "pi_status" => ser(daemon.pi_status()),
         "pi_configure" => ser(daemon.pi_configure()?),

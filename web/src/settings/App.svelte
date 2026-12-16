@@ -360,7 +360,21 @@
   {:else if settings.tab === "deps"}
     <section class="card" data-testid="panel-deps">
       <h2>依赖</h2>
-      <p class="help">推荐 <code>brew install incoai/tap/splash</code>。</p>
+      <p class="help">推荐 <code>brew install incoai/tap/splash</code>。也可打开安装向导逐步完成。</p>
+      <div class="meta">
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-open-wizard"
+          onclick={async () => {
+            try {
+              await invoke("open_wizard_window");
+            } catch (err) {
+              settings.setStatus(`打开向导失败：${err}`, true);
+            }
+          }}><Icon name="sparkles" size={13} /> 安装向导</button
+        >
+      </div>
       <div class="dep">
         <div>
           <strong class="dep-name"
@@ -480,6 +494,26 @@
     </section>
   {:else}
     <section class="card" data-testid="panel-maintain">
+      <h2>安装向导</h2>
+      <p class="help">重新检测并安装 Homebrew / Splash / 运行时，或配置模型目录与 Pi。</p>
+      <div class="meta">
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-rerun-wizard"
+          onclick={async () => {
+            try {
+              await invoke("set_wizard_completed", { completed: false });
+              await invoke("open_wizard_window");
+              settings.setStatus("已打开安装向导");
+            } catch (err) {
+              settings.setStatus(`打开向导失败：${err}`, true);
+            }
+          }}><Icon name="sparkles" size={13} /> 重新运行向导</button
+        >
+      </div>
+    </section>
+    <section class="card" data-testid="panel-maintain-observe">
       <h2>权限 / 审计 / 日志</h2>
       <p class="help">动作写入 <code>audit.jsonl</code>；daemon 日志在 <code>logs/daemon.log</code>。</p>
       <pre class="pre" data-testid="permissions-box">{settings.permissionsText}</pre>

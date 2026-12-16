@@ -53,8 +53,16 @@
 
   function modelsHintLink(hint: string): string {
     return /未安装\s*splash|找不到.*splash/i.test(hint)
-      ? "打开设置安装 Splash"
+      ? "打开安装向导"
       : "打开设置选择模型目录";
+  }
+
+  function onModelsHintClick(hint: string) {
+    if (/未安装\s*splash|找不到.*splash/i.test(hint)) {
+      void panel.openWizard();
+    } else {
+      void panel.openSettings();
+    }
   }
 </script>
 
@@ -218,7 +226,13 @@
     {#if tool.models_hint && !(tool.models || []).length}
       <p class="models-hint">
         {tool.models_hint}
-        <span class="hint-link" role="button" tabindex="-1" onclick={() => panel.openSettings()}>
+        <span
+          class="hint-link"
+          role="button"
+          tabindex="-1"
+          data-testid="hint-open-wizard"
+          onclick={() => onModelsHintClick(tool.models_hint)}
+        >
           {modelsHintLink(tool.models_hint)}
         </span>
       </p>

@@ -509,9 +509,75 @@ fn show_settings_window(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn show_wizard_window(app: &AppHandle) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("wizard") else {
+        return Err("wizard window not found".into());
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    }
+    win.show().map_err(|e| e.to_string())?;
+    win.set_focus().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn hide_wizard_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("wizard") {
+        let _ = win.hide();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let settings_visible = app
+            .get_webview_window("settings")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !settings_visible {
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn open_settings_window(app: AppHandle) -> Result<(), String> {
     show_settings_window(&app)
+}
+
+#[tauri::command]
+fn open_wizard_window(app: AppHandle) -> Result<(), String> {
+    show_wizard_window(&app)
+}
+
+#[tauri::command]
+fn close_wizard_window(app: AppHandle) -> Result<(), String> {
+    hide_wizard_window(&app)
+}
+
+#[tauri::command]
+async fn get_wizard_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::WizardStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.wizard_status())).await
+}
+
+#[tauri::command]
+async fn set_wizard_completed(
+    state: State<'_, Arc<AppState>>,
+    completed: bool,
+) -> Result<core::WizardStatus, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.set_wizard_completed(completed)).await
+}
+
+#[tauri::command]
+async fn install_dep(
+    state: State<'_, Arc<AppState>>,
+    package: String,
+) -> Result<core::InstallResult, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.install_dep(&package))).await
 }
 
 #[tauri::command]
@@ -679,7 +745,7 @@ async fn install_splash_dep(
 ) -> Result<core::InstallResult, String> {
     let daemon = state.daemon.clone();
     // brew install can take minutes — run off the UI thread.
-    blocking(move || Ok(daemon.install_splash())).await
+    blocking(move || Ok(daemon.install_dep("splash"))).await
 }
 
 #[tauri::command]
@@ -985,6 +1051,11 @@ pub fn run() {
             clear_splash_draft_dir,
             clear_splash_models_dir,
             open_settings_window,
+            open_wizard_window,
+            close_wizard_window,
+            get_wizard_status,
+            set_wizard_completed,
+            install_dep,
             get_tools_dirs,
             open_user_tools_dir,
             open_data_tools_dir,
@@ -1043,9 +1114,12 @@ pub fn run() {
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
             let settings_item =
                 MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
+            let wizard_item =
+                MenuItem::with_id(app, "wizard", "安装向导…", true, None::<&str>)?;
             let check_upd =
                 MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&settings_item, &reload, &check_upd, &quit])?;
+            let menu =
+                Menu::with_items(app, &[&settings_item, &wizard_item, &reload, &check_upd, &quit])?;
 
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
@@ -1072,6 +1146,11 @@ pub fn run() {
                     "settings" => {
                         if let Err(e) = show_settings_window(app) {
                             eprintln!("quickbar: open settings failed: {e}");
+                        }
+                    }
+                    "wizard" => {
+                        if let Err(e) = show_wizard_window(app) {
+                            eprintln!("quickbar: open wizard failed: {e}");
                         }
                     }
                     "check-update" => {
@@ -1114,8 +1193,52 @@ pub fn run() {
                         let _ = settings_win.hide();
                         #[cfg(target_os = "macos")]
                         {
-                            let _ = app_for_close
-                                .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            let wizard_visible = app_for_close
+                                .get_webview_window("wizard")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            if !wizard_visible {
+                                let _ = app_for_close
+                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            }
+                        }
+                    }
+                });
+            }
+
+            if let Some(wizard) = app.get_webview_window("wizard") {
+                let wizard_win = wizard.clone();
+                let app_for_close = app.handle().clone();
+                wizard.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = wizard_win.hide();
+                        #[cfg(target_os = "macos")]
+                        {
+                            let settings_visible = app_for_close
+                                .get_webview_window("settings")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            if !settings_visible {
+                                let _ = app_for_close
+                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            }
+                        }
+                    }
+                });
+            }
+
+            // First-run install wizard when core deps/models are missing.
+            {
+                let app_auto = app.handle().clone();
+                let daemon_auto = state_for_setup.daemon.clone();
+                tauri::async_runtime::spawn(async move {
+                    let status = blocking(move || Ok::<_, String>(daemon_auto.wizard_status())).await;
+                    if let Ok(st) = status {
+                        if st.should_auto_open {
+                            if let Err(e) = show_wizard_window(&app_auto) {
+                                eprintln!("quickbar: auto-open wizard failed: {e}");
+                            }
                         }
                     }
                 });

@@ -71,17 +71,28 @@ description = "Allows opening the settings window"
 commands.allow = ["open_settings_window"]
 
 [[permission]]
+identifier = "allow-wizard"
+description = "Allows opening the install wizard and reading/writing wizard prefs"
+commands.allow = [
+  "open_wizard_window",
+  "close_wizard_window",
+  "get_wizard_status",
+  "set_wizard_completed"
+]
+
+[[permission]]
 identifier = "allow-tools-dirs"
 description = "Allows viewing and opening the user tools directory"
 commands.allow = ["get_tools_dirs", "open_user_tools_dir", "open_data_tools_dir"]
 
 [[permission]]
 identifier = "allow-deps"
-description = "Allows dependency doctor checks and installing Splash via Homebrew"
+description = "Allows dependency doctor checks and installing Splash/brew/node/deno via Homebrew"
 commands.allow = [
   "get_deps_status",
   "get_doctor_report",
   "install_splash_dep",
+  "install_dep",
   "reset_prefs",
   "export_diagnostics",
   "open_data_dir"
