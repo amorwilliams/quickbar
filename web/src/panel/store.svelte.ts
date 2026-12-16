@@ -850,6 +850,11 @@ class PanelStore {
     if (ev.key === "Enter") {
       if (onNativeControl) return;
       ev.preventDefault();
+      const q = this.searchQuery.trim();
+      if (q && this.displayGroups().length === 0 && this.tools.length > 0) {
+        void this.openCreatorWithQuery(q);
+        return;
+      }
       this.runSelectedAction();
       return;
     }
@@ -899,7 +904,7 @@ class PanelStore {
     }
     const raw = Math.ceil(chrome + listH);
     // Match native clamp floor so headless + Rust stay aligned.
-    return Math.max(140, raw);
+    return Math.max(280, raw);
   }
 
   applyPanelResize() {
@@ -970,10 +975,20 @@ class PanelStore {
 
   async openCreator() {
     try {
-      await invoke("open_creator_window");
-    } catch (err) {
-      this.footerNote = `打开创建工具失败：${err}`;
+      await invoke("open_spotlight_tab", { tab: "create" });
+    } catch {
+      try {
+        await invoke("open_creator_window");
+      } catch (err) {
+        this.footerNote = `打开创建工具失败：${err}`;
+      }
     }
+  }
+
+  async openCreatorWithQuery(query: string) {
+    const { creator } = await import("../creator/store.svelte");
+    if (query.trim()) creator.prompt = query.trim();
+    await this.openCreator();
   }
 
   async runUpdateCheck({ installIfAvailable = false } = {}) {

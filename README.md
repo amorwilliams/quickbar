@@ -221,7 +221,7 @@ cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 
 ## 打包
 
-当前版本：**0.3.2**。
+当前版本：**0.4.0**（Spotlight 主窗口：工具 / 创建 / 历史）。
 
 ```bash
 # 本机架构（通常 arm64）：Vite 前端 → CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater

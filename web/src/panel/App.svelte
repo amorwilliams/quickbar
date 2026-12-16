@@ -1,14 +1,22 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { panel } from "./store.svelte";
+  import { creator } from "../creator/store.svelte";
   import Titlebar from "./components/Titlebar.svelte";
   import SearchBar from "./components/SearchBar.svelte";
   import GroupSection from "./components/GroupSection.svelte";
   import Footer from "./components/Footer.svelte";
   import Toast from "./components/Toast.svelte";
-  import { invoke } from "../shared/tauri";
+  import CreateTab from "./components/CreateTab.svelte";
+  import HistoryTab from "./components/HistoryTab.svelte";
+  import { invoke, listen } from "../shared/tauri";
+  import "../creator/creator.css";
+
+  type TabId = "tools" | "create" | "history";
 
   let listEl = $state<HTMLElement | null>(null);
+  let activeTab = $state<TabId>("tools");
+  let searchEl = $state<HTMLInputElement | null>(null);
 
   const groups = $derived.by(() => {
     void panel.tick;
@@ -23,20 +31,93 @@
     void panel.tick;
     return panel.tools.length === 0;
   });
+  const createBadge = $derived.by(() => {
+    void creator.tick;
+    const p = creator.uiPhase;
+    if (p === "running") return "run";
+    if (p === "result" || p === "done") return "ready";
+    return null;
+  });
+
+  function setTab(tab: TabId) {
+    activeTab = tab;
+    if (tab === "tools") {
+      queueMicrotask(() => {
+        panel.focusSearch();
+        panel.schedulePanelResize();
+      });
+    } else if (tab === "create") {
+      void creator.boot();
+      queueMicrotask(() => void creator.fitHeight());
+    } else {
+      panel.schedulePanelResize();
+    }
+  }
+
+  function goCreateWithQuery() {
+    const q = panel.searchQuery.trim();
+    if (q) creator.prompt = q;
+    setTab("create");
+  }
 
   $effect(() => {
-    panel.bindElements(listEl, document.getElementById("search-input") as HTMLInputElement | null);
+    panel.bindElements(listEl, searchEl ?? (document.getElementById("search-input") as HTMLInputElement | null));
   });
 
   onMount(() => {
-    const onKey = (ev: KeyboardEvent) => panel.onPanelKeydown(ev);
+    const onKey = (ev: KeyboardEvent) => {
+      const meta = ev.metaKey || ev.ctrlKey;
+      if (meta && (ev.key === "1" || ev.key === "2" || ev.key === "3")) {
+        ev.preventDefault();
+        setTab(ev.key === "1" ? "tools" : ev.key === "2" ? "create" : "history");
+        return;
+      }
+      if (meta && (ev.key === "Tab" || ev.key === "]" || ev.key === "[")) {
+        ev.preventDefault();
+        const order: TabId[] = ["tools", "create", "history"];
+        const i = order.indexOf(activeTab);
+        const next =
+          ev.key === "[" || (ev.key === "Tab" && ev.shiftKey)
+            ? order[(i + 2) % 3]
+            : order[(i + 1) % 3];
+        setTab(next);
+        return;
+      }
+      if (ev.key === "Escape") {
+        if (activeTab !== "tools") {
+          ev.preventDefault();
+          setTab("tools");
+          return;
+        }
+      }
+      if (activeTab === "tools") panel.onPanelKeydown(ev);
+    };
     document.addEventListener("keydown", onKey);
     void panel.boot();
-    return () => document.removeEventListener("keydown", onKey);
+    void creator.boot();
+
+    const unsubs: Array<() => void> = [];
+    void listen("spotlight-open-tab", (ev) => {
+      const t = String(ev.payload ?? "").toLowerCase();
+      if (t === "create" || t === "creator") setTab("create");
+      else if (t === "history") setTab("history");
+      else setTab("tools");
+    }).then((u) => unsubs.push(u));
+    void listen("spotlight-shown", () => {
+      if (activeTab === "tools") panel.focusSearch();
+    }).then((u) => unsubs.push(u));
+    void listen("panel-shown", () => {
+      if (activeTab === "tools") panel.focusSearch();
+    }).then((u) => unsubs.push(u));
+
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      unsubs.forEach((u) => u());
+    };
   });
 </script>
 
-<div class="panel-shell" data-testid="panel-shell">
+<div class="spotlight-shell panel-shell" data-testid="panel-shell" data-tab={activeTab}>
   <Titlebar
     onreload={async () => {
       try {
@@ -47,25 +128,84 @@
       await panel.refresh();
     }}
   />
-  <SearchBar />
-  <main
-    bind:this={listEl}
-    id="tool-list"
-    class="tool-list"
-    aria-live="polite"
-    data-testid="tool-list"
-  >
-    {#if emptyTools}
-      <p class="empty">tools/ 里还没有工具清单</p>
-    {:else if emptyMatched}
-      <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
-    {:else}
-      {#each groups as group (group.name)}
-        <GroupSection {group} />
-      {/each}
-    {/if}
-  </main>
-  <Footer />
+
+  <nav class="tab-bar" data-testid="spotlight-tabs" aria-label="Spotlight tabs">
+    <button
+      type="button"
+      class="tab"
+      class:active={activeTab === "tools"}
+      data-testid="tab-tools"
+      onclick={() => setTab("tools")}
+    >
+      <span class="tab-ico" aria-hidden="true">⌘</span>
+      工具
+      <kbd>1</kbd>
+    </button>
+    <button
+      type="button"
+      class="tab"
+      class:active={activeTab === "create"}
+      data-testid="tab-create"
+      onclick={() => setTab("create")}
+    >
+      <span class="tab-ico" aria-hidden="true">✦</span>
+      创建
+      {#if createBadge}
+        <span class="badge" class:run={createBadge === "run"} data-testid="create-badge"></span>
+      {/if}
+      <kbd>2</kbd>
+    </button>
+    <button
+      type="button"
+      class="tab"
+      class:active={activeTab === "history"}
+      data-testid="tab-history"
+      onclick={() => setTab("history")}
+    >
+      <span class="tab-ico" aria-hidden="true">◷</span>
+      历史
+      <kbd>3</kbd>
+    </button>
+  </nav>
+
+  {#if activeTab === "tools"}
+    <SearchBar />
+    <main
+      bind:this={listEl}
+      id="tool-list"
+      class="tool-list"
+      aria-live="polite"
+      data-testid="tool-list"
+    >
+      {#if emptyTools}
+        <p class="empty">tools/ 里还没有工具清单</p>
+      {:else if emptyMatched}
+        <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
+        <button
+          type="button"
+          class="ai-create"
+          data-testid="ai-create-cta"
+          onclick={goCreateWithQuery}
+        >
+          ✦ 用 AI 创建「{panel.searchQuery.trim()}」
+        </button>
+      {:else}
+        {#each groups as group (group.name)}
+          <GroupSection {group} />
+        {/each}
+      {/if}
+    </main>
+    <Footer />
+  {:else if activeTab === "create"}
+    <div class="tab-pane create-pane" data-testid="create-pane">
+      <CreateTab />
+    </div>
+  {:else}
+    <div class="tab-pane" data-testid="history-pane">
+      <HistoryTab />
+    </div>
+  {/if}
+
   <Toast />
 </div>
 
@@ -79,7 +219,51 @@
     overflow: hidden;
     background: var(--bg);
     box-shadow: var(--shadow);
+    border-radius: 14px;
     animation: panel-in var(--dur) var(--ease-out);
+  }
+  .tab-bar {
+    display: flex;
+    gap: 4px;
+    padding: 4px 10px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--fg);
+    background: var(--surface);
+  }
+  .tab kbd {
+    font-size: 10px;
+    opacity: 0.45;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .tab-ico {
+    opacity: 0.7;
+  }
+  .badge {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .badge.run {
+    background: #f0b429;
+    animation: pulse 1.2s ease-in-out infinite;
   }
   .tool-list {
     flex: 1 1 0;
@@ -90,20 +274,54 @@
     gap: 6px;
     min-height: 0;
   }
+  .tab-pane {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .create-pane :global(.creator-shell) {
+    box-shadow: none;
+    height: auto;
+    min-height: 100%;
+  }
   .empty {
     color: var(--muted);
     font-size: var(--fs-base);
     text-align: center;
-    margin: 16px 8px;
+    margin: 16px 8px 8px;
+  }
+  .ai-create {
+    margin: 0 24px 16px;
+    border: 1px dashed var(--accent);
+    background: transparent;
+    color: var(--accent);
+    border-radius: 12px;
+    padding: 12px 14px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .ai-create:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
   @keyframes panel-in {
     from {
-      opacity: 0.72;
-      transform: translateY(-4px);
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
     }
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+  @keyframes pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
     }
   }
 </style>

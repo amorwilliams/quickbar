@@ -92,7 +92,7 @@ assert(
   read("web/src/panel/components/Titlebar.svelte").includes("anyCollapsed"),
   "titlebar should use anyCollapsed"
 );
-assert(store.includes("Math.max(140") || store.includes("Math.max(140,"), "measure floor should be ~140");
+assert(store.includes("Math.max(280") || store.includes("Math.max(280,"), "measure floor should be 280");
 
 const appCss = read("web/src/panel/App.svelte");
 assert(/\.panel-shell[\s\S]*height:\s*100%/.test(appCss), "panel-shell should height 100%");
@@ -107,14 +107,14 @@ assert(/#app[\s\S]*overflow:\s*hidden/.test(tokens), "#app should overflow hidde
 assert(/html,\s*body[\s\S]*height:\s*100%/.test(tokens), "html,body should height 100%");
 const panelCmd = read("src-tauri/src/commands/panel.rs");
 assert(
-  panelCmd.includes("MIN_H: f64 = 140") ||
-    read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 140"),
-  "resize_panel MIN_H should be 140"
+  panelCmd.includes("MIN_H: f64 = 280") ||
+    read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 280"),
+  "resize_panel MIN_H should be 280"
 );
 assert(
-  panelCmd.includes("MAX_CAP: f64 = 640") ||
-    read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 640"),
-  "resize_panel MAX_CAP should be 640"
+  panelCmd.includes("MAX_CAP: f64 = 900") ||
+    read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 900"),
+  "resize_panel MAX_CAP should be 900"
 );
 assert(
   read("src-tauri/tauri.conf.json").includes('"backgroundColor": "#15171c"'),

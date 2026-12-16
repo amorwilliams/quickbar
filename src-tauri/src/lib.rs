@@ -34,7 +34,7 @@ pub(crate) fn window_bg_for_resolved(resolved: &str) -> Color {
 
 pub(crate) fn apply_windows_background(app: &AppHandle, resolved: &str) {
     let color = window_bg_for_resolved(resolved);
-    for label in ["panel", "settings", "wizard", "creator"] {
+    for label in ["spotlight", "settings", "wizard"] {
         if let Some(win) = app.get_webview_window(label) {
             if let Err(e) = win.set_background_color(Some(color)) {
                 eprintln!("quickbar: {label} set_background_color failed: {e}");
@@ -127,48 +127,97 @@ where
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
-pub(crate) fn toggle_panel(app: &AppHandle) {
-    if let Some(panel) = app.get_webview_window("panel") {
-        match panel.is_visible() {
-            Ok(true) => {
-                let _ = panel.hide();
-            }
-            _ => {
-                position_panel_near_tray(app, &panel);
-                let _ = panel.show();
-                let _ = panel.set_focus();
-                let _ = app.emit("panel-shown", ());
-            }
-        }
+/// Toggle the Spotlight window (primary UI). Emits `spotlight-shown` when opening.
+pub(crate) fn toggle_spotlight(app: &AppHandle) {
+    show_spotlight(app, None);
+}
+
+/// Show Spotlight centered on the cursor's monitor. Optional tab: `tools` | `create` | `history`.
+pub(crate) fn show_spotlight(app: &AppHandle, tab: Option<&str>) {
+    let Some(win) = app.get_webview_window("spotlight") else {
+        return;
+    };
+    let visible = win.is_visible().unwrap_or(false);
+    if visible && tab.is_none() {
+        let _ = win.hide();
+        return;
+    }
+    center_spotlight_on_cursor_monitor(app, &win);
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit("spotlight-shown", ());
+    // Compat for older frontend listeners.
+    let _ = app.emit("panel-shown", ());
+    if let Some(tab) = tab {
+        let _ = app.emit("spotlight-open-tab", tab);
     }
 }
 
-pub(crate) fn position_panel_near_tray(app: &AppHandle, panel: &WebviewWindow) {
-    let tray = app.tray_by_id("main");
-    let size = panel.outer_size().ok();
-    let scale = panel.scale_factor().unwrap_or(1.0);
+/// Open Spotlight on a specific tab (does not toggle closed).
+pub(crate) fn open_spotlight_tab(app: &AppHandle, tab: &str) {
+    let Some(win) = app.get_webview_window("spotlight") else {
+        return;
+    };
+    center_spotlight_on_cursor_monitor(app, &win);
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit("spotlight-shown", ());
+    let _ = app.emit("panel-shown", ());
+    let _ = app.emit("spotlight-open-tab", tab);
+}
 
-    if let Some(tray) = tray {
-        if let Ok(Some(rect)) = tray.rect() {
-            if let Some(size) = size {
-                let pos = rect.position.to_physical::<f64>(scale);
-                let tray_size = rect.size.to_physical::<f64>(scale);
-                let x = pos.x + (tray_size.width / 2.0) - (size.width as f64 / 2.0);
-                let y = pos.y + tray_size.height + 6.0 * scale;
-                let _ = panel.set_position(PhysicalPosition::new(x as i32, y as i32));
-                return;
-            }
-        }
-    }
+pub(crate) fn center_spotlight_on_cursor_monitor(app: &AppHandle, win: &WebviewWindow) {
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let size = win.outer_size().ok();
+    let Some(size) = size else {
+        return;
+    };
 
-    if let Ok(Some(monitor)) = panel.current_monitor() {
-        if let Some(size) = size {
-            let screen = monitor.size();
-            let x = screen.width as i32 - size.width as i32 - (16.0 * scale) as i32;
-            let y = (28.0 * scale) as i32;
-            let _ = panel.set_position(PhysicalPosition::new(x, y));
-        }
+    // Prefer monitor under cursor (multi-display); fall back to current / primary.
+    let monitor = win
+        .cursor_position()
+        .ok()
+        .and_then(|pos| {
+            app.available_monitors()
+                .ok()
+                .into_iter()
+                .flatten()
+                .find(|m| {
+                    let mp = m.position();
+                    let ms = m.size();
+                    let x = pos.x as i32;
+                    let y = pos.y as i32;
+                    x >= mp.x
+                        && y >= mp.y
+                        && x < mp.x + ms.width as i32
+                        && y < mp.y + ms.height as i32
+                })
+        })
+        .or_else(|| win.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let mp = monitor.position();
+    let ms = monitor.size();
+    let max_h = ((ms.height as f64 / scale) * 0.70).round() as u32;
+    let h = size.height.min((max_h as f64 * scale).round() as u32);
+    if h > 0 && h != size.height {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
+            width: size.width,
+            height: h,
+        }));
     }
+    let outer = win.outer_size().unwrap_or(size);
+    let x = mp.x + (ms.width as i32 - outer.width as i32) / 2;
+    let y = mp.y + (ms.height as i32 - outer.height as i32) / 3;
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Legacy name used by hotkey / tray callers.
+pub(crate) fn toggle_panel(app: &AppHandle) {
+    toggle_spotlight(app);
 }
 
 fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Daemon>) {
@@ -336,6 +385,7 @@ pub fn run() {
             commands::clear_usage_stats,
             commands::hide_panel,
             commands::resize_panel,
+            commands::open_spotlight_tab,
             commands::get_autostart,
             commands::set_autostart,
             commands::get_theme,
@@ -393,6 +443,8 @@ pub fn run() {
                 )));
             }
 
+            let open_item =
+                MenuItem::with_id(app, "open", "打开 Quickbar", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 Quickbar", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
             let settings_item =
@@ -406,6 +458,7 @@ pub fn run() {
             let menu = Menu::with_items(
                 app,
                 &[
+                    &open_item,
                     &creator_item,
                     &settings_item,
                     &wizard_item,
@@ -429,6 +482,9 @@ pub fn run() {
                         clear_runtime_if_ours();
                         app.exit(0);
                     }
+                    "open" => {
+                        open_spotlight_tab(app, "tools");
+                    }
                     "reload" => {
                         if let Some(state) = app.try_state::<Arc<AppState>>() {
                             let daemon = state.daemon.clone();
@@ -443,9 +499,7 @@ pub fn run() {
                         }
                     }
                     "creator" => {
-                        if let Err(e) = commands::windows::show_creator_window(app) {
-                            eprintln!("quickbar: open creator failed: {e}");
-                        }
+                        open_spotlight_tab(app, "create");
                     }
                     "wizard" => {
                         if let Err(e) = commands::windows::show_wizard_window(app) {
@@ -469,7 +523,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_panel(tray.app_handle());
+                        toggle_spotlight(tray.app_handle());
                     }
                 })
                 .build(app)?;
@@ -481,11 +535,12 @@ pub fn run() {
             };
             apply_windows_background(app.handle(), initial_bg);
 
-            if let Some(panel) = app.get_webview_window("panel") {
-                let panel_for_event = panel.clone();
-                panel.on_window_event(move |event| {
+            if let Some(spotlight) = app.get_webview_window("spotlight") {
+                let win = spotlight.clone();
+                spotlight.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
-                        let _ = panel_for_event.hide();
+                        // Blur hides UI; creator jobs keep running in the daemon.
+                        let _ = win.hide();
                     }
                 });
             }
@@ -526,32 +581,6 @@ pub fn run() {
                                 .and_then(|w| w.is_visible().ok())
                                 .unwrap_or(false);
                             if !settings_visible {
-                                let _ = app_for_close
-                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
-                            }
-                        }
-                    }
-                });
-            }
-
-            if let Some(creator) = app.get_webview_window("creator") {
-                let creator_win = creator.clone();
-                let app_for_close = app.handle().clone();
-                creator.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = creator_win.hide();
-                        #[cfg(target_os = "macos")]
-                        {
-                            let settings_visible = app_for_close
-                                .get_webview_window("settings")
-                                .and_then(|w| w.is_visible().ok())
-                                .unwrap_or(false);
-                            let wizard_visible = app_for_close
-                                .get_webview_window("wizard")
-                                .and_then(|w| w.is_visible().ok())
-                                .unwrap_or(false);
-                            if !settings_visible && !wizard_visible {
                                 let _ = app_for_close
                                     .set_activation_policy(tauri::ActivationPolicy::Accessory);
                             }

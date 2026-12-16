@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
+
+- **主窗口**：居中悬浮 Spotlight（约 680 宽，高度随内容、上限约屏幕 70%）；托盘左键 / `CmdOrCtrl+Shift+Space` 切换；失焦隐藏；多显示器跟随鼠标所在屏居中。
+- **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（审计重跑）。
+- **创建 CTA**：工具搜索无匹配时「✦ 用 AI 创建「query」」跳转创建 tab 并预填。
+- **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
+- **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
+
 ## 0.3.2
 
 0.3.1 之后的展开动画与 debug 体验修补：

@@ -112,12 +112,7 @@ pub(crate) async fn creator_install(
 
 #[tauri::command]
 pub(crate) fn resize_creator(app: AppHandle, height: f64) -> Result<(), String> {
-    let Some(win) = app.get_webview_window("creator") else {
-        return Err("creator window not found".into());
-    };
-    let h = height.clamp(280.0, 720.0);
-    win.set_size(LogicalSize::new(560.0, h))
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    // Create tab lives inside Spotlight — reuse spotlight resize.
+    super::panel::resize_panel(app, height)
 }
 

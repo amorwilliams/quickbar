@@ -32,8 +32,21 @@ assert(
     read("src-tauri/src/commands/creator.rs").includes("creator_start"),
   "lib creator_start"
 );
-assert(read("src-tauri/tauri.conf.json").includes('"label": "creator"'), "tauri creator window");
-assert(read("src-tauri/capabilities/default.json").includes('"creator"'), "caps creator window");
+assert(
+  read("src-tauri/tauri.conf.json").includes('"label": "spotlight"') ||
+    read("src-tauri/tauri.conf.json").includes('"label": "creator"'),
+  "tauri spotlight/creator window"
+);
+assert(
+  read("src-tauri/capabilities/default.json").includes('"spotlight"') ||
+    read("src-tauri/capabilities/default.json").includes('"creator"'),
+  "caps spotlight/creator window"
+);
+assert(
+  read("web/src/panel/App.svelte").includes("tab-create") ||
+    read("web/src/panel/components/CreateTab.svelte").includes("creator-shell"),
+  "create tab in spotlight"
+);
 assert(read("src-tauri/capabilities/default.json").includes("allow-creator"), "caps allow-creator");
 assert(
   read("src-tauri/permissions/quickbar.toml").includes('identifier = "allow-creator"'),

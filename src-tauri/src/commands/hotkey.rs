@@ -118,7 +118,7 @@ pub(crate) fn apply_global_shortcut(app: &AppHandle, state: &AppState) -> Global
             } else {
                 match app.global_shortcut().on_shortcut(accel, |app, _s, event| {
                     if event.state == ShortcutState::Pressed {
-                        let _ = super::windows::show_creator_window(app);
+                        crate::open_spotlight_tab(app, "create");
                     }
                 }) {
                     Ok(()) => {

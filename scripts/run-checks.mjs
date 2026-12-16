@@ -21,6 +21,7 @@ const checks = [
   "check-wizard.mjs",
   "check-theme.mjs",
   "check-creator.mjs",
+  "check-spotlight.mjs",
 ];
 
 let failed = 0;

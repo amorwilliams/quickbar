@@ -21,10 +21,12 @@
 
 ## 3. UI / UX
 
-- 前端：**Svelte 5 + Vite MPA**（panel / settings / wizard / creator）。
+- **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
+- 前端：**Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
-- 面板展开收起用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
-- 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**面板打开期间冻结排序**（关闭重开才按偏好重排）；细滚动条、紧凑布局。
+- 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
+- 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**打开期间冻结排序**（关闭重开才按偏好重排）；细滚动条、紧凑布局。
+- 快捷键：`CmdOrCtrl+Shift+Space` 切换 Spotlight；`CmdOrCtrl+Shift+K` 打开并定位「创建」；⌘1/2/3 切 tab。
 
 ## 4. 工具目录与 seed
 
@@ -45,17 +47,21 @@
 
 ## 7. 重构路线图
 
-### 第一批（进行中 / 部分已落地）
+### 第一批（已落地）
 
 - 共享 tooldev（validate / test / install / uninstall / scaffold）收到 `core` + daemon IPC；CLI 薄壳。
 - 拆 `src-tauri/src/lib.rs` → `src/commands/*`。
 - 拆 `src-tauri/cli/src/main.rs` → `args` / `output` / `commands/*`。
-- **版本保持 0.3.2**，本阶段不 bump / 不 push / 不 tag（由主人推）。
 
-### 第二批（后续）
+### 0.4.0 Spotlight（已落地）
+
+- 主窗口改为 Spotlight 三 tab；移除旧 panel 贴边与独立 creator 窗口。
+- 版本 **0.4.0**；本仓库推送 / tag 仍由主人执行。
+
+### 后续
 
 - 拆前端大组件：`settings/App`、`panel/store`、`wizard/App` 等。
-- daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
+- Spotlight 毛玻璃 / vibrancy；daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
 - docs 目录图；评估 `cargo fmt` / `clippy` 门禁。
 
 ## 8. 文档索引

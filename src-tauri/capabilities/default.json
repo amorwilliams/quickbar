@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Quickbar panel, settings, wizard, and creator",
-  "windows": ["panel", "settings", "wizard", "creator"],
+  "description": "Default capabilities for the Quickbar Spotlight, settings, and wizard",
+  "windows": ["spotlight", "settings", "wizard"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

@@ -159,10 +159,12 @@ class CreatorStore {
 
   async fitHeight() {
     try {
-      const el = document.querySelector(".creator-shell") as HTMLElement | null;
+      const el =
+        (document.querySelector(".spotlight-shell") as HTMLElement | null) ||
+        (document.querySelector(".creator-shell") as HTMLElement | null);
       if (!el) return;
-      const h = Math.min(720, Math.max(300, el.scrollHeight + 8));
-      await invoke("resize_creator", { height: h });
+      const h = Math.min(900, Math.max(320, el.scrollHeight + 12));
+      await invoke("resize_panel", { height: h });
     } catch {
       /* ignore */
     }
@@ -260,9 +262,13 @@ class CreatorStore {
 
   async close() {
     try {
-      await invoke("close_creator_window");
+      await invoke("hide_panel");
     } catch {
-      /* ignore */
+      try {
+        await invoke("close_creator_window");
+      } catch {
+        /* ignore */
+      }
     }
   }
 

@@ -40,45 +40,16 @@ pub(crate) fn show_wizard_window(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens Spotlight on the Create tab (creator window merged into Spotlight).
 pub(crate) fn show_creator_window(app: &AppHandle) -> Result<(), String> {
-    let Some(win) = app.get_webview_window("creator") else {
-        return Err("creator window not found".into());
-    };
-    #[cfg(target_os = "macos")]
-    {
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    }
-    // Apply theme underlay before show to avoid white flash.
-    let resolved = match Prefs::load().theme {
-        Some(core::ThemePreference::Light) => "light",
-        Some(core::ThemePreference::Dark) => "dark",
-        _ => "dark",
-    };
-    let _ = win.set_background_color(Some(window_bg_for_resolved(resolved)));
-    let _ = win.center();
-    win.show().map_err(|e| e.to_string())?;
-    win.set_focus().map_err(|e| e.to_string())?;
+    crate::open_spotlight_tab(app, "create");
     let _ = app.emit("creator-opened", ());
     Ok(())
 }
 
 pub(crate) fn hide_creator_window(app: &AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("creator") {
+    if let Some(win) = app.get_webview_window("spotlight") {
         let _ = win.hide();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let settings_visible = app
-            .get_webview_window("settings")
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
-        let wizard_visible = app
-            .get_webview_window("wizard")
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
-        if !settings_visible && !wizard_visible {
-            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-        }
     }
     Ok(())
 }

@@ -35,13 +35,13 @@ commands.allow = ["usage_stats", "clear_usage_stats"]
 
 [[permission]]
 identifier = "allow-hide-panel"
-description = "Allows hiding the panel window"
+description = "Allows hiding the Spotlight window"
 commands.allow = ["hide_panel"]
 
 [[permission]]
 identifier = "allow-resize-panel"
-description = "Allows resizing the panel window height to fit content"
-commands.allow = ["resize_panel"]
+description = "Allows resizing the Spotlight window height to fit content"
+commands.allow = ["resize_panel", "open_spotlight_tab"]
 
 [[permission]]
 identifier = "allow-autostart"

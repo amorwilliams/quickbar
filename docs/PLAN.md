@@ -1,10 +1,11 @@
 # Quickbar — 个人跨平台工具托盘 · 规划文档
 
-> 状态：**定稿 v1.0**（2026-12-16 主人确认：默认倾向四项 + AI 接口第一版只做 CLI）
+> 状态：**定稿 v1.0 · 产品形态见 0.4.0 Spotlight（DECISIONS）**（2026-12-16 主人确认：默认倾向四项 + AI 接口第一版只做 CLI）
 > 日期：2026-12-16
 >
 > 实现侧目标架构 / **插件 vs 运行时·适配器** / 扩展路线：**[`ARCHITECTURE.md`](./ARCHITECTURE.md)**（Splash = 内置 Rust 插件；bash/node/deno = 脚本运行时，不是插件）。  
-> **已定长期决策与重构批次**：**[`DECISIONS.md`](./DECISIONS.md)**（CLI 薄壳、创建窗口、主题/CI、不做调度器等）。
+> **已定长期决策与重构批次**：**[`DECISIONS.md`](./DECISIONS.md)**（CLI 薄壳、Spotlight 三 tab、主题/CI、不做调度器等）。  
+> **0.4.0**：Spotlight 取代旧托盘贴边面板（工具 / 创建 / 历史）。
 
 ## 1. 产品定位
 
