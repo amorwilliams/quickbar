@@ -269,22 +269,28 @@
   .tool:not(.collapsed) .tool-row {
     margin-bottom: 6px;
   }
+  /* Instant layout height; light fade only (no height transition → no clip/jank). */
   .tool-body {
-    display: grid;
-    grid-template-rows: 1fr;
-    opacity: 1;
-    transition:
-      grid-template-rows var(--dur) var(--ease-out),
-      opacity var(--dur-fast) var(--ease-out);
+    transform-origin: top center;
   }
   .tool-body-inner {
-    overflow: hidden;
     min-height: 0;
   }
   .tool.collapsed .tool-body {
-    grid-template-rows: 0fr;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
+  }
+  .tool:not(.collapsed) .tool-body {
+    animation: tool-body-in 120ms var(--ease-out);
+  }
+  @keyframes tool-body-in {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
   .collapse-btn,
   .pin-btn,

@@ -57,7 +57,9 @@ class PanelStore {
 
   #refreshInFlight: Promise<void> | null = null;
   #toastTimer: ReturnType<typeof setTimeout> | null = null;
-  #resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  #resizeRaf = 0;
+  #resizeCalibrateTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastAppliedHeight = 0;
   #listEl: HTMLElement | null = null;
   #searchEl: HTMLInputElement | null = null;
 
@@ -681,6 +683,7 @@ class PanelStore {
   applyPanelResize() {
     const height = this.measurePanelHeight();
     this.lastResizePanel = { height };
+    this.#lastAppliedHeight = height;
     try {
       window.__QUICKBAR_ON_RESIZE_PANEL__?.(this.lastResizePanel);
     } catch {
@@ -696,18 +699,25 @@ class PanelStore {
   }
 
   schedulePanelResize() {
-    if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
-    const run = () => {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => this.applyPanelResize());
+    if (this.#resizeRaf) cancelAnimationFrame(this.#resizeRaf);
+    if (this.#resizeCalibrateTimer) {
+      clearTimeout(this.#resizeCalibrateTimer);
+      this.#resizeCalibrateTimer = null;
+    }
+    // Next paint after Svelte DOM update — layout height is already final
+    // (no CSS height transition), so one resize avoids clip + double jump.
+    this.#resizeRaf = requestAnimationFrame(() => {
+      this.#resizeRaf = requestAnimationFrame(() => {
+        this.#resizeRaf = 0;
+        this.applyPanelResize();
+        // Optional calibrate after opacity fade; skip if height unchanged.
+        this.#resizeCalibrateTimer = setTimeout(() => {
+          this.#resizeCalibrateTimer = null;
+          const h = this.measurePanelHeight();
+          if (h !== this.#lastAppliedHeight) this.applyPanelResize();
+        }, 130);
       });
-    };
-    // Immediate paint + again after expand/collapse transition (~150ms).
-    this.#resizeTimer = setTimeout(() => {
-      this.#resizeTimer = null;
-      run();
-    }, 16);
-    setTimeout(run, 170);
+    });
   }
 
   focusSearch() {

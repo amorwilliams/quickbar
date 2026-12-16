@@ -82,25 +82,30 @@
     opacity: 0.7;
     font-variant-numeric: tabular-nums;
   }
+  /* Instant layout height; light fade only (no height transition → no clip/jank). */
   .group-body {
-    display: grid;
-    grid-template-rows: 1fr;
-    opacity: 1;
-    transition:
-      grid-template-rows var(--dur) var(--ease-out),
-      opacity var(--dur-fast) var(--ease-out);
+    transform-origin: top center;
   }
   .group-body-inner {
-    overflow: hidden;
-    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 0 6px 4px;
   }
   .tool-group.collapsed .group-body {
-    grid-template-rows: 0fr;
-    opacity: 0;
-    pointer-events: none;
+    display: none;
+  }
+  .tool-group:not(.collapsed) .group-body {
+    animation: group-body-in 120ms var(--ease-out);
+  }
+  @keyframes group-body-in {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 </style>
