@@ -21,6 +21,8 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **高度跟随内容**：创建/历史/结果用真实内容高度测窗（去掉过小 640 上限）；`ResizeObserver` 在异步历史/AI 行到达后自动 `resize_panel`；未到屏高 70% 前尽量不出现提前滚动条。
 - **呼出不闪**：隐藏时 `spotlight-hidden` 重置为 collapsed 并缩到胶囊高度；显示前 `spotlight-prepare-show` → 前端 opacity 0 后再 `reveal_spotlight`（80ms 兜底）；初始窗口高度 72 而非 420。
 - **Placeholder 更淡**：`--placeholder` ≈ muted 55% 透明；Spotlight 搜索与全局 input/textarea 共用，输入文字颜色不变。
+- **设置 → 工具管理**：列出 builtin/data/home 来源与元数据；用户工具可编辑 name/group/icon/description/keywords/aliases（写回 tool.yaml）或删除（`.quickbar-backup`）；内置只读；`uninstall_user_tool` / `update_tool_metadata` + ACL。
+- **创建 tab**：去掉示例 prompt chips；「生成」右对齐到操作栏；草稿 / Enter / 高度测量不变。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 

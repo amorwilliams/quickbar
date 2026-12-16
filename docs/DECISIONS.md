@@ -9,8 +9,9 @@
 - **托盘 App = daemon + 可扩展底座**：面板 / 设置 / 创建窗口 / Unix socket IPC 共用同一 `Daemon` 与 `core`。
 - **CLI 必须是纯薄壳**：只做参数解析、读 `QUICKBAR_DATA` / `runtime.json`、连 Unix socket、发 IPC、打印人类/JSON 结果。  
   **禁止**在 `src-tauri/cli` 内做业务逻辑：校验、脚本执行、安装复制、脚手架写盘、YAML 解析等一律在 `core` + daemon IPC。
-- **当前 IPC 工具开发面**：`tooldev_validate` / `tooldev_test` / `tooldev_install` / `tooldev_uninstall` / `tooldev_scaffold` / `tooldev_templates`。  
+- **当前 IPC 工具开发面**：`tooldev_validate` / `tooldev_test` / `tooldev_install` / `tooldev_uninstall` / `tooldev_scaffold` / `tooldev_templates`；设置侧另有 `uninstall_user_tool` / `update_tool_metadata`（ACL `allow-manage-user-tools`）。  
   `schema` / `ai-guide` 可保留离线静态输出（无 daemon 也能看协议）。
+- **设置 → 工具管理**：列出 builtin / data / home（同 id 生效层 home>data）；内置只读；用户工具可编辑元数据（name/group/icon/description/keywords/aliases，写回对应 `tool.yaml` 并保留 actions/entry 等）或删除（先备份到 `.quickbar-backup`）；改后 daemon reload + SearchIndex 重建 + `tools-changed`。
 - **插件 vs 运行时**：能力实现是**插件**（如 Splash Rust 插件）；bash/node/deno 是 **ScriptRuntime / 适配器**，不是插件。详见 ARCHITECTURE。
 
 ## 2. AI 创建工具
@@ -28,6 +29,7 @@
 - **纯 CSS 近实色半透明表面（已弃用原生毛玻璃）**：不做 `NSVisualEffectView` / Liquid Glass / `window-vibrancy`；窗口外圈全透明；胶囊/body 由 CSS `--spotlight-opacity` 驱动（偏好 `spotlight_opacity` 55–100%，默认 93；设置外观滑块即时保存并经 `spotlight-opacity-changed` 同步）；保留轻微通透、文字可读；**无外阴影**（避免窗口矩形裁切出直角暗框）。
 - **AI 模型（联想与创建）**：`ai_suggestions` 存 `off` / `splash` / `pi:<provider>/<model>`；`SuggestionProvider::list_models` 聚合（Splash HTTP 默认项 + `pi --list-models`）；联想用 `pi --print`；创建工具的 `PiProvider` 读取同一偏好——`pi:*` 只要求 pi 可用并传 `--provider/--model`，`off`/`splash` 仍走本地 Splash；不读 models.json 解析 apiKey；联想失败不阻塞搜索；`set_ai_suggestions` 发 `ai-suggestions-changed`，创建 tab 重新拉 bootstrap，避免仍显示「Splash 未运行」。
 - **创建 prompt 草稿**：未提交的输入 debounce 写入 `localStorage` 键 `quickbar.creatorPromptDraft`；Spotlight 隐藏 / 刷新 / 切 tab 后恢复；`spotlight-shown` 清空搜索不清草稿；从「用 AI 创建」显式带入可覆盖并立即保存；手动删空即存空。
+- **创建 tab 布局**：无示例 prompt chips；操作栏左侧快捷键提示、右侧「生成」；高度测量 / 草稿缓存 / Enter 提交不变。
 - **窗口高度跟随**：`measurePanelHeight` 对 create/history 走内容固有高度（递归受限 flex/overflow 子树），不设过小人工上限；对 `.spotlight-body` / tab 内容挂 `ResizeObserver`，异步数据到达后 `schedulePanelResize`；原生 `resize_panel` 仍按屏高约 70% clamp。
 - **设置窗口几何**：默认约 920×720、最小 640×520；尺寸/位置写入数据目录 `window_state.json`，下次打开恢复并 clamp 到当前显示器。
 - **历史重跑交互**：列表不常驻「重跑」按钮；仅选中行显示 ↵（Enter）图标；点击 / 双击 / Enter 重跑；↑/↓ 选中时滚入视口（动作结果与工具列表同理）。

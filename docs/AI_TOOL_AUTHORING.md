@@ -23,9 +23,11 @@ Canonical agent skill: [`skills/quickbar-tool-maker/SKILL.md`](../skills/quickba
 | `quickbar uninstall <id> [--json]` | Home/data only; backup; reload |
 | `quickbar run` / `list` / `doctor` | Live daemon; list/doctor expose `source` + load errors |
 
+Settings → **工具** also lists installed tools by source and lets you **edit metadata** or **uninstall** user tools (`update_tool_metadata` / `uninstall_user_tool`). Builtin tools stay read-only. Metadata writeback keeps actions / permissions / entry; uninstall always backs up under `.quickbar-backup` first.
+
 ## Priority
 
-`builtin` < data-dir `…/com.quickbar.app/tools` < `~/.quickbar/tools` (home).
+`builtin` < data-dir `…/com.quickbar.app/tools` < `~/.quickbar/tools` (home). Same-id edit/delete targets the winning home > data layer.
 
 ## Conventions
 

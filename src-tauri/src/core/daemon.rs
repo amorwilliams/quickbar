@@ -95,6 +95,16 @@ pub struct ToolView {
     pub permissions_acked: bool,
     /// Merge-layer origin: builtin | data | home | override.
     pub source: String,
+    /// Tool blurb for settings / SearchIndex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// True when source is home/data (user-editable); builtin is read-only in settings.
+    #[serde(default)]
+    pub editable: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -1217,6 +1227,42 @@ impl Daemon {
         }))
     }
 
+    pub fn update_tool_metadata(
+        &self,
+        id: &str,
+        name: &str,
+        group: Option<&str>,
+        icon: Option<&str>,
+        description: Option<&str>,
+        keywords: Vec<String>,
+        aliases: Vec<String>,
+    ) -> Result<serde_json::Value, String> {
+        let result = crate::core::tooldev::update_tool_metadata(
+            id,
+            crate::core::tooldev::MetadataPatch {
+                name: name.to_string(),
+                group: group.map(|s| s.to_string()),
+                icon: icon.map(|s| s.to_string()),
+                description: description.map(|s| s.to_string()),
+                keywords,
+                aliases,
+            },
+        )?;
+        let (reloaded, reload_error) = match self.reload() {
+            Ok(_) => (true, None::<String>),
+            Err(e) => (false, Some(e)),
+        };
+        Ok(json!({
+            "ok": result.ok,
+            "id": result.id,
+            "path": result.path,
+            "source": result.source,
+            "backup": result.backup,
+            "reloaded": reloaded,
+            "reloadError": reload_error,
+        }))
+    }
+
     pub fn tooldev_templates(&self) -> serde_json::Value {
         crate::core::tooldev::templates_json()
     }
@@ -1316,6 +1362,13 @@ fn tool_view(
         dangerous_permissions: dangerous,
         permissions_acked: acked,
         source: tool.source.as_str().into(),
+        description: tool.description.clone(),
+        keywords: tool.keywords.clone(),
+        aliases: tool.aliases.clone(),
+        editable: matches!(
+            tool.source,
+            crate::core::registry::ToolSource::Home | crate::core::registry::ToolSource::Data
+        ),
     };
 
     let enrich = plugin::runtime().enrich_view(tool, &view.status);

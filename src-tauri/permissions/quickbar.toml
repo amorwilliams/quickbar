@@ -4,6 +4,11 @@ description = "Allows listing registered tools"
 commands.allow = ["list_tools"]
 
 [[permission]]
+identifier = "allow-manage-user-tools"
+description = "Allows editing metadata and uninstalling user (home/data) tools"
+commands.allow = ["uninstall_user_tool", "update_tool_metadata"]
+
+[[permission]]
 identifier = "allow-search-tools"
 description = "Allows searching tools/actions/models via SearchIndex"
 commands.allow = ["search_tools"]

@@ -168,3 +168,44 @@ pub(crate) async fn reload_tools(
     let daemon = state.daemon.clone();
     blocking(move || daemon.reload()).await
 }
+
+#[tauri::command]
+pub(crate) async fn uninstall_user_tool(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let daemon = state.daemon.clone();
+    let out = blocking(move || daemon.tooldev_uninstall(&id, true)).await?;
+    let _ = app.emit("tools-changed", ());
+    Ok(out)
+}
+
+#[tauri::command]
+pub(crate) async fn update_tool_metadata(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    name: String,
+    group: Option<String>,
+    icon: Option<String>,
+    description: Option<String>,
+    keywords: Option<Vec<String>>,
+    aliases: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let daemon = state.daemon.clone();
+    let out = blocking(move || {
+        daemon.update_tool_metadata(
+            &id,
+            &name,
+            group.as_deref(),
+            icon.as_deref(),
+            description.as_deref(),
+            keywords.unwrap_or_default(),
+            aliases.unwrap_or_default(),
+        )
+    })
+    .await?;
+    let _ = app.emit("tools-changed", ());
+    Ok(out)
+}

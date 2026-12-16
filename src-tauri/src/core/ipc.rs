@@ -359,13 +359,47 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .unwrap_or(false);
             Ok(daemon.tooldev_install(std::path::Path::new(path), dir, force)?)
         }
-        "tooldev_uninstall" => {
+        "tooldev_uninstall" | "uninstall_user_tool" => {
             let id = req_str(&params, "id")?;
             let force = params
                 .get("force")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+                .unwrap_or(true);
             Ok(daemon.tooldev_uninstall(id, force)?)
+        }
+        "update_tool_metadata" => {
+            let id = req_str(&params, "id")?;
+            let name = req_str(&params, "name")?;
+            let group = params.get("group").and_then(|v| v.as_str());
+            let icon = params.get("icon").and_then(|v| v.as_str());
+            let description = params.get("description").and_then(|v| v.as_str());
+            let keywords = params
+                .get("keywords")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let aliases = params
+                .get("aliases")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Ok(daemon.update_tool_metadata(
+                id,
+                name,
+                group,
+                icon,
+                description,
+                keywords,
+                aliases,
+            )?)
         }
         "tooldev_templates" => Ok(daemon.tooldev_templates()),
         "tooldev_scaffold" => {

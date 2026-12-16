@@ -483,6 +483,8 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::list_tools,
+            commands::uninstall_user_tool,
+            commands::update_tool_metadata,
             commands::search_tools,
             commands::suggest_tools,
             commands::suggest_cancel,

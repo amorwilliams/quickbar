@@ -20,6 +20,21 @@ export type TabId =
   | "pi"
   | "maintain";
 
+export type ManagedToolRow = {
+  id: string;
+  name: string;
+  group?: string | null;
+  icon?: string | null;
+  iconGlyph?: string | null;
+  description?: string | null;
+  keywords?: string[];
+  aliases?: string[];
+  toolType?: string;
+  type?: string;
+  source: string;
+  editable: boolean;
+};
+
 type PathValue = { value?: string | null; source?: string };
 type SplashConfig = {
   splash_models_root?: PathValue;
@@ -96,6 +111,16 @@ class SettingsStore {
   homeToolsMeta = $state("最高优先级");
   dataToolsPath = $state("…/tools");
   dataToolsMeta = $state("低于家目录");
+
+  managedTools: ManagedToolRow[] = $state([]);
+  managedToolsBusy = $state(false);
+  editingToolId: string | null = $state(null);
+  editName = $state("");
+  editGroup = $state("");
+  editIcon = $state("");
+  editDescription = $state("");
+  editKeywords = $state("");
+  editAliases = $state("");
 
   depSplash = $state("检测中…");
   depBrew = $state("检测中…");
@@ -283,10 +308,104 @@ class SettingsStore {
       this.refreshShortcut(),
       this.refreshDeps(),
       this.refreshToolsDirs(),
+      this.refreshManagedTools(),
       this.refreshPi(),
       this.refreshObserve(),
       this.refreshDiagnostics(),
     ]);
+  }
+
+  async refreshManagedTools() {
+    try {
+      const tools = (await invoke("list_tools")) as Array<Record<string, unknown>>;
+      this.managedTools = (tools || []).map((t) => {
+        const source = String(t.source || "builtin");
+        const editable =
+          t.editable === true || source === "home" || source === "data";
+        return {
+          id: String(t.id || ""),
+          name: String(t.name || t.id || ""),
+          group: (t.group as string) || null,
+          icon: (t.icon as string) || null,
+          iconGlyph: (t.iconGlyph as string) || (t.icon_glyph as string) || null,
+          description: (t.description as string) || null,
+          keywords: Array.isArray(t.keywords) ? (t.keywords as string[]) : [],
+          aliases: Array.isArray(t.aliases) ? (t.aliases as string[]) : [],
+          toolType: String(t.type || t.tool_type || t.toolType || ""),
+          source,
+          editable,
+        };
+      });
+    } catch (err) {
+      this.managedTools = [];
+      this.setStatus(`读取工具列表失败：${err}`, true);
+    }
+  }
+
+  beginEditTool(tool: ManagedToolRow) {
+    if (!tool.editable) return;
+    this.editingToolId = tool.id;
+    this.editName = tool.name || "";
+    this.editGroup = tool.group || "";
+    this.editIcon = tool.icon || tool.iconGlyph || "";
+    this.editDescription = tool.description || "";
+    this.editKeywords = (tool.keywords || []).join(", ");
+    this.editAliases = (tool.aliases || []).join(", ");
+  }
+
+  cancelEditTool() {
+    this.editingToolId = null;
+  }
+
+  async saveEditTool() {
+    const id = this.editingToolId;
+    if (!id) return;
+    const name = this.editName.trim();
+    if (!name) {
+      this.setStatus("名称不能为空", true);
+      return;
+    }
+    const split = (s: string) =>
+      s
+        .split(/[,，]/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    this.managedToolsBusy = true;
+    try {
+      await invoke("update_tool_metadata", {
+        id,
+        name,
+        group: this.editGroup.trim() || null,
+        icon: this.editIcon.trim() || null,
+        description: this.editDescription.trim() || null,
+        keywords: split(this.editKeywords),
+        aliases: split(this.editAliases),
+      });
+      this.editingToolId = null;
+      await this.refreshManagedTools();
+      this.setStatus(`已保存 ${id}`);
+    } catch (err) {
+      this.setStatus(`保存失败：${err}`, true);
+    }
+    this.managedToolsBusy = false;
+  }
+
+  async deleteManagedTool(tool: ManagedToolRow) {
+    if (!tool.editable) return;
+    const ok = window.confirm(
+      `确定删除工具「${tool.name}」(${tool.id})？\n会先备份到 .quickbar-backup，内置工具不可删除。`
+    );
+    if (!ok) return;
+    this.managedToolsBusy = true;
+    try {
+      await invoke("uninstall_user_tool", { id: tool.id });
+      if (this.editingToolId === tool.id) this.editingToolId = null;
+      await this.refreshManagedTools();
+      this.setStatus(`已删除 ${tool.id}（已备份）`);
+    } catch (err) {
+      this.setStatus(`删除失败：${err}`, true);
+    }
+    this.managedToolsBusy = false;
   }
 
   async refreshTheme() {
@@ -574,6 +693,7 @@ class SettingsStore {
     await listen("tools-changed", () => {
       this.refreshSplashLog();
       this.refreshObserve();
+      void this.refreshManagedTools();
     });
   }
 }

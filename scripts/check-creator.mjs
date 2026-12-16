@@ -295,7 +295,26 @@ assert(
 );
 await page.waitForSelector('[data-testid="creator-prompt"]');
 await page.waitForSelector('[data-testid="provider-pill"]');
-await page.waitForSelector('[data-testid="example-chips"]');
+await page.waitForSelector('[data-testid="creator-actions"]');
+assert(
+  (await page.locator('[data-testid="example-chips"]').count()) === 0,
+  "example prompt chips removed"
+);
+const generateLayout = await page.evaluate(() => {
+  const row = document.querySelector('[data-testid="creator-actions"]');
+  const btn = document.querySelector('[data-testid="creator-generate"]');
+  if (!row || !btn) return null;
+  const rr = row.getBoundingClientRect();
+  const br = btn.getBoundingClientRect();
+  return {
+    btnNearRight: br.right >= rr.right - 8,
+    btnAfterHint: br.left > rr.left + 40,
+  };
+});
+assert(
+  generateLayout?.btnNearRight && generateLayout?.btnAfterHint,
+  `generate button should sit on the right of actions row, got ${JSON.stringify(generateLayout)}`
+);
 
 // Draft persistence: type → debounce save → reload restores (does not clobber if already typed).
 await page.fill('[data-testid="creator-prompt"]', "草稿 hello 工具");

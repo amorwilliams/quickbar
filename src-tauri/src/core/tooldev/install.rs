@@ -131,29 +131,20 @@ pub fn uninstall_tool(id: &str, force: bool) -> Result<UninstallResult, String> 
         return Err("id required".into());
     }
 
-    let home = resolve_home_tools_dir();
-    let data = resolve_data_dir().join("tools");
-
-    let home_cand = find_installed(&home, id);
-    let data_cand = find_installed(&data, id);
-
-    let (source, path) = match (home_cand, data_cand) {
-        (Some(p), _) => ("home", p),
-        (None, Some(p)) => ("data", p),
-        (None, None) => {
-            // Check if it only exists as builtin — refuse.
-            let builtin = resolve_builtin_tools_dir();
-            if find_installed(&builtin, id).is_some() {
-                return Err(format!(
-                    "refusing to uninstall builtin tool `{id}` (only home/data extensions can be removed)"
-                ));
-            }
+    let Some((source, path)) = resolve_user_tool_dir(id) else {
+        let home = resolve_home_tools_dir();
+        let data = resolve_data_dir().join("tools");
+        let builtin = resolve_builtin_tools_dir();
+        if find_installed(&builtin, id).is_some() {
             return Err(format!(
-                "tool `{id}` not found under home ({}) or data ({})",
-                home.display(),
-                data.display()
+                "refusing to uninstall builtin tool `{id}` (only home/data extensions can be removed)"
             ));
         }
+        return Err(format!(
+            "tool `{id}` not found under home ({}) or data ({})",
+            home.display(),
+            data.display()
+        ));
     };
 
     if !force {
@@ -161,8 +152,13 @@ pub fn uninstall_tool(id: &str, force: bool) -> Result<UninstallResult, String> 
         // Task: 先备份或确认 — backup then remove is fine for agent; --force skips prompt.
     }
 
-    let backup = backup_dir(path.parent().unwrap_or(Path::new(".")), id, &path)?;
-    fs::remove_dir_all(&path).map_err(|e| format!("remove {}: {e}", path.display()))?;
+    let tools_parent = path.parent().unwrap_or(Path::new("."));
+    let backup = backup_tool_path(tools_parent, id, &path)?;
+    if path.is_file() {
+        fs::remove_file(&path).map_err(|e| format!("remove {}: {e}", path.display()))?;
+    } else {
+        fs::remove_dir_all(&path).map_err(|e| format!("remove {}: {e}", path.display()))?;
+    }
 
     Ok(UninstallResult {
         ok: true,
@@ -172,6 +168,41 @@ pub fn uninstall_tool(id: &str, force: bool) -> Result<UninstallResult, String> 
         source: source.into(),
         message: None,
     })
+}
+
+/// Winning user-layer tool directory or flat yaml (home > data).
+pub(crate) fn resolve_user_tool_dir(id: &str) -> Option<(&'static str, PathBuf)> {
+    let home = resolve_home_tools_dir();
+    let data = resolve_data_dir().join("tools");
+    if let Some(p) = find_installed(&home, id) {
+        return Some(("home", p));
+    }
+    if let Some(p) = find_installed(&data, id) {
+        return Some(("data", p));
+    }
+    None
+}
+
+/// Path to the winning user-layer `tool.yaml` (home > data).
+pub(crate) fn resolve_user_tool_yaml(id: &str) -> Option<(&'static str, PathBuf)> {
+    let (source, path) = resolve_user_tool_dir(id)?;
+    if path.is_file() {
+        return Some((source, path));
+    }
+    let yaml = path.join("tool.yaml");
+    if yaml.is_file() {
+        return Some((source, yaml));
+    }
+    None
+}
+
+/// Backup a tool dir/file under `<tools_parent>/.quickbar-backup/<id>-<ts>`.
+pub(crate) fn backup_tool_path(
+    tools_parent: &Path,
+    id: &str,
+    src: &Path,
+) -> Result<PathBuf, String> {
+    backup_dir(tools_parent, id, src)
 }
 
 fn resolve_install_source(src: &Path) -> Result<(ToolDoc, PathBuf), String> {
@@ -400,6 +431,13 @@ mod tests {
         let r = uninstall_tool("gone", true).unwrap();
         assert!(r.ok);
         assert!(!home.join("gone").exists());
+        assert_eq!(r.source, "home");
+        let backup = r.backup.expect("backup path");
+        assert!(
+            PathBuf::from(&backup).exists(),
+            "uninstall should backup under .quickbar-backup, got {backup}"
+        );
+        assert!(backup.contains(".quickbar-backup"), "{backup}");
         assert!(uninstall_tool("gone", true).is_err());
         // Builtin splash should refuse if discoverable
         let err = uninstall_tool("splash", true).unwrap_err();

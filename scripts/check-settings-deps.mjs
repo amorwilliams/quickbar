@@ -32,6 +32,20 @@ assert(store.includes("get_permissions_report"), "store missing get_permissions_
 assert(store.includes("refreshObserve"), "store missing refreshObserve");
 assert(store.includes("get_tools_dirs"), "store missing get_tools_dirs");
 assert(store.includes("open_user_tools_dir") || app.includes("open_user_tools_dir"), "open_user_tools_dir missing");
+assert(app.includes('data-testid="tool-manage-list"'), "settings tools manage list missing");
+assert(app.includes('data-testid="btn-edit-tool"') && app.includes('data-testid="btn-delete-tool"'), "edit/delete tool buttons");
+assert(app.includes('data-testid="tool-edit-form"') && app.includes('data-testid="btn-save-tool"'), "tool edit form");
+assert(store.includes("refreshManagedTools") && store.includes("update_tool_metadata"), "store manages tool metadata");
+assert(store.includes("uninstall_user_tool") && store.includes(".quickbar-backup"), "store uninstall + backup confirm");
+assert(
+  readFileSync(join(root, "src-tauri/permissions/quickbar.toml"), "utf8").includes(
+    "allow-manage-user-tools"
+  ) &&
+    readFileSync(join(root, "src-tauri/capabilities/default.json"), "utf8").includes(
+      "allow-manage-user-tools"
+    ),
+  "ACL allow-manage-user-tools"
+);
 assert(store.includes("get_deps_status"), "store missing get_deps_status");
 assert(store.includes("install_splash_dep") || app.includes("install_splash_dep"), "install_splash_dep missing");
 assert(store.includes("get_pi_status"), "store missing get_pi_status");
@@ -242,7 +256,42 @@ async function domCheck() {
       if (cmd === "get_doctor_report") {
         return { dataDir: "/tmp/qb", tools: { homeDirDisplay: "~/.quickbar/tools", dataDir: "/tmp/qb/tools" }, splashLogs: [] };
       }
-      if (cmd === "list_tools") return [];
+      if (cmd === "list_tools") {
+        return [
+          {
+            id: "splash",
+            name: "Splash",
+            group: "本地模型",
+            icon: "💧",
+            description: "builtin splash",
+            keywords: ["llm"],
+            aliases: [],
+            type: "builtin",
+            source: "builtin",
+            editable: false,
+          },
+          {
+            id: "demo-home",
+            name: "演示工具",
+            group: "网络",
+            icon: "🔧",
+            description: "user tool",
+            keywords: ["demo"],
+            aliases: ["d"],
+            type: "script",
+            source: "home",
+            editable: true,
+          },
+        ];
+      }
+      if (cmd === "update_tool_metadata") {
+        window.__QB_UPDATE_META__ = args;
+        return { ok: true, id: args?.id, reloaded: true };
+      }
+      if (cmd === "uninstall_user_tool") {
+        window.__QB_UNINSTALL__ = args;
+        return { ok: true, id: args?.id, backup: "/tmp/.quickbar-backup/demo" };
+      }
       if (cmd === "open_audit_log") return "/tmp/audit.jsonl";
       if (cmd === "open_daemon_log") return "/tmp/daemon.log";
       return null;
@@ -304,13 +353,68 @@ async function domCheck() {
     await page.click(`[data-testid="tab-${tab}"]`);
     await page.waitForSelector(`[data-testid="panel-${tab}"]`, { timeout: 3000 });
   }
+
+  // Tools manage: list sources, builtin read-only, edit save + delete confirm invoke.
+  await page.click('[data-testid="tab-tools"]');
+  await page.waitForSelector('[data-testid="tool-manage-list"]', { timeout: 3000 });
+  const toolManage = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('[data-testid="tool-manage-row"]')].map((li) => ({
+      id: li.getAttribute("data-tool-id"),
+      source: li.getAttribute("data-source"),
+      editDisabled: li.querySelector('[data-testid="btn-edit-tool"]')?.disabled ?? null,
+      deleteDisabled: li.querySelector('[data-testid="btn-delete-tool"]')?.disabled ?? null,
+    }));
+    return { rows, count: rows.length };
+  });
+  assert(toolManage.count >= 2, `tool list should show tools, got ${JSON.stringify(toolManage)}`);
+  const builtin = toolManage.rows.find((r) => r.id === "splash");
+  const user = toolManage.rows.find((r) => r.id === "demo-home");
+  assert(builtin?.source === "builtin" && builtin.editDisabled && builtin.deleteDisabled, "builtin read-only");
+  assert(user?.source === "home" && user.editDisabled === false && user.deleteDisabled === false, "user editable");
+
+  await page.click('[data-tool-id="demo-home"] [data-testid="btn-edit-tool"]');
+  await page.waitForSelector('[data-testid="tool-edit-form"]');
+  await page.fill('[data-testid="edit-tool-name"]', "演示改名");
+  await page.fill('[data-testid="edit-tool-group"]', "效率");
+  await page.fill('[data-testid="edit-tool-keywords"]', "kw1, kw2");
+  await page.click('[data-testid="btn-save-tool"]');
+  await page.waitForFunction(() => !!window.__QB_UPDATE_META__);
+  const metaArgs = await page.evaluate(() => window.__QB_UPDATE_META__);
+  assert(
+    metaArgs?.id === "demo-home" &&
+      metaArgs?.name === "演示改名" &&
+      metaArgs?.group === "效率" &&
+      Array.isArray(metaArgs?.keywords) &&
+      metaArgs.keywords.includes("kw1"),
+    `update_tool_metadata invoke args, got ${JSON.stringify(metaArgs)}`
+  );
+
+  await page.evaluate(() => {
+    window.__QB_CONFIRM__ = [];
+    window.confirm = (msg) => {
+      window.__QB_CONFIRM__.push(String(msg || ""));
+      return true;
+    };
+  });
+  await page.click('[data-tool-id="demo-home"] [data-testid="btn-delete-tool"]');
+  await page.waitForFunction(() => !!window.__QB_UNINSTALL__);
+  const uninstall = await page.evaluate(() => ({
+    args: window.__QB_UNINSTALL__,
+    confirm: window.__QB_CONFIRM__,
+  }));
+  assert(
+    uninstall.args?.id === "demo-home" &&
+      uninstall.confirm?.[0]?.includes(".quickbar-backup"),
+    `uninstall_user_tool after confirm, got ${JSON.stringify(uninstall)}`
+  );
+
   await page.click('[data-testid="tab-maintain"]');
   await page.click('[data-testid="btn-open-audit"]');
   const status = await page.textContent('[data-testid="settings-status"]');
   await browser.close();
   server.close();
   assert(status && status.includes("audit"), "open audit should set status, got " + status);
-  console.log("PASS settings tabs + audit invoke (no ACL error in mock)");
+  console.log("PASS settings tabs + tool manage + audit invoke (no ACL error in mock)");
 }
 
 await domCheck();

@@ -2,6 +2,7 @@
 //! Used by daemon IPC, creator window, and (via IPC) the CLI.
 
 mod install;
+mod metadata;
 mod model;
 mod runner;
 mod scaffold;
@@ -11,6 +12,7 @@ pub use install::{
     install_tool, uninstall_tool, InstallResult as ToolInstallResult, InstallTarget,
     UninstallResult,
 };
+pub use metadata::{update_tool_metadata, MetadataPatch, UpdateMetadataResult};
 pub use model::{find_tool_yamls, load_tool_file, ToolDoc, ToolLoadError};
 pub use runner::{test_tool, TestOptions, TestResult};
 pub use scaffold::{

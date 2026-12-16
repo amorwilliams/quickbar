@@ -428,9 +428,10 @@
     </section>
   {:else if settings.tab === "tools"}
     <section class="card" data-testid="panel-tools">
-      <h2>用户工具</h2>
+      <h2>工具管理</h2>
       <p class="help">
-        优先级：内置 &lt; 数据目录 &lt; 家目录（同 <code>id</code> 高优先级覆盖）。
+        优先级：内置 &lt; 数据目录 &lt; 家目录（同 <code>id</code> 以高优先级为准）。内置只读；用户工具可编辑元数据或删除（先备份到
+        <code>.quickbar-backup</code>）。
       </p>
       <div class="row">
         <code class="path" title={settings.homeToolsPath} data-testid="home-tools-path"
@@ -470,6 +471,98 @@
         >
       </div>
       <p class="meta-text" data-testid="data-tools-meta">{settings.dataToolsMeta}</p>
+
+      <div class="tool-manage" data-testid="tool-manage-list">
+        <div class="tool-manage-head">
+          <h3>已安装工具</h3>
+          <button
+            class="btn ghost"
+            type="button"
+            data-testid="btn-refresh-tools"
+            disabled={settings.managedToolsBusy}
+            onclick={() => settings.refreshManagedTools()}
+          >刷新</button>
+        </div>
+        {#if settings.managedTools.length === 0}
+          <p class="meta-text">暂无工具</p>
+        {:else}
+          <ul class="tool-manage-ul">
+            {#each settings.managedTools as tool (tool.id)}
+              <li class="tool-manage-row" data-testid="tool-manage-row" data-tool-id={tool.id} data-source={tool.source}>
+                <div class="tool-manage-main">
+                  <span class="tool-manage-icon" aria-hidden="true">{tool.iconGlyph || tool.icon || "·"}</span>
+                  <div class="tool-manage-text">
+                    <div class="tool-manage-title">
+                      <strong>{tool.name}</strong>
+                      <code class="tool-id">{tool.id}</code>
+                      <span class="tool-source" data-testid="tool-source">{tool.source}</span>
+                      {#if !tool.editable}
+                        <span class="tool-ro">只读</span>
+                      {/if}
+                    </div>
+                    <div class="tool-manage-meta">
+                      {tool.group || "未分组"} · {tool.toolType || "—"}
+                      {#if tool.description}
+                        · {tool.description}
+                      {/if}
+                    </div>
+                  </div>
+                  <div class="tool-manage-actions">
+                    <button
+                      class="btn"
+                      type="button"
+                      data-testid="btn-edit-tool"
+                      disabled={!tool.editable || settings.managedToolsBusy}
+                      title={tool.editable ? "编辑元数据" : "内置工具不可编辑"}
+                      onclick={() => settings.beginEditTool(tool)}
+                    >编辑</button>
+                    <button
+                      class="btn danger"
+                      type="button"
+                      data-testid="btn-delete-tool"
+                      disabled={!tool.editable || settings.managedToolsBusy}
+                      title={tool.editable ? "删除并备份" : "内置工具不可删除"}
+                      onclick={() => settings.deleteManagedTool(tool)}
+                    >删除</button>
+                  </div>
+                </div>
+                {#if settings.editingToolId === tool.id}
+                  <div class="tool-edit-form" data-testid="tool-edit-form">
+                    <label>名称
+                      <input data-testid="edit-tool-name" bind:value={settings.editName} />
+                    </label>
+                    <label>分组
+                      <input data-testid="edit-tool-group" bind:value={settings.editGroup} placeholder="可选" />
+                    </label>
+                    <label>图标
+                      <input data-testid="edit-tool-icon" bind:value={settings.editIcon} placeholder="emoji 或 icon.svg" />
+                    </label>
+                    <label class="span2">描述
+                      <input data-testid="edit-tool-description" bind:value={settings.editDescription} placeholder="可选" />
+                    </label>
+                    <label class="span2">关键词（逗号分隔）
+                      <input data-testid="edit-tool-keywords" bind:value={settings.editKeywords} />
+                    </label>
+                    <label class="span2">别名（逗号分隔）
+                      <input data-testid="edit-tool-aliases" bind:value={settings.editAliases} />
+                    </label>
+                    <div class="tool-edit-actions span2">
+                      <button
+                        class="btn primary"
+                        type="button"
+                        data-testid="btn-save-tool"
+                        disabled={settings.managedToolsBusy}
+                        onclick={() => settings.saveEditTool()}
+                      >保存</button>
+                      <button class="btn" type="button" data-testid="btn-cancel-edit-tool" onclick={() => settings.cancelEditTool()}>取消</button>
+                    </div>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </section>
   {:else if settings.tab === "deps"}
     <section class="card" data-testid="panel-deps">
@@ -1130,5 +1223,130 @@
   }
   .status.error {
     color: var(--danger);
+  }
+  .tool-manage {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tool-manage-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tool-manage-head h3 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .tool-manage-ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tool-manage-row {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+    padding: 8px 10px;
+  }
+  .tool-manage-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .tool-manage-icon {
+    flex-shrink: 0;
+    width: 22px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .tool-manage-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .tool-manage-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .tool-manage-title strong {
+    font-weight: 600;
+  }
+  .tool-id {
+    font-size: 10px;
+    color: var(--muted);
+    background: transparent;
+    padding: 0;
+  }
+  .tool-source,
+  .tool-ro {
+    font-size: 10px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    padding: 1px 6px;
+  }
+  .tool-ro {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  }
+  .tool-manage-meta {
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .tool-manage-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+  .btn.danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  }
+  .btn.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .tool-edit-form {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .tool-edit-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .tool-edit-form input {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+  .tool-edit-form .span2 {
+    grid-column: 1 / -1;
+  }
+  .tool-edit-actions {
+    display: flex;
+    gap: 6px;
   }
 </style>

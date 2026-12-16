@@ -982,16 +982,20 @@ try {
     "no provider-hints row for available deepseek"
   );
 
-  // Create tab default viewport: grow window so prompt/chips/generate fit (no premature scroll).
+  // Create tab default viewport: prompt + right-aligned generate fit (no example chips).
   await page.waitForSelector('[data-testid="creator-generate"]');
-  await page.waitForSelector('[data-testid="example-chips"]');
+  await page.waitForSelector('[data-testid="creator-actions"]');
+  assert(
+    (await page.locator('[data-testid="example-chips"]').count()) === 0,
+    "create tab must not show example prompt chips"
+  );
   await page.waitForFunction(() => {
     const pane = document.querySelector('[data-testid="create-pane"]');
     const body = document.querySelector('[data-testid="spotlight-body"]');
     const ta = document.querySelector('[data-testid="creator-prompt"]');
     const btn = document.querySelector('[data-testid="creator-generate"]');
-    const chips = document.querySelector('[data-testid="example-chips"]');
-    if (!pane || !body || !ta || !btn) return false;
+    const row = document.querySelector('[data-testid="creator-actions"]');
+    if (!pane || !body || !ta || !btn || !row) return false;
     const within = (el) => {
       const er = el.getBoundingClientRect();
       const rr = body.getBoundingClientRect();
@@ -1001,7 +1005,7 @@ try {
       pane.scrollHeight <= pane.clientHeight + 2 &&
       within(ta) &&
       within(btn) &&
-      (!chips || within(chips))
+      within(row)
     );
   }, { timeout: 3000 });
   const createFit = await page.evaluate(() => {
@@ -1009,24 +1013,33 @@ try {
     const body = document.querySelector('[data-testid="spotlight-body"]');
     const ta = document.querySelector('[data-testid="creator-prompt"]');
     const btn = document.querySelector('[data-testid="creator-generate"]');
-    const chips = document.querySelector('[data-testid="example-chips"]');
+    const row = document.querySelector('[data-testid="creator-actions"]');
     const within = (el) => {
       if (!el || !body) return false;
       const er = el.getBoundingClientRect();
       const rr = body.getBoundingClientRect();
       return er.top >= rr.top - 2 && er.bottom <= rr.bottom + 2;
     };
+    const rr = row?.getBoundingClientRect();
+    const br = btn?.getBoundingClientRect();
     return {
       paneScrollOk: !!pane && pane.scrollHeight <= pane.clientHeight + 2,
       ta: within(ta),
       btn: within(btn),
-      chips: within(chips),
+      row: within(row),
+      btnNearRight: !!(rr && br && br.right >= rr.right - 8),
+      noChips: !document.querySelector('[data-testid="example-chips"]'),
       measured: window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0,
     };
   });
   assert(
-    createFit.paneScrollOk && createFit.ta && createFit.btn && createFit.chips,
-    `create tab should fit without scroll, got ${JSON.stringify(createFit)}`
+    createFit.paneScrollOk &&
+      createFit.ta &&
+      createFit.btn &&
+      createFit.row &&
+      createFit.btnNearRight &&
+      createFit.noChips,
+    `create tab should fit without scroll and generate on right, got ${JSON.stringify(createFit)}`
   );
   assert(createFit.measured >= 280, `create measurePanelHeight should grow, got ${createFit.measured}`);
 

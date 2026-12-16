@@ -87,14 +87,6 @@
         }}
       ></textarea>
 
-      {#if creator.bootstrap?.examplePrompts?.length}
-        <div class="chips" data-testid="example-chips">
-          {#each creator.bootstrap.examplePrompts as ex}
-            <button class="chip" type="button" onclick={() => { creator.setPrompt(ex); textareaEl?.focus(); }}>{ex.slice(0, 28)}…</button>
-          {/each}
-        </div>
-      {/if}
-
       {#if provider && !provider.available}
         <div class="hint-row" data-testid="provider-hints">
           {#each provider.hints as h}
@@ -130,7 +122,9 @@
         </div>
       </details>
 
-      <div class="actions-row">
+      <div class="actions-row actions-row-end" data-testid="creator-actions">
+        <span class="hint-keys">Enter 提交 · Shift+Enter 换行</span>
+        <span class="creator-spacer"></span>
         <button
           class="btn primary"
           type="button"
@@ -138,7 +132,6 @@
           disabled={creator.busy || !creator.prompt.trim() || !(provider?.available)}
           onclick={() => creator.start()}
         >生成</button>
-        <span style="font-size:11px;opacity:.55">Enter 提交 · Shift+Enter 换行 · Esc 关闭</span>
       </div>
     {:else if phase === "running"}
       <div class="prompt-summary" data-testid="running-summary">{draft?.prompt}</div>
