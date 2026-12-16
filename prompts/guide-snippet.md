@@ -1,0 +1,6 @@
+- `id`: `[A-Za-z][A-Za-z0-9_-]{0,63}`
+- `type: script`; `runtime: bash|node|deno`; `entry` relative to YAML dir
+- `actions`: at least one `{id,label}`; use `confirm: true` for destructive actions
+- Deno `permissions` only when needed; avoid `allow_all` / `write` / `run` unless required
+- Scripts run with cwd = tool dir and env `QUICKBAR_TOOL_ID`, `QUICKBAR_TOOL_DIR`, `QUICKBAR_ACTION_ID`
+- Stdout: plain text or JSON `{"ok":true,"message":"..."}`; exit `0` on success

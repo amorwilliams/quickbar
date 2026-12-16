@@ -350,6 +350,7 @@ quickbar run my-tool run --yes
 - 窗口 label `creator`：居中悬浮、无传统标题栏、Esc 关闭；草稿保存在数据目录 `drafts/`，关闭窗口不中断生成
 - 流程：描述需求 → pi 在草稿目录写 `tool.yaml` + 脚本（`--tools read,write,edit`，加载 skill / 内嵌规范）→ 自动 validate → 预览 / 测试 / 安装到 `~/.quickbar/tools`
 - Provider 可扩展（splash-http / codex / …）；第一版仅启用 `pi`
+- 生成提示词模板在仓库 [`prompts/`](prompts/)（随 app 打进 `Resources/prompts/`）；运行时拼装后写入草稿 `drafts/<id>/prompt.md`（0600），再以 `--append-system-prompt <file>` 传给 pi。**不**支持用户目录覆盖提示词（升级随版本更新）
 
 本地 debug：`npm run dev:web` + `cargo run --manifest-path src-tauri/Cargo.toml`（或 `target/debug/quickbar-app`）。
 

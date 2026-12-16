@@ -99,7 +99,8 @@
     ],
     "resources": {
       "../tools": "tools",
-      "../skills/quickbar-tool-maker": "skills/quickbar-tool-maker"
+      "../skills/quickbar-tool-maker": "skills/quickbar-tool-maker",
+      "../prompts": "prompts"
     },
     "externalBin": ["binaries/quickbar-cli"],
     "macOS": {

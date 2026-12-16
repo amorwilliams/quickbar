@@ -9,6 +9,7 @@ Canonical agent skill: [`skills/quickbar-tool-maker/SKILL.md`](../skills/quickba
 - Hotkey default: `Cmd/Ctrl+Shift+K` (tray / panel ⊕ also open the `creator` window)
 - Drafts under `<QUICKBAR_DATA>/drafts/`; closing the window keeps running jobs
 - After generation Quickbar validates, optional test, then install → `~/.quickbar/tools` + daemon reload
+- Prompt templates: repo [`prompts/`](../prompts/) (bundled as `Resources/prompts/`). Runtime fills `{{staging}}` / `{{user_request}}` / `{{errors}}` / … and writes `drafts/<id>/prompt.md` for pi. No `~/.quickbar/prompts` override.
 
 ## Commands
 

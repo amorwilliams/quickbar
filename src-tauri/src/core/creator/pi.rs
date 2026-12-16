@@ -1,7 +1,7 @@
 //! `pi` coding-agent provider for Quickbar tool generation.
 
 use super::prompt::{
-    build_user_prompt, resolve_skill_path, PromptHints, EMBEDDED_TOOL_MAKER_PROMPT,
+    build_user_message, resolve_skill_path, write_prompt_snapshot, PromptHints,
 };
 use super::provider::{
     CreatorEvent, EventSink, GenerateRequest, JobHandle, ProviderCapabilities, ProviderContext,
@@ -11,7 +11,7 @@ use crate::core::pi::probe_pi;
 use crate::core::platform::enriched_path;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -106,11 +106,15 @@ impl ToolGenerationProvider for PiProvider {
         let cancel = req.cancel.clone();
         let handle = JobHandle::new(cancel.clone());
         let skill = resolve_skill_path();
-        let cmd = build_pi_command(&req, skill.as_deref())?;
+        let (cmd, snapshot) = build_pi_command(&req, skill.as_deref())?;
         sink(CreatorEvent::status(format!(
-            "启动 pi · model={}",
-            req.model.as_deref().unwrap_or("(default)")
+            "启动 pi · model={} · prompt={}",
+            req.model.as_deref().unwrap_or("(default)"),
+            snapshot.display()
         )));
+        sink(CreatorEvent::FileWritten {
+            path: "prompt.md".into(),
+        });
         thread::spawn(move || {
             run_pi_job(cmd, req, sink, cancel);
         });
@@ -118,7 +122,11 @@ impl ToolGenerationProvider for PiProvider {
     }
 }
 
-pub fn build_pi_command(req: &GenerateRequest, skill: Option<&Path>) -> Result<Command, String> {
+/// Build pi command and write `draft_dir/prompt.md` snapshot (0600).
+pub fn build_pi_command(
+    req: &GenerateRequest,
+    skill: Option<&Path>,
+) -> Result<(Command, PathBuf), String> {
     let probe = probe_pi();
     let bin = probe
         .path
@@ -129,11 +137,13 @@ pub fn build_pi_command(req: &GenerateRequest, skill: Option<&Path>) -> Result<C
         name: req.name_hint.clone(),
         runtime: req.runtime_pref.clone(),
     };
-    let user_prompt = build_user_prompt(
+    let assembled = write_prompt_snapshot(
+        &req.draft_dir,
         &req.prompt,
         req.retry_errors.as_deref(),
         &hints,
-    );
+    )?;
+    let user_message = build_user_message(&req.prompt, &hints);
 
     let mut cmd = Command::new(&bin);
     cmd.current_dir(&req.draft_dir)
@@ -149,13 +159,13 @@ pub fn build_pi_command(req: &GenerateRequest, skill: Option<&Path>) -> Result<C
         .arg("--offline")
         .arg("--tools")
         .arg("read,write,edit")
+        // Pass file path (pi loads file contents) — avoid huge CLI argv.
         .arg("--append-system-prompt")
-        .arg(EMBEDDED_TOOL_MAKER_PROMPT);
+        .arg(&assembled.snapshot_path);
 
     if let Some(skill) = skill {
         cmd.arg("--skill").arg(skill);
     } else {
-        // Still disable discovery so cwd AGENTS aren't pulled; embedded prompt carries rules.
         cmd.arg("--no-skills");
     }
 
@@ -163,11 +173,10 @@ pub fn build_pi_command(req: &GenerateRequest, skill: Option<&Path>) -> Result<C
         cmd.arg("--provider").arg("splash");
         cmd.arg("--model").arg(model);
     } else {
-        // Prefer splash provider; let pi pick configured default if any.
         cmd.arg("--provider").arg("splash");
     }
 
-    cmd.arg("--").arg(user_prompt);
+    cmd.arg("--").arg(user_message);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -183,17 +192,18 @@ pub fn build_pi_command(req: &GenerateRequest, skill: Option<&Path>) -> Result<C
         }
     }
 
-    Ok(cmd)
+    Ok((cmd, assembled.snapshot_path))
 }
 
 /// Expose argv for unit tests (without spawning).
 pub fn pi_argv_for_test(req: &GenerateRequest, skill: Option<&Path>) -> Result<Vec<String>, String> {
-    let cmd = build_pi_command(req, skill)?;
+    let (cmd, snapshot) = build_pi_command(req, skill)?;
     let mut out = Vec::new();
     out.push(cmd.get_program().to_string_lossy().into_owned());
     for a in cmd.get_args() {
         out.push(a.to_string_lossy().into_owned());
     }
+    out.push(format!("#snapshot={}", snapshot.display()));
     Ok(out)
 }
 
@@ -414,6 +424,11 @@ mod tests {
             assert!(joined.contains("splash"));
             assert!(joined.contains("local/demo"));
             assert!(joined.contains("--append-system-prompt"));
+            assert!(
+                joined.contains("prompt.md"),
+                "should pass prompt snapshot file, got {joined}"
+            );
+            assert!(dir.join("prompt.md").is_file());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

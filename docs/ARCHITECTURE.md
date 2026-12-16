@@ -187,7 +187,7 @@ ToolPlugin（调度面；各后端实现）
 | `start_generate` | 可 cancel 的 job；事件：`status` / `log` / `tool_call` / `file_written` / `validation` / `done` / `error` |
 | 草稿 | `CreatorService` 在 daemon；目录 `<data>/drafts/<id>/`；validate → test → install（备份 + reload） |
 
-首个实现：`PiProvider`（`pi --print --mode json --no-session --no-context-files --tools read,write,edit` + skill / 内嵌规范 + Splash provider）。前端 `creator` 窗口只消费统一事件。后续可挂 splash-http / codex / claude / custom。
+首个实现：`PiProvider`（`pi --print --mode json --no-session --no-context-files --tools read,write,edit` + skill + Splash provider）。提示词模板在仓库 `prompts/`（打包为 `Resources/prompts/`）；Rust 只做加载/占位符拼装，写入草稿 `prompt.md`（0600）后 `--append-system-prompt <file>` 传给 pi，**无**用户可编辑覆盖。前端 `creator` 窗口只消费统一事件。后续可挂 splash-http / codex / claude / custom。
 
 ## 11. 扩展路线图
 
@@ -220,3 +220,4 @@ ToolPlugin（调度面；各后端实现）
 | `tools/{test,system,links}/` | 脚本插件（可 seed） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |
 | `skills/quickbar-tool-maker/` | AI 工具作者 skill（bundle 资源） |
+| `prompts/` | creator 提示词模板（bundle → `Resources/prompts/`） |
