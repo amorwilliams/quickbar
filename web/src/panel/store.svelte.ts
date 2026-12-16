@@ -32,6 +32,7 @@ import {
   pushActionHistory,
   pushSearchHistory,
 } from "./lib/searchHistory";
+import { scrollRowIntoView } from "./lib/scrollIntoView";
 import {
   HEIGHT_ANIM_ALL_MS,
   HEIGHT_ANIM_MS,
@@ -882,7 +883,7 @@ class PanelStore {
       root.querySelector(".tool.kb-selected") ||
       root.querySelector('[data-testid="tool-card"].kb-selected');
     if (focused && focused instanceof HTMLElement) {
-      focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      scrollRowIntoView(focused);
     }
   }
 

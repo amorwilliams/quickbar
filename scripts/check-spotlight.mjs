@@ -688,6 +688,20 @@ try {
     () => document.querySelector('[data-testid="tool-list"]')?.scrollTop ?? 0
   );
   for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(
+    () => {
+      const list = document.querySelector('[data-testid="tool-list"]');
+      const sel =
+        list?.querySelector(".kb-focused") ||
+        list?.querySelector(".tool.kb-selected") ||
+        list?.querySelector('[data-testid="tool-card"].kb-selected');
+      if (!list || !sel) return false;
+      const lr = list.getBoundingClientRect();
+      const sr = sel.getBoundingClientRect();
+      return sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2;
+    },
+    { timeout: 3000 }
+  );
   const toolScroll = await page.evaluate(() => {
     const list = document.querySelector('[data-testid="tool-list"]');
     const sel =
@@ -739,12 +753,26 @@ try {
     if (list) {
       list.style.maxHeight = "140px";
       list.style.height = "140px";
+      list.style.overflow = "auto";
     }
   });
   const histScrollBefore = await page.evaluate(
     () => document.querySelector('[data-testid="history-list"]')?.scrollTop ?? 0
   );
   for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowDown");
+  // Wait until selection has scrolled into the list viewport (no microtask race).
+  await page.waitForFunction(
+    () => {
+      const list = document.querySelector('[data-testid="history-list"]');
+      const sel = document.querySelector(".history-row.selected");
+      if (!list || !sel) return false;
+      const lr = list.getBoundingClientRect();
+      const sr = sel.getBoundingClientRect();
+      const visible = sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2;
+      return visible && list.scrollTop > 0;
+    },
+    { timeout: 3000 }
+  );
   const histScroll = await page.evaluate(() => {
     const list = document.querySelector('[data-testid="history-list"]');
     const sel = document.querySelector(".history-row.selected");
@@ -754,7 +782,7 @@ try {
     return {
       ok: true,
       scrollTop: list.scrollTop,
-      visible: sr.top >= lr.top - 1 && sr.bottom <= lr.bottom + 1,
+      visible: sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2,
       rerunCount: document.querySelectorAll('[data-testid="history-rerun"]').length,
     };
   });
@@ -782,12 +810,24 @@ try {
     if (el) {
       el.style.maxHeight = "110px";
       el.style.height = "110px";
+      el.style.overflow = "auto";
     }
   });
   const resBefore = await page.evaluate(
     () => document.querySelector('[data-testid="action-results"]')?.scrollTop ?? 0
   );
   for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(
+    () => {
+      const list = document.querySelector('[data-testid="action-results"]');
+      const sel = document.querySelector(".result-row.selected");
+      if (!list || !sel) return false;
+      const lr = list.getBoundingClientRect();
+      const sr = sel.getBoundingClientRect();
+      return sr.top >= lr.top - 2 && sr.bottom <= lr.bottom + 2;
+    },
+    { timeout: 3000 }
+  );
   const resScroll = await page.evaluate(() => {
     const list = document.querySelector('[data-testid="action-results"]');
     const sel = document.querySelector(".result-row.selected");

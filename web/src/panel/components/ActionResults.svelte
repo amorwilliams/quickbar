@@ -25,14 +25,25 @@
   const aiIndex = $derived(results.length);
   let rootEl = $state<HTMLElement | null>(null);
 
-  $effect(() => {
-    const i = selectedIndex;
+  function scrollSelected(i: number) {
+    const row =
+      rootEl?.querySelector(`[data-result-index="${i}"]`) ||
+      rootEl?.querySelector(".result-row.selected");
+    if (row) {
+      scrollRowIntoView(row);
+      return;
+    }
     void tick().then(() => {
-      const row =
+      const late =
         rootEl?.querySelector(`[data-result-index="${i}"]`) ||
         rootEl?.querySelector(".result-row.selected");
-      scrollRowIntoView(row);
+      scrollRowIntoView(late);
     });
+  }
+
+  $effect(() => {
+    const i = selectedIndex;
+    scrollSelected(i);
   });
 </script>
 

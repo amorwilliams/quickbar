@@ -92,26 +92,30 @@
   function selectRow(i: number) {
     if (!filtered.length) {
       selected = 0;
+      scrollSelected(0);
       return;
     }
     selected = Math.max(0, Math.min(filtered.length - 1, i));
+    scrollSelected(selected);
   }
 
-  function scrollSelected() {
-    const i = selected;
+  /** Sync when the row is already in the DOM; tick only if not yet rendered. */
+  function scrollSelected(i: number) {
     if (!filtered.length) return;
-    void tick().then(() => {
-      const row = listEl?.querySelector(`[data-history-index="${i}"]`);
+    const row = listEl?.querySelector(`[data-history-index="${i}"]`);
+    if (row) {
       scrollRowIntoView(row);
+      return;
+    }
+    void tick().then(() => {
+      scrollRowIntoView(listEl?.querySelector(`[data-history-index="${i}"]`));
     });
   }
 
   $effect(() => {
-    const _i = selected;
-    const _n = filtered.length;
-    void _i;
-    void _n;
-    scrollSelected();
+    const i = selected;
+    void filtered.length;
+    scrollSelected(i);
   });
 
   onMount(() => {
