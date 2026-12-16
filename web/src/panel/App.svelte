@@ -11,6 +11,7 @@
   import ActionResults from "./components/ActionResults.svelte";
   import { listen, invoke } from "../shared/tauri";
   import { shouldShowAiCreate } from "./lib/actionSearch";
+  import { syncSpotlightGlass } from "./lib/spotlightGlass";
   import type { ActionMatch } from "../shared/types";
   import "../creator/creator.css";
 
@@ -84,7 +85,11 @@
   );
 
   function resizeSoon() {
-    queueMicrotask(() => panel.schedulePanelResize());
+    queueMicrotask(() => {
+      panel.schedulePanelResize();
+      // Mode may swap body in/out before resize settles — sync glass shapes early.
+      requestAnimationFrame(() => syncSpotlightGlass());
+    });
   }
 
   function enterCollapsed() {
@@ -359,11 +364,16 @@
         if (pendingFullTab) return;
         clearQueryToCollapsed();
       });
+      requestAnimationFrame(() => syncSpotlightGlass());
     }).then((u) => unsubs.push(u));
     void listen("panel-shown", () => {
       queueMicrotask(() => {
         if (shellMode === "collapsed") panel.focusSearch();
       });
+      requestAnimationFrame(() => syncSpotlightGlass());
+    }).then((u) => unsubs.push(u));
+    void listen("theme-changed", () => {
+      requestAnimationFrame(() => syncSpotlightGlass());
     }).then((u) => unsubs.push(u));
 
     return () => {

@@ -50,6 +50,13 @@ assert(
   !read("src-tauri/src/commands/panel.rs").includes("center_spotlight_on_cursor_monitor"),
   "resize must not re-center vertically"
 );
+assert(read("src-tauri/src/commands/panel.rs").includes("set_spotlight_glass"), "set_spotlight_glass command");
+assert(existsSync(join(root, "src-tauri/src/spotlight_glass.rs")), "shaped glass module");
+assert(read("src-tauri/src/spotlight_glass.rs").includes("css_rect_to_ns_origin"), "css→ns rect helper");
+assert(read("src-tauri/src/spotlight_glass.rs").includes("TAG_CAPSULE") || read("src-tauri/src/spotlight_glass.rs").includes("0x515F_4753"), "capsule glass tag");
+assert(read("src-tauri/permissions/quickbar.toml").includes("set_spotlight_glass"), "ACL for glass");
+assert(read("web/src/panel/lib/spotlightGlass.ts").includes("set_spotlight_glass"), "frontend glass sync");
+assert(read("web/src/panel/store.svelte.ts").includes("syncSpotlightGlass"), "resize syncs glass");
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 {
@@ -209,6 +216,11 @@ try {
       if (cmd === "get_audit_tail") return [];
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") return null;
+      if (cmd === "set_spotlight_glass") {
+        window.__QUICKBAR_GLASS_LOG__ = window.__QUICKBAR_GLASS_LOG__ || [];
+        window.__QUICKBAR_GLASS_LOG__.push(args);
+        return null;
+      }
       if (cmd === "resize_panel") {
         const h = Number(args?.height) || 0;
         // Simulate top-anchored native resize (y stays fixed across calls).
@@ -389,6 +401,18 @@ try {
   );
   assert(bodyChrome.padBottom >= 10, `body bottom padding, got ${bodyChrome.padBottom}`);
   assert(bodyChrome.marginBottom >= 6, `body bottom margin for shadow, got ${bodyChrome.marginBottom}`);
+  // Shaped glass sync: expanded should report capsule + body frames.
+  await page.waitForFunction(() => (window.__QUICKBAR_GLASS_LOG__ || []).some((g) => g?.body));
+  const glassExpanded = await page.evaluate(() => {
+    const log = window.__QUICKBAR_GLASS_LOG__ || [];
+    return log.filter((g) => g?.body).at(-1) || null;
+  });
+  assert(glassExpanded?.capsule, "expanded glass should include capsule");
+  assert(glassExpanded?.body, "expanded glass should include body");
+  assert(
+    Number(glassExpanded.body.radius) >= 15,
+    `body glass radius ~16, got ${glassExpanded.body?.radius}`
+  );
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
   await page.keyboard.press("Enter");

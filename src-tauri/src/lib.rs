@@ -1,6 +1,7 @@
 pub mod core;
 pub mod plugins;
 pub mod commands;
+pub mod spotlight_glass;
 
 use core::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, ipc, read_runtime, ToolsPaths,
@@ -24,7 +25,7 @@ use tauri::{
 const WINDOW_BG_DARK: Color = Color(0x15, 0x17, 0x1c, 0xff);
 const WINDOW_BG_LIGHT: Color = Color(0xf5, 0xf6, 0xf8, 0xff);
 /// Transparent underlay for Spotlight vibrancy (macOS).
-const WINDOW_BG_CLEAR: Color = Color(0x00, 0x00, 0x00, 0x00);
+pub(crate) const WINDOW_BG_CLEAR: Color = Color(0x00, 0x00, 0x00, 0x00);
 
 pub(crate) fn window_bg_for_resolved(resolved: &str) -> Color {
     if resolved.eq_ignore_ascii_case("light") {
@@ -42,10 +43,20 @@ fn spotlight_theme_hint() -> &'static str {
     }
 }
 
-/// Keep Spotlight window fully clear so only the search capsule / body paint chrome.
-/// (Window-level vibrancy draws a rounded frosted rect around the whole window — not Spotlight-like.)
-pub(crate) fn apply_spotlight_vibrancy(win: &WebviewWindow, _resolved: &str) {
+/// Keep Spotlight clear, then (re)apply **shaped** native glass under capsule/body only.
+/// Full-window vibrancy is intentionally avoided — see `spotlight_glass`.
+pub(crate) fn apply_spotlight_vibrancy(win: &WebviewWindow, resolved: &str) {
     let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
+    #[cfg(target_os = "macos")]
+    {
+        // Re-tint existing shaped views on theme change; first paint waits for frontend rects.
+        spotlight_glass::reapply_last(win, resolved);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = resolved;
+        // Non-macOS: leave transparent; CSS semi-transparent fills are the fallback.
+    }
 }
 
 pub(crate) fn apply_windows_background(app: &AppHandle, resolved: &str) {
@@ -427,6 +438,7 @@ pub fn run() {
             commands::clear_usage_stats,
             commands::hide_panel,
             commands::resize_panel,
+            commands::set_spotlight_glass,
             commands::open_spotlight_tab,
             commands::get_autostart,
             commands::set_autostart,

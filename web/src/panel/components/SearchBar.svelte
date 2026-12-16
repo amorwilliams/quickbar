@@ -109,7 +109,8 @@
     align-items: center;
     height: 44px;
     border-radius: 14px;
-    background: var(--surface);
+    /* Translucent tint so native NSVisualEffectView can show through. */
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
     border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
     backdrop-filter: blur(18px) saturate(140%);
@@ -119,7 +120,7 @@
       box-shadow var(--dur-fast) var(--ease-out);
   }
   .search-capsule:focus-within {
-    background: var(--surface-2);
+    background: color-mix(in srgb, var(--surface-2) 78%, transparent);
     box-shadow:
       inset 0 0 0 1px var(--accent-border),
       var(--focus-ring),
