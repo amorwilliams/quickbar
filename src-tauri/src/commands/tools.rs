@@ -77,6 +77,14 @@ pub(crate) async fn suggestion_status(
 }
 
 #[tauri::command]
+pub(crate) async fn list_suggestion_models(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<core::SuggestionModelOption>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.list_suggestion_models())).await
+}
+
+#[tauri::command]
 pub(crate) async fn get_tool_status(
     state: State<'_, Arc<AppState>>,
     tool_id: Option<String>,

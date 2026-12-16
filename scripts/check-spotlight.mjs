@@ -249,6 +249,12 @@ try {
       if (cmd === "suggest_tools") return [];
       if (cmd === "suggest_cancel") return null;
       if (cmd === "get_ai_suggestions") return "off";
+      if (cmd === "list_suggestion_models") {
+        return [
+          { id: "off", label: "关闭", kind: "off", available: true },
+          { id: "splash", label: "本地 Splash（默认）", kind: "splash", available: true },
+        ];
+      }
       if (cmd === "suggestion_status")
         return { id: "off", displayName: "关闭", available: true };
       if (cmd === "get_tool_status") return [];

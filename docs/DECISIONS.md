@@ -25,6 +25,8 @@
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
 - **呼出 Q 弹**：每次窗口显示（`spotlight-shown` / 首次加载）对壳做 opacity + scale overshoot（~260ms）；内部 collapsed/results/full 切换不重播；隐藏可短淡出；`prefers-reduced-motion` 关闭。
 - **纯 CSS 近实色半透明表面（已弃用原生毛玻璃）**：不做 `NSVisualEffectView` / Liquid Glass / `window-vibrancy`；窗口外圈全透明；胶囊/body 由 CSS `--spotlight-opacity` 驱动（偏好 `spotlight_opacity` 55–100%，默认 93；设置外观滑块即时保存并经 `spotlight-opacity-changed` 同步）；保留轻微通透、文字可读；**无外阴影**（避免窗口矩形裁切出直角暗框）。
+- **AI 建议模型可选**：`ai_suggestions` 存 `off` / `splash` / `pi:<provider>/<model>`（旧 `off`/`splash` 兼容）；模型列表来自本地 Splash + 只读 `~/.pi/agent/models.json`（不返回 apiKey）；OpenAI 兼容 HTTP 调用 + `prompts/suggestion-system.md`；失败不阻塞搜索。
+- **设置窗口几何**：默认约 920×720、最小 640×520；尺寸/位置写入数据目录 `window_state.json`，下次打开恢复并 clamp 到当前显示器。
 - **轻量初始态**：呼出时**只显示搜索胶囊**（无 ⌘ 提示条）；输入后展开**动作级**扁平结果（半透明 body，四角圆角 + 底 padding）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
 - 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。

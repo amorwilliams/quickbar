@@ -174,6 +174,7 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
             ser(json!({ "ok": true }))
         }
         "ai_suggestions_get" | "get_ai_suggestions" => ser(daemon.get_ai_suggestions()),
+        "list_suggestion_models" | "suggestion_models" => ser(daemon.list_suggestion_models()),
         "ai_suggestions_set" | "set_ai_suggestions" => {
             let provider = params
                 .get("provider")

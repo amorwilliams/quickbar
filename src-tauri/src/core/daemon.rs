@@ -216,9 +216,8 @@ impl Daemon {
         query: &str,
     ) -> Result<Vec<crate::core::suggest::SuggestionCandidate>, String> {
         use crate::core::suggest::{
-            catalog_summary, is_cancelled, resolved_provider, validate_candidates,
-            SuggestionProvider, SuggestionProviderId, SuggestRequest, SplashSuggestionProvider,
-            SuggestGate,
+            catalog_summary, is_cancelled, provider_for_target, resolved_target,
+            validate_candidates, SuggestionProvider, SuggestRequest, SuggestGate,
         };
         let q = query.trim();
         if q.is_empty() {
@@ -226,7 +225,8 @@ impl Daemon {
             return Ok(vec![]);
         }
         let prefs = Prefs::load();
-        if resolved_provider(&prefs) != SuggestionProviderId::Splash {
+        let target = resolved_target(&prefs);
+        if target.is_off() {
             self.suggest_cancel();
             return Ok(vec![]);
         }
@@ -250,7 +250,11 @@ impl Daemon {
             })
             .collect();
         let catalog = catalog_summary(&tools, 24);
-        let cache_key = SuggestGate::cache_key(q, &catalog, &pinned_top, &recent);
+        let cache_key = format!(
+            "{}|{}",
+            target.as_storage_str(),
+            SuggestGate::cache_key(q, &catalog, &pinned_top, &recent)
+        );
         if let Some(hits) = self.suggest_gate.get_cached(&cache_key) {
             return Ok(hits);
         }
@@ -261,7 +265,10 @@ impl Daemon {
             pinned_top,
             recent_actions: recent,
         };
-        let provider = SplashSuggestionProvider::default();
+        let provider = match provider_for_target(&target) {
+            Ok(p) => p,
+            Err(_) => return Ok(vec![]),
+        };
         let st = provider.status();
         if !st.available {
             return Ok(vec![]);
@@ -272,7 +279,9 @@ impl Daemon {
                 if is_cancelled(&cancel) {
                     return Ok(vec![]);
                 }
-                return Err(e);
+                // Soft-fail: don't block manual search.
+                let _ = e;
+                return Ok(vec![]);
             }
         };
         if is_cancelled(&cancel) {
@@ -291,32 +300,49 @@ impl Daemon {
         &self,
     ) -> crate::core::suggest::SuggestionProviderStatus {
         use crate::core::suggest::{
-            resolved_provider, SuggestionProvider, SuggestionProviderId, SplashSuggestionProvider,
+            provider_for_target, resolved_target, SuggestionProvider, SuggestionTarget,
         };
         let prefs = Prefs::load();
-        match resolved_provider(&prefs) {
-            SuggestionProviderId::Off => crate::core::suggest::SuggestionProviderStatus {
+        match resolved_target(&prefs) {
+            SuggestionTarget::Off => crate::core::suggest::SuggestionProviderStatus {
                 id: "off".into(),
                 display_name: "关闭".into(),
                 available: true,
                 detail: Some("AI 建议已关闭".into()),
             },
-            SuggestionProviderId::Splash => SplashSuggestionProvider::default().status(),
+            other => match provider_for_target(&other) {
+                Ok(p) => p.status(),
+                Err(e) => crate::core::suggest::SuggestionProviderStatus {
+                    id: other.as_storage_str(),
+                    display_name: other.as_storage_str(),
+                    available: false,
+                    detail: Some(e),
+                },
+            },
         }
     }
 
+    pub fn list_suggestion_models(&self) -> Vec<crate::core::suggest::SuggestionModelOption> {
+        crate::core::suggest::list_suggestion_models()
+    }
+
     pub fn get_ai_suggestions(&self) -> String {
-        use crate::core::suggest::resolved_provider;
-        resolved_provider(&Prefs::load()).as_str().to_string()
+        use crate::core::suggest::resolved_target;
+        resolved_target(&Prefs::load()).as_storage_str()
     }
 
     pub fn set_ai_suggestions(&self, provider: &str) -> Result<String, String> {
-        use crate::core::suggest::SuggestionProviderId;
-        let id = SuggestionProviderId::parse(provider);
+        use crate::core::suggest::SuggestionTarget;
+        let target = SuggestionTarget::parse(provider);
+        // Validate pi targets exist when selected.
+        if let SuggestionTarget::Pi { .. } = &target {
+            let _ = crate::core::suggest::provider_for_target(&target)?;
+        }
+        let stored = target.as_storage_str();
         let mut prefs = Prefs::load();
-        prefs.ai_suggestions = Some(id.as_str().to_string());
+        prefs.ai_suggestions = Some(stored.clone());
         prefs.save().map_err(|e| e.to_string())?;
-        Ok(id.as_str().to_string())
+        Ok(stored)
     }
 
     pub fn creator_provider_context(&self) -> ProviderContext {

@@ -374,6 +374,7 @@ pub fn run() {
             commands::suggest_cancel,
             commands::get_ai_suggestions,
             commands::set_ai_suggestions,
+            commands::list_suggestion_models,
             commands::suggestion_status,
             commands::get_tool_status,
             commands::run_tool_action,
@@ -577,23 +578,32 @@ pub fn run() {
             }
 
             if let Some(settings) = app.get_webview_window("settings") {
+                // Apply saved / default geometry once at startup (hidden until opened).
+                commands::windows::apply_settings_geometry(app.handle(), &settings);
                 let settings_win = settings.clone();
                 let app_for_close = app.handle().clone();
                 settings.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = settings_win.hide();
-                        #[cfg(target_os = "macos")]
-                        {
-                            let wizard_visible = app_for_close
-                                .get_webview_window("wizard")
-                                .and_then(|w| w.is_visible().ok())
-                                .unwrap_or(false);
-                            if !wizard_visible {
-                                let _ = app_for_close
-                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                    match event {
+                        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                            commands::windows::persist_settings_geometry(&settings_win, false);
+                        }
+                        tauri::WindowEvent::CloseRequested { api, .. } => {
+                            commands::windows::persist_settings_geometry(&settings_win, true);
+                            api.prevent_close();
+                            let _ = settings_win.hide();
+                            #[cfg(target_os = "macos")]
+                            {
+                                let wizard_visible = app_for_close
+                                    .get_webview_window("wizard")
+                                    .and_then(|w| w.is_visible().ok())
+                                    .unwrap_or(false);
+                                if !wizard_visible {
+                                    let _ = app_for_close
+                                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                                }
                             }
                         }
+                        _ => {}
                     }
                 });
             }

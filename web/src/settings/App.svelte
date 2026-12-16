@@ -151,29 +151,40 @@
     <section class="card" data-testid="panel-ai-suggestions">
       <h2>AI 建议</h2>
       <p class="help">
-        Spotlight 弱匹配或自然语言查询时，可异步向本地 Splash 请求意图建议（只建议不执行；默认关闭）。
-        不上传剪贴板/敏感历史；短超时，Splash 未运行时静默降级。
+        Spotlight 弱匹配或自然语言查询时，可异步请求意图建议（只建议不执行；默认关闭）。
+        可选本地 Splash，或 pi 配置（~/.pi/agent/models.json）中的其他模型；不上传剪贴板；短超时，不可用时静默降级。
       </p>
-      <div class="theme-options" role="radiogroup" aria-label="AI 建议" data-testid="ai-suggestions-options">
-        {#each [
-          { id: "off", label: "关闭" },
-          { id: "splash", label: "本地 Splash" },
-        ] as opt}
-          <label class="theme-option" class:active={settings.aiSuggestions === opt.id}>
-            <input
-              type="radio"
-              name="ai-suggestions"
-              value={opt.id}
-              checked={settings.aiSuggestions === opt.id}
-              data-testid={`ai-suggestions-${opt.id}`}
-              onchange={async () => {
-                await settings.setAiSuggestions(opt.id);
-              }}
-            />
-            <span>{opt.label}</span>
-          </label>
+      <label class="opacity-label" for="ai-suggestions-model">
+        建议模型
+        <span class="help" style="font-weight:400"
+          >{settings.aiSuggestionsLocality
+            ? settings.aiSuggestionsLocality === "local"
+              ? "本地"
+              : "云端"
+            : ""}</span
+        >
+      </label>
+      <select
+        id="ai-suggestions-model"
+        class="ai-model-select"
+        data-testid="ai-suggestions-select"
+        value={settings.aiSuggestions}
+        onchange={async (e) => {
+          const v = (e.currentTarget as HTMLSelectElement).value;
+          settings.aiSuggestions = v;
+          await settings.setAiSuggestions(v);
+        }}
+      >
+        {#each settings.aiSuggestionModels as opt}
+          <option
+            value={opt.id}
+            data-testid={`ai-suggestions-${opt.id}`}
+            disabled={opt.id !== "off" && !opt.available}
+          >
+            {opt.label}{opt.locality === "cloud" ? " · 云端" : opt.locality === "local" && opt.kind === "pi" ? " · 本地" : ""}{!opt.available && opt.id !== "off" ? "（不可用）" : ""}
+          </option>
         {/each}
-      </div>
+      </select>
       {#if settings.aiSuggestionsDetail}
         <p class="help" data-testid="ai-suggestions-detail">{settings.aiSuggestionsDetail}</p>
       {/if}
@@ -807,6 +818,16 @@
   }
   .opacity-help {
     margin: 0;
+  }
+  .ai-model-select {
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
   }
   .settings-tab {
     border: 0;

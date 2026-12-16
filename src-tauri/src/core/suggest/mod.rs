@@ -1,10 +1,16 @@
 //! AI intent suggestions for Spotlight (async, non-executing).
 
+mod catalog;
 mod gate;
+mod http;
 mod splash;
+mod target;
 
+pub use catalog::{list_suggestion_models, provider_for_target};
 pub use gate::SuggestGate;
+pub use http::HttpSuggestionProvider;
 pub use splash::SplashSuggestionProvider;
+pub use target::{SuggestionModelOption, SuggestionTarget};
 
 use crate::core::prefs::Prefs;
 use crate::core::registry::Tool;
@@ -12,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Legacy enum kept for call sites that only need Off vs enabled Splash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionProviderId {
@@ -28,9 +35,9 @@ impl SuggestionProviderId {
     }
 
     pub fn parse(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "splash" | "local" | "on" => Self::Splash,
-            _ => Self::Off,
+        match SuggestionTarget::parse(s) {
+            SuggestionTarget::Off => Self::Off,
+            SuggestionTarget::Splash { .. } | SuggestionTarget::Pi { .. } => Self::Splash,
         }
     }
 }
@@ -138,11 +145,6 @@ pub fn validate_candidates(
                 if !ok_action {
                     continue;
                 }
-                if let Some(mid) = c.model_id.as_deref() {
-                    if !tool.models.iter().any(|m| m.id == mid) && aid == "start" {
-                        // Allow served aliases / runtime models not in static YAML.
-                    }
-                }
                 if c.label.trim().is_empty() {
                     c.label = format!("{}/{}", tool.name, aid);
                 }
@@ -154,10 +156,18 @@ pub fn validate_candidates(
     out
 }
 
-pub fn resolved_provider(prefs: &Prefs) -> SuggestionProviderId {
+pub fn resolved_target(prefs: &Prefs) -> SuggestionTarget {
     match prefs.ai_suggestions.as_deref() {
-        Some(s) => SuggestionProviderId::parse(s),
-        None => SuggestionProviderId::Off,
+        Some(s) => SuggestionTarget::parse(s),
+        None => SuggestionTarget::Off,
+    }
+}
+
+/// Coarse Off / enabled (any non-off target).
+pub fn resolved_provider(prefs: &Prefs) -> SuggestionProviderId {
+    match resolved_target(prefs) {
+        SuggestionTarget::Off => SuggestionProviderId::Off,
+        _ => SuggestionProviderId::Splash,
     }
 }
 
@@ -260,5 +270,15 @@ mod tests {
         assert_eq!(out[0].tool_id.as_deref(), Some("system"));
         assert_eq!(out[1].kind, "create_tool");
         assert!(!out[1].label.is_empty());
+    }
+
+    #[test]
+    fn legacy_off_and_splash_roundtrip() {
+        assert_eq!(SuggestionProviderId::parse("off").as_str(), "off");
+        assert_eq!(SuggestionProviderId::parse("splash").as_str(), "splash");
+        assert_eq!(
+            SuggestionProviderId::parse("pi:ollama/x").as_str(),
+            "splash"
+        );
     }
 }

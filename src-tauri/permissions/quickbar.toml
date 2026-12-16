@@ -11,7 +11,14 @@ commands.allow = ["search_tools"]
 [[permission]]
 identifier = "allow-suggest-tools"
 description = "Allows AI Spotlight suggestions via SuggestionProvider"
-commands.allow = ["suggest_tools", "suggest_cancel", "get_ai_suggestions", "set_ai_suggestions", "suggestion_status"]
+commands.allow = [
+  "suggest_tools",
+  "suggest_cancel",
+  "get_ai_suggestions",
+  "set_ai_suggestions",
+  "suggestion_status",
+  "list_suggestion_models",
+]
 
 [[permission]]
 identifier = "allow-get-tool-status"

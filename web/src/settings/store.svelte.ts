@@ -71,6 +71,18 @@ class SettingsStore {
   spotlightOpacity = $state(DEFAULT_SPOTLIGHT_OPACITY);
   aiSuggestions = $state("off");
   aiSuggestionsDetail = $state("");
+  aiSuggestionsLocality = $state("");
+  aiSuggestionModels: {
+    id: string;
+    label: string;
+    kind: string;
+    available: boolean;
+    detail?: string;
+    locality?: string;
+  }[] = $state([
+    { id: "off", label: "关闭", kind: "off", available: true },
+    { id: "splash", label: "本地 Splash（默认）", kind: "splash", available: true },
+  ]);
   shortcut = $state("");
   shortcutPlaceholder = $state("CommandOrControl+Shift+Space");
   shortcutStatus = $state("检测中…");
@@ -329,36 +341,64 @@ class SettingsStore {
 
   async refreshAiSuggestions() {
     try {
+      const models = (await invoke<
+        {
+          id: string;
+          label: string;
+          kind: string;
+          available: boolean;
+          detail?: string;
+          locality?: string;
+        }[]
+      >("list_suggestion_models")) || [];
+      if (Array.isArray(models) && models.length) {
+        this.aiSuggestionModels = models;
+      }
       const provider = (await invoke<string>("get_ai_suggestions")) || "off";
-      this.aiSuggestions = provider === "splash" ? "splash" : "off";
+      this.aiSuggestions = provider;
+      const selected =
+        this.aiSuggestionModels.find((m) => m.id === provider) ||
+        this.aiSuggestionModels.find((m) => m.id === "off");
+      this.aiSuggestionsLocality = selected?.locality || "";
       const st = (await invoke("suggestion_status")) as {
         available?: boolean;
         detail?: string;
         displayName?: string;
       };
-      this.aiSuggestionsDetail =
-        this.aiSuggestions === "off"
-          ? "默认关闭：仅本地 SearchIndex / ghost 补全。"
-          : st?.detail ||
-            (st?.available
-              ? `${st.displayName || "Splash"} 可用`
-              : "Splash 当前不可用，建议会静默跳过");
+      if (provider === "off") {
+        this.aiSuggestionsDetail = "默认关闭：仅本地 SearchIndex / ghost 补全。";
+      } else if (!selected?.available || st?.available === false) {
+        this.aiSuggestionsDetail =
+          st?.detail || selected?.detail || "所选模型当前不可用，建议会静默跳过";
+      } else {
+        this.aiSuggestionsDetail =
+          st?.detail ||
+          selected?.detail ||
+          `${st?.displayName || selected?.label || provider} 可用`;
+      }
     } catch {
       this.aiSuggestions = "off";
       this.aiSuggestionsDetail = "";
+      this.aiSuggestionsLocality = "";
     }
   }
 
   async setAiSuggestions(provider: string) {
+    const prev = this.aiSuggestions;
+    this.aiSuggestions = provider;
     try {
       const next = (await invoke<string>("set_ai_suggestions", { provider })) || "off";
-      this.aiSuggestions = next === "splash" ? "splash" : "off";
+      this.aiSuggestions = next;
       await this.refreshAiSuggestions();
+      const label =
+        this.aiSuggestionModels.find((m) => m.id === next)?.label || next;
       this.setStatus(
-        this.aiSuggestions === "splash" ? "已启用本地 Splash AI 建议" : "已关闭 AI 建议"
+        next === "off" ? "已关闭 AI 建议" : `AI 建议模型：${label}`
       );
     } catch (err) {
+      this.aiSuggestions = prev;
       this.setStatus(`设置 AI 建议失败：${err}`, true);
+      await this.refreshAiSuggestions();
     }
   }
 

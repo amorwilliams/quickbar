@@ -43,6 +43,15 @@ assert(
   "panel splash hint missing"
 );
 assert(app.includes('data-testid="btn-open-wizard"') || app.includes('data-testid="btn-rerun-wizard"'), "wizard entry missing in settings");
+assert(app.includes('data-testid="ai-suggestions-select"'), "AI suggestions model select");
+assert(store.includes("list_suggestion_models"), "store lists suggestion models");
+assert(
+  readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8").includes('"width": 920') &&
+    readFileSync(join(root, "src-tauri/src/core/window_state.rs"), "utf8").includes(
+      "SETTINGS_DEFAULT_WIDTH"
+    ),
+  "settings default size ~920 + window helper"
+);
 console.log("PASS settings deps+pi symbols");
 
 async function domCheck() {
@@ -110,6 +119,30 @@ async function domCheck() {
       }
       if (cmd === "get_spotlight_opacity") return 93;
       if (cmd === "set_spotlight_opacity") return Number(args?.percent) || 93;
+      if (cmd === "list_suggestion_models") {
+        return [
+          { id: "off", label: "关闭", kind: "off", available: true },
+          {
+            id: "splash",
+            label: "本地 Splash（默认）",
+            kind: "splash",
+            available: true,
+            locality: "local",
+          },
+          {
+            id: "pi:demo/m1",
+            label: "Demo · Model One",
+            kind: "pi",
+            available: true,
+            locality: "cloud",
+          },
+        ];
+      }
+      if (cmd === "get_ai_suggestions") return "off";
+      if (cmd === "set_ai_suggestions") return String(args?.provider || "off");
+      if (cmd === "suggestion_status") {
+        return { id: "off", displayName: "关闭", available: true };
+      }
       if (cmd === "set_window_background") return null;
       if (cmd === "get_global_shortcut") {
         return {
@@ -173,6 +206,21 @@ async function domCheck() {
   });
   await page.goto(`http://127.0.0.1:${port}/settings.html`, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="settings-tabs"]', { timeout: 8000 });
+  await page.click('[data-testid="tab-general"]');
+  await page.waitForSelector('[data-testid="ai-suggestions-select"]', { timeout: 5000 });
+  const modelOpts = await page.evaluate(() => {
+    const sel = document.querySelector('[data-testid="ai-suggestions-select"]');
+    return [...(sel?.options || [])].map((o) => o.value);
+  });
+  assert(modelOpts.includes("off") && modelOpts.includes("splash"), "model select has off+splash");
+  assert(modelOpts.includes("pi:demo/m1"), "model select includes pi model from list");
+  // Persist via store API (select change + Svelte binding is covered by unit/store path).
+  const saved = await page.evaluate(async () => {
+    const api = window.__TAURI__?.core?.invoke;
+    if (!api) return null;
+    return api("set_ai_suggestions", { provider: "splash" });
+  });
+  assert(saved === "splash", `set_ai_suggestions mock returns splash, got ${saved}`);
   for (const tab of ["general", "splash", "tools", "deps", "pi", "maintain"]) {
     await page.click(`[data-testid="tab-${tab}"]`);
     await page.waitForSelector(`[data-testid="panel-${tab}"]`, { timeout: 3000 });

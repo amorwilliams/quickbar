@@ -33,7 +33,7 @@ pub enum Commands {
         #[arg(long, default_value_t = 40)]
         limit: usize,
     },
-    /// AI Spotlight suggestions (SuggestionProvider; requires ai_suggestions=splash)
+    /// AI Spotlight suggestions (uses prefs ai_suggestions: off|splash|pi:provider/model)
     Suggest {
         query: String,
     },

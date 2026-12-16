@@ -22,6 +22,7 @@ pub mod seed;
 pub mod status;
 pub mod suggest;
 pub mod tooldev;
+pub mod window_state;
 
 pub use actions::{run_action, run_action_with_model, ActionError, ActionResult, ActionRunner};
 pub use autostart::{
@@ -67,5 +68,6 @@ pub use crate::plugins::splash::{list_models as list_splash_models, SplashConfig
 pub use search::{MatchKind, SearchHit, SearchIndex};
 pub use status::{probe_tool_status, ToolRuntimeStatus};
 pub use suggest::{
-    SuggestionCandidate, SuggestionProviderId, SuggestionProviderStatus,
+    SuggestionCandidate, SuggestionModelOption, SuggestionProviderId, SuggestionProviderStatus,
+    SuggestionTarget,
 };
