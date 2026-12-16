@@ -24,14 +24,15 @@
 </script>
 
 <div class="search-hero" data-testid="search-row">
-  <div class="search-capsule">
+  <div class="search-capsule" class:has-ghost={ghostVisible}>
     <span class="search-icon" aria-hidden="true">
       <Icon name="search" size={16} />
     </span>
     {#if ghostVisible}
       <div class="ghost-layer" aria-hidden="true" data-testid="search-ghost">
-        <span class="ghost-prefix">{panel.searchQuery}</span><span class="ghost-suffix"
-          >{panel.ghostSuffix}</span
+        <span class="ghost-prefix">{panel.searchQuery}</span><span
+          class="ghost-suffix"
+          data-testid="search-ghost-suffix">{panel.ghostSuffix}</span
         >
       </div>
     {/if}
@@ -39,6 +40,7 @@
       bind:this={inputEl}
       id="search-input"
       class="search-input"
+      class:ghost-active={ghostVisible}
       type="search"
       placeholder="搜索工具 / 动作… 输入需求可创建工具"
       autocomplete="off"
@@ -104,6 +106,16 @@
     position: relative;
     display: flex;
     align-items: center;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--surface);
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .search-capsule:focus-within {
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--accent-border), var(--focus-ring);
   }
   .search-icon {
     position: absolute;
@@ -112,8 +124,9 @@
     pointer-events: none;
     display: flex;
     opacity: 0.75;
-    z-index: 2;
+    z-index: 4;
   }
+  /* Above transparent input; pointer-events none so caret/selection stay on input. */
   .ghost-layer {
     position: absolute;
     left: 42px;
@@ -124,16 +137,17 @@
     align-items: center;
     font-size: 16px;
     letter-spacing: 0.01em;
+    line-height: 44px;
     pointer-events: none;
     white-space: pre;
     overflow: hidden;
-    z-index: 1;
+    z-index: 3;
   }
   .ghost-prefix {
     color: transparent;
   }
   .ghost-suffix {
-    color: color-mix(in srgb, var(--muted) 85%, transparent);
+    color: color-mix(in srgb, var(--muted) 78%, transparent);
   }
   .search-input {
     position: relative;
@@ -142,27 +156,37 @@
     height: 44px;
     border: 0;
     border-radius: 14px;
-    background: var(--surface);
+    /* Must stay transparent so ghost suffix (higher z-index) is not painted over. */
+    background: transparent;
     color: var(--text);
     padding: 0 40px 0 42px;
     font-size: 16px;
     letter-spacing: 0.01em;
     outline: none;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+    box-shadow: none;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .search-input::-webkit-search-decoration,
+  .search-input::-webkit-search-cancel-button,
+  .search-input::-webkit-search-results-button,
+  .search-input::-webkit-search-results-decoration {
+    display: none;
   }
   .search-input::placeholder {
     color: var(--muted);
   }
+  .search-input.ghost-active::placeholder {
+    color: transparent;
+  }
   .search-input:focus {
-    background: var(--surface-2);
-    box-shadow: inset 0 0 0 1px var(--accent-border), var(--focus-ring);
+    background: transparent;
+    box-shadow: none;
   }
   .clear-btn {
     position: absolute;
     right: 10px;
-    z-index: 3;
+    z-index: 5;
     border: 0;
     background: transparent;
     color: var(--muted);

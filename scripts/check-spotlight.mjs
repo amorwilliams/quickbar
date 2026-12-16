@@ -39,6 +39,14 @@ assert(read("src-tauri/src/core/suggest/gate.rs").includes("SuggestGate"), "Sugg
 assert(read("src-tauri/src/commands/tools.rs").includes("suggest_cancel"), "suggest_cancel command");
 assert(read("src-tauri/src/commands/panel.rs").includes("MIN_H: f64 = 64"), "MIN_H 64");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
+{
+  const bar = read("web/src/panel/components/SearchBar.svelte");
+  assert(bar.includes("data-testid=\"search-ghost\""), "search-ghost testid");
+  assert(bar.includes("z-index: 3"), "ghost-layer above input");
+  assert(/\.search-input[\s\S]*?background:\s*transparent/.test(bar), "input background transparent");
+  assert(!/\.search-input[\s\S]*?background:\s*var\(--surface\)/.test(bar), "input must not use opaque --surface");
+  assert(bar.includes("pointer-events: none"), "ghost pointer-events none");
+}
 console.log("PASS spotlight static collapsed + action search");
 
 const distIndex = join(root, "web/dist/index.html");
@@ -194,6 +202,45 @@ try {
   await page.waitForSelector('[data-testid="search-ghost"]');
   const ghostText = await page.locator('[data-testid="search-ghost"]').innerText();
   assert(ghostText.includes("音"), `ghost should complete 静→静音, got "${ghostText}"`);
+  // Catch opaque-input occlusion (innerText alone misses this).
+  const ghostVis = await page.evaluate(() => {
+    const ghost = document.querySelector('[data-testid="search-ghost"]');
+    const suffix = document.querySelector('[data-testid="search-ghost-suffix"]');
+    const input = document.querySelector('[data-testid="search-input"]');
+    if (!ghost || !suffix || !input) return { ok: false, why: "missing nodes" };
+    const gs = getComputedStyle(ghost);
+    const ss = getComputedStyle(suffix);
+    const is = getComputedStyle(input);
+    const gZ = Number.parseInt(gs.zIndex, 10) || 0;
+    const iZ = Number.parseInt(is.zIndex, 10) || 0;
+    const parseAlpha = (c) => {
+      if (!c || c === "transparent") return 0;
+      const m = c.match(/rgba?\(([^)]+)\)/);
+      if (!m) return 1;
+      const parts = m[1].split(",").map((x) => x.trim());
+      if (parts.length === 4) return Number.parseFloat(parts[3]);
+      return 1;
+    };
+    const inputAlpha = parseAlpha(is.backgroundColor);
+    const suffixAlpha = parseAlpha(ss.color);
+    const box = suffix.getBoundingClientRect();
+    return {
+      ok: true,
+      gZ,
+      iZ,
+      inputAlpha,
+      suffixAlpha,
+      suffixW: box.width,
+      suffixH: box.height,
+      suffixVisible: ss.visibility !== "hidden" && ss.display !== "none" && ss.opacity !== "0",
+    };
+  });
+  assert(ghostVis.ok, `ghost visibility probe failed: ${ghostVis.why || JSON.stringify(ghostVis)}`);
+  assert(ghostVis.gZ > ghostVis.iZ, `ghost z-index must be above input (${ghostVis.gZ} <= ${ghostVis.iZ})`);
+  assert(ghostVis.inputAlpha < 0.05, `input bg must be transparent, alpha=${ghostVis.inputAlpha}`);
+  assert(ghostVis.suffixAlpha > 0.15, `ghost suffix color must be visible, alpha=${ghostVis.suffixAlpha}`);
+  assert(ghostVis.suffixW > 2 && ghostVis.suffixH > 8 && ghostVis.suffixVisible, `ghost suffix box invisible: ${JSON.stringify(ghostVis)}`);
+  await page.screenshot({ path: join(shotDir, "ghost-completion.png") });
   await page.keyboard.press("Tab");
   const afterTab = await page.inputValue('[data-testid="search-input"]');
   assert(afterTab === "静音", `Tab accepts ghost to 静音, got "${afterTab}"`);
@@ -236,8 +283,32 @@ try {
   await page.fill('[data-testid="search-input"]', "github");
   await page.waitForSelector('[data-testid="action-result"][data-action-id="github"]');
 
-  // --- no match → AI create ---
+  // --- no match → AI create (ghost + CTA) ---
   await page.fill('[data-testid="search-input"]', "帮我做一个清理缓存的工具");
+  await page.waitForSelector('[data-testid="search-ghost-suffix"]');
+  const aiGhost = await page.locator('[data-testid="search-ghost-suffix"]').innerText();
+  assert(aiGhost.includes("AI") || aiGhost.includes("创建"), `AI create ghost visible, got "${aiGhost}"`);
+  const aiGhostStack = await page.evaluate(() => {
+    const ghost = document.querySelector('[data-testid="search-ghost"]');
+    const input = document.querySelector('[data-testid="search-input"]');
+    const gs = getComputedStyle(ghost);
+    const is = getComputedStyle(input);
+    const gZ = Number.parseInt(gs.zIndex, 10) || 0;
+    const iZ = Number.parseInt(is.zIndex, 10) || 0;
+    const bg = is.backgroundColor;
+    const alpha =
+      bg === "transparent"
+        ? 0
+        : (() => {
+            const m = bg.match(/rgba?\(([^)]+)\)/);
+            if (!m) return 1;
+            const p = m[1].split(",").map((x) => x.trim());
+            return p.length === 4 ? Number.parseFloat(p[3]) : 1;
+          })();
+    return { gZ, iZ, alpha };
+  });
+  assert(aiGhostStack.gZ > aiGhostStack.iZ, `AI ghost stacking broken: ${JSON.stringify(aiGhostStack)}`);
+  assert(aiGhostStack.alpha < 0.05, `AI ghost covered by opaque input: ${JSON.stringify(aiGhostStack)}`);
   await page.waitForSelector('[data-testid="ai-create-cta"]');
   await page.click('[data-testid="ai-create-cta"]');
   await page.waitForSelector('[data-testid="create-pane"]');
