@@ -6,7 +6,7 @@
 
   /* Flat surface layers */
   --bg: #15171c;
-  /* Body fill when native glass is off (non-macOS / soft-fail). */
+  /* Spotlight capsule/body translucent surface (CSS only; no native blur). */
   --bg-spotlight: rgba(21, 23, 28, 0.78);
   --surface: #1e2128;
   --surface-2: #282c35;
@@ -159,7 +159,7 @@ body {
     color var(--dur) var(--ease-out);
 }
 
-/* Spotlight MPA: let NSVisualEffectView show through; shell keeps tint. */
+/* Spotlight MPA: outer chrome clear; capsule/body paint --bg-spotlight. */
 html[data-spotlight="1"],
 html[data-spotlight="1"] body,
 html[data-spotlight="1"] #app {

@@ -11,7 +11,6 @@
   import ActionResults from "./components/ActionResults.svelte";
   import { listen, invoke } from "../shared/tauri";
   import { shouldShowAiCreate } from "./lib/actionSearch";
-  import { syncSpotlightGlass } from "./lib/spotlightGlass";
   import type { ActionMatch } from "../shared/types";
   import "../creator/creator.css";
 
@@ -87,8 +86,6 @@
   function resizeSoon() {
     queueMicrotask(() => {
       panel.schedulePanelResize();
-      // Mode may swap body in/out before resize settles — sync glass shapes early.
-      requestAnimationFrame(() => syncSpotlightGlass());
     });
   }
 
@@ -364,16 +361,11 @@
         if (pendingFullTab) return;
         clearQueryToCollapsed();
       });
-      requestAnimationFrame(() => syncSpotlightGlass());
     }).then((u) => unsubs.push(u));
     void listen("panel-shown", () => {
       queueMicrotask(() => {
         if (shellMode === "collapsed") panel.focusSearch();
       });
-      requestAnimationFrame(() => syncSpotlightGlass());
-    }).then((u) => unsubs.push(u));
-    void listen("theme-changed", () => {
-      requestAnimationFrame(() => syncSpotlightGlass());
     }).then((u) => unsubs.push(u));
 
     return () => {
@@ -537,16 +529,12 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    /* Non-macOS / glass failure: readable translucent fill. */
+    /* Readable translucent fill (no native blur). */
     background: var(--bg-spotlight, var(--bg));
     border-radius: 16px;
     border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
     /* No outer box-shadow: large shadows clip at the window rect and look like a dark square frame. */
     box-shadow: none;
-  }
-  /* Native masked vibrancy paints real desktop blur; keep a light tint for text. */
-  :global(html[data-native-glass="1"]) .spotlight-body {
-    background: color-mix(in srgb, var(--bg) 18%, transparent);
   }
   .tab-bar {
     display: flex;

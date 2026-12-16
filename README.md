@@ -113,7 +113,7 @@ quickbar run hello-bash run --yes
 
 - **外观主题**：默认 **跟随系统**（`follow_system`），也可固定浅色 / 深色。写入 `preferences.json` 的 `theme`；面板 / 设置 / 向导共享，设置变更通过 `theme-changed` 事件即时同步。CLI：`quickbar theme` / `quickbar theme follow|light|dark`（`--json`）。原生窗口背景会随生效主题切换（`#f5f6f8` / `#15171c`），避免 resize 露底。
 - **全局快捷键**：默认 `Cmd/Ctrl+Shift+Space`（`CommandOrControl+Shift+Space`）切换显示/隐藏托盘面板；即使面板因失焦隐藏也能呼出。启动时注册；若被占用则记录错误并在设置窗口显示状态，**不会**导致应用崩溃。可在设置里修改/清空/恢复默认（写入 `preferences.json` 的 `global_shortcut`）。
-- **Spotlight 主窗**：无系统标题栏 / logo / 外框；**初始仅搜索胶囊**悬浮（无底部快捷键提示）；呼出时胶囊+内容 ~260ms Q 弹渐入（`spotlight-shown` 重播；mode 切换不触发；尊重减少动态效果）；macOS 原生毛玻璃为全窗 vibrancy + 胶囊/body 圆角 mask（真实桌面模糊；无外阴影/整窗直角框）；输入后走后端 SearchIndex 动作级推荐（ghost 补全 / 可选 AI 建议；展开 body 四角圆角）；`⌘1`/`↓` 进完整工具、`⌘2` 创建、`⌘3` 历史。宽约 680；高度顶部锚定向下延展（约 64–900，≤ 屏高 70%），`resize_panel` 同步。
+- **Spotlight 主窗**：无系统标题栏 / logo / 外框；**初始仅搜索胶囊**悬浮（无底部快捷键提示）；呼出时胶囊+内容 ~260ms Q 弹渐入（`spotlight-shown` 重播；mode 切换不触发；尊重减少动态效果）；窗口外圈全透明，胶囊与展开 body 用纯 CSS 半透明底（`--bg-spotlight`，无原生 vibrancy/毛玻璃、无外阴影）；输入后走后端 SearchIndex 动作级推荐（ghost 补全 / 可选 AI 建议；展开 body 四角圆角 + 底 padding）；`⌘1`/`↓` 进完整工具、`⌘2` 创建、`⌘3` 历史。宽约 680；高度顶部锚定向下延展（约 64–900，≤ 屏高 70%），`resize_panel` 同步。
 - **分组与折叠**：YAML `group` 控制分组标题（可折叠，记住状态）；工具卡片可 ▾/▸ 收起（默认展开，localStorage 持久化）；footer ⇅ 全部展开/收起；设置 / 向导 / 刷新也在 footer 或托盘菜单。
 - **键盘导航**：打开面板自动聚焦搜索框；`↑/↓` 在工具间移动；`←/→` 在选中工具的动作间切换（搜索框输入时 `←/→` 留给文本光标，用 `Tab`/`Shift+Tab` 切动作）；`Enter` 执行当前高亮动作；`Space` 折叠/展开（搜索输入中不拦截空格）；搜索命中动作名时自动展开并高亮；`Esc` 先清空搜索再隐藏面板。
 - **状态刷新**：工具列表/偏好/动作完成后通过 `tools-changed` 事件推送刷新；打开面板时刷新；另有约 45s 慢速兜底。Splash 模型目录扫描按目录 mtime 缓存，设置变更时清缓存。

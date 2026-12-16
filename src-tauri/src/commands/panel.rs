@@ -1,6 +1,5 @@
 //! Spotlight window show/hide/resize (legacy command names hide_panel / resize_panel).
 #![allow(unused_imports)]
-use crate::spotlight_glass::{self, SpotlightGlassArgs};
 use crate::{spotlight_monitor_for, AppState};
 use serde::Serialize;
 use std::sync::Arc;
@@ -108,34 +107,6 @@ pub(crate) fn place_spotlight_top_anchored(
     let y = top_y.clamp(mon_y, max_top);
     let _ = win.set_position(LogicalPosition::new(x, y));
     (x, y)
-}
-
-/// Sync native NSVisualEffectView frames to the search capsule + optional body.
-/// Returns `true` when shaped glass was applied (macOS success); `false` keeps CSS tint fallback.
-#[tauri::command]
-pub(crate) fn set_spotlight_glass(
-    app: AppHandle,
-    args: SpotlightGlassArgs,
-) -> Result<bool, String> {
-    let Some(win) = app.get_webview_window("spotlight") else {
-        return Ok(false);
-    };
-    let _ = win.set_background_color(Some(crate::WINDOW_BG_CLEAR));
-    // AppKit vibrancy / layer mask must run on the main thread.
-    let (tx, rx) = std::sync::mpsc::channel();
-    let win2 = win.clone();
-    app.run_on_main_thread(move || {
-        let ok = match spotlight_glass::apply_shaped_glass(&win2, &args) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!("quickbar: set_spotlight_glass failed: {e}");
-                false
-            }
-        };
-        let _ = tx.send(ok);
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(rx.recv().unwrap_or(false))
 }
 
 #[tauri::command]

@@ -50,36 +50,41 @@ assert(
   !read("src-tauri/src/commands/panel.rs").includes("center_spotlight_on_cursor_monitor"),
   "resize must not re-center vertically"
 );
-assert(read("src-tauri/src/commands/panel.rs").includes("set_spotlight_glass"), "set_spotlight_glass command");
+assert(!existsSync(join(root, "src-tauri/src/spotlight_glass.rs")), "native glass module removed");
+assert(!existsSync(join(root, "web/src/panel/lib/spotlightGlass.ts")), "frontend glass sync removed");
 assert(
-  read("src-tauri/src/commands/panel.rs").includes("run_on_main_thread"),
-  "glass applied on AppKit main thread"
-);
-assert(existsSync(join(root, "src-tauri/src/spotlight_glass.rs")), "shaped glass module");
-assert(read("src-tauri/src/spotlight_glass.rs").includes("css_rect_to_ns_origin"), "css→ns rect helper");
-assert(read("src-tauri/src/spotlight_glass.rs").includes("TAG_CAPSULE") || read("src-tauri/src/spotlight_glass.rs").includes("0x515F_4753"), "capsule glass tag");
-assert(read("src-tauri/permissions/quickbar.toml").includes("set_spotlight_glass"), "ACL for glass");
-assert(read("web/src/panel/lib/spotlightGlass.ts").includes("set_spotlight_glass"), "frontend glass sync");
-assert(read("web/src/panel/store.svelte.ts").includes("syncSpotlightGlass"), "resize syncs glass");
-assert(
-  read("web/src/panel/App.svelte").includes('data-native-glass="1"') &&
-    /native-glass[\s\S]*?color-mix\(in srgb,\s*var\(--bg\)\s*18%/.test(
-      read("web/src/panel/App.svelte")
-    ),
-  "body light tint under native glass (blur does the frost)"
-);
-assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "fallback --bg-spotlight");
-assert(
-  read("src-tauri/src/spotlight_glass.rs").includes("CAShapeLayer") &&
-    read("src-tauri/src/spotlight_glass.rs").includes("BehindWindow"),
-  "masked full-window NSVisualEffectView behind webview"
+  !read("src-tauri/src/commands/panel.rs").includes("set_spotlight_glass"),
+  "set_spotlight_glass command removed"
 );
 assert(
-  read("src-tauri/src/spotlight_glass.rs").includes("setOpaque(false)") &&
-    read("src-tauri/src/spotlight_glass.rs").includes("clearColor"),
-  "window opaque=false + clear background"
+  !read("src-tauri/permissions/quickbar.toml").includes("set_spotlight_glass"),
+  "ACL has no set_spotlight_glass"
+);
+assert(
+  !read("src-tauri/Cargo.toml").includes("window-vibrancy"),
+  "window-vibrancy dependency removed"
+);
+assert(
+  !read("web/src/panel/App.svelte").includes("data-native-glass") &&
+    !read("web/src/panel/App.svelte").includes("syncSpotlightGlass"),
+  "no data-native-glass / glass sync in App"
+);
+assert(read("web/src/shared/tokens.css").includes("--bg-spotlight"), "--bg-spotlight token");
+assert(
+  /rgba\(21,\s*23,\s*28,\s*0\.78\)/.test(read("web/src/shared/tokens.css")) &&
+    /rgba\(245,\s*246,\s*248,\s*0\.82\)/.test(read("web/src/shared/tokens.css")),
+  "spotlight translucent opacities 0.78 / 0.82"
+);
+assert(
+  read("web/src/panel/App.svelte").includes("var(--bg-spotlight") &&
+    read("web/src/panel/components/SearchBar.svelte").includes("var(--bg-spotlight"),
+  "capsule + body use --bg-spotlight"
 );
 assert(read("src-tauri/tauri.conf.json").includes('"shadow": false'), "spotlight native shadow off");
+assert(
+  read("src-tauri/src/lib.rs").includes("WINDOW_BG_CLEAR"),
+  "spotlight window stays clear underlay"
+);
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 {
   const bar = read("web/src/panel/components/SearchBar.svelte");
@@ -251,12 +256,6 @@ try {
       if (cmd === "get_audit_tail") return [];
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") return null;
-      if (cmd === "set_spotlight_glass") {
-        window.__QUICKBAR_GLASS_LOG__ = window.__QUICKBAR_GLASS_LOG__ || [];
-        window.__QUICKBAR_GLASS_LOG__.push(args);
-        // Simulate successful macOS shaped glass so CSS drops the body tint.
-        return true;
-      }
       if (cmd === "resize_panel") {
         const h = Number(args?.height) || 0;
         // Simulate top-anchored native resize (y stays fixed across calls).
@@ -467,60 +466,39 @@ try {
   assert(!noOuterShadow.bodyOuter, `body must not have outer drop-shadow, got ${noOuterShadow.bodyShadow}`);
   assert(!noOuterShadow.capOuter, `capsule must not have outer drop-shadow, got ${noOuterShadow.capShadow}`);
   assert(!noOuterShadow.shellOuter, "shell must not have outer drop-shadow");
-  // Shaped glass sync: expanded should report capsule + body frames.
-  await page.waitForFunction(() => (window.__QUICKBAR_GLASS_LOG__ || []).some((g) => g?.body));
-  const glassExpanded = await page.evaluate(() => {
-    const log = window.__QUICKBAR_GLASS_LOG__ || [];
-    return log.filter((g) => g?.body).at(-1) || null;
-  });
-  assert(glassExpanded?.capsule, "expanded glass should include capsule");
-  assert(glassExpanded?.body, "expanded glass should include body");
+  // CSS-only translucent surfaces (no native glass / data-native-glass).
   assert(
-    Number(glassExpanded.body.radius) >= 15,
-    `body glass radius ~16, got ${glassExpanded.body?.radius}`
+    !(await page.evaluate(() => document.documentElement.hasAttribute("data-native-glass"))),
+    "data-native-glass must not be set"
   );
-  await page.waitForFunction(
-    () => document.documentElement.getAttribute("data-native-glass") === "1"
-  );
-  const bodyBg = await page.evaluate(() => {
-    const body = document.querySelector('[data-testid="spotlight-body"]');
-    const st = getComputedStyle(body);
+  const surfaceAlpha = await page.evaluate(() => {
     const parseAlpha = (c) => {
       if (!c || c === "transparent") return 0;
-      // Modern: color(srgb r g b / 0.18)
       const slash = c.match(/\/\s*([0-9.]+)\s*\)/);
       if (slash) return Number.parseFloat(slash[1]);
       const m = c.match(/rgba?\(([^)]+)\)/);
       if (!m) return c.startsWith("#") ? 1 : 1;
-      const p = m[1].split(",").map((x) => x.trim());
-      return p.length === 4 ? Number.parseFloat(p[3]) : 1;
+      const p = m[1].split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+      if (p.length >= 4) return Number.parseFloat(p[3]);
+      return 1;
     };
-    return { alpha: parseAlpha(st.backgroundColor), bg: st.backgroundColor };
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    const cap = document.querySelector(".search-capsule");
+    return {
+      body: parseAlpha(body ? getComputedStyle(body).backgroundColor : ""),
+      cap: parseAlpha(cap ? getComputedStyle(cap).backgroundColor : ""),
+      bodyBg: body ? getComputedStyle(body).backgroundColor : null,
+      capBg: cap ? getComputedStyle(cap).backgroundColor : null,
+    };
   });
   assert(
-    bodyBg.alpha > 0.05 && bodyBg.alpha < 0.35,
-    `native-glass body should be light tint (blur-backed), got ${JSON.stringify(bodyBg)}`
+    surfaceAlpha.body > 0.55 && surfaceAlpha.body < 0.95,
+    `body --bg-spotlight alpha ~0.78, got ${JSON.stringify(surfaceAlpha)}`
   );
-  // Fallback path: without native-glass, body keeps readable tint.
-  await page.evaluate(() => {
-    delete document.documentElement.dataset.nativeGlass;
-  });
-  const fallbackBg = await page.evaluate(() => {
-    const body = document.querySelector('[data-testid="spotlight-body"]');
-    const st = getComputedStyle(body);
-    const parseAlpha = (c) => {
-      if (!c || c === "transparent") return 0;
-      const m = c.match(/rgba?\(([^)]+)\)/);
-      if (!m) return 1;
-      const p = m[1].split(",").map((x) => x.trim());
-      return p.length === 4 ? Number.parseFloat(p[3]) : 1;
-    };
-    return parseAlpha(st.backgroundColor);
-  });
-  assert(fallbackBg > 0.5, `fallback body tint should be opaque-ish, alpha=${fallbackBg}`);
-  await page.evaluate(() => {
-    document.documentElement.dataset.nativeGlass = "1";
-  });
+  assert(
+    surfaceAlpha.cap > 0.55 && surfaceAlpha.cap < 0.95,
+    `capsule --bg-spotlight alpha ~0.78, got ${JSON.stringify(surfaceAlpha)}`
+  );
   const muteRow = page.locator('[data-testid="action-result"][data-action-id="mute"]');
   await muteRow.waitFor();
   await page.keyboard.press("Enter");

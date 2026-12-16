@@ -109,8 +109,8 @@
     align-items: center;
     height: 44px;
     border-radius: 14px;
-    /* Translucent tint so native NSVisualEffectView can show through. */
-    background: color-mix(in srgb, var(--surface) 72%, transparent);
+    /* Readable translucent fill (matches body; no native blur). */
+    background: var(--bg-spotlight, var(--surface));
     border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
     /* No outer drop-shadow: clips to a dark rectangular window frame. */
     box-shadow: none;

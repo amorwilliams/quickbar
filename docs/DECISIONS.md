@@ -24,7 +24,7 @@
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
 - **呼出 Q 弹**：每次窗口显示（`spotlight-shown` / 首次加载）对壳做 opacity + scale overshoot（~260ms）；内部 collapsed/results/full 切换不重播；隐藏可短淡出；`prefers-reduced-motion` 关闭。
-- **成形原生毛玻璃**：macOS 全窗 `NSVisualEffectView`（BehindWindow，插在 WKWebView **后面**）+ `CAShapeLayer` mask（胶囊∪body 圆角）；窗口 `opaque=false`；展开 body 仅极淡 tint，模糊靠原生；非 macOS / 失败回退 `--bg-spotlight`；禁止未 mask 的整窗毛玻璃外框；胶囊/body **无外阴影**。
+- **纯 CSS 半透明表面（已弃用原生毛玻璃）**：不做 `NSVisualEffectView` / Liquid Glass / `window-vibrancy`；窗口外圈全透明；仅搜索胶囊与展开 body 使用 `--bg-spotlight`（深色约 0.78 / 浅色约 0.82）；**无外阴影**（避免窗口矩形裁切出直角暗框）。
 - **轻量初始态**：呼出时**只显示搜索胶囊**（无 ⌘ 提示条）；输入后展开**动作级**扁平结果（半透明 body，四角圆角 + 底 padding）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
 - 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
@@ -77,7 +77,7 @@
 
 - **现状**：继续 **Tauri + Svelte**；Rust daemon / CLI / IPC 不变，UI 只是展示层。
 - **Spike 范围（若做）**：仅用 GPUI 重写 **Spotlight 窗口**（搜索胶囊 + 结果列表 + 高度动画），与现实现对照，**不是**整仓重写。
-- **对比指标**：启动耗时、常驻内存、动画帧率/流畅度、中文 IME / 选区 / 粘贴、无障碍、窗口毛玻璃、跨平台打包体积。
+- **对比指标**：启动耗时、常驻内存、动画帧率/流畅度、中文 IME / 选区 / 粘贴、无障碍、半透明表面观感、跨平台打包体积。
 - **决策原则**：**先数据后决定**；即使 GPUI 胜出，也只考虑 Spotlight 展示层替换路径，**保留现有 Rust daemon / CLI**。
 
 ## 8. 文档索引

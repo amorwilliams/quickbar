@@ -45,8 +45,6 @@ import {
   snapCollapsed,
   snapExpanded,
 } from "./lib/heightAnim";
-import { syncSpotlightGlass } from "./lib/spotlightGlass";
-
 type ToastState = { message: string; error: boolean } | null;
 type UpdateState = { available: boolean; version?: string; notes?: string } | null;
 
@@ -1302,14 +1300,10 @@ class PanelStore {
                 anchorTop: res.anchorTop !== false,
               });
             }
-            // After native height settles, reshape capsule/body glass masks.
-            requestAnimationFrame(() => syncSpotlightGlass());
           })
           .catch(() => {
-            requestAnimationFrame(() => syncSpotlightGlass());
+            /* headless / deny */
           });
-      } else {
-        requestAnimationFrame(() => syncSpotlightGlass());
       }
     } catch {
       /* headless */

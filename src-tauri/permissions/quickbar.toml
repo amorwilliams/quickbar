@@ -50,8 +50,8 @@ commands.allow = ["hide_panel"]
 
 [[permission]]
 identifier = "allow-resize-panel"
-description = "Allows resizing the Spotlight window height to fit content and syncing shaped glass"
-commands.allow = ["resize_panel", "open_spotlight_tab", "set_spotlight_glass"]
+description = "Allows resizing the Spotlight window height to fit content"
+commands.allow = ["resize_panel", "open_spotlight_tab"]
 
 [[permission]]
 identifier = "allow-autostart"

@@ -16,7 +16,7 @@
           var theme = dark ? "dark" : "light";
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
-          // Transparent so macOS vibrancy shows; shell paints its own tint.
+          // Outer window clear; capsule/body paint CSS translucent fills.
           document.documentElement.style.background = "transparent";
           document.documentElement.dataset.spotlight = "1";
         } catch (e) {}
