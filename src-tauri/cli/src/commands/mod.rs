@@ -34,7 +34,12 @@ pub fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
         Commands::Autostart { action } => autostart::handle(cli, client, action),
         Commands::Theme { action } => autostart::theme(cli, client, action),
         Commands::Daemon => daemon::handle(cli, client),
-        Commands::Audit { limit, action } => audit::handle(cli, client, *limit, action),
+        Commands::Audit {
+            limit,
+            query,
+            since,
+            action,
+        } => audit::handle(cli, client, *limit, query.as_deref(), *since, action),
         Commands::Metrics => audit::metrics(cli, client),
         Commands::Prefs
         | Commands::Logs { .. }

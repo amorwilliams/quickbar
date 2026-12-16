@@ -178,13 +178,7 @@ impl SuggestionProvider for HttpSuggestionProvider {
             return Ok(vec![]);
         }
         let system = Self::load_system_prompt()?;
-        let user = format!(
-            "## Query\n{}\n\n## Catalog\n{}\n\n## Pinned / frequent\n{}\n\n## Recent\n{}\n\nReturn a JSON array only.",
-            request.query,
-            request.catalog_summary,
-            request.pinned_top.join(", "),
-            request.recent_actions.join(", ")
-        );
+        let user = super::build_suggest_user_message(request);
         let body = json!({
             "model": self.model,
             "temperature": 0.2,

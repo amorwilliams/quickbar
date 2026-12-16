@@ -94,8 +94,12 @@ class PanelStore {
   ghostKind: "match" | "history" | "ai_create" | null = $state(null);
   searchFrozen = $state(false);
   aiSuggestions: ActionMatch[] = $state([]);
+  /** Spotlight history hits from search_history (NL / empty local). */
+  historySuggestions: ActionMatch[] = $state([]);
   #suggestTimer: ReturnType<typeof setTimeout> | null = null;
   #suggestGen = 0;
+  #historyTimer: ReturnType<typeof setTimeout> | null = null;
+  #historyGen = 0;
   #lastAppliedHeight = 0;
   #heightAnimGen = 0;
   #heightAnimating = false;
@@ -129,6 +133,7 @@ class PanelStore {
     this.actionMatchList = null;
     this.actionMatchIndex = 0;
     this.aiSuggestions = [];
+    this.historySuggestions = [];
     this.ghostSuffix = "";
     this.ghostKind = null;
     this.selectedIndex = 0;
@@ -462,12 +467,16 @@ class PanelStore {
     if (!q) {
       this.#searchGen += 1;
       this.#suggestGen += 1;
+      this.#historyGen += 1;
       if (this.#searchTimer) clearTimeout(this.#searchTimer);
       this.#searchTimer = null;
       if (this.#suggestTimer) clearTimeout(this.#suggestTimer);
       this.#suggestTimer = null;
+      if (this.#historyTimer) clearTimeout(this.#historyTimer);
+      this.#historyTimer = null;
       this.searchFrozen = false;
       this.aiSuggestions = [];
+      this.historySuggestions = [];
       this.clearGhost();
       this.applyActionMatches(null, opts);
       invoke("suggest_cancel").catch(() => {});
@@ -487,6 +496,7 @@ class PanelStore {
     this.#searchTimer = setTimeout(() => {
       void this.#fetchBackendSearch(q, gen, opts);
       this.#scheduleAiSuggest(q, gen);
+      this.#scheduleHistorySearch(q, gen);
     }, delay);
   }
 
@@ -498,7 +508,9 @@ class PanelStore {
     // When frozen (user navigating), still allow AI rows to append without resetting focus.
     if (this.searchFrozen && this.actionMatchList?.length) {
       const existingKeys = new Set(this.actionMatchList.map((m) => m.key));
-      const extras = (this.aiSuggestions || []).filter((m) => !existingKeys.has(m.key));
+      const extras = [...(this.aiSuggestions || []), ...(this.historySuggestions || [])].filter(
+        (m) => !existingKeys.has(m.key)
+      );
       if (extras.length) {
         this.actionMatchList = [...this.actionMatchList, ...extras];
         this.schedulePanelResize();
@@ -553,7 +565,16 @@ class PanelStore {
     const base = matches ? [...matches] : [];
     const keys = new Set(base.map((m) => m.key));
     for (const ai of this.aiSuggestions) {
-      if (!keys.has(ai.key)) base.push(ai);
+      if (!keys.has(ai.key)) {
+        keys.add(ai.key);
+        base.push(ai);
+      }
+    }
+    for (const h of this.historySuggestions) {
+      if (!keys.has(h.key)) {
+        keys.add(h.key);
+        base.push(h);
+      }
     }
     return base.length ? base : null;
   }
@@ -624,6 +645,105 @@ class PanelStore {
     this.#suggestTimer = setTimeout(() => {
       void this.#fetchAiSuggestions(q, gen, searchGen);
     }, 350);
+  }
+
+  #scheduleHistorySearch(query: string, searchGen: number) {
+    if (this.#historyTimer) clearTimeout(this.#historyTimer);
+    const q = query.trim();
+    if (!q) {
+      this.historySuggestions = [];
+      return;
+    }
+    // Plan P2: NL or empty local index → append a few history hits.
+    const emptyLocal = !(this.actionMatchList && this.actionMatchList.length);
+    if (!emptyLocal && !looksLikeNaturalLanguage(q)) {
+      this.historySuggestions = [];
+      return;
+    }
+    const gen = ++this.#historyGen;
+    this.#historyTimer = setTimeout(() => {
+      void this.#fetchHistorySuggestions(q, gen, searchGen);
+    }, 280);
+  }
+
+  async #fetchHistorySuggestions(query: string, gen: number, searchGen: number) {
+    try {
+      const res = (await invoke<{
+        items?: Array<{
+          toolId?: string;
+          tool_id?: string;
+          toolName?: string;
+          actionId?: string;
+          action_id?: string;
+          actionLabel?: string;
+          model?: string;
+          score?: number;
+          matchKind?: string;
+          occurrences?: number;
+        }>;
+      }>("search_history", { query, limit: 3 })) as unknown;
+      if (gen !== this.#historyGen || searchGen !== this.#searchGen) return;
+      const rawItems = (res as { items?: unknown } | null)?.items;
+      const items = Array.isArray(rawItems) ? rawItems : [];
+      const mapped: ActionMatch[] = [];
+      for (const row of items) {
+        const h = row as {
+          toolId?: string;
+          tool_id?: string;
+          toolName?: string;
+          actionId?: string;
+          action_id?: string;
+          actionLabel?: string;
+          model?: string;
+          score?: number;
+          occurrences?: number;
+        };
+        const toolId = h.toolId || h.tool_id || "";
+        const actionId = h.actionId || h.action_id || "";
+        if (!toolId || !actionId) continue;
+        const tool = this.tools.find((t) => t.id === toolId);
+        const name = h.toolName || tool?.name || toolId;
+        const labelBase = h.actionLabel || `${name} / ${actionId}`;
+        const occ =
+          h.occurrences && h.occurrences > 1 ? ` ×${h.occurrences}` : "";
+        mapped.push({
+          toolId,
+          toolName: name,
+          iconUrl: tool?.icon_url || null,
+          iconGlyph: tool?.icon_glyph || null,
+          actionId,
+          model: h.model || undefined,
+          label: `重跑：${labelBase}${occ}`,
+          key: `history:${toolId}:${actionId}:${h.model || ""}`,
+          kind: "history",
+          score: (h.score || 0) * 100,
+          statusText: "历史",
+          statusKind: "history",
+          source: "history",
+        });
+      }
+      this.historySuggestions = mapped;
+      const isExtra = (m: ActionMatch) =>
+        m.source === "ai" || m.source === "semantic" || m.source === "history";
+      if (!this.searchFrozen) {
+        const local = collectActionMatches(this.tools, query.toLowerCase(), (id) =>
+          this.isToolExpanded(id)
+        );
+        const base =
+          this.actionMatchList?.filter((m) => !isExtra(m)) || local;
+        this.applyActionMatches(base, {});
+        this.bump();
+      } else if (mapped.length) {
+        this.applyActionMatches(
+          this.actionMatchList?.filter((m) => m.source !== "history") || null,
+          {}
+        );
+        this.bump();
+      }
+    } catch {
+      // Ollama/lexical/IPC failure — silent; History tab still works.
+      this.historySuggestions = [];
+    }
   }
 
   async #fetchAiSuggestions(query: string, gen: number, searchGen: number) {
@@ -717,9 +837,12 @@ class PanelStore {
         const local = collectActionMatches(this.tools, query.toLowerCase(), (id) =>
           this.isToolExpanded(id)
         );
-        // Prefer current backend list if present; drop prior suggest rows before merge.
+        // Prefer current backend list if present; drop prior suggest rows before merge
+        // (keep history rows via historySuggestions merge).
         const base =
-          this.actionMatchList?.filter((m) => !isSuggestRow(m)) || local;
+          this.actionMatchList?.filter(
+            (m) => !isSuggestRow(m) && m.source !== "history"
+          ) || local;
         this.applyActionMatches(base, {});
         this.bump();
       } else if (this.aiSuggestions.length) {

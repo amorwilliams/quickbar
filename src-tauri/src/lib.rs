@@ -520,6 +520,7 @@ pub fn run() {
             commands::get_metrics,
             commands::get_permissions_report,
             commands::get_audit_tail,
+            commands::search_history,
             commands::open_audit_log,
             commands::open_daemon_log,
             commands::reset_prefs,

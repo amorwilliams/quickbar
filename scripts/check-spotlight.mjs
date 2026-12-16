@@ -88,10 +88,13 @@ assert(
     read("web/src/shared/tokens.css").includes("--cat-create") &&
     read("web/src/shared/tokens.css").includes("--cat-cta") &&
     read("web/src/shared/tokens.css").includes("--cat-model") &&
+    read("web/src/shared/tokens.css").includes("--cat-history") &&
     read("web/src/panel/components/ActionResults.svelte").includes('data-cat={cat}') &&
     read("web/src/panel/components/ActionResults.svelte").includes("AI 新建") &&
-    read("web/src/panel/components/ActionResults.svelte").includes("AI 创建"),
-  "result category tokens + ActionResults badges"
+    read("web/src/panel/components/ActionResults.svelte").includes("AI 创建") &&
+    read("web/src/panel/store.svelte.ts").includes("search_history") &&
+    read("web/src/panel/store.svelte.ts").includes('source: "history"'),
+  "result category tokens + ActionResults badges + spotlight history search"
 );
 assert(
   read("web/src/creator/creator.css").includes("flex: 0 1 auto") &&
@@ -523,6 +526,15 @@ try {
           prompt: String(args?.prompt || ""),
           phase: "running",
           events: [{ type: "status", text: "准备生成" }, { type: "status", text: "开始生成" }],
+          relatedTools: [
+            {
+              toolId: "system",
+              name: "系统工具",
+              description: "清理与静音",
+              actions: ["clean(清理缓存)"],
+              score: 0.8,
+            },
+          ],
         };
         window.__QUICKBAR_CREATOR_DRAFT__ = draft;
         queueMicrotask(() => window.__QUICKBAR_EMIT__?.("creator-changed", draft));
@@ -547,6 +559,66 @@ try {
           return new Promise((resolve) => setTimeout(() => resolve(rows), delay));
         }
         return rows;
+      }
+      if (cmd === "search_history") {
+        const q = String(args?.query || "").trim().toLowerCase();
+        if (!q) {
+          return {
+            items: Array.from({ length: 8 }, (_, i) => ({
+              toolId: "system",
+              actionId: i % 2 === 0 ? "mute" : "unmute",
+              ok: true,
+              durationMs: 12 + i,
+              source: "panel",
+              tsEnd: 1_700_000_000 + i,
+              matchKind: "recent",
+              score: 0,
+              occurrences: 1,
+            })),
+            provider: "none",
+            degraded: false,
+            totalIndexed: 0,
+          };
+        }
+        const cleanHit = q.includes("清理") || q.includes("clean") || q.includes("缓存");
+        const muteHit = q.includes("静音") || q.includes("mute");
+        const items = [];
+        if (cleanHit) {
+          items.push({
+            toolId: "system",
+            toolName: "系统工具",
+            actionId: "clean",
+            actionLabel: "清理缓存",
+            ok: true,
+            durationMs: 40,
+            source: "panel",
+            tsEnd: 1_700_000_100,
+            matchKind: "semantic",
+            score: 0.81,
+            occurrences: 2,
+          });
+        }
+        if (muteHit || items.length === 0) {
+          items.push({
+            toolId: "system",
+            toolName: "系统工具",
+            actionId: "mute",
+            actionLabel: "静音",
+            ok: true,
+            durationMs: 12,
+            source: "panel",
+            tsEnd: 1_700_000_050,
+            matchKind: cleanHit ? "keyword" : "semantic",
+            score: cleanHit ? 0.62 : 0.77,
+            occurrences: 1,
+          });
+        }
+        return {
+          items,
+          provider: "lexical",
+          degraded: true,
+          totalIndexed: 28,
+        };
       }
       if (cmd === "run_tool_action") return { ok: true };
       if (cmd === "hide_panel") {
@@ -1010,6 +1082,35 @@ try {
     aiCats.aiTag.includes("AI 建议") || aiCats.createTag.includes("AI 新建"),
     `AI rows need text badges, got ${JSON.stringify(aiCats)}`
   );
+  // Spotlight NL query should also surface history hits (search_history → cat=history).
+  await page.fill('[data-testid="search-input"]', "上次清理缓存");
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('[data-testid="action-result"]')].some(
+        (el) => el.getAttribute("data-cat") === "history"
+      ),
+    { timeout: 4000 }
+  );
+  const histSpotlight = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="action-result"][data-cat="history"]');
+    return {
+      cat: row?.getAttribute("data-cat"),
+      kind: row?.getAttribute("data-kind"),
+      tag: row?.querySelector('[data-testid="result-cat-tag"]')?.textContent || "",
+      text: row?.textContent || "",
+      token: getComputedStyle(document.documentElement).getPropertyValue("--cat-history").trim(),
+      invoked: (window.__QUICKBAR_INVOKES__ || []).some((x) => x.cmd === "search_history"),
+    };
+  });
+  assert(
+    histSpotlight.cat === "history" &&
+      histSpotlight.kind === "history" &&
+      histSpotlight.tag.includes("历史") &&
+      /清理|缓存|clean|重跑/i.test(histSpotlight.text) &&
+      histSpotlight.token &&
+      histSpotlight.invoked,
+    `spotlight history search row missing, got ${JSON.stringify(histSpotlight)}`
+  );
   assert(
     aiCats.catAi &&
       aiCats.catCreate &&
@@ -1286,6 +1387,27 @@ try {
     return shell && shell.getAttribute("data-phase") === "running";
   }, { timeout: 3000 });
   await page.waitForSelector('[data-testid="creator-log"]');
+  // Related tools from creator_start draft should appear compactly while generating.
+  await page.waitForSelector('[data-testid="creator-related-tools"]', { timeout: 3000 });
+  const relatedUi = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="creator-related-tools"]');
+    const chips = [...document.querySelectorAll('[data-testid="creator-related-chip"]')].map(
+      (el) => el.textContent || ""
+    );
+    const rect = box?.getBoundingClientRect();
+    return {
+      label: box?.textContent || "",
+      chips,
+      height: rect?.height || 0,
+    };
+  });
+  assert(
+    /相关|参考/.test(relatedUi.label) &&
+      relatedUi.chips.some((t) => /系统|清理|缓存/i.test(t)) &&
+      relatedUi.height > 0 &&
+      relatedUi.height <= 56,
+    `creator relatedTools UI missing/compact fail, got ${JSON.stringify(relatedUi)}`
+  );
   const runningFit = await page.evaluate(() => {
     const shell = document.querySelector('[data-testid="creator-shell"]');
     const log = document.querySelector('[data-testid="creator-log"]');
@@ -1661,6 +1783,37 @@ try {
   );
   assert(histScroll.visible, "selected history row should stay in list viewport");
   assert(histScroll.rerunCount === 1, "still only one Enter icon after nav");
+
+  // --- history semantic search ---
+  await page.fill('[data-testid="history-search"]', "上次清理缓存");
+  await page.waitForFunction(
+    () => {
+      const rows = [...document.querySelectorAll('[data-testid="history-row"]')];
+      const badge = document.querySelector('[data-testid="history-semantic-badge"]');
+      const text = rows.map((r) => r.textContent || "").join(" ");
+      return rows.length >= 1 && rows.length <= 5 && !!badge && /清理|clean/i.test(text);
+    },
+    { timeout: 3000 }
+  );
+  const histSem = await page.evaluate(() => ({
+    rows: document.querySelectorAll('[data-testid="history-row"]').length,
+    badge: document.querySelector('[data-testid="history-semantic-badge"]')?.textContent || "",
+    text: [...document.querySelectorAll('[data-testid="history-row"]')]
+      .map((r) => r.textContent || "")
+      .join(" "),
+  }));
+  assert(
+    histSem.rows >= 1 &&
+      histSem.rows <= 5 &&
+      histSem.badge.length > 0 &&
+      /清理|缓存|clean/i.test(histSem.text),
+    `history semantic search should return clean hits + badge, got ${JSON.stringify(histSem)}`
+  );
+  await page.fill('[data-testid="history-search"]', "");
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="history-row"]').length > 5,
+    { timeout: 3000 }
+  );
 
   // --- results list keyboard scroll ---
   await page.keyboard.press("Meta+1");

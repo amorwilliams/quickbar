@@ -180,6 +180,31 @@ pub fn tail_from(path: &std::path::Path, limit: usize) -> Result<Vec<Value>, Str
     Ok(out)
 }
 
+/// Tail audit records as typed [`AuditRecord`]s (bad lines skipped).
+pub fn tail_records(limit: usize) -> Result<Vec<AuditRecord>, String> {
+    tail_records_from(&audit_path(), limit)
+}
+
+pub fn tail_records_from(path: &std::path::Path, limit: usize) -> Result<Vec<AuditRecord>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let lines: Vec<String> = BufReader::new(f)
+        .lines()
+        .filter_map(|l| l.ok())
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(limit.max(1));
+    let mut out = Vec::new();
+    for line in &lines[start..] {
+        if let Ok(rec) = serde_json::from_str::<AuditRecord>(line) {
+            out.push(rec);
+        }
+    }
+    Ok(out)
+}
+
 pub fn clear() -> Result<(), String> {
     clear_at(&audit_path())
 }
@@ -321,6 +346,54 @@ mod tests {
         assert_eq!(rows[0]["tool_id"], "t");
         clear_at(&path).unwrap();
         assert!(tail_from(&path, 10).unwrap().is_empty());
+        let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn tail_records_skips_bad_lines() {
+        let _g = LOCK.lock().unwrap();
+        let data = std::env::temp_dir().join(format!(
+            "qb-audit-records-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(&data).unwrap();
+        let path = data.join("audit.jsonl");
+        let good = AuditRecord {
+            ts_start: 1,
+            ts_end: 2,
+            duration_ms: 1000,
+            source: ActionSource::Cli,
+            tool_id: "t".into(),
+            action_id: "a".into(),
+            model: None,
+            args_summary: vec![],
+            runtime: None,
+            declared_permissions: vec![],
+            requires_confirm: false,
+            confirmed: true,
+            outcome: "ok".into(),
+            exit_code: None,
+            error: None,
+            message: Some("hi".into()),
+        };
+        fs::write(
+            &path,
+            format!(
+                "{}\nnot-json\n{}\n",
+                serde_json::to_string(&good).unwrap(),
+                serde_json::to_string(&good).unwrap()
+            ),
+        )
+        .unwrap();
+        let rows = tail_records_from(&path, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].tool_id, "t");
+        assert!(tail_records_from(&path, 1).unwrap().len() == 1);
+        let empty = data.join("empty.jsonl");
+        fs::write(&empty, "").unwrap();
+        assert!(tail_records_from(&empty, 10).unwrap().is_empty());
         let _ = fs::remove_dir_all(data);
     }
 }

@@ -174,6 +174,51 @@ pub fn print_audit(v: &Value) {
     }
 }
 
+pub fn print_history_hits(v: &Value) {
+    let items = v
+        .get("items")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if items.is_empty() {
+        println!("(no history matches)");
+        return;
+    }
+    let provider = v.get("provider").and_then(|x| x.as_str()).unwrap_or("?");
+    let degraded = v.get("degraded").and_then(|x| x.as_bool()).unwrap_or(false);
+    println!(
+        "history search  provider={provider}{}",
+        if degraded { " (degraded)" } else { "" }
+    );
+    for row in &items {
+        let tool = row
+            .get("toolId")
+            .or_else(|| row.get("tool_id"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let action = row
+            .get("actionId")
+            .or_else(|| row.get("action_id"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let kind = row
+            .get("matchKind")
+            .or_else(|| row.get("match_kind"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let score = row.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let occ = row
+            .get("occurrences")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(1);
+        let ts = row
+            .get("tsEnd")
+            .or_else(|| row.get("ts_end"))
+            .unwrap_or(&Value::Null);
+        println!("{ts}  {kind:8}  {score:.2}  {tool}/{action}  ×{occ}");
+    }
+}
+
 pub fn print_metrics(v: &Value) {
     println!(
         "pid {}  uptime {}s  tools {}",

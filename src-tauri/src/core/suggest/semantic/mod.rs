@@ -1,22 +1,23 @@
 //! Local semantic retrieval / rerank (stage 2 of the suggest pipeline).
 //!
-//! Embedding backends: optional Ollama HTTP models, plus a zero-download
-//! lexical (char-bigram + pinyin initials) TF–IDF cosine fallback.
+//! Embedding backends live in [`crate::core::embed`]; this module owns
+//! SemanticIndex + the suggest pipeline that consumes them.
 
-mod embed;
 mod index;
 mod intent;
-pub mod ollama;
 
-pub use embed::{EmbeddingProvider, LexicalEmbeddingProvider, OllamaEmbeddingProvider};
+pub use crate::core::embed::{
+    cosine, ensure_running, l2_normalize, pull_model, recommended_models, select_provider,
+    select_provider_with_keep_alive, validate_model_name, warmup_embedding, EmbeddingProvider,
+    LexicalEmbeddingProvider, OllamaEmbeddingProvider, OllamaEnsureResult, OllamaPullResult,
+    RecommendedEmbeddingModel, DEFAULT_KEEP_ALIVE, RECOMMENDED_BGE, RECOMMENDED_QWEN,
+};
+/// Compatibility re-export of the shared Ollama helpers module.
+pub use crate::core::embed::ollama;
 pub use index::{SemanticHit, SemanticIndex};
 pub use intent::looks_like_create_intent;
-pub use ollama::{
-    ensure_running, pull_model, recommended_models, validate_model_name, warmup_embedding,
-    OllamaEnsureResult, OllamaPullResult, RecommendedEmbeddingModel, DEFAULT_KEEP_ALIVE,
-    RECOMMENDED_BGE, RECOMMENDED_QWEN,
-};
 
+use super::related::{RelatedToolIndex, RELATED_MIN_SCORE, RELATED_TOP_K};
 use super::{SuggestionCandidate, SuggestionProvider, SuggestRequest};
 use crate::core::prefs::Prefs;
 use crate::core::registry::Tool;
@@ -180,6 +181,7 @@ pub fn semantic_candidates(
 /// Two-stage suggest: semantic first, LLM only when needed.
 ///
 /// `llm_calls` increments when the SuggestionProvider is invoked (for tests).
+/// `related` is only queried when stage 3 actually calls the LLM.
 pub fn run_suggest_pipeline(
     query: &str,
     tools: &[Tool],
@@ -190,6 +192,7 @@ pub fn run_suggest_pipeline(
     request: &SuggestRequest,
     cancel: &Arc<AtomicBool>,
     llm_calls: &mut u32,
+    related: Option<&mut RelatedToolIndex>,
 ) -> Result<Vec<SuggestionCandidate>, String> {
     let q = query.trim();
     if q.is_empty() {
@@ -233,8 +236,16 @@ pub fn run_suggest_pipeline(
         return Ok(super::validate_candidates(tools, semantic));
     }
 
+    let related_summary = related
+        .map(|idx| idx.context_summary(tools, prefs, q, RELATED_TOP_K, RELATED_MIN_SCORE))
+        .unwrap_or_default();
+    let effective = SuggestRequest {
+        related_tools_summary: related_summary,
+        ..request.clone()
+    };
+
     *llm_calls += 1;
-    let raw = match provider.suggest(request, cancel) {
+    let raw = match provider.suggest(&effective, cancel) {
         Ok(v) => v,
         Err(_) => return Ok(super::validate_candidates(tools, semantic)),
     };
@@ -336,6 +347,7 @@ mod tests {
     struct CountingLlm {
         calls: Mutex<u32>,
         out: Vec<SuggestionCandidate>,
+        last_related: Mutex<String>,
     }
 
     impl SuggestionProvider for CountingLlm {
@@ -355,10 +367,11 @@ mod tests {
         }
         fn suggest(
             &self,
-            _request: &SuggestRequest,
+            request: &SuggestRequest,
             _cancel: &Arc<AtomicBool>,
         ) -> Result<Vec<SuggestionCandidate>, String> {
             *self.calls.lock().unwrap() += 1;
+            *self.last_related.lock().unwrap() = request.related_tools_summary.clone();
             Ok(self.out.clone())
         }
     }
@@ -388,15 +401,18 @@ mod tests {
                 confidence: Some(0.9),
                 source: Some("ai".into()),
             }],
+            last_related: Mutex::new(String::new()),
         };
         let req = SuggestRequest {
             query: "静音".into(),
             catalog_summary: String::new(),
             pinned_top: vec![],
             recent_actions: vec![],
+            related_tools_summary: String::new(),
         };
         let cancel = cancel_flag();
         let mut calls = 0u32;
+        let mut related = crate::core::suggest::RelatedToolIndex::new();
         let out = run_suggest_pipeline(
             "静音",
             &tools,
@@ -407,10 +423,12 @@ mod tests {
             &req,
             &cancel,
             &mut calls,
+            Some(&mut related),
         )
         .unwrap();
         assert_eq!(calls, 0, "LLM must not run on high-confidence semantic");
         assert_eq!(*llm.calls.lock().unwrap(), 0);
+        assert!(llm.last_related.lock().unwrap().is_empty());
         assert!(!out.is_empty());
         assert!(out
             .iter()
@@ -445,6 +463,7 @@ mod tests {
                 confidence: Some(0.7),
                 source: None,
             }],
+            last_related: Mutex::new(String::new()),
         };
         let q = "帮我做一个清理缓存的工具";
         let req = SuggestRequest {
@@ -452,9 +471,11 @@ mod tests {
             catalog_summary: String::new(),
             pinned_top: vec![],
             recent_actions: vec![],
+            related_tools_summary: String::new(),
         };
         let cancel = cancel_flag();
         let mut calls = 0u32;
+        let mut related = crate::core::suggest::RelatedToolIndex::new();
         let out = run_suggest_pipeline(
             q,
             &tools,
@@ -465,10 +486,16 @@ mod tests {
             &req,
             &cancel,
             &mut calls,
+            Some(&mut related),
         )
         .unwrap();
         assert_eq!(calls, 1);
         assert!(out.iter().any(|c| c.kind == "create_tool"));
+        let related_summary = llm.last_related.lock().unwrap().clone();
+        assert!(
+            related_summary.contains("system"),
+            "stage-3 should inject related tools, got {related_summary:?}"
+        );
     }
 
     #[test]
@@ -483,15 +510,18 @@ mod tests {
         let llm = CountingLlm {
             calls: Mutex::new(0),
             out: vec![],
+            last_related: Mutex::new(String::new()),
         };
         let req = SuggestRequest {
             query: "静音".into(),
             catalog_summary: String::new(),
             pinned_top: vec![],
             recent_actions: vec![],
+            related_tools_summary: String::new(),
         };
         let cancel = cancel_flag();
         let mut calls = 0u32;
+        let mut related = crate::core::suggest::RelatedToolIndex::new();
         let out = run_suggest_pipeline(
             "静音",
             &tools,
@@ -502,10 +532,12 @@ mod tests {
             &req,
             &cancel,
             &mut calls,
+            Some(&mut related),
         )
         .unwrap();
         assert!(out.is_empty());
         assert_eq!(calls, 0);
+        assert!(llm.last_related.lock().unwrap().is_empty());
     }
 
     #[test]

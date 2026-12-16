@@ -115,6 +115,12 @@ pub enum Commands {
     Audit {
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// Semantic / keyword search over recent history
+        #[arg(long)]
+        query: Option<String>,
+        /// Only include records with ts_end >= this unix timestamp
+        #[arg(long)]
+        since: Option<u64>,
         #[command(subcommand)]
         action: Option<AuditCmd>,
     },

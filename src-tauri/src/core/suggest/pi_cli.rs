@@ -360,13 +360,7 @@ impl SuggestionProvider for PiSuggestionProvider {
         }
         let system = load_template(PROMPT_FILE)?;
         let snapshot = Self::write_system_snapshot(&system)?;
-        let user = format!(
-            "## Query\n{}\n\n## Catalog\n{}\n\n## Pinned / frequent\n{}\n\n## Recent\n{}\n\nReturn a JSON array only.",
-            request.query,
-            request.catalog_summary,
-            request.pinned_top.join(", "),
-            request.recent_actions.join(", ")
-        );
+        let user = super::build_suggest_user_message(request);
         logging::info(
             "suggest_pi_cli",
             json!({

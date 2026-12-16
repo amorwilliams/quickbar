@@ -254,6 +254,21 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .unwrap_or(50) as usize;
             ser(daemon.audit_tail(limit)?)
         }
+        "search_history" => {
+            let query = params
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let limit = params
+                .get("limit")
+                .and_then(|n| n.as_u64())
+                .map(|n| n as usize);
+            let since_ts = params
+                .get("sinceTs")
+                .or_else(|| params.get("since_ts"))
+                .and_then(|n| n.as_u64());
+            ser(daemon.search_history(query, limit, since_ts)?)
+        }
         "audit_clear" => {
             daemon.audit_clear()?;
             Ok(json!({ "ok": true }))

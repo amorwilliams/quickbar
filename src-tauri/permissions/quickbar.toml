@@ -137,11 +137,12 @@ commands.allow = [
 
 [[permission]]
 identifier = "allow-observability"
-description = "Allows metrics, permissions report, audit tail, and opening audit/daemon logs"
+description = "Allows metrics, permissions report, audit tail, history search, and opening audit/daemon logs"
 commands.allow = [
   "get_metrics",
   "get_permissions_report",
   "get_audit_tail",
+  "search_history",
   "open_audit_log",
   "open_daemon_log"
 ]

@@ -5,6 +5,8 @@ pub mod creator;
 pub mod daemon;
 pub mod deps;
 pub mod detach;
+pub mod embed;
+pub mod history;
 pub mod icons;
 pub mod ipc;
 pub mod logging;
@@ -31,6 +33,11 @@ pub use autostart::{
 };
 pub use daemon::{Daemon, MetricsReport, PermissionRow, PrefsInfo, ToolView};
 pub use audit::{ActionSource, AuditRecord};
+pub use embed::{
+    EmbeddingProvider, LexicalEmbeddingProvider, OllamaEmbeddingProvider, OllamaEnsureResult,
+    OllamaPullResult, RecommendedEmbeddingModel,
+};
+pub use history::{HistoryHit, HistoryIndex, HistorySearchQuery, HistorySearchResult};
 pub use creator::{
     CreatorBootstrap, CreatorDraftView, CreatorEvent, CreatorInstallResult, CreatorService,
     DraftPhase, ProviderStatus,

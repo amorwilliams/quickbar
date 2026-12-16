@@ -67,6 +67,9 @@
   --cat-semantic: #38bdf8;
   --cat-semantic-soft: rgba(56, 189, 248, 0.16);
   --cat-semantic-border: rgba(56, 189, 248, 0.4);
+  --cat-history: #94a3b8;
+  --cat-history-soft: rgba(148, 163, 184, 0.16);
+  --cat-history-border: rgba(148, 163, 184, 0.4);
 }
 
 [data-theme="light"] {
@@ -130,6 +133,9 @@
   --cat-semantic: #0284c7;
   --cat-semantic-soft: rgba(2, 132, 199, 0.12);
   --cat-semantic-border: rgba(2, 132, 199, 0.36);
+  --cat-history: #64748b;
+  --cat-history-soft: rgba(100, 116, 139, 0.12);
+  --cat-history-border: rgba(100, 116, 139, 0.36);
 }
 
 :root {
