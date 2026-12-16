@@ -33,20 +33,26 @@ assert(read("web/src/panel/App.svelte").includes("@keyframes spotlight-out"), "s
 assert(read("web/src/panel/App.svelte").includes("is-entering"), "is-entering class");
 assert(read("web/src/panel/App.svelte").includes("playSpotlightEnter"), "playSpotlightEnter on show");
 assert(
-  read("web/src/panel/store.svelte.ts").includes("schedulePanelResize()") &&
+  read("web/src/panel/store.svelte.ts").includes("schedulePanelResize") &&
     !/contentHeight\(results,\s*420\)/.test(read("web/src/panel/store.svelte.ts")),
   "results height remeasures without 420px artificial cap"
 );
 assert(
   read("web/src/panel/store.svelte.ts").includes("ResizeObserver") &&
     read("web/src/panel/store.svelte.ts").includes("setResizeObservationTargets") &&
+    read("web/src/panel/store.svelte.ts").includes("beginTabHeightHold") &&
+    read("web/src/panel/store.svelte.ts").includes("releaseHold") &&
     !read("web/src/panel/store.svelte.ts").includes(", 640)"),
-  "ResizeObserver remasure + no 640 pane cap"
+  "ResizeObserver remasure + tab height hold + no 640 pane cap"
 );
 assert(
   read("web/src/panel/App.svelte").includes("syncResizeObservation") &&
-    read("web/src/panel/components/HistoryTab.svelte").includes("schedulePanelResize"),
-  "spotlight observes content + history triggers resize"
+    read("web/src/panel/App.svelte").includes("beginTabHeightHold") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("releaseHold") &&
+    !read("web/src/panel/App.svelte").includes(
+      "document.querySelector('[data-testid=\"spotlight-body\"]')"
+    ),
+  "tab hold + history release; do not observe spotlight-body box"
 );
 assert(read("web/src/panel/App.svelte").includes('listen("spotlight-shown"'), "enter tied to spotlight-shown");
 assert(
@@ -1751,6 +1757,61 @@ try {
     `reduced-motion should snap (not a long tween), got ${JSON.stringify(reducedTween)}`
   );
   await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  // Tab switches: height should not reverse-shrink (empty/loading dip) before growing.
+  await page.keyboard.press("Meta+1");
+  await page.waitForSelector('[data-testid="tool-list"]');
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    window.__QUICKBAR_RESIZE_LOG__ = [];
+  });
+  await page.keyboard.press("Meta+3");
+  await page.waitForSelector('[data-testid="history-pane"], [data-testid="history-tab"]', {
+    timeout: 4000,
+  });
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Meta+2");
+  await page.waitForSelector('[data-testid="create-pane"], [data-testid="creator-shell"]', {
+    timeout: 4000,
+  });
+  await page.waitForTimeout(450);
+  await page.keyboard.press("Meta+1");
+  await page.waitForSelector('[data-testid="tool-list"]');
+  await page.waitForTimeout(450);
+  const tabResize = await page.evaluate(() => {
+    const heights = (window.__QUICKBAR_RESIZE_LOG__ || [])
+      .map((r) => Number(r?.height))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (!heights.length) return { ok: false, reason: "empty", heights };
+    // Bounce = shrink then recover above the pre-shrink height (empty/loading dip).
+    // A plain shrink when switching to a shorter tab is allowed.
+    let bounces = 0;
+    for (let i = 1; i < heights.length - 1; i++) {
+      if (heights[i] >= heights[i - 1] - 24) continue;
+      const pre = heights[i - 1];
+      for (let j = i + 1; j < Math.min(i + 16, heights.length); j++) {
+        if (heights[j] > pre + 8) {
+          bounces += 1;
+          break;
+        }
+      }
+    }
+    const first = heights[0];
+    const early = heights.slice(0, Math.min(10, heights.length));
+    const earlyMin = Math.min(...early);
+    return {
+      ok: bounces === 0 && earlyMin >= first - 16,
+      bounces,
+      first,
+      earlyMin,
+      last: heights[heights.length - 1],
+      heights: heights.slice(0, 32),
+    };
+  });
+  assert(
+    tabResize.ok,
+    `tab switches must not bounce height (shrink-then-grow), got ${JSON.stringify(tabResize)}`
+  );
 
   await page.screenshot({ path: join(shotDir, "full-tools.png") });
   console.log(`PASS dom: collapsed/results/full + actions (shots → ${shotDir})`);

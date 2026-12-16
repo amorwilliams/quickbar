@@ -35,6 +35,24 @@ assert(store.includes("open_user_tools_dir") || app.includes("open_user_tools_di
 assert(app.includes('data-testid="tool-manage-list"'), "settings tools manage list missing");
 assert(app.includes('data-testid="btn-edit-tool"') && app.includes('data-testid="btn-delete-tool"'), "edit/delete tool buttons");
 assert(
+  app.includes("tool.iconUrl") &&
+    app.includes("tool-manage-icon-img") &&
+    app.includes('data-testid="tool-manage-icon"'),
+  "tool manage list must render iconUrl via img, not bare path text"
+);
+assert(
+  /tool-manage-icon[\s\S]*overflow:\s*hidden/.test(app) &&
+    /tool-manage-icon[\s\S]*width:\s*24px/.test(app) &&
+    /tool-manage-icon[\s\S]*flex:\s*0\s+0\s+auto/.test(app),
+  "tool-manage-icon must be fixed size with overflow hidden"
+);
+assert(
+  store.includes("isIconAssetRef") &&
+    store.includes("icon_url") &&
+    store.includes("iconUrl"),
+  "managed tools map iconUrl / reject asset paths as glyphs"
+);
+assert(
   app.includes('data-testid="tool-edit-modal"') &&
     app.includes('role="dialog"') &&
     app.includes('data-testid="tool-edit-form"') &&
@@ -274,9 +292,11 @@ async function domCheck() {
         return [
           {
             id: "splash",
-            name: "Splash",
+            name: "Splash 本地 AI",
             group: "本地模型",
-            icon: "💧",
+            icon: "splash.svg",
+            icon_url: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'></svg>",
+            icon_glyph: null,
             description: "builtin splash",
             keywords: ["llm"],
             aliases: [],
@@ -285,10 +305,24 @@ async function domCheck() {
             editable: false,
           },
           {
+            id: "links",
+            name: "常用网址",
+            group: "链接",
+            icon: "icon.svg",
+            icon_url: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='%237c8cff'/></svg>",
+            description: "links tool",
+            keywords: [],
+            aliases: [],
+            type: "script",
+            source: "home",
+            editable: true,
+          },
+          {
             id: "demo-home",
             name: "演示工具",
             group: "网络",
             icon: "🔧",
+            icon_glyph: "🔧",
             description: "user tool",
             keywords: ["demo"],
             aliases: ["d"],
@@ -380,14 +414,76 @@ async function domCheck() {
     }));
     return { rows, count: rows.length };
   });
-  assert(toolManage.count >= 2, `tool list should show tools, got ${JSON.stringify(toolManage)}`);
+  assert(toolManage.count >= 3, `tool list should show tools, got ${JSON.stringify(toolManage)}`);
   const builtin = toolManage.rows.find((r) => r.id === "splash");
   const user = toolManage.rows.find((r) => r.id === "demo-home");
   assert(builtin?.source === "builtin" && builtin.editDisabled && builtin.deleteDisabled, "builtin read-only");
   assert(user?.source === "home" && user.editDisabled === false && user.deleteDisabled === false, "user editable");
 
+  const iconCells = await page.evaluate(() => {
+    return [...document.querySelectorAll('[data-testid="tool-manage-row"]')].map((li) => {
+      const icon = li.querySelector('[data-testid="tool-manage-icon"]');
+      const title = li.querySelector(".tool-manage-title")?.textContent || "";
+      const cs = icon ? getComputedStyle(icon) : null;
+      return {
+        id: li.getAttribute("data-tool-id"),
+        text: (icon?.textContent || "").trim(),
+        hasImg: !!icon?.querySelector("img.tool-manage-icon-img"),
+        overflow: cs?.overflow,
+        width: cs ? parseFloat(cs.width) : 0,
+        height: cs ? parseFloat(cs.height) : 0,
+        title,
+      };
+    });
+  });
+  const splashIcon = iconCells.find((r) => r.id === "splash");
+  const linksIcon = iconCells.find((r) => r.id === "links");
+  const emojiIcon = iconCells.find((r) => r.id === "demo-home");
+  assert(
+    splashIcon?.hasImg &&
+      !splashIcon.text.includes("splash.svg") &&
+      !splashIcon.title.includes("splash.svg"),
+    `splash row must use img, not filename text, got ${JSON.stringify(splashIcon)}`
+  );
+  assert(
+    linksIcon?.hasImg &&
+      !linksIcon.text.includes("icon.svg") &&
+      !/icon\.svg/.test(linksIcon.title),
+    `links row must use img, not icon.svg text, got ${JSON.stringify(linksIcon)}`
+  );
+  assert(
+    emojiIcon && !emojiIcon.hasImg && emojiIcon.text.includes("🔧"),
+    `emoji tool should render glyph text, got ${JSON.stringify(emojiIcon)}`
+  );
+  for (const cell of [splashIcon, linksIcon, emojiIcon]) {
+    assert(
+      cell &&
+        cell.overflow === "hidden" &&
+        cell.width >= 20 &&
+        cell.width <= 28 &&
+        cell.height >= 20 &&
+        cell.height <= 28,
+      `icon cell fixed 20–28px + overflow hidden, got ${JSON.stringify(cell)}`
+    );
+  }
+
+  await page.click('[data-tool-id="links"] [data-testid="btn-edit-tool"]');
+  await page.waitForSelector('[data-testid="tool-edit-modal"]');
+  const linksEditIcon = await page.inputValue('[data-testid="edit-tool-icon"]');
+  assert(
+    linksEditIcon === "icon.svg",
+    `edit form keeps raw icon.svg path (not data URL), got ${JSON.stringify(linksEditIcon)}`
+  );
+  await page.click('[data-testid="btn-cancel-edit-tool"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid="tool-edit-modal"]'));
+
   await page.click('[data-tool-id="demo-home"] [data-testid="btn-edit-tool"]');
   await page.waitForSelector('[data-testid="tool-edit-modal"]');
+  const emojiEditIcon = await page.inputValue('[data-testid="edit-tool-icon"]');
+  assert(
+    emojiEditIcon === "🔧",
+    `edit form keeps raw emoji icon, got ${JSON.stringify(emojiEditIcon)}`
+  );
   assert(
     (await page.locator('[data-testid="tool-manage-row"] [data-testid="tool-edit-form"]').count()) === 0,
     "edit form must not render inline inside list rows"

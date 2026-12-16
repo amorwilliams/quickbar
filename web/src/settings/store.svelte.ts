@@ -24,7 +24,11 @@ export type ManagedToolRow = {
   id: string;
   name: string;
   group?: string | null;
+  /** Raw YAML icon field (path / emoji / URL) — keep for the edit form. */
   icon?: string | null;
+  /** Resolved data URL / https for list rendering. */
+  iconUrl?: string | null;
+  /** Short emoji / glyph when icon is not a file asset. */
   iconGlyph?: string | null;
   description?: string | null;
   keywords?: string[];
@@ -34,6 +38,22 @@ export type ManagedToolRow = {
   source: string;
   editable: boolean;
 };
+
+/** True when `icon` is a file path / URL — must not render as list text. */
+export function isIconAssetRef(value: string | null | undefined): boolean {
+  const s = String(value || "").trim();
+  if (!s) return false;
+  if (/^(https?:|data:|file:)/i.test(s)) return true;
+  if (s.includes("/") || s.includes("\\")) return true;
+  return /\.(svg|png|jpe?g|webp|ico|gif)(\?|#|$)/i.test(s);
+}
+
+/** Short glyph / emoji suitable for a text icon cell. */
+export function isIconGlyphText(value: string | null | undefined): boolean {
+  const s = String(value || "").trim();
+  if (!s || isIconAssetRef(s)) return false;
+  return s.length <= 8;
+}
 
 type PathValue = { value?: string | null; source?: string };
 type SplashConfig = {
@@ -325,12 +345,24 @@ class SettingsStore {
         const source = String(t.source || "builtin");
         const editable =
           t.editable === true || source === "home" || source === "data";
+        const icon = (t.icon as string) || null;
+        const iconUrl =
+          (t.iconUrl as string) || (t.icon_url as string) || null;
+        const iconGlyphRaw =
+          (t.iconGlyph as string) || (t.icon_glyph as string) || null;
+        const iconGlyph =
+          iconGlyphRaw && isIconGlyphText(iconGlyphRaw)
+            ? iconGlyphRaw
+            : icon && isIconGlyphText(icon)
+              ? icon
+              : null;
         return {
           id: String(t.id || ""),
           name: String(t.name || t.id || ""),
           group: (t.group as string) || null,
-          icon: (t.icon as string) || null,
-          iconGlyph: (t.iconGlyph as string) || (t.icon_glyph as string) || null,
+          icon,
+          iconUrl,
+          iconGlyph,
           description: (t.description as string) || null,
           keywords: Array.isArray(t.keywords) ? (t.keywords as string[]) : [],
           aliases: Array.isArray(t.aliases) ? (t.aliases as string[]) : [],
@@ -352,7 +384,8 @@ class SettingsStore {
     this.editError = "";
     this.editName = tool.name || "";
     this.editGroup = tool.group || "";
-    this.editIcon = tool.icon || tool.iconGlyph || "";
+    // Edit form keeps the raw YAML value (icon.svg / emoji), never a data URL.
+    this.editIcon = tool.icon || "";
     this.editDescription = tool.description || "";
     this.editKeywords = (tool.keywords || []).join(", ");
     this.editAliases = (tool.aliases || []).join(", ");

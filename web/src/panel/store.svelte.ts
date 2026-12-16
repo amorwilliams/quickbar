@@ -114,6 +114,10 @@ class PanelStore {
   #searchEl: HTMLInputElement | null = null;
   #contentRo: ResizeObserver | null = null;
   #observedEls = new Set<Element>();
+  /** While > 0, schedulePanelResize will not animate below this height (tab load hold). */
+  #resizeFloor = 0;
+  /** Ignore ResizeObserver while we are applying our own window height. */
+  #ignoreContentRo = false;
 
   bump() {
     this.tick++;
@@ -1361,17 +1365,36 @@ class PanelStore {
     return Math.max(60, raw);
   }
 
+  /** Hold current window height until real tab content is measured (no empty/loading shrink). */
+  beginTabHeightHold() {
+    const cur = Math.max(
+      this.#winCurrent || 0,
+      this.#lastAppliedHeight || 0,
+      this.#winAnimating ? this.#winTo : 0
+    );
+    if (cur > 0) this.#resizeFloor = Math.max(this.#resizeFloor, cur);
+  }
+
+  clearTabHeightHold() {
+    this.#resizeFloor = 0;
+  }
+
   /** Watch content boxes so async loads (history/AI/create) remasure the window. */
   setResizeObservationTargets(els: Array<Element | null | undefined>) {
     if (typeof ResizeObserver === "undefined") return;
     if (!this.#contentRo) {
       this.#contentRo = new ResizeObserver(() => {
-        if (this.#heightAnimating) return;
+        if (this.#ignoreContentRo || this.#heightAnimating) return;
         const next = this.measurePanelHeight();
         // During window tween compare against target, not the in-between height.
         const baseline = this.#winAnimating ? this.#winTo : this.#lastAppliedHeight;
         if (Math.abs(next - baseline) < 2) return;
-        this.schedulePanelResize();
+        // Under a tab hold, only grow — never chase a temporary empty/loading shrink.
+        if (this.#resizeFloor > 0 && next + 2 < this.#resizeFloor) return;
+        this.schedulePanelResize({
+          allowShrink: this.#resizeFloor <= 0,
+          skipCalibrate: this.#resizeFloor > 0,
+        });
       });
     }
     const next = new Set(
@@ -1411,6 +1434,7 @@ class PanelStore {
     }
     this.#lastAppliedHeight = height;
     this.#winCurrent = height;
+    this.#ignoreContentRo = true;
     const syncLog = (payload: Record<string, unknown>) => {
       this.lastResizePanel = payload as { height: number };
       try {
@@ -1440,10 +1464,19 @@ class PanelStore {
           })
           .catch(() => {
             /* headless / deny */
+          })
+          .finally(() => {
+            queueMicrotask(() => {
+              this.#ignoreContentRo = false;
+            });
           });
+      } else {
+        queueMicrotask(() => {
+          this.#ignoreContentRo = false;
+        });
       }
     } catch {
-      /* headless */
+      this.#ignoreContentRo = false;
     }
   }
 
@@ -1454,16 +1487,20 @@ class PanelStore {
 
   /** Tween window height to target; redirectable if a new target arrives mid-flight. */
   #animateWindowTo(target: number) {
-    const from = this.#winAnimating ? this.#winCurrent : this.#lastAppliedHeight || target;
-    const delta = Math.abs(target - from);
+    let to = Math.round(target);
+    if (this.#resizeFloor > 0) to = Math.max(to, this.#resizeFloor);
+    const from = this.#winAnimating ? this.#winCurrent : this.#lastAppliedHeight || to;
+    const delta = Math.abs(to - from);
     if (prefersReducedMotion() || delta < 4 || from <= 0) {
       this.#cancelWinHeightAnim();
-      this.#setWindowHeight(target);
+      this.#setWindowHeight(to);
+      if (this.#resizeFloor > 0 && to + 2 >= this.#resizeFloor) this.#resizeFloor = 0;
       return;
     }
-    if (this.#winAnimating && Math.abs(target - this.#winTo) < 2) {
+    if (this.#winAnimating && Math.abs(to - this.#winTo) < 2) {
       return;
     }
+    // Redirect mid-flight from the live height — never restart via an old midpoint.
     const duration =
       delta > 80
         ? WINDOW_HEIGHT_ANIM_MS
@@ -1474,7 +1511,7 @@ class PanelStore {
     this.#cancelWinHeightAnim();
     const gen = this.#winAnimGen;
     this.#winFrom = from;
-    this.#winTo = target;
+    this.#winTo = to;
     this.#winCurrent = from;
     this.#winAnimating = true;
 
@@ -1489,9 +1526,13 @@ class PanelStore {
           this.#winUnsub();
           this.#winUnsub = null;
         }
-        // Final measure in case content settled during the tween.
+        // Content may grow during the tween; never reverse-shrink at settle (avoids bounce).
         const finalH = this.measurePanelHeight();
-        if (Math.abs(finalH - h) > 2) this.#setWindowHeight(finalH);
+        const settled = Math.max(finalH, this.#resizeFloor || 0);
+        if (settled > h + 2) this.#setWindowHeight(settled);
+        if (this.#resizeFloor > 0 && Math.max(h, settled) + 2 >= this.#resizeFloor) {
+          this.#resizeFloor = 0;
+        }
       }
     });
 
@@ -1501,9 +1542,16 @@ class PanelStore {
     });
   }
 
-  schedulePanelResize() {
+  /**
+   * Coalesce height remasures into one tween. Same-frame callers share one double-rAF.
+   * `allowShrink: false` (or an active tab hold floor) keeps height from dipping on empty/loading.
+   */
+  schedulePanelResize(opts?: { allowShrink?: boolean; skipCalibrate?: boolean; releaseHold?: boolean }) {
     // Tool-card height anim owns per-tick resize_panel; don't fight it.
     if (this.#heightAnimating) return;
+    if (opts?.releaseHold) this.#resizeFloor = 0;
+    const allowShrink = opts?.allowShrink !== false && this.#resizeFloor <= 0;
+    const skipCalibrate = opts?.skipCalibrate === true;
     if (this.#resizeRaf) cancelAnimationFrame(this.#resizeRaf);
     if (this.#resizeCalibrateTimer) {
       clearTimeout(this.#resizeCalibrateTimer);
@@ -1513,16 +1561,31 @@ class PanelStore {
       this.#resizeRaf = requestAnimationFrame(() => {
         this.#resizeRaf = 0;
         if (this.#heightAnimating) return;
-        const target = this.measurePanelHeight();
+        let target = this.measurePanelHeight();
+        if (!allowShrink || this.#resizeFloor > 0) {
+          const floor = Math.max(
+            this.#resizeFloor,
+            this.#winCurrent || 0,
+            this.#lastAppliedHeight || 0
+          );
+          if (target < floor) target = floor;
+        }
+        const baseline = this.#winAnimating ? this.#winTo : this.#lastAppliedHeight;
+        if (Math.abs(target - baseline) < 2) {
+          if (opts?.releaseHold || (this.#resizeFloor > 0 && target + 2 >= this.#resizeFloor)) {
+            this.#resizeFloor = 0;
+          }
+          return;
+        }
         this.#animateWindowTo(target);
-        // Recalibrate after fonts/AI rows settle (AI suggest often lands ~350ms+).
+        // Recalibrate after fonts/AI rows settle — grow only (never reverse-shrink).
+        if (skipCalibrate) return;
         this.#resizeCalibrateTimer = setTimeout(() => {
           this.#resizeCalibrateTimer = null;
           if (this.#heightAnimating) return;
           const h = this.measurePanelHeight();
-          if (Math.abs(h - this.#winTo) > 2 && Math.abs(h - this.#lastAppliedHeight) > 2) {
-            this.#animateWindowTo(h);
-          }
+          const base = this.#winAnimating ? this.#winTo : this.#lastAppliedHeight;
+          if (h > base + 2) this.#animateWindowTo(h);
         }, 130);
       });
     });
@@ -1706,7 +1769,13 @@ class PanelStore {
       anyToolCollapsed: () => self.anyToolCollapsed(),
       measurePanelHeight: () => self.measurePanelHeight(),
       applyPanelResize: () => self.applyPanelResize(),
-      schedulePanelResize: () => self.schedulePanelResize(),
+      schedulePanelResize: (opts?: {
+        allowShrink?: boolean;
+        skipCalibrate?: boolean;
+        releaseHold?: boolean;
+      }) => self.schedulePanelResize(opts),
+      beginTabHeightHold: () => self.beginTabHeightHold(),
+      clearTabHeightHold: () => self.clearTabHeightHold(),
       setResizeObservationTargets: (els: Array<Element | null | undefined>) =>
         self.setResizeObservationTargets(els),
       clearResizeObservation: () => self.clearResizeObservation(),

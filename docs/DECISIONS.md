@@ -37,6 +37,8 @@
 - **结果来源色**：ActionResults 用语义 token（`--cat-local` / `--cat-ai` / `--cat-create` / `--cat-cta` / `--cat-model`）区分本地命中、AI 建议、AI 新建、AI 创建兜底、模型动作；保留文字 badge，不只靠颜色；选中态仍用 accent focus ring。
 - **创建输入边框 / running 高度**：textarea/input 未聚焦也有淡边框（`--line`）；搜索胶囊自有铬不受影响；running 的 chat-pane 按内容增高（不上拉空 flex），窗口高度贴合内容并仍受屏高约 70% 上限。
 - **细滚动条稳定宽**：结果 / 工具 / 历史 / 创建日志 / 设置用 `overflow-y: scroll` + `::-webkit-scrollbar` 6px（透明轨道、`--scrollbar-thumb`）；**禁止**在 WebKit/Chromium 上设 `scrollbar-width`/`scrollbar-color`（会强制原生亮白轨）；Firefox 仅用 `@-moz-document`；避免宽 `scrollbar-gutter`；行宽不因可否滚动而抖。
+- **切 tab 高度**：`beginTabHeightHold` + coalesced `schedulePanelResize`；loading/空态不缩小；异步只向上校准；不观察 `.spotlight-body` 自身以免反馈环。
+- **设置工具图标**：列表优先 `icon_url` → `<img>`；路径类 `icon` 不当文字；编辑弹窗仍显示原始 `icon` 字段。
 - **单一 Spotlight 下拉壳**：expanded 时只保留一个 `.spotlight-body`；results/full 只切换内部内容；高度测量/圆角/动画挂在外层。
 - **下拉高度动画**：collapsed↔results↔full / 切 tab 用 tweened ~120–200ms cubicOut 逐帧 `resize_panel`（可打断重定向）；body 轻淡入+translateY；`prefers-reduced-motion` 直接跳目标；不替代 prepare/reveal 弹出。
 - **历史列表紧凑**：行高约 56–64px、小巧 ↵（约 24px 透明底），仅选中行显示；面板与行有内边距。

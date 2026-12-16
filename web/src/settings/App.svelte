@@ -6,6 +6,11 @@
   import { invoke } from "../shared/tauri";
   import { settings, type TabId } from "./store.svelte";
 
+  function toolManageInitial(name: string | undefined, id: string): string {
+    const s = (name || id || "?").trim();
+    return s ? [...s][0]! : "·";
+  }
+
   const tabs: { id: TabId; label: string; icon: IconName }[] = [
     { id: "general", label: "通用", icon: "settings" },
     { id: "splash", label: "Splash", icon: "sparkles" },
@@ -512,7 +517,15 @@
             {#each settings.managedTools as tool (tool.id)}
               <li class="tool-manage-row" data-testid="tool-manage-row" data-tool-id={tool.id} data-source={tool.source}>
                 <div class="tool-manage-main">
-                  <span class="tool-manage-icon" aria-hidden="true">{tool.iconGlyph || tool.icon || "·"}</span>
+                  <span class="tool-manage-icon" aria-hidden="true" data-testid="tool-manage-icon">
+                    {#if tool.iconUrl}
+                      <img class="tool-manage-icon-img" src={tool.iconUrl} alt="" />
+                    {:else if tool.iconGlyph}
+                      <span class="tool-manage-icon-glyph">{tool.iconGlyph}</span>
+                    {:else}
+                      <span class="tool-manage-icon-glyph">{toolManageInitial(tool.name, tool.id)}</span>
+                    {/if}
+                  </span>
                   <div class="tool-manage-text">
                     <div class="tool-manage-title">
                       <strong>{tool.name}</strong>
@@ -1369,15 +1382,38 @@
     gap: 8px;
   }
   .tool-manage-icon {
-    flex-shrink: 0;
-    width: 22px;
-    text-align: center;
-    font-size: 14px;
-    line-height: 1.4;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+  }
+  .tool-manage-icon-img {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .tool-manage-icon-glyph {
+    max-width: 100%;
+    max-height: 100%;
+    overflow: hidden;
+    text-overflow: clip;
+    white-space: nowrap;
   }
   .tool-manage-text {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
   }
   .tool-manage-title {
     display: flex;

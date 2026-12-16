@@ -131,21 +131,27 @@
   function setTab(tab: TabId) {
     const tabChanged = activeTab !== tab;
     activeTab = tab;
-    if (tabChanged && shellMode === "full") bumpBodyMotion();
+    // Tab switches: hold height until real content measures — no empty/loading shrink,
+    // and no body-rise translate (opacity-only would still fight height; skip entirely).
+    if (tabChanged && shellMode === "full") {
+      panel.beginTabHeightHold();
+    }
     if (tab === "tools") {
       queueMicrotask(() => {
         panel.focusSearch();
-        panel.schedulePanelResize();
+        panel.schedulePanelResize({ releaseHold: true });
       });
     } else if (tab === "create") {
-      void creator.boot().then(() => {
-        void creator.refreshBootstrap();
-        panel.schedulePanelResize();
+      // Single resize after boot/bootstrap — do not schedule on empty create shell first.
+      void creator.boot().then(async () => {
+        await creator.refreshBootstrap();
+        panel.schedulePanelResize({ releaseHold: true });
       });
-      queueMicrotask(() => panel.schedulePanelResize());
     } else {
-      // History rows load async — ResizeObserver + calibrate remasure when they land.
-      queueMicrotask(() => panel.schedulePanelResize());
+      // HistoryTab.refresh() releases hold after rows land; keep floor until then.
+      queueMicrotask(() => {
+        panel.schedulePanelResize({ allowShrink: false, skipCalibrate: true });
+      });
     }
   }
 
@@ -155,8 +161,8 @@
     void panel.tick;
     void creator.tick;
     queueMicrotask(() => {
+      // Do not observe spotlight-body itself — window resize changes its box and loops.
       panel.setResizeObservationTargets([
-        document.querySelector('[data-testid="spotlight-body"]'),
         document.querySelector('[data-testid="action-results"]'),
         document.querySelector('[data-testid="tool-list"]'),
         document.querySelector('[data-testid="create-pane"]'),
@@ -165,7 +171,7 @@
         document.querySelector('[data-testid="history-tab"]'),
         document.querySelector(".creator-shell"),
         document.querySelector(".creator-body-inner"),
-        document.querySelector('[data-testid="example-chips"]'),
+        document.querySelector('[data-testid="creator-log"]'),
       ]);
     });
   }

@@ -30,6 +30,8 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **设置工具编辑弹窗**：元数据编辑与删除确认改为居中 modal，不再列表内联展开。
 - **内置工具瘦身**：`system` / `links` / `test` 移出内置包；示例在 `tools/examples/`，本地用户工具放 `~/.quickbar/tools`；空 builtin 时 seed 正常返回。
 - **滚动条**：去掉 WebKit 上会强制原生亮白轨的 `scrollbar-width`/`scrollbar-color`；统一 `::-webkit-scrollbar` 6px + 透明轨道与暗色 thumb。
+- **切 tab 高度**：合并 resize、tab 切换保持高度至内容就绪、校准只向上增长，避免下拉框上下抖。
+- **设置工具图标**：已安装列表用 `icon_url`/`img` 显示 SVG，不再把 `icon.svg` 当文字叠到名称上。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 

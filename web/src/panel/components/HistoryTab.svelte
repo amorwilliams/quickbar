@@ -42,7 +42,7 @@
   async function refresh() {
     loading = true;
     error = null;
-    panel.schedulePanelResize();
+    // Keep prior window height while loading — do not shrink to empty/loading chrome.
     try {
       const v = (await invoke("get_audit_tail", { limit: 80 })) as AuditRow[];
       rows = Array.isArray(v) ? v : [];
@@ -53,7 +53,7 @@
     }
     loading = false;
     await tick();
-    panel.schedulePanelResize();
+    panel.schedulePanelResize({ releaseHold: true });
   }
 
   function fmtTime(r: AuditRow): string {

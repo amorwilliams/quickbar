@@ -21,11 +21,11 @@
   });
 
   onMount(() => {
-    void creator.boot().then(() => {
+    void creator.boot().then(async () => {
       creator.restorePromptDraft();
-      void creator.refreshBootstrap();
+      await creator.refreshBootstrap();
       textareaEl?.focus();
-      panel.schedulePanelResize();
+      panel.schedulePanelResize({ releaseHold: true });
     });
     const onKey = (ev: KeyboardEvent) => {
       // Escape handled by Spotlight shell (tab / hide).
