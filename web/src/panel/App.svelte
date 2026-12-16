@@ -343,6 +343,15 @@
     if (shellMode === "results") resizeSoon();
   });
 
+  // Tools tab filter empty ↔ groups: remasure so no-match CTA isn't clipped under footer.
+  $effect(() => {
+    void emptyMatched;
+    void emptyTools;
+    void groups.length;
+    void panel.searchQuery;
+    if (shellMode === "full" && activeTab === "tools") resizeSoon();
+  });
+
   onMount(() => {
     panel.expandFullToolsHandler = () => enterFull("tools");
     playSpotlightEnter();
@@ -581,17 +590,21 @@
               data-testid="tool-list"
             >
               {#if emptyTools}
-                <p class="empty">tools/ 里还没有工具清单</p>
+                <div class="tools-empty" data-testid="tools-empty">
+                  <p class="empty">tools/ 里还没有工具清单</p>
+                </div>
               {:else if emptyMatched}
-                <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
-                <button
-                  type="button"
-                  class="ai-create"
-                  data-testid="ai-create-cta"
-                  onclick={() => goCreateWithQuery()}
-                >
-                  ✦ 用 AI 创建「{panel.searchQuery.trim()}」
-                </button>
+                <div class="tools-empty" data-testid="tools-empty">
+                  <p class="empty">无匹配「{panel.searchQuery.trim()}」</p>
+                  <button
+                    type="button"
+                    class="ai-create"
+                    data-testid="ai-create-cta"
+                    onclick={() => goCreateWithQuery()}
+                  >
+                    ✦ 用 AI 创建「{panel.searchQuery.trim()}」
+                  </button>
+                </div>
               {:else}
                 {#each groups as group (group.name)}
                   <GroupSection {group} />
@@ -734,7 +747,7 @@
   .tool-list {
     flex: 1 1 0;
     overflow-y: scroll;
-    padding: 4px 4px 8px 2px;
+    padding: 4px 4px 10px 2px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -760,14 +773,23 @@
     overflow: visible;
     min-height: 0;
   }
+  .tools-empty {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 8px 8px;
+    box-sizing: border-box;
+  }
   .empty {
     color: var(--muted);
     font-size: var(--fs-base);
     text-align: center;
-    margin: 16px 8px 8px;
+    margin: 0;
   }
   .ai-create {
-    margin: 0 24px 16px;
+    margin: 0 16px;
     border: 1px dashed var(--accent);
     background: transparent;
     color: var(--accent);
@@ -775,6 +797,7 @@
     padding: 12px 14px;
     cursor: pointer;
     font-size: 13px;
+    flex: 0 0 auto;
   }
   .ai-create:hover {
     background: color-mix(in srgb, var(--accent) 12%, transparent);

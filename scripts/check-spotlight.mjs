@@ -34,8 +34,15 @@ assert(read("web/src/panel/App.svelte").includes("is-entering"), "is-entering cl
 assert(read("web/src/panel/App.svelte").includes("playSpotlightEnter"), "playSpotlightEnter on show");
 assert(
   read("web/src/panel/store.svelte.ts").includes("schedulePanelResize") &&
+    read("web/src/panel/store.svelte.ts").includes("marginTop") &&
     !/contentHeight\(results,\s*420\)/.test(read("web/src/panel/store.svelte.ts")),
-  "results height remeasures without 420px artificial cap"
+  "results height remeasures with margins; no 420px artificial cap"
+);
+assert(
+  read("web/src/panel/App.svelte").includes('data-testid="tools-empty"') &&
+    read("web/src/panel/App.svelte").includes("tools-empty") &&
+    read("web/src/panel/App.svelte").includes("emptyMatched"),
+  "tools tab empty/no-match shell for intrinsic height"
 );
 assert(
   read("web/src/panel/store.svelte.ts").includes("ResizeObserver") &&
@@ -1394,6 +1401,100 @@ try {
     `tools ArrowDown should scroll or keep selection visible (${toolScrollBefore} → ${toolScroll.scrollTop})`
   );
   assert(toolScroll.visible, "selected tool row should stay in list viewport");
+
+  // --- tools tab no-match: empty copy + AI CTA fully visible, no internal scroll ---
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="tool-list"]');
+    if (el) {
+      el.style.maxHeight = "";
+      el.style.height = "";
+      el.style.overflow = "";
+    }
+  });
+  await page.fill('[data-testid="search-input"]', "创建工具");
+  await page.waitForSelector('[data-testid="tools-empty"]', { timeout: 3000 });
+  await page.waitForSelector('[data-testid="ai-create-cta"]');
+  await page.waitForTimeout(350);
+  const toolsEmptyFit = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="tool-list"]');
+    const empty = document.querySelector('[data-testid="tools-empty"]');
+    const cta = document.querySelector('[data-testid="ai-create-cta"]');
+    const footer = document.querySelector('[data-testid="footer"]');
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    if (!list || !empty || !cta || !footer || !body) {
+      return { ok: false, reason: "missing nodes" };
+    }
+    const lr = list.getBoundingClientRect();
+    const cr = cta.getBoundingClientRect();
+    const er = empty.getBoundingClientRect();
+    const fr = footer.getBoundingClientRect();
+    const br = body.getBoundingClientRect();
+    const measured = window.__QUICKBAR_UI__?.measurePanelHeight?.() ?? 0;
+    return {
+      ok: true,
+      listScroll: list.scrollHeight - list.clientHeight,
+      noInternalScroll: list.scrollHeight <= list.clientHeight + 1,
+      ctaInList: cr.top >= lr.top - 2 && cr.bottom <= lr.bottom + 2,
+      ctaInBody: cr.top >= br.top - 2 && cr.bottom <= br.bottom + 2,
+      emptyInBody: er.bottom <= br.bottom + 2,
+      footerVisible: fr.height > 8 && fr.bottom <= br.bottom + 4,
+      ctaAboveFooter: cr.bottom <= fr.top + 1,
+      measured,
+      listClient: list.clientHeight,
+      listScrollH: list.scrollHeight,
+    };
+  });
+  assert(
+    toolsEmptyFit.ok &&
+      toolsEmptyFit.noInternalScroll &&
+      toolsEmptyFit.ctaInList &&
+      toolsEmptyFit.ctaInBody &&
+      toolsEmptyFit.ctaAboveFooter &&
+      toolsEmptyFit.footerVisible,
+    `tools no-match must fit empty+CTA+footer without clipping, got ${JSON.stringify(toolsEmptyFit)}`
+  );
+
+  // Cap the list artificially: content taller than viewport must still scroll to CTA.
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="tool-list"]');
+    if (list) {
+      list.style.maxHeight = "72px";
+      list.style.height = "72px";
+    }
+  });
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="tool-list"]');
+    const cta = document.querySelector('[data-testid="ai-create-cta"]');
+    if (list && cta) {
+      cta.scrollIntoView({ block: "nearest" });
+      list.scrollTop = list.scrollHeight;
+    }
+  });
+  const toolsEmptyScroll = await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="tool-list"]');
+    const cta = document.querySelector('[data-testid="ai-create-cta"]');
+    if (!list || !cta) return { ok: false };
+    const lr = list.getBoundingClientRect();
+    const cr = cta.getBoundingClientRect();
+    return {
+      ok: true,
+      canScroll: list.scrollHeight > list.clientHeight + 1,
+      ctaVisible: cr.top >= lr.top - 2 && cr.bottom <= lr.bottom + 2,
+    };
+  });
+  assert(
+    toolsEmptyScroll.ok && toolsEmptyScroll.canScroll && toolsEmptyScroll.ctaVisible,
+    `capped tool-list must scroll to reveal CTA, got ${JSON.stringify(toolsEmptyScroll)}`
+  );
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="tool-list"]');
+    if (el) {
+      el.style.maxHeight = "";
+      el.style.height = "";
+    }
+  });
+  await page.fill('[data-testid="search-input"]', "");
+  await page.waitForTimeout(200);
 
   // --- History async load: height grows when rows arrive (ResizeObserver / remasure) ---
   await page.evaluate(() => {

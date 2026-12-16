@@ -1281,6 +1281,9 @@ class PanelStore {
       kids.forEach((c, i) => {
         const cs = getComputedStyle(c);
         const oy = cs.overflowY;
+        // offsetHeight excludes margins; flex layouts still reserve them.
+        const mt = parseFloat(cs.marginTop) || 0;
+        const mb = parseFloat(cs.marginBottom) || 0;
         const constrained =
           depth < 8 &&
           c.children.length > 0 &&
@@ -1298,8 +1301,11 @@ class PanelStore {
           ch = inner > 0 ? inner : Math.min(c.scrollHeight || 0, c.offsetHeight || 0);
         } else if ((c.scrollHeight || 0) > ch + 2 && c.children.length > 0 && depth < 8) {
           ch = Math.max(ch, contentHeight(c, Infinity, depth + 1));
+        } else if (!constrained && (c.scrollHeight || 0) > ch + 2) {
+          // Leaf / non-flex content (empty copy, CTA): prefer scrollHeight over clipped offset.
+          ch = Math.max(ch, c.scrollHeight || 0);
         }
-        h += ch;
+        h += ch + mt + mb;
         if (i > 0) h += gap;
       });
       return Math.min(h, cap);
@@ -1336,8 +1342,9 @@ class PanelStore {
       const byKids = contentHeight(results);
       body = byKids > 0 ? byKids : results.scrollHeight || 0;
     } else if (list && getComputedStyle(list).display !== "none") {
+      // Always prefer intrinsic kids (empty/CTA/groups) — never flex-stretched list box.
       const byKids = contentHeight(list);
-      body = byKids > 0 ? byKids : list.scrollHeight || 0;
+      body = byKids > 0 ? byKids : Math.max(list.scrollHeight || 0, 0);
     } else if (pane && getComputedStyle(pane).display !== "none") {
       const creatorShell = pane.querySelector(".creator-shell") as HTMLElement | null;
       const historyTab = pane.querySelector(".history-tab") as HTMLElement | null;
