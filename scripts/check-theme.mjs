@@ -24,10 +24,21 @@ assert(prefs.includes("FollowSystem"), "prefs missing FollowSystem");
 assert(prefs.includes("resolved_theme_preference"), "prefs missing resolved_theme");
 
 const lib = read("src-tauri/src/lib.rs");
-assert(lib.includes("get_theme") && lib.includes("set_theme"), "lib missing theme cmds");
-assert(lib.includes("set_window_background"), "lib missing set_window_background");
+const themeCmd = read("src-tauri/src/commands/theme.rs");
+assert(
+  (lib.includes("get_theme") || themeCmd.includes("get_theme")) &&
+    (lib.includes("set_theme") || themeCmd.includes("set_theme")),
+  "lib missing theme cmds"
+);
+assert(
+  lib.includes("set_window_background") || themeCmd.includes("set_window_background"),
+  "lib missing set_window_background"
+);
 assert(lib.includes("WINDOW_BG_LIGHT") && lib.includes("WINDOW_BG_DARK"), "lib missing theme bgs");
-assert(lib.includes("theme-changed"), "lib should emit theme-changed");
+assert(
+  lib.includes("theme-changed") || themeCmd.includes("theme-changed"),
+  "lib should emit theme-changed"
+);
 
 assert(
   read("src-tauri/permissions/quickbar.toml").includes('identifier = "allow-theme"'),
@@ -42,7 +53,11 @@ assert(
     read("src-tauri/src/core/ipc.rs").includes('"theme_set"'),
   "ipc missing theme methods"
 );
-assert(read("src-tauri/cli/src/main.rs").includes("Commands::Theme"), "cli missing Theme");
+assert(
+  read("src-tauri/cli/src/main.rs").includes("Commands::Theme") ||
+    read("src-tauri/cli/src/args.rs").includes("Theme {"),
+  "cli missing Theme"
+);
 
 const themeTs = read("web/src/shared/theme.ts");
 assert(themeTs.includes("follow_system"), "theme.ts missing follow_system");

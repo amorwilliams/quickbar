@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod script;
 pub mod seed;
 pub mod status;
+pub mod tooldev;
 
 pub use actions::{run_action, run_action_with_model, ActionError, ActionResult, ActionRunner};
 pub use autostart::{

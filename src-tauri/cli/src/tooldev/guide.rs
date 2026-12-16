@@ -1,10 +1,9 @@
-use super::model::{bin_version, which_bin};
 use super::schema::{field_docs_human, tool_json_schema, SCHEMA_VERSION};
 use crate::paths::resolve_data_dir;
 use crate::scaffold::default_tools_dir;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -227,4 +226,40 @@ fn discover_builtin() -> Option<PathBuf> {
 
 fn repo_example(name: &str) -> String {
     format!("tools/examples/{name}/")
+}
+
+fn which_bin(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        let p = PathBuf::from(name);
+        return p.is_file().then_some(p);
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    if name == "bash" {
+        let p = PathBuf::from("/bin/bash");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn bin_version(bin: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(bin).args(args).output().ok()?;
+    let text = if !out.stdout.is_empty() {
+        String::from_utf8_lossy(&out.stdout)
+    } else {
+        String::from_utf8_lossy(&out.stderr)
+    };
+    let line = text.lines().next()?.trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.to_string())
+    }
 }

@@ -1,0 +1,100 @@
+//! Tauri command handlers (split by domain; signatures unchanged).
+#![allow(unused_imports)]
+use crate::core;
+use crate::{blocking, AppState, GlobalShortcutStatus, UpdateCheckResult, DirPickResult};
+use crate::core::{ActionResult, AutostartStatus, Daemon, Prefs, ToolRuntimeStatus, ToolScore, ToolView, DEFAULT_CREATOR_SHORTCUT, DEFAULT_GLOBAL_SHORTCUT};
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, State, Emitter, LogicalSize, WebviewWindow};
+#[cfg(desktop)]
+use tauri_plugin_dialog::DialogExt;
+#[cfg(desktop)]
+use tauri_plugin_updater::UpdaterExt;
+
+
+#[tauri::command]
+pub(crate) async fn list_tools(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.list_tools())).await
+}
+
+#[tauri::command]
+pub(crate) async fn get_tool_status(
+    state: State<'_, Arc<AppState>>,
+    tool_id: Option<String>,
+) -> Result<Vec<ToolRuntimeStatus>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.tool_status(tool_id.as_deref())).await
+}
+
+#[tauri::command]
+pub(crate) async fn run_tool_action(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+    action_id: String,
+    model: Option<String>,
+    confirmed: Option<bool>,
+) -> Result<ActionResult, String> {
+    let daemon = state.daemon.clone();
+    let confirmed = confirmed.unwrap_or(false);
+    blocking(move || {
+        daemon.run_with_options(
+            &tool_id,
+            &action_id,
+            model.as_deref(),
+            core::audit::ActionSource::Panel,
+            confirmed,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn pin_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+) -> Result<Vec<ToolView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.pin(&tool_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn unpin_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+) -> Result<Vec<ToolView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.unpin(&tool_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn move_pinned_tool(
+    state: State<'_, Arc<AppState>>,
+    tool_id: String,
+    direction: String,
+) -> Result<Vec<ToolView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.move_pin(&tool_id, &direction)).await
+}
+
+#[tauri::command]
+pub(crate) async fn usage_stats(state: State<'_, Arc<AppState>>) -> Result<Vec<ToolScore>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.stats())).await
+}
+
+#[tauri::command]
+pub(crate) async fn clear_usage_stats(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.clear_stats()).await
+}
+
+#[tauri::command]
+pub(crate) async fn reload_tools(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ToolView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.reload()).await
+}

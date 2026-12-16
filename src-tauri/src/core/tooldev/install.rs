@@ -1,6 +1,6 @@
 use super::model::{find_tool_yamls, load_tool_file, ToolDoc};
 use super::validate::validate_path;
-use crate::scaffold::default_tools_dir;
+use crate::core::paths::{resolve_builtin_tools_dir, resolve_data_dir, resolve_home_tools_dir};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,11 +29,8 @@ impl InstallTarget {
 
     pub fn resolve_parent(&self) -> Result<PathBuf, String> {
         match self {
-            Self::Home => Ok(default_tools_dir()),
-            Self::Data => {
-                let data = crate::paths::resolve_data_dir();
-                Ok(data.join("tools"))
-            }
+            Self::Home => Ok(resolve_home_tools_dir()),
+            Self::Data => Ok(resolve_data_dir().join("tools")),
             Self::Path(p) => Ok(p.clone()),
         }
     }
@@ -134,8 +131,8 @@ pub fn uninstall_tool(id: &str, force: bool) -> Result<UninstallResult, String> 
         return Err("id required".into());
     }
 
-    let home = default_tools_dir();
-    let data = crate::paths::resolve_data_dir().join("tools");
+    let home = resolve_home_tools_dir();
+    let data = resolve_data_dir().join("tools");
 
     let home_cand = find_installed(&home, id);
     let data_cand = find_installed(&data, id);
@@ -145,13 +142,11 @@ pub fn uninstall_tool(id: &str, force: bool) -> Result<UninstallResult, String> 
         (None, Some(p)) => ("data", p),
         (None, None) => {
             // Check if it only exists as builtin — refuse.
-            let builtin = discover_builtin_tools_dir();
-            if let Some(b) = builtin {
-                if find_installed(&b, id).is_some() {
-                    return Err(format!(
-                        "refusing to uninstall builtin tool `{id}` (only home/data extensions can be removed)"
-                    ));
-                }
+            let builtin = resolve_builtin_tools_dir();
+            if find_installed(&builtin, id).is_some() {
+                return Err(format!(
+                    "refusing to uninstall builtin tool `{id}` (only home/data extensions can be removed)"
+                ));
             }
             return Err(format!(
                 "tool `{id}` not found under home ({}) or data ({})",
@@ -326,16 +321,6 @@ fn expand_tilde(path: &Path) -> PathBuf {
         }
     }
     path.to_path_buf()
-}
-
-fn discover_builtin_tools_dir() -> Option<PathBuf> {
-    // Dev: repo tools/ next to src-tauri/cli
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_tools = manifest.join("../../tools");
-    if repo_tools.is_dir() {
-        return Some(repo_tools);
-    }
-    None
 }
 
 #[cfg(test)]

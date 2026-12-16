@@ -24,6 +24,7 @@ assert(handlerMatch, "generate_handler! block not found in lib.rs");
 const handlerCmds = handlerMatch[1]
   .split(/[,\s]+/)
   .map((s) => s.trim())
+  .map((s) => s.replace(/^commands::/, ""))
   .filter((s) => s && /^[a-z][a-z0-9_]*$/i.test(s));
 assert(handlerCmds.length > 10, "too few commands in generate_handler");
 

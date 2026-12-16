@@ -105,12 +105,15 @@ const tokens = read("web/src/shared/tokens.css");
 assert(/#app[\s\S]*height:\s*100%/.test(tokens), "#app should height 100%");
 assert(/#app[\s\S]*overflow:\s*hidden/.test(tokens), "#app should overflow hidden");
 assert(/html,\s*body[\s\S]*height:\s*100%/.test(tokens), "html,body should height 100%");
+const panelCmd = read("src-tauri/src/commands/panel.rs");
 assert(
-  read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 140"),
+  panelCmd.includes("MIN_H: f64 = 140") ||
+    read("src-tauri/src/lib.rs").includes("MIN_H: f64 = 140"),
   "resize_panel MIN_H should be 140"
 );
 assert(
-  read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 640"),
+  panelCmd.includes("MAX_CAP: f64 = 640") ||
+    read("src-tauri/src/lib.rs").includes("MAX_CAP: f64 = 640"),
   "resize_panel MAX_CAP should be 640"
 );
 assert(

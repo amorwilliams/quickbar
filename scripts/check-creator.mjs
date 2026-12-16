@@ -22,8 +22,16 @@ assert(existsSync(join(root, "skills/quickbar-tool-maker/SKILL.md")), "skill mis
 assert(read("src-tauri/src/core/creator/provider.rs").includes("ToolGenerationProvider"), "provider trait");
 assert(read("src-tauri/src/core/creator/pi.rs").includes("PiProvider"), "pi provider");
 assert(read("src-tauri/src/core/creator/mod.rs").includes("CreatorService"), "creator service");
-assert(read("src-tauri/src/lib.rs").includes("open_creator_window"), "lib open_creator");
-assert(read("src-tauri/src/lib.rs").includes("creator_start"), "lib creator_start");
+assert(
+  read("src-tauri/src/lib.rs").includes("open_creator_window") ||
+    read("src-tauri/src/commands/windows.rs").includes("open_creator_window"),
+  "lib open_creator"
+);
+assert(
+  read("src-tauri/src/lib.rs").includes("creator_start") ||
+    read("src-tauri/src/commands/creator.rs").includes("creator_start"),
+  "lib creator_start"
+);
 assert(read("src-tauri/tauri.conf.json").includes('"label": "creator"'), "tauri creator window");
 assert(read("src-tauri/capabilities/default.json").includes('"creator"'), "caps creator window");
 assert(read("src-tauri/capabilities/default.json").includes("allow-creator"), "caps allow-creator");

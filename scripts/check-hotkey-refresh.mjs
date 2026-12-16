@@ -40,12 +40,19 @@ assert(card.includes("log-btn"), "styles missing log-btn");
 console.log("PASS styles selection + log button");
 
 const libRs = read("src-tauri/src/lib.rs");
+const hotkeyRs = read("src-tauri/src/commands/hotkey.rs");
 assert(
   libRs.includes("tauri_plugin_global_shortcut"),
   "lib.rs missing global-shortcut plugin"
 );
-assert(libRs.includes("apply_global_shortcut"), "lib.rs missing apply_global_shortcut");
-assert(libRs.includes("get_global_shortcut"), "lib.rs missing get_global_shortcut");
+assert(
+  libRs.includes("apply_global_shortcut") || hotkeyRs.includes("apply_global_shortcut"),
+  "lib.rs missing apply_global_shortcut"
+);
+assert(
+  libRs.includes("get_global_shortcut") || hotkeyRs.includes("get_global_shortcut"),
+  "lib.rs missing get_global_shortcut"
+);
 assert(
   read("src-tauri/src/core/prefs.rs").includes("DEFAULT_GLOBAL_SHORTCUT"),
   "prefs missing DEFAULT_GLOBAL_SHORTCUT"
@@ -81,8 +88,16 @@ assert(settingsApp.includes("set_global_shortcut"), "settings missing shortcut s
 console.log("PASS settings shortcut + log UI");
 
 const cli = read("src-tauri/cli/src/main.rs");
-assert(cli.includes("Logs"), "CLI missing Logs command");
-assert(cli.includes("splash-"), "CLI missing splash log listing");
+const cliLogs = read("src-tauri/cli/src/commands/logs.rs");
+const cliArgs = read("src-tauri/cli/src/args.rs");
+assert(
+  cli.includes("Logs") || cliArgs.includes("Logs {") || cliArgs.includes("enum LogsCmd"),
+  "CLI missing Logs command"
+);
+assert(
+  cli.includes("splash-") || cliLogs.includes("splash-"),
+  "CLI missing splash log listing"
+);
 console.log("PASS CLI logs splash");
 
 const caps = read("src-tauri/capabilities/default.json");

@@ -273,6 +273,51 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
         }
         "reload" => ser(daemon.reload()?),
         "load_errors" => ser(daemon.load_errors()),
+        "tooldev_validate" => {
+            let path = req_str(&params, "path")?;
+            ser(daemon.tooldev_validate(std::path::Path::new(path))?)
+        }
+        "tooldev_test" => {
+            let path = req_str(&params, "path")?;
+            let action = params
+                .get("action")
+                .and_then(|a| a.as_str())
+                .map(|s| s.to_string());
+            let all_actions = params
+                .get("all_actions")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let yes = params
+                .get("yes")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let opts = crate::core::tooldev::TestOptions {
+                action,
+                all_actions,
+                yes,
+            };
+            ser(daemon.tooldev_test(std::path::Path::new(path), &opts)?)
+        }
+        "tooldev_install" => {
+            let path = req_str(&params, "path")?;
+            let dir = params
+                .get("dir")
+                .and_then(|d| d.as_str())
+                .unwrap_or("home");
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(daemon.tooldev_install(std::path::Path::new(path), dir, force)?)
+        }
+        "tooldev_uninstall" => {
+            let id = req_str(&params, "id")?;
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(daemon.tooldev_uninstall(id, force)?)
+        }
         other => Err(format!("unknown method: {other}")),
     }
 }

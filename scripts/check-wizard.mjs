@@ -13,7 +13,11 @@ function assert(cond, msg) {
 
 const app = readFileSync(join(root, "web/src/wizard/App.svelte"), "utf8");
 const store = readFileSync(join(root, "web/src/wizard/store.svelte.ts"), "utf8");
-const libRs = readFileSync(join(root, "src-tauri/src/lib.rs"), "utf8");
+const libRs =
+  readFileSync(join(root, "src-tauri/src/lib.rs"), "utf8") +
+  readFileSync(join(root, "src-tauri/src/commands/windows.rs"), "utf8") +
+  readFileSync(join(root, "src-tauri/src/commands/wizard.rs"), "utf8") +
+  readFileSync(join(root, "src-tauri/src/commands/deps.rs"), "utf8");
 const conf = readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8");
 const perms = readFileSync(join(root, "src-tauri/permissions/quickbar.toml"), "utf8");
 const caps = readFileSync(join(root, "src-tauri/capabilities/default.json"), "utf8");

@@ -960,6 +960,68 @@ impl Daemon {
         self.bump();
         Ok(self.list_tools())
     }
+
+    pub fn tooldev_validate(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<crate::core::tooldev::ValidateReport, String> {
+        crate::core::tooldev::validate_path(path)
+    }
+
+    pub fn tooldev_test(
+        &self,
+        path: &std::path::Path,
+        opts: &crate::core::tooldev::TestOptions,
+    ) -> Result<Vec<crate::core::tooldev::TestResult>, String> {
+        crate::core::tooldev::test_tool(path, opts)
+    }
+
+    pub fn tooldev_install(
+        &self,
+        path: &std::path::Path,
+        dir: &str,
+        force: bool,
+    ) -> Result<serde_json::Value, String> {
+        let target = crate::core::tooldev::InstallTarget::parse(dir)?;
+        let result = crate::core::tooldev::install_tool(path, &target, force)?;
+        let (reloaded, reload_error) = match self.reload() {
+            Ok(_) => (true, None::<String>),
+            Err(e) => (false, Some(e)),
+        };
+        Ok(json!({
+            "ok": result.ok,
+            "id": result.id,
+            "path": result.path,
+            "target": result.target,
+            "backup": result.backup,
+            "next": result.next,
+            "message": result.message,
+            "reloaded": reloaded,
+            "reloadError": reload_error,
+        }))
+    }
+
+    pub fn tooldev_uninstall(
+        &self,
+        id: &str,
+        force: bool,
+    ) -> Result<serde_json::Value, String> {
+        let result = crate::core::tooldev::uninstall_tool(id, force)?;
+        let (reloaded, reload_error) = match self.reload() {
+            Ok(_) => (true, None::<String>),
+            Err(e) => (false, Some(e)),
+        };
+        Ok(json!({
+            "ok": result.ok,
+            "id": result.id,
+            "removed": result.removed,
+            "backup": result.backup,
+            "source": result.source,
+            "message": result.message,
+            "reloaded": reloaded,
+            "reloadError": reload_error,
+        }))
+    }
 }
 
 fn tool_view(

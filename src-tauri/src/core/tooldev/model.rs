@@ -215,6 +215,7 @@ pub fn which_bin(name: &str) -> Option<PathBuf> {
     None
 }
 
+#[allow(dead_code)]
 pub fn bin_version(bin: &Path, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new(bin).args(args).output().ok()?;
     let text = if !out.stdout.is_empty() {
