@@ -27,3 +27,27 @@ export function pushSearchHistory(query: string) {
     /* ignore quota */
   }
 }
+
+/** Record an executed action for prefix ghost completion (label + tool/action). */
+export function pushActionHistory(opts: {
+  toolId: string;
+  actionId: string;
+  label?: string;
+  model?: string;
+}) {
+  const label = (opts.label || "").trim();
+  if (label.length >= 2) pushSearchHistory(label);
+  const path = opts.model
+    ? `${opts.toolId}/${opts.actionId}:${opts.model}`
+    : `${opts.toolId}/${opts.actionId}`;
+  if (path.length >= 2) pushSearchHistory(path);
+}
+
+/** Test helper — clear history. */
+export function clearSearchHistory() {
+  try {
+    localStorage.removeItem(LS_KEY);
+  } catch {
+    /* ignore */
+  }
+}

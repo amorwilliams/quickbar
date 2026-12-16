@@ -169,6 +169,10 @@ fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, Strin
                 .unwrap_or("");
             ser(daemon.suggest_tools(query)?)
         }
+        "suggest_cancel" => {
+            daemon.suggest_cancel();
+            ser(json!({ "ok": true }))
+        }
         "ai_suggestions_get" | "get_ai_suggestions" => ser(daemon.get_ai_suggestions()),
         "ai_suggestions_set" | "set_ai_suggestions" => {
             let provider = params

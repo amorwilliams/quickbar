@@ -40,6 +40,18 @@ pub(crate) async fn suggest_tools(
 }
 
 #[tauri::command]
+pub(crate) async fn suggest_cancel(
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let daemon = state.daemon.clone();
+    blocking(move || {
+        daemon.suggest_cancel();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn get_ai_suggestions(
     state: State<'_, Arc<AppState>>,
 ) -> Result<String, String> {

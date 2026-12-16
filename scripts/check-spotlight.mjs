@@ -29,6 +29,14 @@ assert(read("web/src/panel/App.svelte").includes('data-mode={shellMode}'), "shel
 assert(read("web/src/panel/App.svelte").includes("spotlight-hints"), "collapsed hints");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
+assert(read("web/src/panel/lib/searchHistory.ts").includes("pushActionHistory"), "pushActionHistory");
+assert(read("web/src/panel/store.svelte.ts").includes("create_tool"), "create_tool mapping");
+assert(read("web/src/panel/store.svelte.ts").includes("fill_args"), "fill_args mapping");
+assert(read("web/src/panel/store.svelte.ts").includes("suggest_cancel"), "suggest_cancel on clear");
+assert(read("src-tauri/src/core/suggest/splash.rs").includes("suggestion-system.md"), "prompt file");
+assert(!read("src-tauri/src/core/suggest/splash.rs").includes("DEFAULT_SYSTEM"), "no DEFAULT_SYSTEM");
+assert(read("src-tauri/src/core/suggest/gate.rs").includes("SuggestGate"), "SuggestGate");
+assert(read("src-tauri/src/commands/tools.rs").includes("suggest_cancel"), "suggest_cancel command");
 assert(read("src-tauri/src/commands/panel.rs").includes("MIN_H: f64 = 64"), "MIN_H 64");
 assert(read("docs/DECISIONS.md").includes("动作级") || read("docs/DECISIONS.md").includes("折叠"), "DECISIONS search");
 console.log("PASS spotlight static collapsed + action search");
@@ -133,6 +141,7 @@ try {
         return null;
       }
       if (cmd === "suggest_tools") return [];
+      if (cmd === "suggest_cancel") return null;
       if (cmd === "get_ai_suggestions") return "off";
       if (cmd === "suggestion_status")
         return { id: "off", displayName: "关闭", available: true };
@@ -176,7 +185,23 @@ try {
   );
   await page.screenshot({ path: join(shotDir, "collapsed.png") });
 
-  // --- type 静音 ---
+  // --- history + ghost Tab ---
+  await page.evaluate(() => {
+    const ui = window.__QUICKBAR_UI__;
+    ui.pushActionHistory?.({ toolId: "system", actionId: "mute", label: "静音" });
+  });
+  await page.fill('[data-testid="search-input"]', "静");
+  await page.waitForSelector('[data-testid="search-ghost"]');
+  const ghostText = await page.locator('[data-testid="search-ghost"]').innerText();
+  assert(ghostText.includes("音"), `ghost should complete 静→静音, got "${ghostText}"`);
+  await page.keyboard.press("Tab");
+  const afterTab = await page.inputValue('[data-testid="search-input"]');
+  assert(afterTab === "静音", `Tab accepts ghost to 静音, got "${afterTab}"`);
+  // Reset shell (Tab may move focus; Esc returns to collapsed search).
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('[data-testid="spotlight-hints"]');
+
+  // --- type 静音 (re-assert Enter path) ---
   await page.fill('[data-testid="search-input"]', "静音");
   await page.waitForSelector('[data-testid="action-results"]');
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "results", "results mode");
@@ -193,6 +218,11 @@ try {
           JSON.stringify(x.args || {}).includes("mute"))
     ),
     `Enter mute should run_tool_action, got ${JSON.stringify(afterMute.slice(-5))}`
+  );
+  const hist = await page.evaluate(() => window.__QUICKBAR_UI__?.loadSearchHistory?.() || []);
+  assert(
+    hist.some((h) => String(h).includes("静音") || String(h).includes("system/mute")),
+    `action history recorded, got ${JSON.stringify(hist.slice(0, 5))}`
   );
 
   // --- qwen model ---

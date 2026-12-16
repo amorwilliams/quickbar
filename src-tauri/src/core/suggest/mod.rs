@@ -1,7 +1,9 @@
 //! AI intent suggestions for Spotlight (async, non-executing).
 
+mod gate;
 mod splash;
 
+pub use gate::SuggestGate;
 pub use splash::SplashSuggestionProvider;
 
 use crate::core::prefs::Prefs;

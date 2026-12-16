@@ -127,6 +127,19 @@
     }
   }
 
+  function activateHit(hit: ActionMatch) {
+    if (hit.kind === "create_tool" || hit.actionId === "__create_tool__") {
+      goCreateWithQuery(hit.createPrompt || panel.searchQuery);
+      return;
+    }
+    if (hit.argsHint) {
+      panel.showToast(`将执行动作（运行时暂不套用参数提示：${hit.argsHint}）`, {
+        ms: 3200,
+      });
+    }
+    void panel.onAction(hit.toolId, hit.actionId, hit.model);
+  }
+
   function runFocusedResult() {
     clampResultsFocus();
     if (showAiCreate && resultsFocus === actionResults.length) {
@@ -138,8 +151,7 @@
       if (showAiCreate) goCreateWithQuery();
       return;
     }
-    panel.recordSearchHistory(panel.searchQuery);
-    void panel.onAction(hit.toolId, hit.actionId, hit.model);
+    activateHit(hit);
   }
 
   function hideWindow() {
@@ -352,10 +364,7 @@
         resultsFocus = i;
         clampResultsFocus();
       }}
-      onrun={(hit) => {
-        panel.recordSearchHistory(panel.searchQuery);
-        void panel.onAction(hit.toolId, hit.actionId, hit.model);
-      }}
+      onrun={(hit) => activateHit(hit)}
       oncreate={() => goCreateWithQuery()}
     />
   {/if}

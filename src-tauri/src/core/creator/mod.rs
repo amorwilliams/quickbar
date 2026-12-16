@@ -9,7 +9,8 @@ mod validate;
 pub use install::{install_draft_to_home, CreatorInstallResult};
 pub use pi::{build_pi_command, pi_argv_for_test, PiProvider};
 pub use prompt::{
-    resolve_prompts_dir, resolve_skill_path, write_prompt_snapshot, AssembledPrompt, PromptHints,
+    load_template, resolve_prompts_dir, resolve_skill_path, write_prompt_snapshot, AssembledPrompt,
+    PromptHints,
 };
 pub use provider::{
     CreatorEvent, EventSink, GenerateRequest, JobHandle, ProviderCapabilities, ProviderContext,

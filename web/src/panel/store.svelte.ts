@@ -29,6 +29,7 @@ import {
 } from "./lib/helpers";
 import {
   loadSearchHistory,
+  pushActionHistory,
   pushSearchHistory,
 } from "./lib/searchHistory";
 import {
@@ -417,12 +418,16 @@ class PanelStore {
     const q = raw.trim();
     if (!q) {
       this.#searchGen += 1;
+      this.#suggestGen += 1;
       if (this.#searchTimer) clearTimeout(this.#searchTimer);
       this.#searchTimer = null;
+      if (this.#suggestTimer) clearTimeout(this.#suggestTimer);
+      this.#suggestTimer = null;
       this.searchFrozen = false;
       this.aiSuggestions = [];
       this.clearGhost();
       this.applyActionMatches(null, opts);
+      invoke("suggest_cancel").catch(() => {});
       return;
     }
     // Optimistic local ranking so UI tests / offline stay snappy.
@@ -583,6 +588,7 @@ class PanelStore {
           toolId?: string;
           actionId?: string;
           modelId?: string;
+          args?: unknown;
           label: string;
           reason?: string;
           confidence?: number;
@@ -590,28 +596,66 @@ class PanelStore {
       >("suggest_tools", { query })) as unknown;
       if (gen !== this.#suggestGen || searchGen !== this.#searchGen) return;
       if (!Array.isArray(rows)) return;
-      this.aiSuggestions = rows
-        .filter((r) => r.kind === "run_action" && r.toolId && r.actionId)
-        .map((r) => {
+      this.aiSuggestions = rows.flatMap((r) => {
+        const kind = (r.kind || "").toLowerCase();
+        const reason = r.reason || "AI 建议";
+        const score = (r.confidence || 0) * 100;
+        if (kind === "create_tool") {
+          const prompt = (r.label && r.label.trim()) || query;
+          return [
+            {
+              toolId: "",
+              toolName: "创建工具",
+              actionId: "__create_tool__",
+              label: r.label || `用 AI 创建「${query}」`,
+              key: `ai:create:${prompt}`,
+              kind: "create_tool",
+              score,
+              statusText: reason,
+              statusKind: "ai",
+              source: "ai" as const,
+              createPrompt: prompt,
+            } satisfies ActionMatch,
+          ];
+        }
+        if (
+          (kind === "run_action" || kind === "fill_args") &&
+          r.toolId &&
+          r.actionId
+        ) {
           const tool = this.tools.find((t) => t.id === r.toolId);
           const model = r.modelId || undefined;
-          const key = `ai:${r.toolId}:${r.actionId}:${model || ""}`;
-          return {
-            toolId: r.toolId!,
-            toolName: tool?.name || r.toolId,
-            iconUrl: tool?.icon_url || null,
-            iconGlyph: tool?.icon_glyph || null,
-            actionId: r.actionId!,
-            model,
-            label: r.label,
-            key,
-            kind: "ai_suggest",
-            score: (r.confidence || 0) * 100,
-            statusText: r.reason || "AI 建议",
-            statusKind: "ai",
-            source: "ai" as const,
-          } satisfies ActionMatch;
-        });
+          const argsHint =
+            kind === "fill_args" && r.args != null
+              ? typeof r.args === "string"
+                ? r.args
+                : JSON.stringify(r.args)
+              : undefined;
+          const label =
+            kind === "fill_args" && argsHint
+              ? `${r.label}（参数提示）`
+              : r.label;
+          return [
+            {
+              toolId: r.toolId,
+              toolName: tool?.name || r.toolId,
+              iconUrl: tool?.icon_url || null,
+              iconGlyph: tool?.icon_glyph || null,
+              actionId: r.actionId,
+              model,
+              label,
+              key: `ai:${kind}:${r.toolId}:${r.actionId}:${model || ""}`,
+              kind: kind === "fill_args" ? "fill_args" : "ai_suggest",
+              score,
+              statusText: argsHint ? `${reason} · ${argsHint}` : reason,
+              statusKind: "ai",
+              source: "ai" as const,
+              argsHint,
+            } satisfies ActionMatch,
+          ];
+        }
+        return [];
+      });
       if (!this.searchFrozen) {
         const local = collectActionMatches(this.tools, query.toLowerCase(), (id) =>
           this.isToolExpanded(id)
@@ -620,9 +664,16 @@ class PanelStore {
         const base = this.actionMatchList?.filter((m) => m.source !== "ai") || local;
         this.applyActionMatches(base, {});
         this.bump();
+      } else if (this.aiSuggestions.length) {
+        // Frozen: append AI rows without resetting focus.
+        this.applyActionMatches(
+          this.actionMatchList?.filter((m) => m.source !== "ai") || null,
+          {}
+        );
+        this.bump();
       }
     } catch {
-      // Splash down / feature off — silent.
+      // Splash down / feature off / prompt missing — silent in UI.
     }
   }
 
@@ -688,6 +739,11 @@ class PanelStore {
     const q = query.trim();
     if (!q || q.length < 2) return;
     pushSearchHistory(q);
+  }
+
+  recordActionHistory(toolId: string, actionId: string, model?: string) {
+    const label = this.shortActionLabel(toolId, actionId, model);
+    pushActionHistory({ toolId, actionId, label, model });
   }
 
   clampSelectedIndex() {
@@ -916,6 +972,7 @@ class PanelStore {
   }
 
   async onAction(toolId: string, actionId: string, model?: string) {
+    if (!toolId || actionId === "__create_tool__") return;
     if (this.loading.has(toolId)) return;
     let confirmed = false;
     if (!model && this.actionNeedsConfirm(toolId, actionId, model)) {
@@ -962,6 +1019,8 @@ class PanelStore {
       const toastMsg =
         msg === "ok" || msg.length > 80 ? `已执行：${label}` : msg;
       this.showToast(toastMsg, { error: false });
+      this.recordActionHistory(toolId, actionId, model);
+      if (this.searchQuery.trim()) this.recordSearchHistory(this.searchQuery);
     } catch (err) {
       const errs = new Map(this.errors);
       errs.set(toolId, String(err));
@@ -1383,6 +1442,11 @@ class PanelStore {
       focusableActionTargets,
       collectActionMatches: (q: string) =>
         collectActionMatches(self.tools, q, (id) => self.isToolExpanded(id)),
+      loadSearchHistory,
+      pushSearchHistory,
+      pushActionHistory,
+      recordActionHistory: (toolId: string, actionId: string, model?: string) =>
+        self.recordActionHistory(toolId, actionId, model),
       visibleTools: () => self.visibleTools(),
       moveSelection: (d: number) => self.moveSelection(d),
       moveActionSelection: (d: number) => self.moveActionSelection(d),

@@ -3,16 +3,16 @@
 use super::{
     is_cancelled, SuggestionCandidate, SuggestionProvider, SuggestionProviderStatus, SuggestRequest,
 };
-use crate::core::creator::resolve_prompts_dir;
+use crate::core::creator::load_template;
 use crate::core::logging;
 use serde_json::{json, Value};
-use std::fs;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
 const DEFAULT_PORT: u16 = 11435;
 const TIMEOUT_SECS: u64 = 8;
+const PROMPT_FILE: &str = "suggestion-system.md";
 
 pub struct SplashSuggestionProvider {
     pub port: u16,
@@ -29,14 +29,9 @@ impl SplashSuggestionProvider {
         format!("http://127.0.0.1:{}/v1/chat/completions", self.port)
     }
 
-    fn load_system_prompt(&self) -> String {
-        if let Ok(dir) = resolve_prompts_dir() {
-            let path = dir.join("suggestion-system.md");
-            if let Ok(s) = fs::read_to_string(&path) {
-                return s;
-            }
-        }
-        DEFAULT_SYSTEM.to_string()
+    /// Load system prompt from `prompts/suggestion-system.md` only (no in-rs fallback).
+    pub fn load_system_prompt() -> Result<String, String> {
+        load_template(PROMPT_FILE)
     }
 
     fn parse_candidates(content: &str) -> Result<Vec<SuggestionCandidate>, String> {
@@ -135,7 +130,7 @@ impl SuggestionProvider for SplashSuggestionProvider {
         if is_cancelled(cancel) {
             return Ok(vec![]);
         }
-        let system = self.load_system_prompt();
+        let system = Self::load_system_prompt()?;
         let user = format!(
             "## Query\n{}\n\n## Catalog\n{}\n\n## Pinned / frequent\n{}\n\n## Recent\n{}\n\nReturn a JSON array only.",
             request.query,
@@ -185,13 +180,14 @@ impl SuggestionProvider for SplashSuggestionProvider {
     }
 }
 
-const DEFAULT_SYSTEM: &str = r#"You suggest Quickbar Spotlight actions. Reply with a JSON array only.
-Each item: {"kind":"run_action"|"create_tool"|"fill_args","toolId":"...","actionId":"...","modelId":null,"label":"...","reason":"...","confidence":0.0-1.0}
-Only suggest toolId/actionId that appear in the catalog. Prefer run_action over create_tool when a close match exists. Never invent tools."#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::sync::Mutex;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn parse_fenced_and_plain() {
@@ -201,5 +197,40 @@ mod tests {
         let v = SplashSuggestionProvider::parse_candidates(raw).unwrap();
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].tool_id.as_deref(), Some("system"));
+    }
+
+    #[test]
+    fn load_system_prompt_from_prompts_dir() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let ok = SplashSuggestionProvider::load_system_prompt();
+        assert!(
+            ok.is_ok(),
+            "expected prompts/suggestion-system.md via resolve: {ok:?}"
+        );
+        assert!(ok.unwrap().contains("JSON"));
+    }
+
+    #[test]
+    fn load_system_prompt_errors_when_missing() {
+        let _g = ENV_LOCK.lock().unwrap();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("qb-suggest-prompts-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        // Empty prompts dir — no suggestion-system.md
+        let prev = std::env::var("QUICKBAR_PROMPTS").ok();
+        std::env::set_var("QUICKBAR_PROMPTS", &dir);
+        let err = SplashSuggestionProvider::load_system_prompt().unwrap_err();
+        assert!(
+            err.contains("suggestion-system.md") || err.contains("missing prompt"),
+            "err={err}"
+        );
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_PROMPTS", v),
+            None => std::env::remove_var("QUICKBAR_PROMPTS"),
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

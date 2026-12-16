@@ -60,9 +60,12 @@
       onkeydown={(e) => {
         if (e.key === "Tab" && panel.ghostSuffix && !e.shiftKey) {
           e.preventDefault();
+          e.stopPropagation();
           const kind = panel.ghostKind;
           const ok = panel.acceptGhost();
-          if (ok && kind === "ai_create") onacceptghost?.();
+          if (!ok) return;
+          if (kind === "ai_create") onacceptghost?.();
+          else oninput?.(panel.searchQuery);
         }
       }}
     />

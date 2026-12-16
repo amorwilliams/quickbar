@@ -65,6 +65,10 @@ export type ActionMatch = {
   statusText?: string;
   /** Ranking source: SearchIndex vs AI SuggestionProvider. */
   source?: "index" | "ai" | "local";
+  /** create_tool: prefill create tab (do not auto-submit). */
+  createPrompt?: string;
+  /** fill_args hint when runtime cannot apply structured args. */
+  argsHint?: string;
 };
 
 export type ToolGroup = {

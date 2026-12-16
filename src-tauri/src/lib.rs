@@ -402,6 +402,7 @@ pub fn run() {
             commands::list_tools,
             commands::search_tools,
             commands::suggest_tools,
+            commands::suggest_cancel,
             commands::get_ai_suggestions,
             commands::set_ai_suggestions,
             commands::suggestion_status,

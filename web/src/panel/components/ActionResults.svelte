@@ -29,17 +29,21 @@
       type="button"
       class="result-row"
       class:selected={selectedIndex === i}
+      class:ai={hit.source === "ai"}
       role="option"
       aria-selected={selectedIndex === i}
       data-testid="action-result"
       data-tool-id={hit.toolId}
       data-action-id={hit.actionId}
+      data-kind={hit.kind || ""}
       data-model={hit.model || ""}
       onclick={() => onrun(hit)}
       onmouseenter={() => onselect(i)}
     >
-      <span class="icon" aria-hidden="true">
-        {#if hit.iconUrl}
+      <span class="icon" class:ai-ico={hit.source === "ai" || hit.kind === "create_tool"} aria-hidden="true">
+        {#if hit.kind === "create_tool"}
+          ✦
+        {:else if hit.iconUrl}
           <img src={hit.iconUrl} alt="" />
         {:else}
           {hit.iconGlyph || toolInitial({ id: hit.toolId, name: hit.toolName || hit.toolId })}
@@ -48,11 +52,11 @@
       <span class="main">
         <span class="label">{hit.label}</span>
         <span class="sub">
-          {#if hit.source === "ai" || hit.kind === "ai_suggest"}
+          {#if hit.source === "ai"}
             <span class="ai-tag" data-testid="ai-suggest-tag">AI 建议</span>
           {/if}
           {hit.toolName || hit.toolId}
-          {#if hit.statusText && (hit.source === "ai" || hit.kind === "ai_suggest")}
+          {#if hit.statusText && hit.source === "ai"}
             · {hit.statusText}
           {/if}
         </span>

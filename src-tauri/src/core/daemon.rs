@@ -22,6 +22,7 @@ use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::rotate;
 use crate::core::search::{SearchHit, SearchIndex};
 use crate::core::status::{probe_tool_status, StatusKind, ToolRuntimeStatus};
+use crate::core::suggest::SuggestGate;
 use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -49,6 +50,7 @@ pub struct Daemon {
     actions_fail: AtomicU64,
     actions_denied: AtomicU64,
     last_action_unix: Mutex<Option<u64>>,
+    suggest_gate: SuggestGate,
 }
 
 #[derive(Clone, Serialize)]
@@ -174,6 +176,7 @@ impl Daemon {
             actions_fail: AtomicU64::new(0),
             actions_denied: AtomicU64::new(0),
             last_action_unix: Mutex::new(None),
+            suggest_gate: SuggestGate::new(),
         }
     }
 
@@ -213,15 +216,18 @@ impl Daemon {
         query: &str,
     ) -> Result<Vec<crate::core::suggest::SuggestionCandidate>, String> {
         use crate::core::suggest::{
-            catalog_summary, cancel_flag, resolved_provider, validate_candidates,
+            catalog_summary, is_cancelled, resolved_provider, validate_candidates,
             SuggestionProvider, SuggestionProviderId, SuggestRequest, SplashSuggestionProvider,
+            SuggestGate,
         };
-        let prefs = Prefs::load();
-        if resolved_provider(&prefs) != SuggestionProviderId::Splash {
-            return Ok(vec![]);
-        }
         let q = query.trim();
         if q.is_empty() {
+            self.suggest_cancel();
+            return Ok(vec![]);
+        }
+        let prefs = Prefs::load();
+        if resolved_provider(&prefs) != SuggestionProviderId::Splash {
+            self.suggest_cancel();
             return Ok(vec![]);
         }
         let (tools, pinned_top) = {
@@ -243,9 +249,15 @@ impl Daemon {
                 }
             })
             .collect();
+        let catalog = catalog_summary(&tools, 24);
+        let cache_key = SuggestGate::cache_key(q, &catalog, &pinned_top, &recent);
+        if let Some(hits) = self.suggest_gate.get_cached(&cache_key) {
+            return Ok(hits);
+        }
+        let cancel = self.suggest_gate.begin();
         let req = SuggestRequest {
             query: q.to_string(),
-            catalog_summary: catalog_summary(&tools, 24),
+            catalog_summary: catalog,
             pinned_top,
             recent_actions: recent,
         };
@@ -254,9 +266,25 @@ impl Daemon {
         if !st.available {
             return Ok(vec![]);
         }
-        let cancel = cancel_flag();
-        let raw = provider.suggest(&req, &cancel)?;
-        Ok(validate_candidates(&tools, raw))
+        let raw = match provider.suggest(&req, &cancel) {
+            Ok(v) => v,
+            Err(e) => {
+                if is_cancelled(&cancel) {
+                    return Ok(vec![]);
+                }
+                return Err(e);
+            }
+        };
+        if is_cancelled(&cancel) {
+            return Ok(vec![]);
+        }
+        let hits = validate_candidates(&tools, raw);
+        self.suggest_gate.put_cached(cache_key, hits.clone());
+        Ok(hits)
+    }
+
+    pub fn suggest_cancel(&self) {
+        self.suggest_gate.cancel_current();
     }
 
     pub fn suggestion_provider_status(
