@@ -1,3 +1,6 @@
+import { cubicOut } from "svelte/easing";
+import { tweened } from "svelte/motion";
+import type { Unsubscriber } from "svelte/store";
 import { invoke, listen, installMockInvokeIfNeeded } from "../shared/tauri";
 import type { ActionMatch, Tool, ToolGroup } from "../shared/types";
 import {
@@ -28,7 +31,6 @@ import {
   HEIGHT_ANIM_MS,
   type HeightAnimItem,
   applyHeightFrame,
-  easeOutCubic,
   finishClose,
   finishOpen,
   prepareCloseFrame,
@@ -74,9 +76,11 @@ class PanelStore {
   #resizeRaf = 0;
   #resizeCalibrateTimer: ReturnType<typeof setTimeout> | null = null;
   #lastAppliedHeight = 0;
-  #heightAnimRaf = 0;
   #heightAnimGen = 0;
+  #heightAnimating = false;
   #heightAnimItems: HeightAnimItem[] = [];
+  #heightUnsub: Unsubscriber | null = null;
+  #heightProgress = tweened(0, { duration: HEIGHT_ANIM_MS, easing: cubicOut });
   #listEl: HTMLElement | null = null;
   #searchEl: HTMLInputElement | null = null;
 
@@ -123,10 +127,12 @@ class PanelStore {
 
   #cancelHeightAnim(finalize = false) {
     this.#heightAnimGen += 1;
-    if (this.#heightAnimRaf) {
-      cancelAnimationFrame(this.#heightAnimRaf);
-      this.#heightAnimRaf = 0;
+    this.#heightAnimating = false;
+    if (this.#heightUnsub) {
+      this.#heightUnsub();
+      this.#heightUnsub = null;
     }
+    void this.#heightProgress.set(0, { duration: 0 });
     if (finalize) {
       for (const it of this.#heightAnimItems) {
         if (it.to <= 0) finishClose(it.el);
@@ -154,8 +160,8 @@ class PanelStore {
   }
 
   /**
-   * rAF height animation: each frame updates body height + resize_panel so the
-   * window tracks content and never clips mid-transition.
+   * Height animation via svelte/motion tweened: each tick updates body height
+   * and resize_panel so the window tracks content (no clip / double jump).
    * Caller must #beginHeightAnim() then prepare frames before calling this.
    */
   #runHeightAnim(
@@ -177,23 +183,15 @@ class PanelStore {
       return;
     }
 
-    const t0 = performance.now();
-    const step = (now: number) => {
-      if (gen !== this.#heightAnimGen) return;
-      const p = Math.min(1, (now - t0) / durationMs);
-      const e = easeOutCubic(p);
-      for (const it of items) {
-        const h = it.from + (it.to - it.from) * e;
-        const opening = it.to > it.from;
-        const opacity = opening ? e : 1 - e;
-        applyHeightFrame(it.el, h, opacity);
+    let finished = false;
+    const complete = () => {
+      if (finished || gen !== this.#heightAnimGen) return;
+      finished = true;
+      this.#heightAnimating = false;
+      if (this.#heightUnsub) {
+        this.#heightUnsub();
+        this.#heightUnsub = null;
       }
-      this.applyPanelResize();
-      if (p < 1) {
-        this.#heightAnimRaf = requestAnimationFrame(step);
-        return;
-      }
-      this.#heightAnimRaf = 0;
       this.#heightAnimItems = [];
       for (const it of items) {
         if (it.to <= 0) finishClose(it.el);
@@ -202,7 +200,26 @@ class PanelStore {
       onDone?.();
       this.applyPanelResize();
     };
-    this.#heightAnimRaf = requestAnimationFrame(step);
+
+    this.#heightAnimating = true;
+    this.#heightUnsub = this.#heightProgress.subscribe((p) => {
+      if (gen !== this.#heightAnimGen) return;
+      for (const it of items) {
+        const h = it.from + (it.to - it.from) * p;
+        const opening = it.to > it.from;
+        applyHeightFrame(it.el, h, opening ? p : 1 - p);
+      }
+      this.applyPanelResize();
+      if (p >= 1) complete();
+    });
+
+    void this.#heightProgress.set(0, { duration: 0 }).then(() => {
+      if (gen !== this.#heightAnimGen) return;
+      return this.#heightProgress.set(1, {
+        duration: durationMs,
+        easing: cubicOut,
+      });
+    });
   }
 
   setToolExpanded(toolId: string, expanded: boolean) {
@@ -904,8 +921,8 @@ class PanelStore {
   }
 
   schedulePanelResize() {
-    // Height anim owns per-frame resize_panel; don't fight it.
-    if (this.#heightAnimRaf) return;
+    // Height anim owns per-tick resize_panel; don't fight it.
+    if (this.#heightAnimating) return;
     if (this.#resizeRaf) cancelAnimationFrame(this.#resizeRaf);
     if (this.#resizeCalibrateTimer) {
       clearTimeout(this.#resizeCalibrateTimer);
@@ -914,11 +931,11 @@ class PanelStore {
     this.#resizeRaf = requestAnimationFrame(() => {
       this.#resizeRaf = requestAnimationFrame(() => {
         this.#resizeRaf = 0;
-        if (this.#heightAnimRaf) return;
+        if (this.#heightAnimating) return;
         this.applyPanelResize();
         this.#resizeCalibrateTimer = setTimeout(() => {
           this.#resizeCalibrateTimer = null;
-          if (this.#heightAnimRaf) return;
+          if (this.#heightAnimating) return;
           const h = this.measurePanelHeight();
           if (h !== this.#lastAppliedHeight) this.applyPanelResize();
         }, 130);

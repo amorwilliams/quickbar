@@ -41,11 +41,23 @@ assert(
 );
 assert(
   store.includes("#runHeightAnim") && store.includes("HEIGHT_ANIM_MS"),
-  "store should drive rAF-synced height animation"
+  "store should drive synced height animation"
+);
+assert(
+  store.includes('from "svelte/motion"') && store.includes("tweened"),
+  "height anim should use svelte/motion tweened (no heavy anim libs)"
+);
+assert(
+  !store.includes("gsap") && !store.includes("GSAP"),
+  "must not introduce GSAP"
+);
+assert(
+  store.includes("prefersReducedMotion"),
+  "height anim should respect prefers-reduced-motion"
 );
 assert(
   store.includes("applyPanelResize") && /#runHeightAnim[\s\S]*applyPanelResize/.test(store),
-  "height anim frames should call applyPanelResize"
+  "height anim ticks should call applyPanelResize"
 );
 assert(
   existsSync(join(root, "web/src/panel/lib/heightAnim.ts")),
