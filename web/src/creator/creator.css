@@ -211,27 +211,46 @@
   background: color-mix(in srgb, var(--fg) 5%, transparent);
 }
 
-.log-pane {
+.log-pane,
+.chat-pane {
   flex: 1;
   min-height: 140px;
-  max-height: 280px;
+  max-height: 320px;
   overflow: auto;
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--fg) 4%, transparent);
-  padding: 8px 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  line-height: 1.45;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
-.log-line {
-  opacity: 0.9;
+.log-line,
+.chat-line {
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.log-line.err {
+.chat-line.assistant {
+  align-self: stretch;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
+}
+
+.chat-line.system {
+  font-size: 12px;
+  opacity: 0.72;
+  padding: 0 2px;
+}
+
+.log-line.err,
+.chat-line.err {
   color: #e57373;
+  font-size: 12px;
 }
 
 .spinner {

@@ -2,6 +2,7 @@
   import "../../creator/creator.css";
   import { onMount } from "svelte";
   import { creator } from "../../creator/store.svelte";
+  import { eventsToChatLines } from "../../creator/eventChat";
   import { panel } from "../store.svelte";
 
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
@@ -56,26 +57,10 @@
     return `Pi · ${hint}`;
   }
 
-  function eventLine(ev: { kind: string; message?: string; line?: string; name?: string; path?: string; summary?: string }) {
-    switch (ev.kind) {
-      case "status":
-        return ev.message || "";
-      case "log":
-        return ev.line || "";
-      case "tool_call":
-        return `tool ${ev.name || ""}${ev.detail ? ` ${ev.detail.slice(0, 80)}` : ""}`;
-      case "file_written":
-        return `wrote ${ev.path || ""}`;
-      case "validation":
-        return ev.ok ? "validate ok" : `validate failed`;
-      case "done":
-        return ev.summary || "done";
-      case "error":
-        return ev.message || "error";
-      default:
-        return JSON.stringify(ev);
-    }
-  }
+  const chatLines = $derived.by(() => {
+    void creator.tick;
+    return eventsToChatLines(draft?.events || []);
+  });
 </script>
 
 <div class="creator-shell" data-testid="creator-shell" data-phase={phase}>
@@ -163,10 +148,21 @@
         <span class="creator-spacer"></span>
         <button class="btn" type="button" data-testid="creator-cancel" onclick={() => creator.cancel()}>取消</button>
       </div>
-      <div class="log-pane" data-testid="creator-log">
-        {#each draft?.events || [] as ev, i (i)}
-          <div class="log-line" class:err={ev.kind === "error"}>{eventLine(ev)}</div>
-        {/each}
+      <div class="chat-pane" data-testid="creator-log">
+        {#if chatLines.length === 0}
+          <div class="chat-line system">正在连接模型…</div>
+        {:else}
+          {#each chatLines as line, i (i)}
+            <div
+              class="chat-line"
+              class:assistant={line.role === "assistant"}
+              class:system={line.role === "system"}
+              class:err={line.role === "error"}
+            >
+              {line.text}
+            </div>
+          {/each}
+        {/if}
       </div>
     {:else if phase === "result"}
       <div class="prompt-summary">{draft?.prompt}</div>

@@ -373,52 +373,151 @@ fn parse_and_emit(sink: &EventSink, stream: &str, line: &str) {
         return;
     }
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-        // Heuristic JSON event shapes from pi --mode json
-        let typ = v
-            .get("type")
-            .or_else(|| v.get("kind"))
-            .or_else(|| v.get("event"))
-            .and_then(|x| x.as_str())
-            .unwrap_or("");
-        if typ.contains("tool") || v.get("toolName").is_some() || v.get("tool_name").is_some() {
-            let name = v
-                .get("toolName")
-                .or_else(|| v.get("tool_name"))
-                .or_else(|| v.get("name"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("tool")
-                .to_string();
+        emit_pi_json_event(sink, stream, &v);
+        return;
+    }
+    // Plain text (never dump accidental JSON fragments).
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return;
+    }
+    sink(CreatorEvent::log(stream, trimmed));
+}
+
+/// Map pi `--mode json` NDJSON into chat-friendly CreatorEvents (no raw dumps).
+fn emit_pi_json_event(sink: &EventSink, stream: &str, v: &Value) {
+    let typ = v
+        .get("type")
+        .or_else(|| v.get("kind"))
+        .or_else(|| v.get("event"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    // Protocol / metering noise — never surface in the UI.
+    if matches!(
+        typ.as_str(),
+        "message_start"
+            | "message_end"
+            | "turn_begin"
+            | "turn_end"
+            | "agent_start"
+            | "agent_end"
+            | "usage"
+            | "usage_update"
+            | "ping"
+            | "heartbeat"
+    ) {
+        return;
+    }
+
+    // Assistant text streaming: keep only the delta text (UI concatenates).
+    if typ == "message_update" || typ == "assistant_message" || typ == "message.delta" {
+        if let Some(delta) = extract_assistant_delta(v) {
+            if !delta.is_empty() {
+                sink(CreatorEvent::log("assistant", delta));
+            }
+        }
+        return;
+    }
+
+    // Tool streaming: ignore arg-fragment deltas; announce start / completed path only.
+    if typ.contains("toolcall") || typ.contains("tool_call") || typ.contains("tool") {
+        let is_delta = typ.contains("delta") || typ.contains("partial");
+        if !is_delta {
+            let name = extract_tool_name(v).unwrap_or_else(|| "tool".into());
             let detail = v
                 .get("input")
                 .or_else(|| v.get("args"))
                 .map(|x| x.to_string())
                 .unwrap_or_default();
-            sink(CreatorEvent::ToolCall { name, detail });
-            // Detect write paths
-            if let Some(path) = v
-                .pointer("/input/path")
-                .or_else(|| v.pointer("/args/path"))
-                .and_then(|x| x.as_str())
-            {
-                sink(CreatorEvent::FileWritten {
-                    path: path.to_string(),
-                });
+            if !name.is_empty() {
+                sink(CreatorEvent::ToolCall { name, detail });
             }
-            return;
+        } else if typ.contains("start") {
+            if let Some(name) = extract_tool_name(v) {
+                sink(CreatorEvent::status(format!("正在调用 {name}…")));
+            }
         }
-        if let Some(msg) = v
-            .get("message")
-            .or_else(|| v.get("text"))
-            .or_else(|| v.get("content"))
-            .and_then(|x| x.as_str())
-        {
-            sink(CreatorEvent::log(stream, msg));
-            return;
+        if let Some(path) = extract_tool_path(v) {
+            sink(CreatorEvent::FileWritten { path });
         }
-        sink(CreatorEvent::log(stream, trimmed));
         return;
     }
-    sink(CreatorEvent::log(stream, trimmed));
+
+    if typ == "error" || typ == "agent_error" {
+        let msg = v
+            .get("message")
+            .or_else(|| v.get("error"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("pi error");
+        sink(CreatorEvent::error(msg));
+        return;
+    }
+
+    // Human-readable string fields only — never the whole JSON object.
+    if let Some(msg) = v
+        .get("message")
+        .or_else(|| v.get("text"))
+        .or_else(|| v.get("content"))
+        .or_else(|| v.get("summary"))
+        .and_then(|x| x.as_str())
+    {
+        let msg = msg.trim();
+        if !msg.is_empty() {
+            sink(CreatorEvent::log(stream, msg));
+        }
+        return;
+    }
+    // Unknown JSON shape: drop (UI stays chat-clean).
+}
+
+fn extract_assistant_delta(v: &Value) -> Option<String> {
+    if let Some(ame) = v.get("assistantMessageEvent") {
+        let ame_type = ame
+            .get("type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ame_type.contains("delta") || ame_type == "text" || ame_type.is_empty() {
+            if let Some(d) = ame
+                .get("delta")
+                .or_else(|| ame.get("content"))
+                .or_else(|| ame.get("text"))
+                .and_then(|x| x.as_str())
+            {
+                return Some(d.to_string());
+            }
+        }
+        // Non-text assistant events (thinking markers, etc.) — skip.
+        return None;
+    }
+    v.get("delta")
+        .or_else(|| v.pointer("/message/delta"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+}
+
+fn extract_tool_name(v: &Value) -> Option<String> {
+    v.get("toolName")
+        .or_else(|| v.get("tool_name"))
+        .or_else(|| v.get("name"))
+        .or_else(|| v.pointer("/toolCall/name"))
+        .or_else(|| v.pointer("/tool_call/name"))
+        .or_else(|| v.pointer("/delta/name"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_tool_path(v: &Value) -> Option<String> {
+    v.pointer("/input/path")
+        .or_else(|| v.pointer("/args/path"))
+        .or_else(|| v.pointer("/toolCall/input/path"))
+        .or_else(|| v.pointer("/delta/input/path"))
+        .or_else(|| v.pointer("/partial/path"))
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn emit_written_files(sink: &EventSink, dir: &Path) {
@@ -574,5 +673,45 @@ mod tests {
             provider: "deepseek".into(),
             model: "deepseek-flash".into(),
         }));
+    }
+
+    fn collect_parse(line: &str) -> Vec<CreatorEvent> {
+        let out = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let out_c = out.clone();
+        let sink: EventSink = Arc::new(move |ev| {
+            out_c.lock().unwrap().push(ev);
+        });
+        parse_and_emit(&sink, "stdout", line);
+        let cloned = out.lock().unwrap().clone();
+        cloned
+    }
+
+    #[test]
+    fn parse_message_update_keeps_text_delta_only() {
+        let line = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"打开"},"message":{"role":"assistant","content":[]},"usage":{"input":0}}"#;
+        let evs = collect_parse(line);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(
+            evs[0],
+            CreatorEvent::Log {
+                stream: "assistant".into(),
+                line: "打开".into()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_toolcall_delta_does_not_dump_raw_json() {
+        let line = r#"{"type":"toolcall_delta","delta":{"arguments":":"},"usage":{"cost":0}}"#;
+        let evs = collect_parse(line);
+        assert!(evs.is_empty(), "arg deltas must be silent, got {evs:?}");
+    }
+
+    #[test]
+    fn parse_unknown_json_is_dropped() {
+        let line = r#"{"type":"usage_update","usage":{"totalTokens":0}}"#;
+        assert!(collect_parse(line).is_empty());
+        let line2 = r#"{"type":"mystery","foo":1}"#;
+        assert!(collect_parse(line2).is_empty());
     }
 }

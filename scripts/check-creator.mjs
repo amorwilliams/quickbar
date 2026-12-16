@@ -51,6 +51,14 @@ assert(
   "create pane uses intrinsic height + ResizeObserver (no 640 cap)"
 );
 assert(
+  read("web/src/creator/eventChat.ts").includes("eventsToChatLines") &&
+    read("web/src/panel/components/CreateTab.svelte").includes("eventsToChatLines") &&
+    read("web/src/creator/creator.css").includes(".chat-pane") &&
+    read("src-tauri/src/core/creator/pi.rs").includes("emit_pi_json_event") &&
+    read("src-tauri/src/core/creator/pi.rs").includes("parse_message_update_keeps_text_delta_only"),
+  "creator running view is chat-like (no raw pi JSON dumps)"
+);
+assert(
   read("src-tauri/src/core/creator/pi.rs").includes("SuggestionTarget::Pi") &&
     read("src-tauri/src/core/creator/pi.rs").includes("splash_stopped") &&
     read("src-tauri/src/core/creator/pi.rs").includes(
