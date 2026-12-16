@@ -115,12 +115,15 @@ class SettingsStore {
   managedTools: ManagedToolRow[] = $state([]);
   managedToolsBusy = $state(false);
   editingToolId: string | null = $state(null);
+  editingToolName = $state("");
   editName = $state("");
   editGroup = $state("");
   editIcon = $state("");
   editDescription = $state("");
   editKeywords = $state("");
   editAliases = $state("");
+  editError = $state("");
+  deletingTool: ManagedToolRow | null = $state(null);
 
   depSplash = $state("检测中…");
   depBrew = $state("检测中…");
@@ -345,6 +348,8 @@ class SettingsStore {
   beginEditTool(tool: ManagedToolRow) {
     if (!tool.editable) return;
     this.editingToolId = tool.id;
+    this.editingToolName = tool.name || tool.id;
+    this.editError = "";
     this.editName = tool.name || "";
     this.editGroup = tool.group || "";
     this.editIcon = tool.icon || tool.iconGlyph || "";
@@ -355,6 +360,8 @@ class SettingsStore {
 
   cancelEditTool() {
     this.editingToolId = null;
+    this.editingToolName = "";
+    this.editError = "";
   }
 
   async saveEditTool() {
@@ -362,7 +369,7 @@ class SettingsStore {
     if (!id) return;
     const name = this.editName.trim();
     if (!name) {
-      this.setStatus("名称不能为空", true);
+      this.editError = "名称不能为空";
       return;
     }
     const split = (s: string) =>
@@ -371,6 +378,7 @@ class SettingsStore {
         .map((x) => x.trim())
         .filter(Boolean);
     this.managedToolsBusy = true;
+    this.editError = "";
     try {
       await invoke("update_tool_metadata", {
         id,
@@ -382,24 +390,32 @@ class SettingsStore {
         aliases: split(this.editAliases),
       });
       this.editingToolId = null;
+      this.editingToolName = "";
       await this.refreshManagedTools();
       this.setStatus(`已保存 ${id}`);
     } catch (err) {
-      this.setStatus(`保存失败：${err}`, true);
+      this.editError = `保存失败：${err}`;
     }
     this.managedToolsBusy = false;
   }
 
-  async deleteManagedTool(tool: ManagedToolRow) {
+  beginDeleteTool(tool: ManagedToolRow) {
     if (!tool.editable) return;
-    const ok = window.confirm(
-      `确定删除工具「${tool.name}」(${tool.id})？\n会先备份到 .quickbar-backup，内置工具不可删除。`
-    );
-    if (!ok) return;
+    this.deletingTool = tool;
+  }
+
+  cancelDeleteTool() {
+    this.deletingTool = null;
+  }
+
+  async confirmDeleteTool() {
+    const tool = this.deletingTool;
+    if (!tool?.editable) return;
     this.managedToolsBusy = true;
     try {
       await invoke("uninstall_user_tool", { id: tool.id });
-      if (this.editingToolId === tool.id) this.editingToolId = null;
+      if (this.editingToolId === tool.id) this.cancelEditTool();
+      this.deletingTool = null;
       await this.refreshManagedTools();
       this.setStatus(`已删除 ${tool.id}（已备份）`);
     } catch (err) {

@@ -152,8 +152,8 @@
   .action-results {
     flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
-    padding: 4px 8px 4px;
+    overflow-y: scroll;
+    padding: 4px 2px 6px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -168,7 +168,7 @@
     color: var(--text);
     text-align: left;
     border-radius: 10px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     cursor: pointer;
     font: inherit;
   }

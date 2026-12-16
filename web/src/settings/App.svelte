@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import BrandMark from "../shared/icons/BrandMark.svelte";
   import Icon from "../shared/icons/Icon.svelte";
   import type { IconName } from "../shared/icons/paths";
@@ -15,8 +15,30 @@
     { id: "maintain", label: "维护", icon: "wrench" },
   ];
 
+  let editNameInput = $state<HTMLInputElement | null>(null);
+
   onMount(() => {
     void settings.boot();
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      if (settings.deletingTool) {
+        settings.cancelDeleteTool();
+        ev.preventDefault();
+      } else if (settings.editingToolId) {
+        settings.cancelEditTool();
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  $effect(() => {
+    if (!settings.editingToolId) return;
+    void tick().then(() => {
+      editNameInput?.focus();
+      editNameInput?.select();
+    });
   });
 
   async function pickModels() {
@@ -522,42 +544,10 @@
                       data-testid="btn-delete-tool"
                       disabled={!tool.editable || settings.managedToolsBusy}
                       title={tool.editable ? "删除并备份" : "内置工具不可删除"}
-                      onclick={() => settings.deleteManagedTool(tool)}
+                      onclick={() => settings.beginDeleteTool(tool)}
                     >删除</button>
                   </div>
                 </div>
-                {#if settings.editingToolId === tool.id}
-                  <div class="tool-edit-form" data-testid="tool-edit-form">
-                    <label>名称
-                      <input data-testid="edit-tool-name" bind:value={settings.editName} />
-                    </label>
-                    <label>分组
-                      <input data-testid="edit-tool-group" bind:value={settings.editGroup} placeholder="可选" />
-                    </label>
-                    <label>图标
-                      <input data-testid="edit-tool-icon" bind:value={settings.editIcon} placeholder="emoji 或 icon.svg" />
-                    </label>
-                    <label class="span2">描述
-                      <input data-testid="edit-tool-description" bind:value={settings.editDescription} placeholder="可选" />
-                    </label>
-                    <label class="span2">关键词（逗号分隔）
-                      <input data-testid="edit-tool-keywords" bind:value={settings.editKeywords} />
-                    </label>
-                    <label class="span2">别名（逗号分隔）
-                      <input data-testid="edit-tool-aliases" bind:value={settings.editAliases} />
-                    </label>
-                    <div class="tool-edit-actions span2">
-                      <button
-                        class="btn primary"
-                        type="button"
-                        data-testid="btn-save-tool"
-                        disabled={settings.managedToolsBusy}
-                        onclick={() => settings.saveEditTool()}
-                      >保存</button>
-                      <button class="btn" type="button" data-testid="btn-cancel-edit-tool" onclick={() => settings.cancelEditTool()}>取消</button>
-                    </div>
-                  </div>
-                {/if}
               </li>
             {/each}
           </ul>
@@ -840,6 +830,124 @@
   {/if}
 </main>
 
+{#if settings.editingToolId}
+  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <div
+    class="modal-backdrop"
+    data-testid="tool-edit-backdrop"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) settings.cancelEditTool();
+    }}
+  >
+    <div
+      class="modal-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tool-edit-title"
+      data-testid="tool-edit-modal"
+      tabindex="-1"
+    >
+      <header class="modal-head">
+        <h3 id="tool-edit-title">编辑工具 · {settings.editingToolId}</h3>
+        <button
+          class="btn ghost"
+          type="button"
+          data-testid="btn-close-edit-tool"
+          aria-label="关闭"
+          onclick={() => settings.cancelEditTool()}
+        >×</button>
+      </header>
+      <div class="modal-body tool-edit-form" data-testid="tool-edit-form">
+        <label>名称
+          <input
+            bind:this={editNameInput}
+            data-testid="edit-tool-name"
+            bind:value={settings.editName}
+          />
+        </label>
+        <label>分组
+          <input data-testid="edit-tool-group" bind:value={settings.editGroup} placeholder="可选" />
+        </label>
+        <label>图标
+          <input data-testid="edit-tool-icon" bind:value={settings.editIcon} placeholder="emoji 或 icon.svg" />
+        </label>
+        <label class="span2">描述
+          <input data-testid="edit-tool-description" bind:value={settings.editDescription} placeholder="可选" />
+        </label>
+        <label class="span2">关键词（逗号分隔）
+          <input data-testid="edit-tool-keywords" bind:value={settings.editKeywords} />
+        </label>
+        <label class="span2">别名（逗号分隔）
+          <input data-testid="edit-tool-aliases" bind:value={settings.editAliases} />
+        </label>
+        {#if settings.editError}
+          <p class="modal-error span2" data-testid="tool-edit-error" role="alert">{settings.editError}</p>
+        {/if}
+      </div>
+      <footer class="modal-foot">
+        <button
+          class="btn primary"
+          type="button"
+          data-testid="btn-save-tool"
+          disabled={settings.managedToolsBusy}
+          onclick={() => settings.saveEditTool()}
+        >保存</button>
+        <button
+          class="btn"
+          type="button"
+          data-testid="btn-cancel-edit-tool"
+          onclick={() => settings.cancelEditTool()}
+        >取消</button>
+      </footer>
+    </div>
+  </div>
+{/if}
+
+{#if settings.deletingTool}
+  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+  <div
+    class="modal-backdrop"
+    data-testid="tool-delete-backdrop"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) settings.cancelDeleteTool();
+    }}
+  >
+    <div
+      class="modal-panel modal-panel-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tool-delete-title"
+      data-testid="tool-delete-modal"
+      tabindex="-1"
+    >
+      <header class="modal-head">
+        <h3 id="tool-delete-title">删除工具</h3>
+      </header>
+      <div class="modal-body">
+        <p data-testid="tool-delete-message">
+          确定删除工具「{settings.deletingTool.name}」({settings.deletingTool.id})？会先备份到
+          .quickbar-backup，内置工具不可删除。
+        </p>
+      </div>
+      <footer class="modal-foot">
+        <button
+          class="btn danger"
+          type="button"
+          data-testid="btn-confirm-delete-tool"
+          disabled={settings.managedToolsBusy}
+          onclick={() => settings.confirmDeleteTool()}
+        >删除并备份</button>
+        <button
+          class="btn"
+          type="button"
+          data-testid="btn-cancel-delete-tool"
+          onclick={() => settings.cancelDeleteTool()}
+        >取消</button>
+      </footer>
+    </div>
+  </div>
+{/if}
+
 <style>
   :global(body.settings-body) {
     display: flex;
@@ -1028,8 +1136,7 @@
   }
   .settings-main {
     flex: 1;
-    overflow: auto;
-    scrollbar-gutter: stable;
+    overflow-y: scroll;
     padding: 12px 16px 16px;
     display: flex;
     flex-direction: column;
@@ -1319,10 +1426,69 @@
   .btn.danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 12%, transparent);
   }
-  .tool-edit-form {
-    margin-top: 8px;
-    padding-top: 8px;
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    background: color-mix(in srgb, #000 46%, transparent);
+  }
+  .modal-panel {
+    width: min(440px, 100%);
+    max-height: min(78vh, 640px);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .modal-panel-sm {
+    width: min(380px, 100%);
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .modal-head h3 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .modal-body {
+    padding: 12px 14px;
+    overflow-y: scroll;
+    min-height: 0;
+  }
+  .modal-body p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text);
+  }
+  .modal-foot {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    padding: 10px 14px;
     border-top: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .modal-error {
+    margin: 0;
+    font-size: 11px;
+    color: var(--danger);
+  }
+  .tool-edit-form {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
@@ -1335,7 +1501,7 @@
     color: var(--muted);
   }
   .tool-edit-form input {
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--text);
@@ -1345,9 +1511,5 @@
   }
   .tool-edit-form .span2 {
     grid-column: 1 / -1;
-  }
-  .tool-edit-actions {
-    display: flex;
-    gap: 6px;
   }
 </style>

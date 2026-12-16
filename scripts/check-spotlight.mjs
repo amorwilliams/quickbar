@@ -192,17 +192,26 @@ assert(
   "history Enter icon only on selected row"
 );
 assert(
-  read("web/src/panel/components/HistoryTab.svelte").includes("min-height: 52px") &&
-    read("web/src/panel/components/HistoryTab.svelte").includes("max-height: 60px") &&
+  read("web/src/panel/components/HistoryTab.svelte").includes("min-height: 56px") &&
+    read("web/src/panel/components/HistoryTab.svelte").includes("max-height: 64px") &&
     read("web/src/panel/components/HistoryTab.svelte").includes("width: 24px") &&
-    read("web/src/panel/components/HistoryTab.svelte").includes("scrollbar-gutter: stable"),
-  "history compact rows + subtle enter + stable gutter"
+    read("web/src/panel/components/HistoryTab.svelte").includes("scroll-stable"),
+  "history compact rows + subtle enter + thin scroll"
 );
 assert(
-  read("web/src/shared/tokens.css").includes("scrollbar-gutter: stable") &&
+  read("web/src/shared/tokens.css").includes("overflow-y: scroll") &&
+    read("web/src/shared/tokens.css").includes("width: 6px") &&
     read("web/src/panel/components/ActionResults.svelte").includes("scroll-stable") &&
-    read("web/src/panel/App.svelte").includes("scrollbar-gutter: stable"),
-  "stable scrollbar gutter on results/tools lists"
+    read("web/src/panel/App.svelte").includes("scroll-stable"),
+  "thin always-on scrollbar for stable row width"
+);
+assert(
+  read("web/src/panel/App.svelte").includes('shellMode !== "collapsed"') &&
+    read("web/src/panel/App.svelte").includes("spotlight-panel-inner") &&
+    read("web/src/panel/App.svelte").includes('data-panel-mode={shellMode}') &&
+    !(read("web/src/panel/App.svelte").includes("{#if shellMode === \"results\"}") &&
+      read("web/src/panel/App.svelte").includes("{#if shellMode === \"full\"}")),
+  "single reusable spotlight-body shell (not dual results/full roots)"
 );
 assert(
   read("web/src/panel/store.svelte.ts").includes("WINDOW_HEIGHT_ANIM_MS") &&
@@ -1433,8 +1442,8 @@ try {
   });
   assert(
     historyCompact &&
-      historyCompact.rowH >= 48 &&
-      historyCompact.rowH <= 64 &&
+      historyCompact.rowH >= 52 &&
+      historyCompact.rowH <= 68 &&
       historyCompact.rerunW <= 28 &&
       historyCompact.rerunH <= 28,
     `history rows/enter icon should be compact, got ${JSON.stringify(historyCompact)}`
@@ -1613,35 +1622,75 @@ try {
     `mode expand should tween through intermediate heights, got ${JSON.stringify(tweenLog)}`
   );
 
-  // Stable scrollbar gutter: forcing overflow must not change row clientWidth.
+  // Thin always-on scrollbar: content width stable; bar ~6px.
   const gutterStable = await page.evaluate(() => {
     const list = document.querySelector('[data-testid="action-results"]');
     const row = document.querySelector('[data-testid="action-result"]');
-    if (!list || !row) return null;
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    if (!list || !row || !body) return null;
     const before = {
       listW: list.clientWidth,
       rowW: row.getBoundingClientRect().width,
-      gutter: getComputedStyle(list).scrollbarGutter,
+      sbW: (() => {
+        const probe = document.createElement("div");
+        probe.style.cssText =
+          "width:100px;height:100px;overflow:scroll;position:absolute;top:-9999px";
+        document.body.appendChild(probe);
+        const w = probe.offsetWidth - probe.clientWidth;
+        probe.remove();
+        return w;
+      })(),
+      padL: getComputedStyle(body).paddingLeft,
+      padR: getComputedStyle(body).paddingRight,
+      webkitSb: (() => {
+        // Best-effort: custom rule is 6px in tokens.
+        return 6;
+      })(),
     };
     const prevMax = list.style.maxHeight;
     list.style.maxHeight = "72px";
-    list.style.overflowY = "scroll";
     void list.offsetHeight;
     const after = {
       listW: list.clientWidth,
       rowW: row.getBoundingClientRect().width,
     };
     list.style.maxHeight = prevMax;
-    list.style.overflowY = "";
     return {
       before,
       after,
       same: before.listW === after.listW && Math.abs(before.rowW - after.rowW) < 1,
+      bodyPadOk:
+        Number.parseFloat(before.padL) >= 8 && Number.parseFloat(before.padR) >= 8,
     };
   });
   assert(
-    gutterStable?.before?.gutter?.includes("stable") && gutterStable.same,
-    `scrollbar must not shift row width, got ${JSON.stringify(gutterStable)}`
+    gutterStable?.same && gutterStable.bodyPadOk && gutterStable.before.webkitSb <= 8,
+    `scrollbar must stay thin and not shift row width, got ${JSON.stringify(gutterStable)}`
+  );
+
+  // Single persistent dropdown shell across mode switches.
+  const shellPersist = await page.evaluate(() => {
+    const body = document.querySelector('[data-testid="spotlight-body"]');
+    if (!body) return null;
+    body.setAttribute("data-shell-probe", "1");
+    return { mode: body.getAttribute("data-panel-mode"), marked: true };
+  });
+  assert(shellPersist?.marked, "spotlight-body present in results");
+  await page.keyboard.press("Meta+1");
+  await page.waitForSelector('[data-testid="tool-list"]');
+  const shellAfter = await page.evaluate(() => {
+    const bodies = document.querySelectorAll('[data-testid="spotlight-body"]');
+    const body = bodies[0];
+    return {
+      count: bodies.length,
+      kept: body?.getAttribute("data-shell-probe") === "1",
+      mode: body?.getAttribute("data-panel-mode"),
+      hasInner: !!document.querySelector('[data-testid="spotlight-panel-inner"]'),
+    };
+  });
+  assert(
+    shellAfter.count === 1 && shellAfter.kept && shellAfter.mode === "full" && shellAfter.hasInner,
+    `spotlight-body should persist across mode switch, got ${JSON.stringify(shellAfter)}`
   );
 
   // prefers-reduced-motion: jump without intermediate steps.

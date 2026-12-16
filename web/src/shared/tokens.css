@@ -162,16 +162,24 @@
 }
 
 *::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 /**
- * Vertical scroll regions: reserve gutter so rows don't reflow when the
- * scrollbar appears/disappears (WebKit classic + Firefox).
+ * Vertical scroll regions: always reserve a thin 6px bar so rows don't
+ * reflow when content becomes scrollable (avoids wide scrollbar-gutter).
  */
 .scroll-stable {
-  scrollbar-gutter: stable;
+  overflow-y: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.scroll-stable::-webkit-scrollbar {
+  width: 6px;
+}
+.scroll-stable::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 *::-webkit-scrollbar-track {

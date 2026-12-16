@@ -34,9 +34,23 @@ assert(store.includes("get_tools_dirs"), "store missing get_tools_dirs");
 assert(store.includes("open_user_tools_dir") || app.includes("open_user_tools_dir"), "open_user_tools_dir missing");
 assert(app.includes('data-testid="tool-manage-list"'), "settings tools manage list missing");
 assert(app.includes('data-testid="btn-edit-tool"') && app.includes('data-testid="btn-delete-tool"'), "edit/delete tool buttons");
-assert(app.includes('data-testid="tool-edit-form"') && app.includes('data-testid="btn-save-tool"'), "tool edit form");
+assert(
+  app.includes('data-testid="tool-edit-modal"') &&
+    app.includes('role="dialog"') &&
+    app.includes('data-testid="tool-edit-form"') &&
+    app.includes('data-testid="btn-save-tool"'),
+  "tool edit modal dialog"
+);
+assert(
+  !app.includes("{#if settings.editingToolId === tool.id}"),
+  "tool edit form must not be inline in list rows"
+);
 assert(store.includes("refreshManagedTools") && store.includes("update_tool_metadata"), "store manages tool metadata");
-assert(store.includes("uninstall_user_tool") && store.includes(".quickbar-backup"), "store uninstall + backup confirm");
+assert(
+  store.includes("uninstall_user_tool") && store.includes("beginDeleteTool") && store.includes("confirmDeleteTool"),
+  "store uninstall + delete modal"
+);
+assert(app.includes(".quickbar-backup") && app.includes('data-testid="tool-delete-modal"'), "delete modal backup copy");
 assert(
   readFileSync(join(root, "src-tauri/permissions/quickbar.toml"), "utf8").includes(
     "allow-manage-user-tools"
@@ -373,7 +387,13 @@ async function domCheck() {
   assert(user?.source === "home" && user.editDisabled === false && user.deleteDisabled === false, "user editable");
 
   await page.click('[data-tool-id="demo-home"] [data-testid="btn-edit-tool"]');
-  await page.waitForSelector('[data-testid="tool-edit-form"]');
+  await page.waitForSelector('[data-testid="tool-edit-modal"]');
+  assert(
+    (await page.locator('[data-testid="tool-manage-row"] [data-testid="tool-edit-form"]').count()) === 0,
+    "edit form must not render inline inside list rows"
+  );
+  const dialogRole = await page.getAttribute('[data-testid="tool-edit-modal"]', "role");
+  assert(dialogRole === "dialog", `edit modal role=dialog, got ${dialogRole}`);
   await page.fill('[data-testid="edit-tool-name"]', "演示改名");
   await page.fill('[data-testid="edit-tool-group"]', "效率");
   await page.fill('[data-testid="edit-tool-keywords"]', "kw1, kw2");
@@ -388,25 +408,22 @@ async function domCheck() {
       metaArgs.keywords.includes("kw1"),
     `update_tool_metadata invoke args, got ${JSON.stringify(metaArgs)}`
   );
+  await page.waitForFunction(() => !document.querySelector('[data-testid="tool-edit-modal"]'));
 
-  await page.evaluate(() => {
-    window.__QB_CONFIRM__ = [];
-    window.confirm = (msg) => {
-      window.__QB_CONFIRM__.push(String(msg || ""));
-      return true;
-    };
-  });
+  // Esc / cancel close
+  await page.click('[data-tool-id="demo-home"] [data-testid="btn-edit-tool"]');
+  await page.waitForSelector('[data-testid="tool-edit-modal"]');
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="tool-edit-modal"]'));
+
   await page.click('[data-tool-id="demo-home"] [data-testid="btn-delete-tool"]');
+  await page.waitForSelector('[data-testid="tool-delete-modal"]');
+  const deleteMsg = await page.textContent('[data-testid="tool-delete-message"]');
+  assert(deleteMsg && deleteMsg.includes(".quickbar-backup"), `delete modal mentions backup, got ${deleteMsg}`);
+  await page.click('[data-testid="btn-confirm-delete-tool"]');
   await page.waitForFunction(() => !!window.__QB_UNINSTALL__);
-  const uninstall = await page.evaluate(() => ({
-    args: window.__QB_UNINSTALL__,
-    confirm: window.__QB_CONFIRM__,
-  }));
-  assert(
-    uninstall.args?.id === "demo-home" &&
-      uninstall.confirm?.[0]?.includes(".quickbar-backup"),
-    `uninstall_user_tool after confirm, got ${JSON.stringify(uninstall)}`
-  );
+  const uninstall = await page.evaluate(() => window.__QB_UNINSTALL__);
+  assert(uninstall?.id === "demo-home", `uninstall_user_tool after modal confirm, got ${JSON.stringify(uninstall)}`);
 
   await page.click('[data-testid="tab-maintain"]');
   await page.click('[data-testid="btn-open-audit"]');

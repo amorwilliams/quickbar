@@ -169,7 +169,7 @@
   {:else if filtered.length === 0}
     <p class="empty" data-testid="history-empty">暂无执行记录 · 在「工具」里跑一次动作后再来</p>
   {:else}
-    <ul class="history-list" data-testid="history-list" bind:this={listEl}>
+    <ul class="history-list scroll-stable" data-testid="history-list" bind:this={listEl}>
       {#each filtered as row, i}
         <li
           class="history-row"
@@ -226,12 +226,13 @@
     gap: 8px;
     min-height: 0;
     flex: 1;
-    padding: 0 4px 8px;
+    padding: 0 2px 8px;
   }
   .history-toolbar {
     display: flex;
     gap: 6px;
     align-items: center;
+    padding: 0 2px;
   }
   .history-search {
     flex: 1;
@@ -247,9 +248,8 @@
   .history-list {
     list-style: none;
     margin: 0;
-    padding: 0;
-    overflow: auto;
-    scrollbar-gutter: stable;
+    padding: 0 2px 0 0;
+    overflow-y: scroll;
     min-height: 0;
     flex: 1;
     display: flex;
@@ -263,9 +263,9 @@
     border-radius: 11px;
     border: 1px solid transparent;
     background: color-mix(in srgb, var(--surface) 88%, transparent);
-    padding-right: 6px;
-    min-height: 52px;
-    max-height: 60px;
+    padding-right: 8px;
+    min-height: 56px;
+    max-height: 64px;
   }
   .history-row.selected {
     border-color: var(--accent-border, var(--accent));
@@ -280,7 +280,7 @@
     background: transparent;
     border: 0;
     color: inherit;
-    padding: 8px 10px;
+    padding: 8px 12px;
     cursor: pointer;
     min-width: 0;
   }
