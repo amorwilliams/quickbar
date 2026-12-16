@@ -61,11 +61,17 @@ pub(crate) async fn get_ai_suggestions(
 
 #[tauri::command]
 pub(crate) async fn set_ai_suggestions(
+    app: AppHandle,
     state: State<'_, Arc<AppState>>,
     provider: String,
 ) -> Result<String, String> {
     let daemon = state.daemon.clone();
-    blocking(move || daemon.set_ai_suggestions(&provider)).await
+    let stored = blocking(move || daemon.set_ai_suggestions(&provider)).await?;
+    let _ = app.emit(
+        "ai-suggestions-changed",
+        serde_json::json!({ "provider": stored }),
+    );
+    Ok(stored)
 }
 
 #[tauri::command]

@@ -1,4 +1,9 @@
 import { invoke, listen } from "../shared/tauri";
+import {
+  clearCreatorPromptDraft,
+  loadCreatorPromptDraft,
+  saveCreatorPromptDraft,
+} from "./promptDraft";
 
 export type DraftPhase =
   | "idle"
@@ -92,6 +97,8 @@ class CreatorStore {
   error = $state<string | null>(null);
   activeFile = $state(0);
   confirmInstall = $state(false);
+  #listening = false;
+  #saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   get provider(): ProviderStatus | null {
     const list = this.bootstrap?.providers || [];
@@ -110,19 +117,48 @@ class CreatorStore {
     this.tick++;
   }
 
+  /** Restore local draft without clobbering in-memory prompt the user already typed. */
+  restorePromptDraft() {
+    if (this.prompt.trim()) return;
+    const draft = loadCreatorPromptDraft();
+    if (draft) this.prompt = draft;
+  }
+
+  scheduleSavePrompt() {
+    if (this.#saveTimer) clearTimeout(this.#saveTimer);
+    this.#saveTimer = setTimeout(() => {
+      this.#saveTimer = null;
+      saveCreatorPromptDraft(this.prompt);
+    }, 200);
+  }
+
+  /** Explicit set (e.g. AI create CTA) — overwrite and persist immediately. */
+  setPrompt(value: string) {
+    this.prompt = value;
+    saveCreatorPromptDraft(value);
+    this.bump();
+  }
+
   async boot() {
+    this.restorePromptDraft();
     try {
       const b = (await invoke("get_creator_bootstrap")) as Bootstrap;
       this.bootstrap = b;
       if (b.draft && b.draft.phase !== "discarded") {
         this.draft = b.draft;
-        this.prompt = b.draft.prompt || this.prompt;
+        // Prefer local draft; only fill from server draft when prompt is still empty.
+        if (!this.prompt.trim() && b.draft.prompt) {
+          this.prompt = b.draft.prompt;
+          saveCreatorPromptDraft(this.prompt);
+        }
       }
       this.bump();
     } catch (e) {
       this.error = String(e);
       this.bump();
     }
+    if (this.#listening) return;
+    this.#listening = true;
     await listen("creator-event", () => {
       void this.refreshDraft();
     });
@@ -132,13 +168,16 @@ class CreatorStore {
     await listen("tools-changed", () => {
       void this.refreshBootstrap();
     });
+    await listen("ai-suggestions-changed", () => {
+      void this.refreshBootstrap();
+    });
   }
 
   async refreshBootstrap() {
     try {
       const b = (await invoke("get_creator_bootstrap")) as Bootstrap;
       this.bootstrap = b;
-      if (b.draft) this.draft = b.draft;
+      if (b.draft && b.draft.phase !== "discarded") this.draft = b.draft;
       this.bump();
     } catch {
       /* ignore */
@@ -293,6 +332,7 @@ class CreatorStore {
   resetForAnother() {
     this.draft = null;
     this.prompt = "";
+    clearCreatorPromptDraft();
     this.error = null;
     this.confirmInstall = false;
     this.activeFile = 0;

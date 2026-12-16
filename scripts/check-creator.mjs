@@ -39,6 +39,20 @@ assert(
   "create tab pill shows selected model, not Splash-only ready"
 );
 assert(
+  read("web/src/creator/promptDraft.ts").includes("quickbar.creatorPromptDraft") &&
+    read("web/src/creator/store.svelte.ts").includes("scheduleSavePrompt") &&
+    read("web/src/panel/components/CreateTab.svelte").includes("scheduleSavePrompt"),
+  "creator prompt draft persistence wired"
+);
+assert(
+  read("src-tauri/src/core/creator/pi.rs").includes("SuggestionTarget::Pi") &&
+    read("src-tauri/src/core/creator/pi.rs").includes("splash_stopped") &&
+    read("src-tauri/src/core/creator/pi.rs").includes(
+      "status_available_for_pi_deepseek_without_splash"
+    ),
+  "pi cloud models skip splash_stopped"
+);
+assert(
   read("src-tauri/src/lib.rs").includes("open_creator_window") ||
     read("src-tauri/src/commands/windows.rs").includes("open_creator_window"),
   "lib open_creator"
@@ -123,7 +137,8 @@ await page.addInitScript(() => {
     event: { listen: async () => () => {} },
   };
   const mode = new URLSearchParams(location.search).get("mode") || "input";
-  window.__QUICKBAR_STATE__ = { mode, tested: mode === "ready" ? false : false };
+  const ai = new URLSearchParams(location.search).get("ai") || "splash";
+  window.__QUICKBAR_STATE__ = { mode, tested: mode === "ready" ? false : false, ai };
   window.__QUICKBAR_MOCK_INVOKE__ = async (cmd) => {
     const st = window.__QUICKBAR_STATE__;
     const readyDraft = () => ({
@@ -184,6 +199,25 @@ await page.addInitScript(() => {
       ];
     }
     if (cmd === "get_creator_bootstrap") {
+      if (st.ai === "pi:deepseek/deepseek-flash" || st.ai === "deepseek") {
+        return {
+          providers: [
+            {
+              id: "pi",
+              displayName: "Pi",
+              available: true,
+              model: "deepseek/deepseek-flash",
+              modelLabel: "DeepSeek/deepseek-flash",
+              hints: [],
+            },
+          ],
+          defaultProvider: "pi",
+          draft: st.mode === "input" ? null : readyDraft(),
+          examplePrompts: ["示例清理缓存", "示例二维码"],
+          defaultTimeoutSecs: 180,
+          creatorShortcutDefault: "CommandOrControl+Shift+K",
+        };
+      }
       return {
         providers: [
           {
@@ -248,6 +282,20 @@ assert(
 await page.waitForSelector('[data-testid="creator-prompt"]');
 await page.waitForSelector('[data-testid="provider-pill"]');
 await page.waitForSelector('[data-testid="example-chips"]');
+
+// Draft persistence: type → debounce save → reload restores (does not clobber if already typed).
+await page.fill('[data-testid="creator-prompt"]', "草稿 hello 工具");
+await page.waitForFunction(
+  () => localStorage.getItem("quickbar.creatorPromptDraft") === "草稿 hello 工具",
+  { timeout: 2000 }
+);
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForSelector('[data-testid="creator-prompt"]');
+assert(
+  (await page.locator('[data-testid="creator-prompt"]').inputValue()) === "草稿 hello 工具",
+  "creator prompt draft restores after reload"
+);
+
 await page.fill('[data-testid="creator-prompt"]', "做一个 hello 工具");
 await page.click('[data-testid="creator-generate"]');
 await page.waitForFunction(() => {
@@ -255,6 +303,18 @@ await page.waitForFunction(() => {
   return el && el.getAttribute("data-phase") === "running";
 });
 assert(await page.locator('[data-testid="creator-log"]').count(), "log pane while running");
+
+// pi:deepseek path: available + no Splash 未运行 (splash_running=false implied by mock).
+await page.goto(`http://127.0.0.1:${port}/creator.html?mode=input&ai=pi:deepseek/deepseek-flash`, {
+  waitUntil: "networkidle",
+});
+await page.waitForSelector('[data-testid="provider-pill"]');
+const deepseekPill = await page.locator('[data-testid="provider-pill"]').innerText();
+assert(
+  deepseekPill.includes("DeepSeek") && !deepseekPill.includes("Splash"),
+  `deepseek pill ok without Splash hint, got ${deepseekPill}`
+);
+assert((await page.locator('[data-testid="provider-hints"]').count()) === 0, "no splash hints for deepseek");
 
 await gotoMode("fail");
 await page.waitForSelector('[data-testid="validate-box"]');

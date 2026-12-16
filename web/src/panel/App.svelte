@@ -121,7 +121,7 @@
         panel.schedulePanelResize();
       });
     } else if (tab === "create") {
-      void creator.boot();
+      void creator.boot().then(() => creator.refreshBootstrap());
       queueMicrotask(() => void creator.fitHeight());
     } else {
       panel.schedulePanelResize();
@@ -130,8 +130,17 @@
 
   function goCreateWithQuery(q?: string) {
     const query = (q ?? panel.searchQuery).trim();
-    if (query) creator.prompt = query;
+    if (query) creator.setPrompt(query);
     enterFull("create");
+  }
+
+  /** Prefill create from search only when prompt is empty — never clobber a draft on tab switch. */
+  function maybePrefillCreateFromSearch() {
+    // CreateTab unmount must not leave us thinking there is no draft (bind:value used to clear).
+    creator.restorePromptDraft();
+    const q = panel.searchQuery.trim();
+    if (!q || creator.prompt.trim()) return;
+    creator.setPrompt(q);
   }
 
   function onSearchInput(value: string) {
@@ -264,9 +273,7 @@
         ev.preventDefault();
         const tab: TabId =
           ev.key === "1" ? "tools" : ev.key === "2" ? "create" : "history";
-        if (tab === "create" && panel.searchQuery.trim()) {
-          creator.prompt = panel.searchQuery.trim();
-        }
+        if (tab === "create") maybePrefillCreateFromSearch();
         enterFull(tab);
         return;
       }
@@ -354,9 +361,7 @@
             ? "history"
             : "tools";
       pendingFullTab = tab;
-      if (tab === "create" && panel.searchQuery.trim()) {
-        creator.prompt = panel.searchQuery.trim();
-      }
+      if (tab === "create") maybePrefillCreateFromSearch();
       enterFull(tab);
       queueMicrotask(() => {
         pendingFullTab = null;
@@ -434,7 +439,7 @@
           class:active={activeTab === "create"}
           data-testid="tab-create"
           onclick={() => {
-            if (panel.searchQuery.trim()) creator.prompt = panel.searchQuery.trim();
+            maybePrefillCreateFromSearch();
             setTab("create");
           }}
         >

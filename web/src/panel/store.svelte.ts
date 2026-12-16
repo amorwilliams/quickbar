@@ -1384,7 +1384,7 @@ class PanelStore {
 
   async openCreatorWithQuery(query: string) {
     const { creator } = await import("../creator/store.svelte");
-    if (query.trim()) creator.prompt = query.trim();
+    if (query.trim()) creator.setPrompt(query.trim());
     await this.openCreator();
   }
 

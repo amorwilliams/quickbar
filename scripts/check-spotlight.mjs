@@ -45,6 +45,22 @@ assert(read("web/src/panel/lib/searchHistory.ts").includes("pushActionHistory"),
 assert(read("web/src/panel/store.svelte.ts").includes("create_tool"), "create_tool mapping");
 assert(read("web/src/panel/store.svelte.ts").includes("fill_args"), "fill_args mapping");
 assert(read("web/src/panel/store.svelte.ts").includes("suggest_cancel"), "suggest_cancel on clear");
+assert(
+  read("web/src/creator/promptDraft.ts").includes("quickbar.creatorPromptDraft") &&
+    read("web/src/creator/store.svelte.ts").includes("scheduleSavePrompt") &&
+    read("web/src/creator/store.svelte.ts").includes("restorePromptDraft") &&
+    read("web/src/creator/store.svelte.ts").includes("setPrompt") &&
+    read("web/src/creator/store.svelte.ts").includes("ai-suggestions-changed"),
+  "creator prompt draft LS + restore + prefs refresh"
+);
+assert(
+  read("src-tauri/src/commands/tools.rs").includes("ai-suggestions-changed"),
+  "set_ai_suggestions emits ai-suggestions-changed"
+);
+assert(
+  read("src-tauri/src/core/creator/pi.rs").includes("status_available_for_pi_deepseek_without_splash"),
+  "rust asserts pi:deepseek available without splash"
+);
 assert(read("src-tauri/src/core/suggest/splash.rs").includes("suggestion-system.md"), "prompt file");
 assert(!read("src-tauri/src/core/suggest/splash.rs").includes("DEFAULT_SYSTEM"), "no DEFAULT_SYSTEM");
 assert(read("src-tauri/src/core/suggest/gate.rs").includes("SuggestGate"), "SuggestGate");
@@ -286,11 +302,24 @@ try {
         });
       }
       if (cmd === "suggest_cancel") return null;
-      if (cmd === "get_ai_suggestions") return "splash";
+      if (cmd === "get_ai_suggestions")
+        return window.__QUICKBAR_AI_SUGGESTIONS__ || "splash";
+      if (cmd === "set_ai_suggestions") {
+        const next = String(args?.provider || "off");
+        window.__QUICKBAR_AI_SUGGESTIONS__ = next;
+        queueMicrotask(() => window.__QUICKBAR_EMIT__?.("ai-suggestions-changed", { provider: next }));
+        return next;
+      }
       if (cmd === "list_suggestion_models") {
         return [
           { id: "off", label: "关闭", kind: "off", available: true },
           { id: "splash", label: "本地 Splash（默认）", kind: "splash", available: true },
+          {
+            id: "pi:deepseek/deepseek-flash",
+            label: "DeepSeek / deepseek-flash",
+            kind: "pi",
+            available: true,
+          },
         ];
       }
       if (cmd === "suggestion_status")
@@ -301,15 +330,54 @@ try {
         return { preference: "dark", preferenceId: "dark", resolved: "dark" };
       if (cmd === "get_spotlight_opacity") return 93;
       if (cmd === "set_spotlight_opacity") return Number(args?.percent) || 93;
-      if (cmd === "get_creator_bootstrap")
+      if (cmd === "get_creator_bootstrap") {
+        const ai = window.__QUICKBAR_AI_SUGGESTIONS__ || "splash";
+        if (typeof ai === "string" && ai.startsWith("pi:")) {
+          const model = ai.slice(3);
+          const [provider] = model.split("/");
+          const label =
+            provider === "deepseek" ? `DeepSeek/${model.split("/")[1] || model}` : model;
+          return {
+            providers: [
+              {
+                id: "pi",
+                displayName: "Pi",
+                available: true,
+                model,
+                modelLabel: label,
+                hints: [],
+              },
+            ],
+            defaultProvider: "pi",
+            draft: null,
+            examplePrompts: [],
+            defaultTimeoutSecs: 180,
+            creatorShortcutDefault: "CommandOrControl+Shift+K",
+          };
+        }
+        // splash / off path: Splash stopped → splash_stopped hint (pi models must not hit this).
         return {
-          providers: [{ id: "pi", displayName: "Pi", available: false, hints: [] }],
+          providers: [
+            {
+              id: "pi",
+              displayName: "Pi",
+              available: false,
+              hints: [
+                {
+                  code: "splash_stopped",
+                  message: "Splash 未运行。请在面板启动一个模型后再生成",
+                  action: "start_splash",
+                },
+              ],
+            },
+          ],
           defaultProvider: "pi",
           draft: null,
           examplePrompts: [],
           defaultTimeoutSecs: 180,
           creatorShortcutDefault: "CommandOrControl+Shift+K",
         };
+      }
       if (cmd === "get_creator_providers") return [];
       if (cmd === "get_creator_draft") return null;
       if (cmd === "get_audit_tail") {
@@ -720,6 +788,97 @@ try {
   // CreateTab may use contenteditable or bound store — check creator store via DOM text
   const createText = await page.locator('[data-testid="create-pane"]').innerText();
   assert(createText.includes("清理") || promptVal.includes("清理"), "create prefills query");
+  // Explicit AI create CTA must overwrite + persist draft (not keep a stale local draft).
+  await page.waitForFunction(
+    () => localStorage.getItem("quickbar.creatorPromptDraft")?.includes("清理"),
+    { timeout: 2000 }
+  );
+  assert(
+    (await page.evaluate(() => localStorage.getItem("quickbar.creatorPromptDraft") || "")).includes(
+      "清理"
+    ),
+    "AI create query persisted to creatorPromptDraft"
+  );
+
+  // --- Creator prompt draft survives hide / tab switch ---
+  await page.fill('[data-testid="creator-prompt"]', "草稿：清理 Xcode DerivedData");
+  await page.waitForFunction(
+    () => localStorage.getItem("quickbar.creatorPromptDraft") === "草稿：清理 Xcode DerivedData",
+    { timeout: 2000 }
+  );
+  await page.click('[data-testid="tab-tools"]');
+  await page.waitForSelector('[data-testid="tool-list"]');
+  await page.click('[data-testid="tab-create"]');
+  await page.waitForSelector('[data-testid="creator-prompt"]');
+  assert(
+    (await page.locator('[data-testid="creator-prompt"]').inputValue()) ===
+      "草稿：清理 Xcode DerivedData",
+    "create tab keeps draft after tab switch"
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  // spotlight-shown clears search only — must not wipe creator draft.
+  await page.evaluate(() => window.__QUICKBAR_EMIT__?.("spotlight-shown"));
+  await page.click('[data-testid="tab-create"]').catch(() => {});
+  // collapsed has no tabs — open via ⌘2
+  await page.keyboard.press("Meta+2");
+  await page.waitForSelector('[data-testid="creator-prompt"]');
+  assert(
+    (await page.locator('[data-testid="creator-prompt"]').inputValue()) ===
+      "草稿：清理 Xcode DerivedData",
+    "draft survives spotlight hide/shown + reopen create"
+  );
+
+  // Reload restores draft from localStorage.
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="panel-shell"]');
+  await page.keyboard.press("Meta+2");
+  await page.waitForSelector('[data-testid="creator-prompt"]');
+  assert(
+    (await page.locator('[data-testid="creator-prompt"]').inputValue()) ===
+      "草稿：清理 Xcode DerivedData",
+    "draft restores after reload"
+  );
+
+  // Explicit AI create overwrites prior draft.
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-mode") ===
+      "collapsed"
+  );
+  await page.fill('[data-testid="search-input"]', "覆盖草稿的新需求");
+  await page.waitForSelector('[data-testid="ai-create-cta"]');
+  await page.click('[data-testid="ai-create-cta"]');
+  await page.waitForSelector('[data-testid="creator-prompt"]');
+  const overwritten = await page.locator('[data-testid="creator-prompt"]').inputValue();
+  assert(overwritten.includes("覆盖草稿"), `AI create overwrites draft, got ${overwritten}`);
+  assert(!overwritten.includes("Xcode"), "old draft not kept after explicit AI create");
+
+  // --- pi:deepseek + Splash stopped → no Splash 未运行 hint ---
+  await page.evaluate(async () => {
+    window.__QUICKBAR_AI_SUGGESTIONS__ = "pi:deepseek/deepseek-flash";
+    await window.__QUICKBAR_MOCK_INVOKE__("set_ai_suggestions", {
+      provider: "pi:deepseek/deepseek-flash",
+    });
+  });
+  await page.waitForFunction(() => {
+    const pill = document.querySelector('[data-testid="provider-pill"]');
+    return pill && !pill.textContent.includes("Splash 未运行") && pill.textContent.includes("DeepSeek");
+  }, { timeout: 3000 });
+  const pillDeepseek = await page.locator('[data-testid="provider-pill"]').innerText();
+  assert(
+    !pillDeepseek.includes("Splash 未运行") && !pillDeepseek.includes("Splash"),
+    `pi:deepseek pill must not show Splash hint, got ${pillDeepseek}`
+  );
+  assert(
+    (await page.locator('[data-testid="provider-hints"]').count()) === 0,
+    "no provider-hints row for available deepseek"
+  );
 
   // --- Esc layers: full → collapsed ---
   await page.keyboard.press("Escape");

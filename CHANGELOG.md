@@ -17,6 +17,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **三 Tab**：工具（迁移原面板：搜索/收藏/分组/动作键盘/折叠）· 创建（合并原独立 creator 窗口，`CmdOrCtrl+Shift+K` 直达）· 历史（选中行才显示 ↵ 重跑；↑/↓ 自动滚入视口）。
 - **键盘滚动**：动作结果 / 工具列表 / 历史在 ↑/↓ 选中时把当前行滚入列表可视区（`scrollIntoView({block:"nearest"})`）。
 - **创建 CTA**：工具搜索无匹配时「✦ 用 AI 创建「query」」跳转创建 tab 并预填。
+- **创建草稿**：创建 prompt 本地 debounce 持久化（`quickbar.creatorPromptDraft`），隐藏/重启/切 tab 可恢复；显式 AI 创建预填可覆盖；选 `pi:*` 模型时创建状态不再因 Splash 停止显示「Splash 未运行」。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 

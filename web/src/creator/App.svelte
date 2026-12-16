@@ -97,13 +97,17 @@
         class="creator-textarea"
         data-testid="creator-prompt"
         placeholder="帮我做一个清理 Xcode 缓存的工具，先显示占用再确认清理"
-        bind:value={creator.prompt}
+        value={creator.prompt}
+        oninput={(e) => {
+          creator.prompt = e.currentTarget.value;
+          creator.scheduleSavePrompt();
+        }}
       ></textarea>
 
       {#if creator.bootstrap?.examplePrompts?.length}
         <div class="chips" data-testid="example-chips">
           {#each creator.bootstrap.examplePrompts as ex}
-            <button class="chip" type="button" onclick={() => { creator.prompt = ex; textareaEl?.focus(); }}>{ex.slice(0, 28)}…</button>
+            <button class="chip" type="button" onclick={() => { creator.setPrompt(ex); textareaEl?.focus(); }}>{ex.slice(0, 28)}…</button>
           {/each}
         </div>
       {/if}
