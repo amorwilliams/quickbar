@@ -19,6 +19,7 @@ Spotlight 成为 Quickbar 第一公民，取代旧托盘贴边面板：
 - **创建 CTA**：工具搜索无匹配时「✦ 用 AI 创建「query」」跳转创建 tab 并预填。
 - **创建草稿**：创建 prompt 本地 debounce 持久化（`quickbar.creatorPromptDraft`），隐藏/重启/切 tab 可恢复；显式 AI 创建预填可覆盖；选 `pi:*` 模型时创建状态不再因 Splash 停止显示「Splash 未运行」。
 - **高度跟随内容**：创建/历史/结果用真实内容高度测窗（去掉过小 640 上限）；`ResizeObserver` 在异步历史/AI 行到达后自动 `resize_panel`；未到屏高 70% 前尽量不出现提前滚动条。
+- **呼出不闪**：隐藏时 `spotlight-hidden` 重置为 collapsed 并缩到胶囊高度；显示前 `spotlight-prepare-show` → 前端 opacity 0 后再 `reveal_spotlight`（80ms 兜底）；初始窗口高度 72 而非 420。
 - **清理**：移除旧 panel 贴边定位与独立 creator 窗口；settings / wizard 仍独立。
 - **CLI 薄壳**不变；版本号与文档同步至 0.4.0。
 

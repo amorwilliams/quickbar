@@ -109,6 +109,22 @@ class PanelStore {
     this.tick++;
   }
 
+  /** Clear search/AI/results so the next show starts from a clean collapsed capsule. */
+  resetSpotlightSession() {
+    this.searchQuery = "";
+    this.actionMatchList = null;
+    this.actionMatchIndex = 0;
+    this.aiSuggestions = [];
+    this.ghostSuffix = "";
+    this.ghostKind = null;
+    this.selectedIndex = 0;
+    this.selectedActionIndex = 0;
+    this.searchFrozen = false;
+    this.#lastAppliedHeight = 0;
+    invoke("suggest_cancel").catch(() => {});
+    this.bump();
+  }
+
   bindElements(listEl: HTMLElement | null, searchEl: HTMLInputElement | null) {
     this.#listEl = listEl;
     this.#searchEl = searchEl;

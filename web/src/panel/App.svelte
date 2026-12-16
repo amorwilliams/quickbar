@@ -23,9 +23,10 @@
   let resultsFocus = $state(0);
   let pendingFullTab: TabId | null = null;
   /** Enter/exit chrome animation — only on window show/hide, not mode switches. */
-  let shellPhase = $state<"idle" | "enter" | "exit">("idle");
+  let shellPhase = $state<"idle" | "preparing" | "enter" | "exit">("idle");
   let enterGen = $state(0);
   let exitTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealing = false;
 
   function prefersReducedMotion(): boolean {
     return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
@@ -241,13 +242,52 @@
   }
 
   function clearQueryToCollapsed() {
-    panel.searchQuery = "";
-    panel.actionMatchList = null;
-    panel.actionMatchIndex = 0;
+    panel.resetSpotlightSession();
     const el = document.getElementById("search-input") as HTMLInputElement | null;
     if (el) el.value = "";
-    panel.bump();
     enterCollapsed();
+  }
+
+  /** Full reset used on hide / prepare-show — no stale expanded chrome on next reveal. */
+  function resetSpotlightChrome(opts?: { preparing?: boolean }) {
+    if (exitTimer) {
+      clearTimeout(exitTimer);
+      exitTimer = null;
+    }
+    panel.resetSpotlightSession();
+    const el = document.getElementById("search-input") as HTMLInputElement | null;
+    if (el) el.value = "";
+    activeTab = "tools";
+    resultsFocus = 0;
+    shellMode = "collapsed";
+    panel.spotlightMode = "collapsed";
+    shellPhase = opts?.preparing ? "preparing" : "idle";
+    document
+      .querySelectorAll(
+        '[data-testid="tool-list"], [data-testid="action-results"], [data-testid="history-list"], .tab-pane'
+      )
+      .forEach((node) => {
+        try {
+          (node as HTMLElement).scrollTop = 0;
+        } catch {
+          /* ignore */
+        }
+      });
+    // While hidden / preparing, pin native height to the collapsed capsule.
+    void invoke("resize_panel", { height: 72 }).catch(() => {});
+    panel.schedulePanelResize();
+  }
+
+  function requestRevealSpotlight() {
+    if (revealing) return;
+    revealing = true;
+    void invoke("reveal_spotlight")
+      .catch(() => {
+        /* headless / native timeout still reveals */
+      })
+      .finally(() => {
+        revealing = false;
+      });
   }
 
   $effect(() => {
@@ -397,11 +437,21 @@
       });
     }).then((u) => unsubs.push(u));
 
+    void listen("spotlight-hidden", () => {
+      resetSpotlightChrome();
+    }).then((u) => unsubs.push(u));
+    void listen("spotlight-prepare-show", () => {
+      // Still hidden: collapsed + opacity 0, then ask native to show.
+      resetSpotlightChrome({ preparing: true });
+      requestRevealSpotlight();
+    }).then((u) => unsubs.push(u));
     void listen("spotlight-shown", () => {
       playSpotlightEnter();
       queueMicrotask(() => {
         if (pendingFullTab) return;
-        clearQueryToCollapsed();
+        // Prepare already collapsed; keep capsule clean if shown without a tab.
+        if (shellMode !== "collapsed") clearQueryToCollapsed();
+        else panel.focusSearch();
       });
     }).then((u) => unsubs.push(u));
     void listen("panel-shown", () => {
@@ -423,10 +473,12 @@
   class="spotlight-shell panel-shell"
   class:is-entering={shellPhase === "enter"}
   class:is-exiting={shellPhase === "exit"}
+  class:is-preparing={shellPhase === "preparing"}
   data-testid="panel-shell"
   data-tab={activeTab}
   data-mode={shellMode}
   data-enter-gen={enterGen}
+  data-shell-phase={shellPhase}
 >
   <SearchBar
     oninput={onSearchInput}
@@ -556,6 +608,12 @@
   .panel-shell[data-mode="collapsed"] {
     /* Capsule-only: no leftover blank band under the search field. */
     justify-content: flex-start;
+  }
+  .panel-shell.is-preparing {
+    /* First painted frame after reveal matches pop keyframe 0% — no opaque stale chrome. */
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+    pointer-events: none;
   }
   .panel-shell.is-entering {
     animation: spotlight-pop 260ms cubic-bezier(0.22, 1.45, 0.36, 1) both;

@@ -7,10 +7,14 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State};
 
 #[tauri::command]
 pub(crate) async fn hide_panel(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("spotlight") {
-        let _ = win.hide();
-    }
+    crate::hide_spotlight(&app);
     Ok(())
+}
+
+/// Frontend finished reset after `spotlight-prepare-show` — show the window.
+#[tauri::command]
+pub(crate) async fn reveal_spotlight(app: AppHandle) -> Result<(), String> {
+    crate::reveal_spotlight_impl(&app, None)
 }
 
 #[derive(Debug, Clone, Serialize)]

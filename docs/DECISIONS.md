@@ -24,6 +24,7 @@
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
 - **呼出 Q 弹**：每次窗口显示（`spotlight-shown` / 首次加载）对壳做 opacity + scale overshoot（~260ms）；内部 collapsed/results/full 切换不重播；隐藏可短淡出；`prefers-reduced-motion` 关闭。
+- **呼出防闪**：所有隐藏路径 `hide_spotlight` → `spotlight-hidden` + 隐藏态缩到胶囊高度；打开时先 `spotlight-prepare-show`（仍隐藏）让前端重置 collapsed/`is-preparing`（opacity 0），再 `reveal_spotlight` show+focus（80ms 超时兜底）；避免先 show 再清上次展开内容/420 高度的首帧闪烁。
 - **纯 CSS 近实色半透明表面（已弃用原生毛玻璃）**：不做 `NSVisualEffectView` / Liquid Glass / `window-vibrancy`；窗口外圈全透明；胶囊/body 由 CSS `--spotlight-opacity` 驱动（偏好 `spotlight_opacity` 55–100%，默认 93；设置外观滑块即时保存并经 `spotlight-opacity-changed` 同步）；保留轻微通透、文字可读；**无外阴影**（避免窗口矩形裁切出直角暗框）。
 - **AI 模型（联想与创建）**：`ai_suggestions` 存 `off` / `splash` / `pi:<provider>/<model>`；`SuggestionProvider::list_models` 聚合（Splash HTTP 默认项 + `pi --list-models`）；联想用 `pi --print`；创建工具的 `PiProvider` 读取同一偏好——`pi:*` 只要求 pi 可用并传 `--provider/--model`，`off`/`splash` 仍走本地 Splash；不读 models.json 解析 apiKey；联想失败不阻塞搜索；`set_ai_suggestions` 发 `ai-suggestions-changed`，创建 tab 重新拉 bootstrap，避免仍显示「Splash 未运行」。
 - **创建 prompt 草稿**：未提交的输入 debounce 写入 `localStorage` 键 `quickbar.creatorPromptDraft`；Spotlight 隐藏 / 刷新 / 切 tab 后恢复；`spotlight-shown` 清空搜索不清草稿；从「用 AI 创建」显式带入可覆盖并立即保存；手动删空即存空。

@@ -91,10 +91,22 @@ pub(crate) struct ShortcutRuntime {
     pub creator_status: GlobalShortcutStatus,
 }
 
+/// Handshake so the first visible Spotlight frame is collapsed + enter-ready (no flash).
+pub(crate) struct SpotlightGate {
+    pub gen: u64,
+    pub revealed_gen: u64,
+    pub pending_tab: Option<String>,
+}
+
 pub(crate) struct AppState {
     pub daemon: Arc<Daemon>,
     pub shortcut: Mutex<ShortcutRuntime>,
+    pub spotlight_gate: Mutex<SpotlightGate>,
 }
+
+/// Search-capsule-only height used while hidden / on prepare-show.
+pub(crate) const SPOTLIGHT_WIDTH: f64 = 680.0;
+pub(crate) const SPOTLIGHT_COLLAPSED_H: f64 = 72.0;
 
 pub(crate) fn shortcut_display(accel: Option<&str>) -> String {
     match accel {
@@ -138,26 +150,52 @@ pub(crate) fn toggle_spotlight(app: &AppHandle) {
     show_spotlight(app, None);
 }
 
+/// Hide Spotlight on every path: emit `spotlight-hidden`, hide, then collapse geometry while hidden.
+pub(crate) fn hide_spotlight(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("spotlight") else {
+        return;
+    };
+    let _ = app.emit("spotlight-hidden", ());
+    let _ = win.hide();
+    apply_spotlight_collapsed_frame(app, &win);
+    if let Some(state) = app.try_state::<Arc<AppState>>() {
+        let mut g = state.spotlight_gate.lock();
+        g.gen = g.gen.wrapping_add(1);
+        g.pending_tab = None;
+    }
+}
+
+/// Force clear + collapsed size + cursor-monitor placement (safe while hidden).
+pub(crate) fn apply_spotlight_collapsed_frame(app: &AppHandle, win: &WebviewWindow) {
+    use tauri::{LogicalSize, Size};
+    let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
+    let _ = win.set_size(Size::Logical(LogicalSize::new(
+        SPOTLIGHT_WIDTH,
+        SPOTLIGHT_COLLAPSED_H,
+    )));
+    center_spotlight_on_cursor_monitor(app, win);
+}
+
 /// Show Spotlight centered on the cursor's monitor. Optional tab: `tools` | `create` | `history`.
+/// While hidden: collapsed frame + `spotlight-prepare-show`; frontend calls `reveal_spotlight`
+/// (80ms native timeout fallback) so the first visible frame is not a stale expanded shell.
 pub(crate) fn show_spotlight(app: &AppHandle, tab: Option<&str>) {
     let Some(win) = app.get_webview_window("spotlight") else {
         return;
     };
     let visible = win.is_visible().unwrap_or(false);
     if visible && tab.is_none() {
-        let _ = win.hide();
+        hide_spotlight(app);
         return;
     }
-    center_spotlight_on_cursor_monitor(app, &win);
-    let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
-    let _ = win.show();
-    let _ = win.set_focus();
-    let _ = app.emit("spotlight-shown", ());
-    // Compat for older frontend listeners.
-    let _ = app.emit("panel-shown", ());
-    if let Some(tab) = tab {
-        let _ = app.emit("spotlight-open-tab", tab);
+    if visible {
+        let _ = win.set_focus();
+        if let Some(tab) = tab {
+            let _ = app.emit("spotlight-open-tab", tab);
+        }
+        return;
     }
+    begin_spotlight_prepare(app, &win, tab);
 }
 
 /// Open Spotlight on a specific tab (does not toggle closed).
@@ -165,13 +203,70 @@ pub(crate) fn open_spotlight_tab(app: &AppHandle, tab: &str) {
     let Some(win) = app.get_webview_window("spotlight") else {
         return;
     };
-    center_spotlight_on_cursor_monitor(app, &win);
+    if win.is_visible().unwrap_or(false) {
+        let _ = win.set_focus();
+        let _ = app.emit("spotlight-open-tab", tab);
+        return;
+    }
+    begin_spotlight_prepare(app, &win, Some(tab));
+}
+
+fn begin_spotlight_prepare(app: &AppHandle, win: &WebviewWindow, tab: Option<&str>) {
+    apply_spotlight_collapsed_frame(app, win);
+    let gen = if let Some(state) = app.try_state::<Arc<AppState>>() {
+        let mut g = state.spotlight_gate.lock();
+        g.gen = g.gen.wrapping_add(1);
+        g.revealed_gen = 0;
+        g.pending_tab = tab.map(|s| s.to_string());
+        g.gen
+    } else {
+        1
+    };
+    let _ = app.emit(
+        "spotlight-prepare-show",
+        serde_json::json!({ "generation": gen }),
+    );
+    let app_c = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = reveal_spotlight_impl(&app_c, Some(gen));
+    });
+}
+
+/// Show + focus + emit shown events. `expect_gen` skips stale prepare timeouts.
+pub(crate) fn reveal_spotlight_impl(
+    app: &AppHandle,
+    expect_gen: Option<u64>,
+) -> Result<(), String> {
+    let pending_tab = if let Some(state) = app.try_state::<Arc<AppState>>() {
+        let mut g = state.spotlight_gate.lock();
+        if let Some(eg) = expect_gen {
+            if eg != g.gen {
+                return Ok(());
+            }
+        }
+        if g.gen != 0 && g.revealed_gen == g.gen {
+            return Ok(());
+        }
+        g.revealed_gen = g.gen;
+        g.pending_tab.take()
+    } else {
+        None
+    };
+
+    let Some(win) = app.get_webview_window("spotlight") else {
+        return Err("spotlight window missing".into());
+    };
     let _ = win.set_background_color(Some(WINDOW_BG_CLEAR));
     let _ = win.show();
     let _ = win.set_focus();
     let _ = app.emit("spotlight-shown", ());
+    // Compat for older frontend listeners.
     let _ = app.emit("panel-shown", ());
-    let _ = app.emit("spotlight-open-tab", tab);
+    if let Some(tab) = pending_tab {
+        let _ = app.emit("spotlight-open-tab", tab);
+    }
+    Ok(())
 }
 
 /// Monitor under the cursor, else current / primary.
@@ -199,6 +294,20 @@ pub(crate) fn spotlight_monitor_for(
         })
         .or_else(|| win.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+#[cfg(test)]
+mod spotlight_lifecycle_tests {
+    use super::{SPOTLIGHT_COLLAPSED_H, SPOTLIGHT_WIDTH};
+
+    #[test]
+    fn collapsed_frame_is_capsule_sized_not_expanded() {
+        assert_eq!(SPOTLIGHT_WIDTH, 680.0);
+        assert_eq!(SPOTLIGHT_COLLAPSED_H, 72.0);
+        // Historical flash: tauri.conf used height 420 as the first frame.
+        assert!(SPOTLIGHT_COLLAPSED_H < 120.0);
+        assert!(SPOTLIGHT_COLLAPSED_H < 420.0);
+    }
 }
 
 /// Initial open: horizontally centered, top near the upper third (macOS Spotlight rest pose).
@@ -349,6 +458,11 @@ pub fn run() {
                 error: None,
             },
         }),
+        spotlight_gate: Mutex::new(SpotlightGate {
+            gen: 0,
+            revealed_gen: 0,
+            pending_tab: None,
+        }),
     });
 
     let daemon_for_setup = daemon.clone();
@@ -414,6 +528,7 @@ pub fn run() {
             commands::usage_stats,
             commands::clear_usage_stats,
             commands::hide_panel,
+            commands::reveal_spotlight,
             commands::resize_panel,
             commands::open_spotlight_tab,
             commands::get_autostart,
@@ -568,11 +683,11 @@ pub fn run() {
             apply_windows_background(app.handle(), initial_bg);
 
             if let Some(spotlight) = app.get_webview_window("spotlight") {
-                let win = spotlight.clone();
+                let app_for_blur = app.handle().clone();
                 spotlight.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
                         // Blur hides UI; creator jobs keep running in the daemon.
-                        let _ = win.hide();
+                        hide_spotlight(&app_for_blur);
                     }
                 });
             }

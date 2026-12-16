@@ -57,8 +57,8 @@ commands.allow = ["hide_panel"]
 
 [[permission]]
 identifier = "allow-resize-panel"
-description = "Allows resizing the Spotlight window height to fit content"
-commands.allow = ["resize_panel", "open_spotlight_tab"]
+description = "Allows resizing the Spotlight window height to fit content, opening tabs, and revealing after prepare-show"
+commands.allow = ["resize_panel", "open_spotlight_tab", "reveal_spotlight"]
 
 [[permission]]
 identifier = "allow-autostart"

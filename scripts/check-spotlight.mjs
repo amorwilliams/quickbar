@@ -49,6 +49,22 @@ assert(
   "spotlight observes content + history triggers resize"
 );
 assert(read("web/src/panel/App.svelte").includes('listen("spotlight-shown"'), "enter tied to spotlight-shown");
+assert(
+  read("web/src/panel/App.svelte").includes('listen("spotlight-hidden"') &&
+    read("web/src/panel/App.svelte").includes('listen("spotlight-prepare-show"') &&
+    read("web/src/panel/App.svelte").includes("reveal_spotlight") &&
+    read("web/src/panel/App.svelte").includes("is-preparing") &&
+    read("web/src/panel/store.svelte.ts").includes("resetSpotlightSession"),
+  "hide/prepare/reveal handshake + preparing frame"
+);
+assert(
+  read("src-tauri/src/lib.rs").includes("spotlight-prepare-show") &&
+    read("src-tauri/src/lib.rs").includes("reveal_spotlight_impl") &&
+    read("src-tauri/src/lib.rs").includes("hide_spotlight") &&
+    read("src-tauri/src/commands/panel.rs").includes("reveal_spotlight") &&
+    read("src-tauri/tauri.conf.json").includes('"height": 72'),
+  "native prepare/reveal + collapsed initial height 72"
+);
 assert(read("web/src/panel/App.svelte").includes("prefers-reduced-motion"), "respect reduced motion");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
@@ -407,7 +423,17 @@ try {
         return rows;
       }
       if (cmd === "run_tool_action") return { ok: true };
-      if (cmd === "hide_panel") return null;
+      if (cmd === "hide_panel") {
+        queueMicrotask(() => window.__QUICKBAR_EMIT__?.("spotlight-hidden"));
+        return null;
+      }
+      if (cmd === "reveal_spotlight") {
+        queueMicrotask(() => {
+          window.__QUICKBAR_EMIT__?.("spotlight-shown");
+          window.__QUICKBAR_EMIT__?.("panel-shown");
+        });
+        return null;
+      }
       if (cmd === "resize_panel") {
         const h = Number(args?.height) || 0;
         // Simulate top-anchored native resize (y stays fixed across calls).
@@ -467,6 +493,59 @@ try {
       shell.classList.contains("is-entering")
     );
   });
+
+  // --- hide resets expanded chrome; prepare-show asks reveal_spotlight ---
+  await page.fill('[data-testid="search-input"]', "旧搜索不要闪");
+  await page.waitForSelector('[data-testid="action-results"]');
+  assert(
+    (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "results",
+    "results before hide reset"
+  );
+  await page.evaluate(() => window.__QUICKBAR_EMIT__?.("spotlight-hidden"));
+  await page.waitForFunction(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const input = document.querySelector('[data-testid="search-input"]');
+    return (
+      shell?.getAttribute("data-mode") === "collapsed" &&
+      !(input && "value" in input && String(input.value || "").trim())
+    );
+  });
+  const resizeAfterHide = await page.evaluate(() =>
+    (window.__QUICKBAR_INVOKES__ || [])
+      .filter((i) => i.cmd === "resize_panel")
+      .map((i) => Number(i.args?.height) || 0)
+  );
+  assert(
+    resizeAfterHide.some((h) => h > 0 && h <= 80),
+    `hide should resize toward collapsed height, got ${JSON.stringify(resizeAfterHide.slice(-5))}`
+  );
+  const revealBefore = await page.evaluate(
+    () => (window.__QUICKBAR_INVOKES__ || []).filter((i) => i.cmd === "reveal_spotlight").length
+  );
+  await page.evaluate(() =>
+    window.__QUICKBAR_EMIT__?.("spotlight-prepare-show", { generation: 1 })
+  );
+  await page.waitForFunction((n) => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const reveals = (window.__QUICKBAR_INVOKES__ || []).filter(
+      (i) => i.cmd === "reveal_spotlight"
+    ).length;
+    return (
+      reveals > n &&
+      shell &&
+      (shell.classList.contains("is-preparing") ||
+        shell.classList.contains("is-entering") ||
+        shell.getAttribute("data-mode") === "collapsed")
+    );
+  }, revealBefore);
+  await page.waitForFunction(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    return shell && shell.classList.contains("is-entering");
+  });
+  assert(
+    (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed",
+    "prepare/reveal first frame stays collapsed"
+  );
   const enterAnim = await page.evaluate(() => {
     const shell = document.querySelector('[data-testid="panel-shell"]');
     const st = getComputedStyle(shell);
