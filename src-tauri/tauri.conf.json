@@ -60,6 +60,26 @@
         "focus": true,
         "shadow": true,
         "backgroundColor": "#15171c"
+      },
+      {
+        "label": "creator",
+        "title": "创建工具",
+        "url": "creator.html",
+        "width": 560,
+        "height": 420,
+        "minWidth": 420,
+        "minHeight": 280,
+        "maxHeight": 720,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "visible": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": true,
+        "center": true,
+        "shadow": true,
+        "backgroundColor": "#15171c"
       }
     ],
     "security": {
@@ -78,7 +98,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../tools": "tools"
+      "../tools": "tools",
+      "../skills/quickbar-tool-maker": "skills/quickbar-tool-maker"
     },
     "externalBin": ["binaries/quickbar-cli"],
     "macOS": {

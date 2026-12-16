@@ -34,7 +34,7 @@ fn window_bg_for_resolved(resolved: &str) -> Color {
 
 fn apply_windows_background(app: &AppHandle, resolved: &str) {
     let color = window_bg_for_resolved(resolved);
-    for label in ["panel", "settings", "wizard"] {
+    for label in ["panel", "settings", "wizard", "creator"] {
         if let Some(win) = app.get_webview_window(label) {
             if let Err(e) = win.set_background_color(Some(color)) {
                 eprintln!("quickbar: {label} set_background_color failed: {e}");
@@ -85,7 +85,9 @@ struct GlobalShortcutStatus {
 struct ShortcutRuntime {
     /// Last accelerator successfully registered with the OS (if any).
     registered_accel: Option<String>,
+    registered_creator_accel: Option<String>,
     status: GlobalShortcutStatus,
+    creator_status: GlobalShortcutStatus,
 }
 
 struct AppState {
@@ -299,22 +301,28 @@ fn apply_global_shortcut(app: &AppHandle, state: &AppState) -> GlobalShortcutSta
 
     let prefs = Prefs::load();
     let desired = core::resolved_global_shortcut(&prefs);
+    let desired_creator = core::resolved_creator_shortcut(&prefs);
 
-    // Unregister previous accelerator if any.
-    let previous = state.shortcut.lock().registered_accel.clone();
-    if let Some(prev) = previous.as_deref() {
-        if let Err(e) = app.global_shortcut().unregister(prev) {
-            eprintln!("quickbar: unregister shortcut `{prev}`: {e}");
+    // Unregister previous accelerators if any.
+    {
+        let mut rt = state.shortcut.lock();
+        for prev in [
+            rt.registered_accel.take(),
+            rt.registered_creator_accel.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Err(e) = app.global_shortcut().unregister(prev.as_str()) {
+                eprintln!("quickbar: unregister shortcut `{prev}`: {e}");
+            }
         }
     }
-    state.shortcut.lock().registered_accel = None;
 
     let mut registered = false;
     let mut error = None;
     match desired.as_deref() {
-        None => {
-            // Disabled intentionally.
-        }
+        None => {}
         Some(accel) => match app.global_shortcut().on_shortcut(accel, |app, _s, event| {
             if event.state == ShortcutState::Pressed {
                 toggle_panel(app);
@@ -333,9 +341,51 @@ fn apply_global_shortcut(app: &AppHandle, state: &AppState) -> GlobalShortcutSta
         },
     }
 
+    let mut creator_registered = false;
+    let mut creator_error = None;
+    match desired_creator.as_deref() {
+        None => {}
+        Some(accel) => {
+            // Soft-fail if same as panel shortcut.
+            if desired.as_deref() == Some(accel) {
+                creator_error = Some("与面板快捷键冲突，已跳过创建工具快捷键".into());
+            } else {
+                match app.global_shortcut().on_shortcut(accel, |app, _s, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = show_creator_window(app);
+                    }
+                }) {
+                    Ok(()) => {
+                        creator_registered = true;
+                        state.shortcut.lock().registered_creator_accel = Some(accel.to_string());
+                        eprintln!("quickbar: creator shortcut registered: {accel}");
+                    }
+                    Err(e) => {
+                        let msg = format!("创建工具快捷键注册失败（可能被占用）：{e}");
+                        eprintln!("quickbar: creator shortcut `{accel}`: {msg}");
+                        creator_error = Some(msg);
+                    }
+                }
+            }
+        }
+    }
+
     let status = status_from_prefs(&prefs, registered, error);
-    state.shortcut.lock().status = status.clone();
+    let creator_status = GlobalShortcutStatus {
+        accelerator: desired_creator.clone(),
+        display: shortcut_display(desired_creator.as_deref()),
+        default: core::DEFAULT_CREATOR_SHORTCUT.into(),
+        enabled: desired_creator.is_some(),
+        registered: creator_registered,
+        error: creator_error,
+    };
+    {
+        let mut rt = state.shortcut.lock();
+        rt.status = status.clone();
+        rt.creator_status = creator_status.clone();
+    }
     let _ = app.emit("shortcut-status", status.clone());
+    let _ = app.emit("creator-shortcut-status", creator_status);
     status
 }
 
@@ -343,7 +393,17 @@ fn apply_global_shortcut(app: &AppHandle, state: &AppState) -> GlobalShortcutSta
 fn apply_global_shortcut(_app: &AppHandle, state: &AppState) -> GlobalShortcutStatus {
     let prefs = Prefs::load();
     let status = status_from_prefs(&prefs, false, Some("当前平台不支持全局快捷键".into()));
-    state.shortcut.lock().status = status.clone();
+    let creator_status = GlobalShortcutStatus {
+        accelerator: None,
+        display: "不支持".into(),
+        default: core::DEFAULT_CREATOR_SHORTCUT.into(),
+        enabled: false,
+        registered: false,
+        error: Some("当前平台不支持全局快捷键".into()),
+    };
+    let mut rt = state.shortcut.lock();
+    rt.status = status.clone();
+    rt.creator_status = creator_status;
     status
 }
 
@@ -585,6 +645,201 @@ fn show_wizard_window(app: &AppHandle) -> Result<(), String> {
     }
     win.show().map_err(|e| e.to_string())?;
     win.set_focus().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn show_creator_window(app: &AppHandle) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("creator") else {
+        return Err("creator window not found".into());
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    }
+    // Apply theme underlay before show to avoid white flash.
+    let resolved = match Prefs::load().theme {
+        Some(core::ThemePreference::Light) => "light",
+        Some(core::ThemePreference::Dark) => "dark",
+        _ => "dark",
+    };
+    let _ = win.set_background_color(Some(window_bg_for_resolved(resolved)));
+    let _ = win.center();
+    win.show().map_err(|e| e.to_string())?;
+    win.set_focus().map_err(|e| e.to_string())?;
+    let _ = app.emit("creator-opened", ());
+    Ok(())
+}
+
+fn hide_creator_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("creator") {
+        let _ = win.hide();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let settings_visible = app
+            .get_webview_window("settings")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        let wizard_visible = app
+            .get_webview_window("wizard")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if !settings_visible && !wizard_visible {
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_creator_window(app: AppHandle) -> Result<(), String> {
+    show_creator_window(&app)
+}
+
+#[tauri::command]
+fn close_creator_window(app: AppHandle) -> Result<(), String> {
+    hide_creator_window(&app)
+}
+
+#[tauri::command]
+async fn get_creator_bootstrap(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::CreatorBootstrap, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.creator_bootstrap())).await
+}
+
+#[tauri::command]
+async fn get_creator_providers(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<core::ProviderStatus>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.creator_providers())).await
+}
+
+#[tauri::command]
+async fn get_creator_draft(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<core::CreatorDraftView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.creator_draft())).await
+}
+
+#[tauri::command]
+async fn creator_start(
+    state: State<'_, Arc<AppState>>,
+    prompt: String,
+    provider: Option<String>,
+    runtime: Option<String>,
+    tool_id: Option<String>,
+    name: Option<String>,
+    model: Option<String>,
+    timeout_secs: Option<u64>,
+    retry_errors: Option<String>,
+) -> Result<core::CreatorDraftView, String> {
+    let daemon = state.daemon.clone();
+    let provider = provider.unwrap_or_else(|| "pi".into());
+    blocking(move || {
+        daemon.creator_start(
+            &provider,
+            &prompt,
+            runtime,
+            tool_id,
+            name,
+            model,
+            timeout_secs,
+            retry_errors,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn creator_cancel(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<core::CreatorDraftView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.creator_cancel())).await
+}
+
+#[tauri::command]
+async fn creator_discard(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<core::CreatorDraftView>, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || Ok(daemon.creator_discard())).await
+}
+
+#[tauri::command]
+async fn creator_retry(
+    state: State<'_, Arc<AppState>>,
+) -> Result<core::CreatorDraftView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.creator_retry()).await
+}
+
+#[tauri::command]
+async fn creator_test(
+    state: State<'_, Arc<AppState>>,
+    action: Option<String>,
+) -> Result<core::CreatorDraftView, String> {
+    let daemon = state.daemon.clone();
+    blocking(move || daemon.creator_test(action.as_deref())).await
+}
+
+#[tauri::command]
+async fn creator_install(
+    state: State<'_, Arc<AppState>>,
+    force: Option<bool>,
+) -> Result<core::CreatorDraftView, String> {
+    let daemon = state.daemon.clone();
+    let force = force.unwrap_or(false);
+    blocking(move || daemon.creator_install(force)).await
+}
+
+#[tauri::command]
+fn get_creator_shortcut(state: State<'_, Arc<AppState>>) -> GlobalShortcutStatus {
+    state.shortcut.lock().creator_status.clone()
+}
+
+#[tauri::command]
+fn set_creator_shortcut(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    accelerator: Option<String>,
+    clear: Option<bool>,
+    restore_default: Option<bool>,
+) -> Result<GlobalShortcutStatus, String> {
+    let mut prefs = Prefs::load();
+    if restore_default.unwrap_or(false) {
+        prefs.creator_shortcut = None;
+    } else if clear.unwrap_or(false) {
+        prefs.creator_shortcut = Some(String::new());
+    } else if let Some(raw) = accelerator {
+        let trimmed = raw.trim().to_string();
+        if trimmed.is_empty() {
+            prefs.creator_shortcut = Some(String::new());
+        } else if trimmed.eq_ignore_ascii_case(core::DEFAULT_CREATOR_SHORTCUT) {
+            prefs.creator_shortcut = None;
+        } else {
+            prefs.creator_shortcut = Some(trimmed);
+        }
+    } else {
+        return Err("provide accelerator, clear, or restoreDefault".into());
+    }
+    prefs.save().map_err(|e| e.to_string())?;
+    let _ = apply_global_shortcut(&app, &state);
+    Ok(state.shortcut.lock().creator_status.clone())
+}
+
+#[tauri::command]
+fn resize_creator(app: AppHandle, height: f64) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("creator") else {
+        return Err("creator window not found".into());
+    };
+    let h = height.clamp(280.0, 720.0);
+    win.set_size(LogicalSize::new(560.0, h))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1085,7 +1340,18 @@ pub fn run() {
         daemon: daemon.clone(),
         shortcut: Mutex::new(ShortcutRuntime {
             registered_accel: None,
-            status: initial_shortcut,
+            registered_creator_accel: None,
+            status: initial_shortcut.clone(),
+            creator_status: GlobalShortcutStatus {
+                accelerator: core::resolved_creator_shortcut(&Prefs::load()),
+                display: shortcut_display(
+                    core::resolved_creator_shortcut(&Prefs::load()).as_deref(),
+                ),
+                default: core::DEFAULT_CREATOR_SHORTCUT.into(),
+                enabled: core::resolved_creator_shortcut(&Prefs::load()).is_some(),
+                registered: false,
+                error: None,
+            },
         }),
     });
 
@@ -1156,7 +1422,21 @@ pub fn run() {
             install_update,
             get_global_shortcut,
             set_global_shortcut,
-            open_path
+            open_path,
+            open_creator_window,
+            close_creator_window,
+            get_creator_bootstrap,
+            get_creator_providers,
+            get_creator_draft,
+            creator_start,
+            creator_cancel,
+            creator_discard,
+            creator_retry,
+            creator_test,
+            creator_install,
+            get_creator_shortcut,
+            set_creator_shortcut,
+            resize_creator
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -1179,16 +1459,37 @@ pub fn run() {
             );
             app.manage(api);
 
+            // Creator event bridge → frontend
+            {
+                let handle = app.handle().clone();
+                daemon_for_setup.creator.set_event_hook(Some(std::sync::Arc::new(
+                    move |ev| {
+                        let _ = handle.emit("creator-event", ev);
+                    },
+                )));
+            }
+
             let quit = MenuItem::with_id(app, "quit", "退出 Quickbar", true, None::<&str>)?;
             let reload = MenuItem::with_id(app, "reload", "重新加载工具", true, None::<&str>)?;
             let settings_item =
                 MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
+            let creator_item =
+                MenuItem::with_id(app, "creator", "创建工具…", true, None::<&str>)?;
             let wizard_item =
                 MenuItem::with_id(app, "wizard", "安装向导…", true, None::<&str>)?;
             let check_upd =
                 MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
-            let menu =
-                Menu::with_items(app, &[&settings_item, &wizard_item, &reload, &check_upd, &quit])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &creator_item,
+                    &settings_item,
+                    &wizard_item,
+                    &reload,
+                    &check_upd,
+                    &quit,
+                ],
+            )?;
 
             let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-template.png"))
                 .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))
@@ -1215,6 +1516,11 @@ pub fn run() {
                     "settings" => {
                         if let Err(e) = show_settings_window(app) {
                             eprintln!("quickbar: open settings failed: {e}");
+                        }
+                    }
+                    "creator" => {
+                        if let Err(e) = show_creator_window(app) {
+                            eprintln!("quickbar: open creator failed: {e}");
                         }
                     }
                     "wizard" => {
@@ -1296,6 +1602,32 @@ pub fn run() {
                                 .and_then(|w| w.is_visible().ok())
                                 .unwrap_or(false);
                             if !settings_visible {
+                                let _ = app_for_close
+                                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                            }
+                        }
+                    }
+                });
+            }
+
+            if let Some(creator) = app.get_webview_window("creator") {
+                let creator_win = creator.clone();
+                let app_for_close = app.handle().clone();
+                creator.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = creator_win.hide();
+                        #[cfg(target_os = "macos")]
+                        {
+                            let settings_visible = app_for_close
+                                .get_webview_window("settings")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            let wizard_visible = app_for_close
+                                .get_webview_window("wizard")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            if !settings_visible && !wizard_visible {
                                 let _ = app_for_close
                                     .set_activation_policy(tauri::ActivationPolicy::Accessory);
                             }

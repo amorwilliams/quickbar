@@ -72,6 +72,11 @@ export const ICON_PATHS: Record<string, string[]> = {
     "M4 17v2",
     "M5 18H3",
   ],
+  "plus-circle": [
+    "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0",
+    "M8 12h8",
+    "M12 8v8",
+  ],
   package: [
     "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z",
     "M12 22V12",

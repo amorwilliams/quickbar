@@ -128,3 +128,23 @@ commands.allow = ["get_global_shortcut", "set_global_shortcut"]
 identifier = "allow-open-path"
 description = "Allows opening a local path in Finder / default app"
 commands.allow = ["open_path"]
+
+[[permission]]
+identifier = "allow-creator"
+description = "Allows AI tool creator window, providers, draft lifecycle, and creator hotkey"
+commands.allow = [
+  "open_creator_window",
+  "close_creator_window",
+  "get_creator_bootstrap",
+  "get_creator_providers",
+  "get_creator_draft",
+  "creator_start",
+  "creator_cancel",
+  "creator_discard",
+  "creator_retry",
+  "creator_test",
+  "creator_install",
+  "get_creator_shortcut",
+  "set_creator_shortcut",
+  "resize_creator"
+]

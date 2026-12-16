@@ -62,9 +62,13 @@ pub struct Prefs {
     /// Appearance: `follow_system` (default) / `light` / `dark`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemePreference>,
+    /// Creator (AI tool maker) global hotkey. Empty = disabled. Missing → default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_shortcut: Option<String>,
 }
 
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+pub const DEFAULT_CREATOR_SHORTCUT: &str = "CommandOrControl+Shift+K";
 
 /// User-facing theme preference (persisted in preferences.json).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -115,6 +119,15 @@ pub struct ThemeStatus {
 pub fn resolved_global_shortcut(prefs: &Prefs) -> Option<String> {
     match prefs.global_shortcut.as_deref() {
         None => Some(DEFAULT_GLOBAL_SHORTCUT.to_string()),
+        Some(s) if s.trim().is_empty() => None,
+        Some(s) => Some(s.trim().to_string()),
+    }
+}
+
+/// Creator window hotkey: missing → default; empty → disabled.
+pub fn resolved_creator_shortcut(prefs: &Prefs) -> Option<String> {
+    match prefs.creator_shortcut.as_deref() {
+        None => Some(DEFAULT_CREATOR_SHORTCUT.to_string()),
         Some(s) if s.trim().is_empty() => None,
         Some(s) => Some(s.trim().to_string()),
     }

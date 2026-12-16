@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Quickbar panel, settings, and wizard",
-  "windows": ["panel", "settings", "wizard"],
+  "description": "Default capabilities for the Quickbar panel, settings, wizard, and creator",
+  "windows": ["panel", "settings", "wizard", "creator"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -40,6 +40,7 @@
     "allow-pi",
     "allow-tools-dirs",
     "allow-global-shortcut",
-    "allow-open-path"
+    "allow-open-path",
+    "allow-creator"
   ]
 }

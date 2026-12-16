@@ -1,8 +1,14 @@
 # AI tool authoring
 
-Quickbar exposes a **CLI tool-maker interface** for external agents (pi, Cursor, etc.). There is no built-in LLM.
+Quickbar exposes a **CLI tool-maker interface** and an in-app **Spotlight「创建工具」** window. There is no built-in LLM; generation goes through `ToolGenerationProvider` (first: `pi` + Splash).
 
 Canonical agent skill: [`skills/quickbar-tool-maker/SKILL.md`](../skills/quickbar-tool-maker/SKILL.md).
+
+## In-app creator
+
+- Hotkey default: `Cmd/Ctrl+Shift+K` (tray / panel ⊕ also open the `creator` window)
+- Drafts under `<QUICKBAR_DATA>/drafts/`; closing the window keeps running jobs
+- After generation Quickbar validates, optional test, then install → `~/.quickbar/tools` + daemon reload
 
 ## Commands
 

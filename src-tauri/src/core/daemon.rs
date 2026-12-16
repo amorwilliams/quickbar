@@ -14,10 +14,13 @@ use crate::core::plugin::{self, ActionView, ModelListing};
 use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
 use crate::core::paths::{resolve_data_dir, ToolsPaths};
 use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
+use crate::core::creator::{
+    CreatorBootstrap, CreatorDraftView, CreatorService, ProviderContext, ProviderStatus,
+};
 use crate::core::deps::{self, DepsStatus, DoctorReport, InstallResult, ToolsDirsView};
 use crate::core::pi::{self, PiConfigureResult, PiStatus};
 use crate::core::rotate;
-use crate::core::status::{probe_tool_status, ToolRuntimeStatus};
+use crate::core::status::{probe_tool_status, StatusKind, ToolRuntimeStatus};
 use crate::plugins::splash::{self, SplashConfigView};
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -35,6 +38,7 @@ pub struct Daemon {
     pub tools_paths: ToolsPaths,
     /// Legacy alias: builtin or QUICKBAR_TOOLS override directory.
     pub tools_dir: PathBuf,
+    pub creator: Arc<CreatorService>,
     notify: RwLock<Option<NotifyFn>>,
     started_at: Instant,
     started_unix: u64,
@@ -156,6 +160,7 @@ impl Daemon {
             runner: ActionRunner::new(),
             tools_paths,
             tools_dir,
+            creator: Arc::new(CreatorService::new()),
             notify: RwLock::new(None),
             started_at: Instant::now(),
             started_unix: audit::now_secs(),
@@ -164,6 +169,92 @@ impl Daemon {
             actions_denied: AtomicU64::new(0),
             last_action_unix: Mutex::new(None),
         }
+    }
+
+    pub fn creator_provider_context(&self) -> ProviderContext {
+        let splash = self.registry.read().get("splash").cloned();
+        let status = splash
+            .as_ref()
+            .map(|t| probe_tool_status(t))
+            .unwrap_or_else(|| ToolRuntimeStatus {
+                tool_id: "splash".into(),
+                kind: StatusKind::Unknown,
+                label: String::new(),
+                detail: None,
+                model: None,
+                weights_released: false,
+                extras: None,
+            });
+        let running = status.kind == StatusKind::Running;
+        ProviderContext {
+            splash_running: running,
+            splash_weights_released: status.weights_released,
+            splash_model: status.model.clone(),
+            splash_model_label: status.model.clone(),
+            skill_path: crate::core::creator::resolve_skill_path(),
+        }
+    }
+
+    pub fn creator_bootstrap(&self) -> CreatorBootstrap {
+        self.creator
+            .bootstrap(&self.creator_provider_context())
+    }
+
+    pub fn creator_providers(&self) -> Vec<ProviderStatus> {
+        self.creator
+            .list_providers(&self.creator_provider_context())
+    }
+
+    pub fn creator_draft(&self) -> Option<CreatorDraftView> {
+        self.creator.current_draft()
+    }
+
+    pub fn creator_start(
+        &self,
+        provider: &str,
+        prompt: &str,
+        runtime_pref: Option<String>,
+        tool_id_hint: Option<String>,
+        name_hint: Option<String>,
+        model: Option<String>,
+        timeout_secs: Option<u64>,
+        retry_errors: Option<String>,
+    ) -> Result<CreatorDraftView, String> {
+        self.creator.start_generate(
+            provider,
+            prompt,
+            runtime_pref,
+            tool_id_hint,
+            name_hint,
+            model,
+            timeout_secs,
+            retry_errors,
+            &self.creator_provider_context(),
+        )
+    }
+
+    pub fn creator_cancel(&self) -> Option<CreatorDraftView> {
+        self.creator.cancel()
+    }
+
+    pub fn creator_discard(&self) -> Option<CreatorDraftView> {
+        self.creator.discard()
+    }
+
+    pub fn creator_retry(&self) -> Result<CreatorDraftView, String> {
+        self.creator
+            .retry_with_errors(&self.creator_provider_context())
+    }
+
+    pub fn creator_test(&self, action: Option<&str>) -> Result<CreatorDraftView, String> {
+        self.creator.test_draft(action)
+    }
+
+    pub fn creator_install(&self, force: bool) -> Result<CreatorDraftView, String> {
+        let view = self.creator.install_draft(&self.tools_paths, force)?;
+        let _ = self.reload_registry();
+        self.bump();
+        Ok(view)
     }
 
     pub fn set_notify(&self, f: NotifyFn) {
@@ -717,6 +808,7 @@ impl Daemon {
             acked_dangerous: vec![],
             wizard_completed: None,
             theme: None,
+            creator_shortcut: None,
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();

@@ -342,9 +342,20 @@ quickbar run my-tool run --yes
 
 `new` 默认写到 `QUICKBAR_USER_TOOLS` 或 `~/.quickbar/tools`（家目录最高优先级）；`--dir` 可改父目录。非法 name / 已存在目录会报错（除非 `--force`）。若 daemon 在跑会调用 `reload`；支持 `--json`。
 
+### Spotlight「创建工具」窗口
+
+应用内 **不内置模型推理**；通过 **ToolGenerationProvider** 抽象调用外部 agent（首个 provider：`pi` + Splash）。
+
+- 入口：托盘菜单「创建工具…」、面板标题栏 ⊕、全局快捷键默认 `Cmd/Ctrl+Shift+K`（设置里可改；冲突软失败）
+- 窗口 label `creator`：居中悬浮、无传统标题栏、Esc 关闭；草稿保存在数据目录 `drafts/`，关闭窗口不中断生成
+- 流程：描述需求 → pi 在草稿目录写 `tool.yaml` + 脚本（`--tools read,write,edit`，加载 skill / 内嵌规范）→ 自动 validate → 预览 / 测试 / 安装到 `~/.quickbar/tools`
+- Provider 可扩展（splash-http / codex / …）；第一版仅启用 `pi`
+
+本地 debug：`npm run dev:web` + `cargo run --manifest-path src-tauri/Cargo.toml`（或 `target/debug/quickbar-app`）。
+
 ### AI / agent 生成工具工作流
 
-Quickbar **不内置 AI**；给 pi 等外部 agent 用 CLI 接口写工具。完整约定见 [`skills/quickbar-tool-maker/SKILL.md`](skills/quickbar-tool-maker/SKILL.md) 与 [`docs/AI_TOOL_AUTHORING.md`](docs/AI_TOOL_AUTHORING.md)。
+Quickbar **不内置 AI**；给 pi 等外部 agent 用 CLI 接口写工具，或用上方 Spotlight 窗口。完整约定见 [`skills/quickbar-tool-maker/SKILL.md`](skills/quickbar-tool-maker/SKILL.md) 与 [`docs/AI_TOOL_AUTHORING.md`](docs/AI_TOOL_AUTHORING.md)。
 
 ```bash
 quickbar ai-guide --json          # schema / 协议 / runtime / 目录优先级 / 当前工具与加载错误

@@ -968,6 +968,14 @@ class PanelStore {
     }
   }
 
+  async openCreator() {
+    try {
+      await invoke("open_creator_window");
+    } catch (err) {
+      this.footerNote = `打开创建工具失败：${err}`;
+    }
+  }
+
   async runUpdateCheck({ installIfAvailable = false } = {}) {
     if (this.updateBusy) return;
     this.updateBusy = true;

@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod audit;
 pub mod autostart;
+pub mod creator;
 pub mod daemon;
 pub mod deps;
 pub mod detach;
@@ -26,6 +27,10 @@ pub use autostart::{
 };
 pub use daemon::{Daemon, MetricsReport, PermissionRow, PrefsInfo, ToolView};
 pub use audit::{ActionSource, AuditRecord};
+pub use creator::{
+    CreatorBootstrap, CreatorDraftView, CreatorEvent, CreatorInstallResult, CreatorService,
+    DraftPhase, ProviderStatus,
+};
 pub use icons::{resolve_tool_icon, tool_icon_data_url, ResolvedIcon};
 pub use paths::{
     ensure_data_tools_dir, ensure_extension_tools_dirs, ensure_user_tools_dir, prefs_path,
@@ -38,8 +43,9 @@ pub use plugin::{
     PluginRuntime, ToolPlugin, ViewEnrichment,
 };
 pub use prefs::{
-    record_usage, resolved_global_shortcut, resolved_theme_preference, sort_tools, Prefs,
-    PrefsError, ThemePreference, ThemeStatus, ToolScore, DEFAULT_GLOBAL_SHORTCUT,
+    record_usage, resolved_creator_shortcut, resolved_global_shortcut, resolved_theme_preference,
+    sort_tools, Prefs, PrefsError, ThemePreference, ThemeStatus, ToolScore,
+    DEFAULT_CREATOR_SHORTCUT, DEFAULT_GLOBAL_SHORTCUT,
 };
 pub use registry::{
     load_tools, load_tools_merged, Tool, ToolAction, ToolLoadError, ToolRegistry, ToolSource,

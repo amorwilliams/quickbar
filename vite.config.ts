@@ -14,6 +14,7 @@ export default defineConfig({
         index: resolve(__dirname, "web/index.html"),
         settings: resolve(__dirname, "web/settings.html"),
         wizard: resolve(__dirname, "web/wizard.html"),
+        creator: resolve(__dirname, "web/creator.html"),
       },
     },
   },

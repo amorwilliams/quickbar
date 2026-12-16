@@ -34,6 +34,16 @@
     <button
       class="icon-btn"
       type="button"
+      title="创建工具"
+      aria-label="创建工具"
+      data-testid="btn-creator"
+      onclick={() => panel.openCreator()}
+    >
+      <Icon name="plus-circle" size={15} />
+    </button>
+    <button
+      class="icon-btn"
+      type="button"
       title="安装向导"
       aria-label="安装向导"
       data-testid="btn-wizard"

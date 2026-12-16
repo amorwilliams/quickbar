@@ -20,6 +20,7 @@ const checks = [
   "check-settings-deps.mjs",
   "check-wizard.mjs",
   "check-theme.mjs",
+  "check-creator.mjs",
 ];
 
 let failed = 0;

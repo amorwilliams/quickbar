@@ -177,30 +177,46 @@ ToolPlugin（调度面；各后端实现）
 **CLI：** `quickbar audit [--limit N]` / `audit clear`、`metrics`、`permissions`；`doctor` 导出含 audit/log/metrics 摘要。  
 **设置窗口：**「权限 / 审计 / 日志」区可刷新、打开文件。
 
-## 10. 扩展路线图
+## 10. ToolGenerationProvider（AI 创建工具）
 
-1. **现在** — 插件/适配器概念分离 + 权限/审计/日志收口 daemon。  
+宿主**不内置 LLM**。`core/creator` 定义统一 `ToolGenerationProvider`：
+
+| 能力 | 说明 |
+|---|---|
+| `status` / `capabilities` | 是否可用、当前模型、缺失提示（装 pi / 配置 Pi / 启 Splash） |
+| `start_generate` | 可 cancel 的 job；事件：`status` / `log` / `tool_call` / `file_written` / `validation` / `done` / `error` |
+| 草稿 | `CreatorService` 在 daemon；目录 `<data>/drafts/<id>/`；validate → test → install（备份 + reload） |
+
+首个实现：`PiProvider`（`pi --print --mode json --no-session --no-context-files --tools read,write,edit` + skill / 内嵌规范 + Splash provider）。前端 `creator` 窗口只消费统一事件。后续可挂 splash-http / codex / claude / custom。
+
+## 11. 扩展路线图
+
+1. **现在** — 插件/适配器概念分离 + 权限/审计/日志收口 daemon + creator/pi provider。  
 2. **配置 schema / 状态事件 / 后台服务** — 通用 prefs、event 总线；超时/清理策略继续沉在 adapter。  
 3. **插件安装与示例** — 安装到数据目录；hello 脚本插件 +（可选）外置进程示例；**不**把解释器发行版当「插件包」。  
 4. **MCP / AI / 跨平台** — 工具目录暴露为 MCP tools；Windows named pipe；Linux 托盘。  
-5. **更多脚本运行时（可选）** — 仅扩展 ScriptRuntime（如 python）；现有脚本插件清单字段不变。
+5. **更多脚本运行时（可选）** — 仅扩展 ScriptRuntime（如 python）；现有脚本插件清单字段不变。  
+6. **更多 generation providers** — 在 creator 下拉中切换。
 
-## 11. 为什么 Splash 先做内部插件
+## 12. 为什么 Splash 先做内部插件
 
-- 与面板耦合深：模型列表、动态 `start`、休眠态、日志、pi、brew。  
-- 需要可靠的进程/端口/HTTP 与 `setsid` 生命周期 → 走 **in-process 适配**，而不是第一版就外置协议。  
+- 与面板耦合深：模型列表、动态 `start`、休眠态、日志、pi、brew。
+- 需要可靠的进程/端口/HTTP 与 `setsid` 生命周期 → 走 **in-process 适配**，而不是第一版就外置协议。
 - 清单仍可被用户/数据目录覆盖；协议稳定后可 **平滑外置**：同一 `plugin: splash` 改由 Process adapter 加载可执行文件，YAML/CLI 不变。
 
-## 12. 源码与清单地图
+## 13. 源码与清单地图
 
 | 路径 | 概念角色 |
 |---|---|
 | `core/plugin.rs` | PluginRuntime 调度 |
+| `core/creator/` | ToolGenerationProvider、pi provider、草稿/validate/install |
 | `core/audit.rs` / `logging.rs` / `rotate.rs` | 审计、daemon 日志、轮转 |
 | `plugins/splash/` | Splash **插件** + in-process |
 | `plugins/script.rs` + `core/script.rs` | 脚本插件入口 + **ScriptRuntime** |
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
+| `web/src/creator/` | Spotlight「创建工具」窗口 |
 | `tools/splash.yaml` | Splash 插件清单 |
 | `tools/{test,system,links}/` | 脚本插件（可 seed） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |
+| `skills/quickbar-tool-maker/` | AI 工具作者 skill（bundle 资源） |

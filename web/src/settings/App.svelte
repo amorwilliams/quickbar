@@ -125,7 +125,8 @@
     <section class="card" data-testid="panel-general">
       <h2>全局快捷键</h2>
       <p class="help">
-        呼出/隐藏托盘面板。默认 <code>Cmd/Ctrl+Shift+Space</code>。
+        呼出/隐藏托盘面板。默认 <code>Cmd/Ctrl+Shift+Space</code>。创建工具窗口默认
+        <code>Cmd/Ctrl+Shift+K</code>（可在下方改；冲突时软失败）。
       </p>
       <div class="row">
         <input
