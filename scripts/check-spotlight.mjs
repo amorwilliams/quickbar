@@ -28,6 +28,12 @@ assert(!existsSync(join(root, "web/src/panel/components/Titlebar.svelte")), "no 
 assert(read("web/src/panel/App.svelte").includes('data-mode={shellMode}'), "shell mode");
 assert(!read("web/src/panel/App.svelte").includes("spotlight-hints"), "no collapsed hints");
 assert(read("web/src/panel/App.svelte").includes("border-radius: 16px"), "body equal corner radius");
+assert(read("web/src/panel/App.svelte").includes("@keyframes spotlight-pop"), "spotlight-pop keyframes");
+assert(read("web/src/panel/App.svelte").includes("@keyframes spotlight-out"), "spotlight-out keyframes");
+assert(read("web/src/panel/App.svelte").includes("is-entering"), "is-entering class");
+assert(read("web/src/panel/App.svelte").includes("playSpotlightEnter"), "playSpotlightEnter on show");
+assert(read("web/src/panel/App.svelte").includes('listen("spotlight-shown"'), "enter tied to spotlight-shown");
+assert(read("web/src/panel/App.svelte").includes("prefers-reduced-motion"), "respect reduced motion");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("rankActionMatches"), "rankActionMatches");
 assert(read("web/src/panel/lib/actionSearch.ts").includes("shouldShowAiCreate"), "ai create heuristic");
 assert(read("web/src/panel/lib/searchHistory.ts").includes("pushActionHistory"), "pushActionHistory");
@@ -151,6 +157,27 @@ try {
     window.__QUICKBAR_ON_RESIZE_PANEL__ = (p) => {
       window.__QUICKBAR_RESIZE_LOG__.push(p);
     };
+    window.__QUICKBAR_EVENT_HANDLERS__ = {};
+    window.__QUICKBAR_EMIT__ = (event, payload) => {
+      for (const h of window.__QUICKBAR_EVENT_HANDLERS__[event] || []) {
+        h({ payload });
+      }
+    };
+    window.__TAURI__ = {
+      core: { invoke: async () => null },
+      event: {
+        listen: async (event, handler) => {
+          const bag = window.__QUICKBAR_EVENT_HANDLERS__;
+          bag[event] = bag[event] || [];
+          bag[event].push(handler);
+          return () => {
+            const arr = bag[event] || [];
+            const i = arr.indexOf(handler);
+            if (i >= 0) arr.splice(i, 1);
+          };
+        },
+      },
+    };
     window.__QUICKBAR_MOCK_INVOKE__ = async (cmd, args) => {
       window.__QUICKBAR_INVOKES__ = window.__QUICKBAR_INVOKES__ || [];
       window.__QUICKBAR_INVOKES__.push({ cmd, args });
@@ -213,6 +240,29 @@ try {
   assert(
     (await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed",
     "still collapsed"
+  );
+  // First paint should play spring enter (mount → playSpotlightEnter).
+  await page.waitForFunction(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    if (!shell) return false;
+    return (
+      Number(shell.getAttribute("data-enter-gen") || 0) >= 1 &&
+      shell.classList.contains("is-entering")
+    );
+  });
+  const enterAnim = await page.evaluate(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const st = getComputedStyle(shell);
+    return {
+      gen: Number(shell.getAttribute("data-enter-gen") || 0),
+      entering: shell.classList.contains("is-entering"),
+      name: st.animationName,
+    };
+  });
+  assert(enterAnim.gen >= 1, `enter gen should bump on mount, got ${enterAnim.gen}`);
+  assert(
+    enterAnim.entering && enterAnim.name.includes("spotlight-pop"),
+    `mount should apply spotlight-pop, got ${JSON.stringify(enterAnim)}`
   );
   // Collapsed: no outer card chrome on panel-shell (capsule owns its own look).
   const shellChrome = await page.evaluate(() => {
@@ -305,10 +355,22 @@ try {
       "collapsed"
   );
 
+  // Mode switch must NOT replay enter animation.
+  const genBeforeMode = await page.evaluate(() =>
+    Number(document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-enter-gen") || 0)
+  );
+
   // --- type 静音 (re-assert Enter path) ---
   await page.fill('[data-testid="search-input"]', "静音");
   await page.waitForSelector('[data-testid="action-results"]');
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "results", "results mode");
+  const genAfterMode = await page.evaluate(() =>
+    Number(document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-enter-gen") || 0)
+  );
+  assert(
+    genAfterMode === genBeforeMode,
+    `mode switch should not bump enter gen (${genBeforeMode}→${genAfterMode})`
+  );
   const bodyChrome = await page.evaluate(() => {
     const body = document.querySelector('[data-testid="spotlight-body"]');
     if (!body) return null;
@@ -402,6 +464,32 @@ try {
   );
   assert((await page.getAttribute('[data-testid="panel-shell"]', "data-mode")) === "collapsed", "esc to collapsed");
   assert((await page.locator('[data-testid="spotlight-hints"]').count()) === 0, "esc collapsed has no hints");
+
+  // Re-show after hide must replay enter (spotlight-shown).
+  const genBeforeShow = await page.evaluate(() =>
+    Number(document.querySelector('[data-testid="panel-shell"]')?.getAttribute("data-enter-gen") || 0)
+  );
+  await page.evaluate(() => window.__QUICKBAR_EMIT__?.("spotlight-shown"));
+  await page.waitForFunction((prev) => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    if (!shell) return false;
+    const gen = Number(shell.getAttribute("data-enter-gen") || 0);
+    return gen > prev && shell.classList.contains("is-entering");
+  }, genBeforeShow);
+  const afterShow = await page.evaluate(() => {
+    const shell = document.querySelector('[data-testid="panel-shell"]');
+    const st = getComputedStyle(shell);
+    return {
+      gen: Number(shell.getAttribute("data-enter-gen") || 0),
+      entering: shell.classList.contains("is-entering"),
+      name: st.animationName,
+    };
+  });
+  assert(afterShow.gen > genBeforeShow, `spotlight-shown should bump enter gen, got ${JSON.stringify(afterShow)}`);
+  assert(
+    afterShow.entering && afterShow.name.includes("spotlight-pop"),
+    `spotlight-shown should replay spotlight-pop, got ${JSON.stringify(afterShow)}`
+  );
 
   // --- ⌘1 full tools ---
   await page.keyboard.press("Meta+1");

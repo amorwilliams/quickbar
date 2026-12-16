@@ -23,6 +23,7 @@
 
 - **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
+- **呼出 Q 弹**：每次窗口显示（`spotlight-shown` / 首次加载）对壳做 opacity + scale overshoot（~260ms）；内部 collapsed/results/full 切换不重播；隐藏可短淡出；`prefers-reduced-motion` 关闭。
 - **轻量初始态**：呼出时**只显示搜索胶囊**（无 ⌘ 提示条）；输入后展开**动作级**扁平结果（半透明 body，四角圆角 + 底 padding）；无匹配或自然语言需求时给出「✦ 用 AI 创建」并切创建 tab 预填；`⌘1`/`↓`/`Tab` 进完整工具 tab，`⌘2`/`⌘3` 进创建/历史；Esc 分层回折叠再隐藏。
 - 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。

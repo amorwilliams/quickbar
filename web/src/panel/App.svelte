@@ -22,6 +22,34 @@
   let shellMode = $state<ShellMode>("collapsed");
   let resultsFocus = $state(0);
   let pendingFullTab: TabId | null = null;
+  /** Enter/exit chrome animation — only on window show/hide, not mode switches. */
+  let shellPhase = $state<"idle" | "enter" | "exit">("idle");
+  let enterGen = $state(0);
+  let exitTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function prefersReducedMotion(): boolean {
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
+  }
+
+  function playSpotlightEnter() {
+    if (exitTimer) {
+      clearTimeout(exitTimer);
+      exitTimer = null;
+    }
+    if (prefersReducedMotion()) {
+      shellPhase = "idle";
+      return;
+    }
+    // Drop class then re-add so keyframes replay on every show.
+    // Double rAF: let the idle frame commit (cancel in-flight animation) first.
+    shellPhase = "idle";
+    enterGen += 1;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        shellPhase = "enter";
+      });
+    });
+  }
 
   const groups = $derived.by(() => {
     void panel.tick;
@@ -157,7 +185,19 @@
   function hideWindow() {
     panel.sessionOrder = null;
     panel.forceReorder = true;
-    invoke("hide_panel").catch(() => {});
+    const doHide = () => {
+      invoke("hide_panel").catch(() => {});
+    };
+    if (prefersReducedMotion() || shellPhase === "exit") {
+      doHide();
+      return;
+    }
+    shellPhase = "exit";
+    if (exitTimer) clearTimeout(exitTimer);
+    exitTimer = setTimeout(() => {
+      exitTimer = null;
+      doHide();
+    }, 120);
   }
 
   function clearQueryToCollapsed() {
@@ -195,6 +235,11 @@
 
   onMount(() => {
     panel.expandFullToolsHandler = () => enterFull("tools");
+    playSpotlightEnter();
+    queueMicrotask(() => {
+      const ui = window.__QUICKBAR_UI__;
+      if (ui) ui.playSpotlightEnter = playSpotlightEnter;
+    });
 
     const onKey = (ev: KeyboardEvent) => {
       const meta = ev.metaKey || ev.ctrlKey;
@@ -309,6 +354,7 @@
     }).then((u) => unsubs.push(u));
 
     void listen("spotlight-shown", () => {
+      playSpotlightEnter();
       queueMicrotask(() => {
         if (pendingFullTab) return;
         clearQueryToCollapsed();
@@ -323,15 +369,19 @@
     return () => {
       document.removeEventListener("keydown", onKey);
       unsubs.forEach((u) => u());
+      if (exitTimer) clearTimeout(exitTimer);
     };
   });
 </script>
 
 <div
   class="spotlight-shell panel-shell"
+  class:is-entering={shellPhase === "enter"}
+  class:is-exiting={shellPhase === "exit"}
   data-testid="panel-shell"
   data-tab={activeTab}
   data-mode={shellMode}
+  data-enter-gen={enterGen}
 >
   <SearchBar
     oninput={onSearchInput}
@@ -455,11 +505,18 @@
     border: 0;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    animation: panel-in var(--dur) var(--ease-out);
+    /* Top-anchored pop: scale from the capsule, not the window center. */
+    transform-origin: 50% 0;
   }
   .panel-shell[data-mode="collapsed"] {
     /* Capsule-only: no leftover blank band under the search field. */
     justify-content: flex-start;
+  }
+  .panel-shell.is-entering {
+    animation: spotlight-pop 260ms cubic-bezier(0.22, 1.45, 0.36, 1) both;
+  }
+  .panel-shell.is-exiting {
+    animation: spotlight-out 120ms var(--ease-out) both;
   }
   .spotlight-body {
     flex: 1 1 auto;
@@ -560,14 +617,29 @@
   .ai-create:hover {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
-  @keyframes panel-in {
-    from {
+  /* macOS Spotlight-like Q bounce on window show (not mode switches). */
+  @keyframes spotlight-pop {
+    0% {
       opacity: 0;
-      transform: translateY(-6px);
+      transform: translateY(-10px) scale(0.92);
+    }
+    58% {
+      opacity: 1;
+      transform: translateY(2px) scale(1.025);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes spotlight-out {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
     }
     to {
-      opacity: 1;
-      transform: none;
+      opacity: 0;
+      transform: translateY(-6px) scale(0.96);
     }
   }
   @keyframes pulse {
@@ -580,7 +652,8 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .panel-shell {
+    .panel-shell.is-entering,
+    .panel-shell.is-exiting {
       animation: none;
     }
     .spotlight-body {
