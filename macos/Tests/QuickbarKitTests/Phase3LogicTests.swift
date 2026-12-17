@@ -1,0 +1,187 @@
+import XCTest
+@testable import QuickbarKit
+
+final class Phase3LogicTests: XCTestCase {
+    func testActionSearchRankingAndMerge() throws {
+        let tool = try sampleTool()
+        let local = ActionSearch.rankActionMatches(tools: [tool], query: "stop")
+        XCTAssertFalse(local.isEmpty)
+        XCTAssertEqual(local.first?.actionId, "stop")
+
+        let index: [SearchHit] = [
+            SearchHit(toolId: "splash", toolName: "Splash", actionId: "stop", modelId: nil, label: "停止", score: 90, matchKind: .exact),
+        ]
+        let merged = ActionSearch.mergeSearchHits(local: local, index: index, tools: [tool])
+        XCTAssertEqual(merged.filter { $0.actionId == "stop" }.count, 1)
+    }
+
+    func testGhostCompletionAndKeyboard() {
+        let matches = [
+            ActionMatch(toolId: "a", toolName: "Alpha", actionId: "run", label: "Alpha Run", key: "run", kind: .action, score: 80),
+        ]
+        let ghost = GhostCompletion.suggest(query: "Al", history: ["Alpha Run yesterday"], matches: matches)
+        XCTAssertEqual(ghost?.kind, .history)
+        XCTAssertEqual(SpotlightKeyboard.moveSelection(current: 0, delta: 1, count: 3), 1)
+        XCTAssertEqual(SpotlightKeyboard.moveSelection(current: 0, delta: -1, count: 3), 2)
+        XCTAssertEqual(SpotlightKeyboard.clampSelection(9, count: 3), 2)
+    }
+
+    func testPromptDraftAndGroupCollapse() {
+        let store = MemoryKeyValueStore()
+        PromptDraftStore.save("做一个天气工具", into: store)
+        XCTAssertEqual(PromptDraftStore.load(from: store), "做一个天气工具")
+
+        let groups = GroupCollapseStore(store: store)
+        groups.setCollapsed("AI", true)
+        XCTAssertTrue(groups.isCollapsed("AI"))
+        groups.toggle("AI")
+        XCTAssertFalse(groups.isCollapsed("AI"))
+
+        let expand = ToolExpandStore(store: store)
+        expand.setExpanded("splash", true)
+        XCTAssertTrue(expand.isExpanded("splash"))
+    }
+
+    func testDebouncedSearchGeneration() {
+        let debouncer = DebouncedSearch()
+        let exp = expectation(description: "debounce")
+        var seen: UInt64 = 0
+        let g1 = debouncer.schedule(delay: 0.05) { gen in
+            seen = gen
+            exp.fulfill()
+        }
+        let g2 = debouncer.cancel()
+        XCTAssertNotEqual(g1, g2)
+        // cancelled schedule should not fire; schedule a fresh one
+        let g3 = debouncer.schedule(delay: 0.05) { gen in
+            seen = gen
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 1)
+        XCTAssertEqual(seen, g3)
+        XCTAssertTrue(debouncer.isCurrent(g3))
+    }
+
+    func testContentFitHeight() {
+        let h = ContentFitHeight.listHeight(
+            rowCount: 3,
+            rowHeight: 44,
+            chrome: 110,
+            visibleHeight: 1000
+        )
+        XCTAssertEqual(h, 110 + 3 * 44)
+        XCTAssertFalse(ContentFitHeight.needsScroll(
+            rowCount: 2,
+            rowHeight: 44,
+            chrome: 110,
+            visibleHeight: 1000
+        ))
+        XCTAssertTrue(ContentFitHeight.needsScroll(
+            rowCount: 40,
+            rowHeight: 44,
+            chrome: 110,
+            visibleHeight: 800
+        ))
+    }
+
+    func testCreatorChatMapping() throws {
+        let events: [CreatorEvent] = [
+            .status(message: "启动 pi provider=splash prompt=hi"),
+            .log(stream: "assistant", line: "正在设计"),
+            .log(stream: "assistant", line: "工具"),
+            .toolCall(name: "write", detail: "tool.yaml"),
+            .fileWritten(path: "tool.yaml"),
+            .validation(ok: true, errors: [], warnings: []),
+            .done(summary: "完成"),
+        ]
+        let lines = CreatorChat.eventsToChatLines(events)
+        XCTAssertTrue(lines.contains(where: { $0.role == .system && $0.text.contains("开始生成") }))
+        XCTAssertTrue(lines.contains(where: { $0.role == .assistant && $0.text.contains("正在设计工具") }))
+        XCTAssertTrue(lines.contains(where: { $0.text.contains("已写入") }))
+        XCTAssertEqual(CreatorChat.uiPhase(for: nil), .input)
+    }
+
+    func testIconDisplayBansRawFilenames() {
+        let banned = IconDisplay.presentation(iconUrl: "icon.svg", iconGlyph: nil, fallbackIcon: "splash.svg")
+        XCTAssertEqual(banned, .placeholder)
+        let glyph = IconDisplay.presentation(iconUrl: nil, iconGlyph: "⚡️", fallbackIcon: "icon.svg")
+        XCTAssertEqual(glyph, .glyph("⚡️"))
+        let data = IconDisplay.presentation(iconUrl: "data:image/png;base64,aaa", iconGlyph: nil, fallbackIcon: nil)
+        if case .url = data {} else { XCTFail("expected url") }
+    }
+
+    func testHistoryAndCreatorDecoding() throws {
+        let auditJSON = """
+        {"ts_start":1,"ts_end":2,"duration_ms":10,"source":"panel","tool_id":"splash","action_id":"stop","outcome":"ok","requires_confirm":false,"confirmed":false}
+        """.data(using: .utf8)!
+        let audit = try JSONDecoder().decode(AuditRecord.self, from: auditJSON)
+        XCTAssertEqual(audit.toolId, "splash")
+        XCTAssertTrue(audit.ok)
+
+        let histJSON = """
+        {"items":[{"toolId":"splash","actionId":"stop","source":"panel","outcome":"ok","ok":true,"tsStart":1,"tsEnd":2,"durationMs":3,"score":0.9,"matchKind":"semantic","occurrences":2}],"provider":"ollama","degraded":false,"totalIndexed":10}
+        """.data(using: .utf8)!
+        let hist = try JSONDecoder().decode(HistorySearchResult.self, from: histJSON)
+        XCTAssertEqual(hist.items.first?.matchKind, "semantic")
+        XCTAssertEqual(hist.items.first?.occurrences, 2)
+
+        let eventJSON = """
+        {"kind":"tool_call","name":"write","detail":"x"}
+        """.data(using: .utf8)!
+        let event = try JSONDecoder().decode(CreatorEvent.self, from: eventJSON)
+        if case .toolCall(let name, _) = event {
+            XCTAssertEqual(name, "write")
+        } else {
+            XCTFail("expected tool_call")
+        }
+
+        let draftJSON = """
+        {"id":"d1","provider":"pi","prompt":"hi","phase":"ready","events":[],"files":["tool.yaml"],"draftDir":"/tmp/d","createdAt":1,"updatedAt":2,"relatedTools":[]}
+        """.data(using: .utf8)!
+        let draft = try JSONDecoder().decode(CreatorDraftView.self, from: draftJSON)
+        XCTAssertEqual(draft.phase, .ready)
+        XCTAssertEqual(CreatorChat.uiPhase(for: draft), .result)
+    }
+
+    func testSuggestionValidator() throws {
+        let tool = try sampleTool()
+        let ok = ActionMatch(toolId: "splash", toolName: "Splash", actionId: "stop", label: "停止", key: "stop", kind: .action, score: 1, source: .aiSuggest)
+        let bad = ActionMatch(toolId: "missing", toolName: "X", actionId: "x", label: "x", key: "x", kind: .action, score: 1, source: .aiSuggest)
+        let create = ActionMatch(toolId: "", toolName: "AI", actionId: "ai_create", label: "create", key: "ai_create", kind: .aiCreate, score: 1, source: .aiCreate)
+        let validated = SuggestionValidator.validated([ok, bad, create], tools: [tool])
+        XCTAssertEqual(validated.count, 2)
+        XCTAssertTrue(validated.contains(where: { $0.toolId == "splash" }))
+        XCTAssertTrue(validated.contains(where: { $0.kind == .aiCreate }))
+    }
+
+    private func sampleTool() throws -> ToolView {
+        let data = try fixture("tool_view")
+        return try JSONDecoder().decode(ToolView.self, from: data)
+    }
+
+    private func fixture(_ name: String) throws -> Data {
+        let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")
+            ?? Bundle.module.url(forResource: name, withExtension: "json")
+        guard let url else {
+            throw NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: name])
+        }
+        return try Data(contentsOf: url)
+    }
+}
+
+// SearchHit needs a memberwise init for tests — add via extension using decode.
+private extension SearchHit {
+    init(toolId: String, toolName: String, actionId: String, modelId: String?, label: String, score: Double, matchKind: MatchKind) {
+        var dict: [String: Any] = [
+            "toolId": toolId,
+            "toolName": toolName,
+            "actionId": actionId,
+            "label": label,
+            "score": score,
+            "matchKind": matchKind.rawValue,
+        ]
+        if let modelId { dict["modelId"] = modelId }
+        let data = try! JSONSerialization.data(withJSONObject: dict)
+        self = try! JSONDecoder().decode(SearchHit.self, from: data)
+    }
+}

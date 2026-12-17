@@ -40,7 +40,13 @@ public struct IPCClientConfiguration: Sendable {
             "search_tools": 5,
             "status": 5,
             "suggest_tools": 120,
+            "search_history": 30,
+            "get_audit_tail": 5,
             "run": 300,
+            "creator_start": 300,
+            "creator_retry": 300,
+            "creator_test": 300,
+            "creator_install": 60,
             "deps_install": 300,
             "pull_embedding_model": 300,
         ]
@@ -311,14 +317,90 @@ public final class IPCClient: @unchecked Sendable {
         try await call("get_creator_bootstrap")
     }
 
+    public func getCreatorProviders() async throws -> [ProviderStatus] {
+        try await call("get_creator_providers")
+    }
+
     public func getCreatorDraft() async throws -> CreatorDraftView? {
-        // Daemon may return null.
         do {
             let draft: CreatorDraftView = try await call("get_creator_draft")
             return draft
         } catch IPCError.decoding {
             return nil
         }
+    }
+
+    public func creatorStart(
+        provider: String,
+        prompt: String,
+        runtime: String? = nil,
+        toolId: String? = nil,
+        name: String? = nil,
+        model: String? = nil,
+        timeoutSecs: UInt64? = nil,
+        retryErrors: String? = nil
+    ) async throws -> CreatorDraftView {
+        var params: [String: Any] = ["provider": provider, "prompt": prompt]
+        if let runtime { params["runtime"] = runtime }
+        if let toolId { params["toolId"] = toolId }
+        if let name { params["name"] = name }
+        if let model { params["model"] = model }
+        if let timeoutSecs { params["timeoutSecs"] = timeoutSecs }
+        if let retryErrors { params["retryErrors"] = retryErrors }
+        return try await call("creator_start", params: params)
+    }
+
+    public func creatorCancel() async throws -> CreatorDraftView? {
+        do {
+            return try await call("creator_cancel")
+        } catch IPCError.decoding {
+            return nil
+        }
+    }
+
+    public func creatorDiscard() async throws -> CreatorDraftView? {
+        do {
+            return try await call("creator_discard")
+        } catch IPCError.decoding {
+            return nil
+        }
+    }
+
+    public func creatorRetry() async throws -> CreatorDraftView {
+        try await call("creator_retry")
+    }
+
+    public func creatorTest(action: String? = nil) async throws -> CreatorDraftView {
+        var params: [String: Any] = [:]
+        if let action { params["action"] = action }
+        return try await call("creator_test", params: params)
+    }
+
+    public func creatorInstall(force: Bool = false) async throws -> CreatorDraftView {
+        try await call("creator_install", params: ["force": force])
+    }
+
+    public func pinTool(_ toolId: String) async throws -> [ToolView] {
+        try await call("pin_tool", params: ["tool": toolId])
+    }
+
+    public func unpinTool(_ toolId: String) async throws -> [ToolView] {
+        try await call("unpin_tool", params: ["tool": toolId])
+    }
+
+    public func movePinnedTool(_ toolId: String, direction: String) async throws -> [ToolView] {
+        try await call("move_pinned_tool", params: ["tool": toolId, "direction": direction])
+    }
+
+    public func getAuditTail(limit: Int = 80) async throws -> [AuditRecord] {
+        try await call("get_audit_tail", params: ["limit": limit])
+    }
+
+    public func searchHistory(query: String, limit: Int? = 50, sinceTs: UInt64? = nil) async throws -> HistorySearchResult {
+        var params: [String: Any] = ["query": query]
+        if let limit { params["limit"] = limit }
+        if let sinceTs { params["sinceTs"] = sinceTs }
+        return try await call("search_history", params: params)
     }
 
     public func shutdown() async throws {

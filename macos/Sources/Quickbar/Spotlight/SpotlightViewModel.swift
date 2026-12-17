@@ -17,37 +17,97 @@ enum SpotlightMode {
 @MainActor
 final class SpotlightViewModel {
     let client: IPCClient
+    private let kvStore: KeyValueStore
+    private let groupCollapse: GroupCollapseStore
+    private let toolExpand: ToolExpandStore
 
     private(set) var query: String = ""
     private(set) var mode: SpotlightMode = .collapsed
     private(set) var tab: SpotlightTab = .tools
     private(set) var tools: [ToolView] = []
-    private(set) var hits: [SearchHit] = []
+    private(set) var mergedHits: [ActionMatch] = []
     private(set) var selectedIndex: Int = 0
     private(set) var emptyPlaceholder: String = "输入以搜索动作"
     private(set) var lastMessage: String?
+    private(set) var toastMessage: String?
+    private(set) var isRunning = false
+    private(set) var ghost: GhostSuggestion?
+    private(set) var theme: ThemeStatus?
+    private(set) var opacityPercent: UInt8 = 93
+
+    // Create tab
+    private(set) var creatorPrompt: String = ""
+    private(set) var creatorProviders: [ProviderStatus] = []
+    private(set) var creatorProviderId: String = "pi"
+    private(set) var creatorDraft: CreatorDraftView?
+    private(set) var creatorChatLines: [CreatorChatLine] = []
+    private(set) var creatorBusy = false
+    private(set) var creatorError: String?
+
+    // History tab
+    private(set) var historyQuery: String = ""
+    private(set) var auditTail: [AuditRecord] = []
+    private(set) var historyHits: [HistoryHit] = []
+    private(set) var historyProvider: String = "none"
+    private(set) var historyDegraded = false
+    private(set) var historyError: String?
+    private(set) var historyLoading = false
+    private(set) var historySelectedIndex: Int = 0
+
+    func setSelectedIndex(_ index: Int) {
+        selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(currentActionRows().count, 1))
+    }
+
+    func setHistorySelectedIndex(_ index: Int) {
+        historySelectedIndex = SpotlightKeyboard.clampSelection(index, count: max(historyDisplayRows().count, 1))
+        notify()
+    }
 
     var onChange: (() -> Void)?
 
     private var searchTask: Task<Void, Never>?
+    private var suggestTask: Task<Void, Never>?
+    private var suggestCache: [String: [ActionMatch]] = [:]
+    private var suggestDebounce = DebouncedSearch()
+    private var historyDebounce = DebouncedSearch()
+    private var liveEvents: [CreatorEvent] = []
+    private var visibleHeight: CGFloat = 900
 
-    init(client: IPCClient) {
+    init(client: IPCClient, store: KeyValueStore = UserDefaults.standard) {
         self.client = client
+        self.kvStore = store
+        self.groupCollapse = GroupCollapseStore(store: store)
+        self.toolExpand = ToolExpandStore(store: store)
+        self.creatorPrompt = PromptDraftStore.load(from: store)
+    }
+
+    func setVisibleHeight(_ h: CGFloat) {
+        visibleHeight = max(h, 400)
     }
 
     func bootstrap() async {
         await refreshAll()
+        await refreshCreatorBootstrap()
+        await refreshAuditTail()
+        do {
+            theme = try await client.themeGet()
+            opacityPercent = try await client.spotlightOpacityGet()
+        } catch {
+            // defaults
+        }
+        notify()
     }
 
     func refreshAll() async {
         do {
             tools = try await client.listTools()
             if !query.isEmpty {
-                hits = try await client.searchTools(query: query)
+                await recomputeSearch(query: query)
             }
             notify()
         } catch {
             lastMessage = error.localizedDescription
+            toastMessage = error.localizedDescription
             notify()
         }
     }
@@ -61,18 +121,36 @@ final class SpotlightViewModel {
         switch frame.event {
         case "tools-changed", "status-changed":
             Task { await refreshAll() }
+        case "creator-changed":
+            Task { await refreshCreatorDraft() }
+        case "creator-event":
+            if let payload = frame.payload {
+                appendCreatorEventPayload(payload)
+            }
+        case "prefs-changed":
+            Task {
+                theme = try? await client.themeGet()
+                opacityPercent = (try? await client.spotlightOpacityGet()) ?? opacityPercent
+                notify()
+            }
         default:
             break
         }
     }
 
+    // MARK: - Tools / search
+
     func setQuery(_ q: String) {
         query = q
         searchTask?.cancel()
+        suggestTask?.cancel()
+        suggestDebounce.cancel()
         if q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             mode = .collapsed
-            hits = []
+            mergedHits = []
+            ghost = nil
             selectedIndex = 0
+            emptyPlaceholder = "输入以搜索动作"
             notify()
             return
         }
@@ -80,17 +158,84 @@ final class SpotlightViewModel {
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 80_000_000)
             guard !Task.isCancelled else { return }
-            do {
-                let result = try await client.searchTools(query: q)
-                guard !Task.isCancelled else { return }
-                hits = result
-                selectedIndex = 0
-                emptyPlaceholder = result.isEmpty ? "无匹配结果" : ""
-                notify()
-            } catch {
-                lastMessage = error.localizedDescription
-                notify()
+            await recomputeSearch(query: q)
+            scheduleSuggest(query: q)
+        }
+    }
+
+    private func recomputeSearch(query q: String) async {
+        let local = ActionSearch.rankActionMatches(tools: tools, query: q)
+        var index: [SearchHit] = []
+        do {
+            index = try await client.searchTools(query: q)
+        } catch {
+            lastMessage = error.localizedDescription
+        }
+        var merged = ActionSearch.mergeSearchHits(local: local, index: index, tools: tools)
+        if let cached = suggestCache[q.lowercased()] {
+            let validated = SuggestionValidator.validated(cached, tools: tools)
+            merged = dedupeAppend(merged, validated)
+        }
+        if ActionSearch.shouldShowAiCreate(query: q, hitCount: merged.count) {
+            let create = ActionMatch(
+                toolId: "",
+                toolName: "AI",
+                actionId: "ai_create",
+                label: "用 AI 创建「\(q.trimmingCharacters(in: .whitespacesAndNewlines))」",
+                key: "ai_create",
+                kind: .aiCreate,
+                score: 0.1,
+                source: .aiCreate
+            )
+            if !merged.contains(where: { $0.kind == .aiCreate }) {
+                merged.append(create)
             }
+        }
+        mergedHits = merged
+        selectedIndex = SpotlightKeyboard.clampSelection(selectedIndex, count: merged.count)
+        emptyPlaceholder = merged.isEmpty ? "无匹配结果" : ""
+        let history = SearchHistoryStore.load(from: kvStore)
+        ghost = GhostCompletion.suggest(query: q, history: history, matches: merged)
+        notify()
+    }
+
+    private func scheduleSuggest(query q: String) {
+        let key = q.lowercased()
+        if suggestCache[key] != nil { return }
+        guard ActionSearch.looksLikeNaturalLanguage(q) || mergedHits.count < 3 else { return }
+        _ = suggestDebounce.schedule(delay: 0.35) { [weak self] gen in
+            Task { @MainActor in
+                guard let self, self.suggestDebounce.isCurrent(gen) else { return }
+                self.suggestTask?.cancel()
+                self.suggestTask = Task {
+                    do {
+                        let candidates = try await self.client.suggestTools(query: q)
+                        guard !Task.isCancelled else { return }
+                        let mapped = ActionSearch.mapSuggestions(candidates, tools: self.tools)
+                        let validated = SuggestionValidator.validated(mapped, tools: self.tools)
+                        self.suggestCache[key] = validated
+                        if self.query == q {
+                            await self.recomputeSearch(query: q)
+                        }
+                    } catch {
+                        // Suggest is best-effort; keep local results.
+                    }
+                }
+            }
+        }
+    }
+
+    private func dedupeAppend(_ base: [ActionMatch], _ extra: [ActionMatch]) -> [ActionMatch] {
+        var byKey: [String: ActionMatch] = [:]
+        for m in base { byKey[m.mergeKey] = m }
+        for m in extra {
+            if byKey[m.mergeKey] == nil {
+                byKey[m.mergeKey] = m
+            }
+        }
+        return byKey.values.sorted { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.label.localizedStandardCompare(b.label) == .orderedAscending
         }
     }
 
@@ -100,14 +245,46 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func acceptGhost() {
+        guard let ghost else {
+            expandAllTools()
+            return
+        }
+        switch ghost.kind {
+        case .aiCreate:
+            selectTab(.create)
+            if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                setCreatorPrompt(query)
+            }
+        case .match, .history:
+            query += ghost.suffix
+            self.ghost = nil
+            setQuery(query)
+        }
+        notify()
+    }
+
     func moveSelection(delta: Int) {
-        let count = currentRows().count
-        guard count > 0 else { return }
-        selectedIndex = (selectedIndex + delta + count) % count
+        switch tab {
+        case .tools:
+            let count = selectableToolRows().count
+            selectedIndex = SpotlightKeyboard.moveSelection(current: selectedIndex, delta: delta, count: count)
+        case .history:
+            let count = historyDisplayRows().count
+            historySelectedIndex = SpotlightKeyboard.moveSelection(
+                current: historySelectedIndex, delta: delta, count: count
+            )
+        case .create:
+            break
+        }
         notify()
     }
 
     func cancelEsc() -> SpotlightEscAction {
+        if tab == .create, creatorBusy {
+            Task { await creatorCancel() }
+            return .collapse
+        }
         if mode == .allTools {
             mode = query.isEmpty ? .collapsed : .searchResults
             notify()
@@ -115,7 +292,8 @@ final class SpotlightViewModel {
         }
         if !query.isEmpty {
             query = ""
-            hits = []
+            mergedHits = []
+            ghost = nil
             mode = .collapsed
             selectedIndex = 0
             notify()
@@ -125,122 +303,559 @@ final class SpotlightViewModel {
     }
 
     func selectTab(_ index: Int) {
-        tab = SpotlightTab(rawValue: index) ?? .tools
-        notify()
+        selectTab(SpotlightTab(rawValue: index) ?? .tools)
     }
 
     func selectTab(_ tab: SpotlightTab) {
         self.tab = tab
+        if tab == .history {
+            Task { await refreshAuditTail() }
+        }
+        if tab == .create {
+            Task { await refreshCreatorBootstrap() }
+        }
         notify()
     }
 
-    func currentRows() -> [ResultsTableView.ResultRow] {
+    func toggleGroup(_ name: String) {
+        groupCollapse.toggle(name)
+        notify()
+    }
+
+    func toggleToolExpand(_ toolId: String) {
+        toolExpand.toggle(toolId)
+        notify()
+    }
+
+    func isGroupCollapsed(_ name: String) -> Bool { groupCollapse.isCollapsed(name) }
+    func isToolExpanded(_ toolId: String) -> Bool { toolExpand.isExpanded(toolId) }
+
+    func pin(_ toolId: String) async {
+        do {
+            tools = try await client.pinTool(toolId)
+            notify()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func unpin(_ toolId: String) async {
+        do {
+            tools = try await client.unpinTool(toolId)
+            notify()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func movePinned(_ toolId: String, direction: String) async {
+        do {
+            tools = try await client.movePinnedTool(toolId, direction: direction)
+            notify()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Rows
+
+    func toolDisplayRows() -> [SpotlightRowKind] {
         switch mode {
         case .collapsed:
             return []
         case .searchResults:
-            return hits.map { hit in
-                let requires = tools
-                    .first(where: { $0.id == hit.toolId })?
-                    .actions
-                    .first(where: { $0.id == hit.actionId })?
-                    .requiresConfirm ?? false
-                return .init(
-                    toolId: hit.toolId,
-                    actionId: hit.actionId,
-                    modelId: hit.modelId,
-                    title: hit.label,
-                    subtitle: "\(hit.toolName) · \(hit.matchKind.rawValue)",
-                    requiresConfirm: requires
-                )
+            if mergedHits.isEmpty {
+                return [.empty(message: emptyPlaceholder.isEmpty ? "无匹配结果" : emptyPlaceholder, showCreate: true)]
             }
+            return mergedHits.map { .action(match: $0) }
         case .allTools:
-            var rows: [ResultsTableView.ResultRow] = []
-            for tool in tools {
-                for action in tool.actions where action.id != "start" || tool.models.isEmpty {
-                    rows.append(.init(
-                        toolId: tool.id,
-                        actionId: action.id,
-                        modelId: action.model,
-                        title: "\(tool.name) · \(action.label)",
-                        subtitle: tool.status.label,
-                        requiresConfirm: action.requiresConfirm || action.confirm
-                    ))
+            var rows: [SpotlightRowKind] = []
+            let groups = ActionSearch.groupToolsInOrder(tools)
+            for g in groups {
+                let collapsed = groupCollapse.isCollapsed(g.name)
+                rows.append(.groupHeader(name: g.name, collapsed: collapsed, count: g.tools.count))
+                if collapsed { continue }
+                for tool in g.tools {
+                    let expanded = toolExpand.isExpanded(tool.id)
+                    rows.append(.toolHeader(tool: tool, expanded: expanded))
+                    if expanded {
+                        for target in expandedActions(for: tool) {
+                            rows.append(.action(match: target))
+                        }
+                    }
                 }
-                for model in tool.models {
-                    rows.append(.init(
-                        toolId: tool.id,
-                        actionId: "start",
-                        modelId: model.id,
-                        title: "启动 \(model.label)",
-                        subtitle: tool.name,
-                        requiresConfirm: false
-                    ))
-                }
+            }
+            if rows.isEmpty {
+                rows.append(.empty(message: "暂无工具", showCreate: true))
             }
             return rows
         }
     }
 
-    func contentHeight() -> CGFloat {
-        switch mode {
-        case .collapsed:
-            return SpotlightGeometry.collapsedHeight
-        case .searchResults, .allTools:
-            let rows = currentRows()
-            if rows.isEmpty {
-                return SpotlightGeometry.collapsedHeight + 64
-            }
-            let list = CGFloat(rows.count) * 50 + 16
-            return SpotlightGeometry.collapsedHeight + min(list, 520)
+    func selectableToolRows() -> [ActionMatch] {
+        toolDisplayRows().compactMap {
+            if case .action(let m) = $0 { return m }
+            return nil
         }
     }
 
-    func runSelected(confirmHandler: @escaping (String) -> Bool) async {
-        let rows = currentRows()
-        guard selectedIndex >= 0, selectedIndex < rows.count else { return }
-        let row = rows[selectedIndex]
-        await run(row: row, confirmHandler: confirmHandler)
+    func currentActionRows() -> [ActionMatch] {
+        switch mode {
+        case .collapsed: return []
+        case .searchResults: return mergedHits
+        case .allTools: return selectableToolRows()
+        }
     }
 
-    func run(row: ResultsTableView.ResultRow, confirmHandler: @escaping (String) -> Bool) async {
+    private func expandedActions(for tool: ToolView) -> [ActionMatch] {
+        var out: [ActionMatch] = []
+        for m in tool.models {
+            out.append(ActionMatch(
+                toolId: tool.id,
+                toolName: tool.name,
+                actionId: "start",
+                modelId: m.id,
+                label: m.label.hasPrefix("启动") ? m.label : "启动 \(m.label)",
+                key: "start:\(m.id)",
+                kind: .model,
+                score: 0,
+                pinned: tool.pinned,
+                usageScore: tool.usageScore,
+                statusKind: ActionSearch.statusKind(of: tool),
+                statusText: ActionSearch.shortStatus(of: tool),
+                iconUrl: tool.iconUrl,
+                iconGlyph: tool.iconGlyph,
+                source: .model
+            ))
+        }
+        for a in tool.actions where a.id != "start" || tool.models.isEmpty {
+            out.append(ActionMatch(
+                toolId: tool.id,
+                toolName: tool.name,
+                actionId: a.id,
+                modelId: a.model,
+                label: a.label,
+                key: a.id,
+                kind: .action,
+                score: 0,
+                pinned: tool.pinned,
+                usageScore: tool.usageScore,
+                statusKind: ActionSearch.statusKind(of: tool),
+                statusText: ActionSearch.shortStatus(of: tool),
+                iconUrl: tool.iconUrl,
+                iconGlyph: tool.iconGlyph,
+                source: .local,
+                requiresConfirm: a.requiresConfirm || a.confirm
+            ))
+        }
+        return out
+    }
+
+    // MARK: - Height
+
+    func contentHeight() -> CGFloat {
+        switch tab {
+        case .tools:
+            let rows = toolDisplayRows()
+            let countable = rows.reduce(0) { partial, row -> Int in
+                switch row {
+                case .groupHeader: return partial + 1
+                case .toolHeader: return partial + 1
+                case .action: return partial + 1
+                case .empty: return partial + 1
+                default: return partial
+                }
+            }
+            let modeKey: String
+            switch mode {
+            case .collapsed: modeKey = "collapsed"
+            case .searchResults, .allTools: modeKey = "expanded"
+            }
+            return SpotlightHeight.toolsHeight(mode: modeKey, rowCount: countable, visibleHeight: visibleHeight)
+        case .create:
+            return SpotlightHeight.createHeight(
+                chatLines: creatorChatLines.count,
+                phase: CreatorChat.uiPhase(for: creatorDraft),
+                visibleHeight: visibleHeight
+            )
+        case .history:
+            return SpotlightHeight.historyHeight(
+                rowCount: historyDisplayRows().count,
+                visibleHeight: visibleHeight
+            )
+        }
+    }
+
+    // MARK: - Run
+
+    func runSelected(confirmHandler: @escaping (String) -> Bool) async {
+        switch tab {
+        case .tools:
+            let rows = currentActionRows()
+            guard selectedIndex >= 0, selectedIndex < rows.count else { return }
+            await run(match: rows[selectedIndex], confirmHandler: confirmHandler)
+        case .history:
+            await rerunSelectedHistory(confirmHandler: confirmHandler)
+        case .create:
+            await creatorStart()
+        }
+    }
+
+    func run(match: ActionMatch, confirmHandler: @escaping (String) -> Bool) async {
+        if match.kind == .aiCreate {
+            selectTab(.create)
+            if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                setCreatorPrompt(query)
+            }
+            return
+        }
         var confirmed: Bool? = nil
-        if row.requiresConfirm {
-            let ok = confirmHandler("确认执行 \(row.title)？")
+        if match.requiresConfirm {
+            let ok = confirmHandler("确认执行 \(match.label)？")
             guard ok else { return }
             confirmed = true
         }
+        isRunning = true
+        notify()
+        defer {
+            isRunning = false
+            notify()
+        }
         do {
             let result = try await client.run(
-                tool: row.toolId,
-                action: row.actionId,
-                model: row.modelId,
+                tool: match.toolId,
+                action: match.actionId,
+                model: match.modelId,
                 confirmed: confirmed,
                 source: "panel"
             )
+            SearchHistoryStore.push(query, into: kvStore)
+            SearchHistoryStore.pushAction(
+                toolId: match.toolId,
+                actionId: match.actionId,
+                label: match.label,
+                model: match.modelId,
+                into: kvStore
+            )
             lastMessage = result.message
+            if !result.ok {
+                toast(result.message)
+            }
             notify()
         } catch let IPCError.remote(msg, _) where msg.lowercased().contains("confirm") {
             let ok = confirmHandler(msg)
             guard ok else { return }
             do {
                 let result = try await client.run(
-                    tool: row.toolId,
-                    action: row.actionId,
-                    model: row.modelId,
+                    tool: match.toolId,
+                    action: match.actionId,
+                    model: match.modelId,
                     confirmed: true,
                     source: "panel"
                 )
                 lastMessage = result.message
                 notify()
             } catch {
-                lastMessage = error.localizedDescription
-                notify()
+                toast(error.localizedDescription)
             }
         } catch {
-            lastMessage = error.localizedDescription
+            toast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Create
+
+    func setCreatorPrompt(_ text: String) {
+        creatorPrompt = text
+        PromptDraftStore.save(text, into: kvStore)
+        notify()
+    }
+
+    func refreshCreatorBootstrap() async {
+        do {
+            let boot = try await client.getCreatorBootstrap()
+            creatorProviders = boot.providers
+            if creatorProviderId.isEmpty || !boot.providers.contains(where: { $0.id == creatorProviderId }) {
+                creatorProviderId = boot.defaultProvider
+            }
+            if let draft = boot.draft {
+                applyDraft(draft)
+            }
+            if creatorPrompt.isEmpty, let draft = boot.draft, !draft.prompt.isEmpty {
+                creatorPrompt = draft.prompt
+            }
+            notify()
+        } catch {
+            creatorError = error.localizedDescription
             notify()
         }
+    }
+
+    func refreshCreatorDraft() async {
+        do {
+            if let draft = try await client.getCreatorDraft() {
+                applyDraft(draft)
+            }
+            notify()
+        } catch {
+            creatorError = error.localizedDescription
+            notify()
+        }
+    }
+
+    private func applyDraft(_ draft: CreatorDraftView) {
+        creatorDraft = draft
+        liveEvents = draft.events
+        creatorChatLines = CreatorChat.eventsToChatLines(draft.events)
+        creatorBusy = draft.phase == .running || draft.phase == .validating
+        creatorError = draft.error
+        if !draft.prompt.isEmpty, creatorPrompt != draft.prompt, draft.phase != .idle {
+            creatorPrompt = draft.prompt
+            PromptDraftStore.save(creatorPrompt, into: kvStore)
+        }
+    }
+
+    private func appendCreatorEventPayload(_ payload: AnyCodable) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload.value, options: [.fragmentsAllowed]),
+              let event = try? JSONDecoder().decode(CreatorEvent.self, from: data)
+        else { return }
+        liveEvents.append(event)
+        creatorChatLines = CreatorChat.eventsToChatLines(liveEvents)
+        notify()
+    }
+
+    func creatorStart() async {
+        let prompt = creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else {
+            toast("请输入创建说明")
+            return
+        }
+        creatorBusy = true
+        creatorError = nil
+        liveEvents = []
+        creatorChatLines = []
+        notify()
+        do {
+            let draft = try await client.creatorStart(provider: creatorProviderId, prompt: prompt)
+            applyDraft(draft)
+            notify()
+        } catch {
+            creatorBusy = false
+            creatorError = error.localizedDescription
+            toast(error.localizedDescription)
+            notify()
+        }
+    }
+
+    func creatorCancel() async {
+        do {
+            if let draft = try await client.creatorCancel() {
+                applyDraft(draft)
+            } else {
+                creatorBusy = false
+            }
+            notify()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func creatorDiscard() async {
+        do {
+            _ = try await client.creatorDiscard()
+            creatorDraft = nil
+            liveEvents = []
+            creatorChatLines = []
+            creatorBusy = false
+            creatorError = nil
+            notify()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func creatorRetry() async {
+        creatorBusy = true
+        notify()
+        do {
+            let draft = try await client.creatorRetry()
+            applyDraft(draft)
+            notify()
+        } catch {
+            creatorBusy = false
+            creatorError = error.localizedDescription
+            toast(error.localizedDescription)
+            notify()
+        }
+    }
+
+    func creatorTest(action: String? = nil) async {
+        creatorBusy = true
+        notify()
+        do {
+            let draft = try await client.creatorTest(action: action)
+            applyDraft(draft)
+            notify()
+        } catch {
+            creatorBusy = false
+            toast(error.localizedDescription)
+            notify()
+        }
+    }
+
+    func creatorInstall(force: Bool = false) async {
+        creatorBusy = true
+        notify()
+        do {
+            let draft = try await client.creatorInstall(force: force)
+            applyDraft(draft)
+            toast(draft.install?.message ?? "安装成功")
+            PromptDraftStore.clear(from: kvStore)
+            notify()
+        } catch {
+            creatorBusy = false
+            toast(error.localizedDescription)
+            notify()
+        }
+    }
+
+    func jumpToTool(_ toolId: String) {
+        selectTab(.tools)
+        mode = .allTools
+        if let idx = tools.firstIndex(where: { $0.id == toolId }) {
+            toolExpand.setExpanded(tools[idx].id, true)
+            // Select first action of tool when possible.
+            let rows = selectableToolRows()
+            if let i = rows.firstIndex(where: { $0.toolId == toolId }) {
+                selectedIndex = i
+            }
+        }
+        notify()
+    }
+
+    // MARK: - History
+
+    func setHistoryQuery(_ q: String) {
+        historyQuery = q
+        _ = historyDebounce.schedule(delay: 0.25) { [weak self] gen in
+            Task { @MainActor in
+                guard let self, self.historyDebounce.isCurrent(gen) else { return }
+                await self.runHistorySearch(q)
+            }
+        }
+    }
+
+    func refreshAuditTail() async {
+        historyLoading = true
+        notify()
+        do {
+            auditTail = try await client.getAuditTail(limit: 80)
+            historyError = nil
+            if historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                historyHits = []
+            }
+            historySelectedIndex = SpotlightKeyboard.clampSelection(
+                historySelectedIndex, count: historyDisplayRows().count
+            )
+        } catch {
+            historyError = error.localizedDescription
+        }
+        historyLoading = false
+        notify()
+    }
+
+    private func runHistorySearch(_ q: String) async {
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            historyHits = []
+            historyProvider = "none"
+            historyDegraded = false
+            historyError = nil
+            notify()
+            return
+        }
+        historyLoading = true
+        notify()
+        do {
+            let result = try await client.searchHistory(query: trimmed, limit: 50)
+            historyHits = result.items
+            historyProvider = result.provider
+            historyDegraded = result.degraded
+            historyError = nil
+            historySelectedIndex = 0
+        } catch {
+            historyError = error.localizedDescription
+        }
+        historyLoading = false
+        notify()
+    }
+
+    func historyDisplayRows() -> [HistoryListItem] {
+        let trimmed = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return auditTail.map { .audit($0) }
+        }
+        return historyHits.map { .hit($0) }
+    }
+
+    func rerunSelectedHistory(confirmHandler: @escaping (String) -> Bool) async {
+        let rows = historyDisplayRows()
+        guard historySelectedIndex >= 0, historySelectedIndex < rows.count else { return }
+        let item = rows[historySelectedIndex]
+        let toolId: String
+        let actionId: String
+        let model: String?
+        let label: String
+        let requires: Bool
+        switch item {
+        case .audit(let r):
+            toolId = r.toolId
+            actionId = r.actionId
+            model = r.model
+            label = "\(r.toolId) · \(r.actionId)"
+            requires = r.requiresConfirm
+        case .hit(let h):
+            toolId = h.toolId
+            actionId = h.actionId
+            model = h.model
+            label = h.actionLabel ?? h.actionId
+            requires = false
+        }
+        var confirmed: Bool? = nil
+        if requires {
+            guard confirmHandler("确认重新执行 \(label)？") else { return }
+            confirmed = true
+        } else {
+            guard confirmHandler("重新执行 \(label)？") else { return }
+        }
+        isRunning = true
+        notify()
+        defer { isRunning = false; notify() }
+        do {
+            let result = try await client.run(
+                tool: toolId,
+                action: actionId,
+                model: model,
+                confirmed: confirmed,
+                source: "panel"
+            )
+            lastMessage = result.message
+            await refreshAuditTail()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Helpers
+
+    func toast(_ message: String) {
+        toastMessage = message
+        lastMessage = message
+        notify()
+    }
+
+    func clearToast() {
+        toastMessage = nil
     }
 
     private func notify() {
@@ -252,4 +867,9 @@ enum SpotlightEscAction {
     case clear
     case collapse
     case hide
+}
+
+enum HistoryListItem: Equatable {
+    case audit(AuditRecord)
+    case hit(HistoryHit)
 }

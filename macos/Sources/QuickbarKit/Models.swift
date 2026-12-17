@@ -370,40 +370,447 @@ public struct ToolsDirsView: Decodable, Equatable {
     }
 }
 
-// MARK: - Creator placeholders
+// MARK: - Audit / history
 
-public struct CreatorBootstrap: Decodable, Equatable {
-    public let providers: [ProviderStatus]
-    public let defaultProvider: String
-    public let examplePrompts: [String]
-    public let defaultTimeoutSecs: UInt64
-    public let creatorShortcutDefault: String
+public struct AuditRecord: Decodable, Equatable, Identifiable {
+    public let tsStart: UInt64
+    public let tsEnd: UInt64
+    public let durationMs: UInt64
+    public let source: String
+    public let toolId: String
+    public let actionId: String
+    public let model: String?
+    public let outcome: String
+    public let error: String?
+    public let message: String?
+    public let requiresConfirm: Bool
+    public let confirmed: Bool
+
+    public var id: String { "\(tsStart):\(toolId):\(actionId):\(tsEnd)" }
+    public var ok: Bool { outcome == "ok" }
 
     enum CodingKeys: String, CodingKey {
-        case providers
-        case defaultProvider
-        case examplePrompts
-        case defaultTimeoutSecs
-        case creatorShortcutDefault
+        case source, model, outcome, error, message, confirmed
+        case tsStart = "ts_start"
+        case tsEnd = "ts_end"
+        case durationMs = "duration_ms"
+        case toolId = "tool_id"
+        case actionId = "action_id"
+        case requiresConfirm = "requires_confirm"
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tsStart = try c.decode(UInt64.self, forKey: .tsStart)
+        tsEnd = try c.decode(UInt64.self, forKey: .tsEnd)
+        durationMs = try c.decodeIfPresent(UInt64.self, forKey: .durationMs) ?? 0
+        if let s = try? c.decode(String.self, forKey: .source) {
+            source = s
+        } else {
+            source = "unknown"
+        }
+        toolId = try c.decode(String.self, forKey: .toolId)
+        actionId = try c.decode(String.self, forKey: .actionId)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome) ?? "ok"
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        requiresConfirm = try c.decodeIfPresent(Bool.self, forKey: .requiresConfirm) ?? false
+        confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed) ?? false
+    }
+}
+
+public struct HistoryHit: Decodable, Equatable, Identifiable {
+    public let toolId: String
+    public let toolName: String?
+    public let actionId: String
+    public let actionLabel: String?
+    public let model: String?
+    public let source: String
+    public let outcome: String
+    public let ok: Bool
+    public let tsStart: UInt64
+    public let tsEnd: UInt64
+    public let durationMs: UInt64
+    public let error: String?
+    public let message: String?
+    public let score: Double
+    public let matchKind: String
+    public let occurrences: Int
+
+    public var id: String { "\(toolId):\(actionId):\(tsEnd):\(matchKind)" }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        toolId = try c.decode(String.self, forKey: .toolId)
+        toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
+        actionId = try c.decode(String.self, forKey: .actionId)
+        actionLabel = try c.decodeIfPresent(String.self, forKey: .actionLabel)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome) ?? "ok"
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? (outcome == "ok")
+        tsStart = try c.decodeIfPresent(UInt64.self, forKey: .tsStart) ?? 0
+        tsEnd = try c.decodeIfPresent(UInt64.self, forKey: .tsEnd) ?? 0
+        durationMs = try c.decodeIfPresent(UInt64.self, forKey: .durationMs) ?? 0
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        score = try c.decodeIfPresent(Double.self, forKey: .score) ?? 0
+        matchKind = try c.decodeIfPresent(String.self, forKey: .matchKind) ?? "recent"
+        occurrences = try c.decodeIfPresent(Int.self, forKey: .occurrences) ?? 1
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case toolId, toolName, actionId, actionLabel, model, source, outcome, ok
+        case tsStart, tsEnd, durationMs, error, message, score, matchKind, occurrences
+    }
+}
+
+public struct HistorySearchResult: Decodable, Equatable {
+    public let items: [HistoryHit]
+    public let provider: String
+    public let degraded: Bool
+    public let totalIndexed: Int
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([HistoryHit].self, forKey: .items) ?? []
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? "none"
+        degraded = try c.decodeIfPresent(Bool.self, forKey: .degraded) ?? false
+        totalIndexed = try c.decodeIfPresent(Int.self, forKey: .totalIndexed) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case items, provider, degraded, totalIndexed
+    }
+}
+
+// MARK: - Creator
+
+public enum DraftPhase: String, Codable, Equatable {
+    case idle, running, validating, ready, failed, installed, discarded
+}
+
+public enum CreatorEvent: Decodable, Equatable {
+    case status(message: String)
+    case log(stream: String, line: String)
+    case toolCall(name: String, detail: String)
+    case fileWritten(path: String)
+    case validation(ok: Bool, errors: [String], warnings: [String])
+    case done(summary: String)
+    case error(message: String)
+
+    enum CodingKeys: String, CodingKey {
+        case kind, message, stream, line, name, detail, path, ok, errors, warnings, summary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "status":
+            self = .status(message: try c.decodeIfPresent(String.self, forKey: .message) ?? "")
+        case "log":
+            self = .log(
+                stream: try c.decodeIfPresent(String.self, forKey: .stream) ?? "",
+                line: try c.decodeIfPresent(String.self, forKey: .line) ?? ""
+            )
+        case "tool_call":
+            self = .toolCall(
+                name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
+                detail: try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+            )
+        case "file_written":
+            self = .fileWritten(path: try c.decodeIfPresent(String.self, forKey: .path) ?? "")
+        case "validation":
+            self = .validation(
+                ok: try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false,
+                errors: try c.decodeIfPresent([String].self, forKey: .errors) ?? [],
+                warnings: try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+            )
+        case "done":
+            self = .done(summary: try c.decodeIfPresent(String.self, forKey: .summary) ?? "")
+        case "error":
+            self = .error(message: try c.decodeIfPresent(String.self, forKey: .message) ?? "")
+        default:
+            self = .status(message: kind)
+        }
+    }
+}
+
+public struct ProviderCapabilities: Decodable, Equatable {
+    public let streaming: Bool
+    public let fileTools: Bool
+    public let cancelable: Bool
+    public let models: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        streaming = try c.decodeIfPresent(Bool.self, forKey: .streaming) ?? false
+        fileTools = try c.decodeIfPresent(Bool.self, forKey: .fileTools) ?? false
+        cancelable = try c.decodeIfPresent(Bool.self, forKey: .cancelable) ?? false
+        models = try c.decodeIfPresent(Bool.self, forKey: .models) ?? false
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case streaming, fileTools, cancelable, models
+    }
+}
+
+public struct ProviderHint: Decodable, Equatable {
+    public let code: String
+    public let message: String
+    public let action: String?
 }
 
 public struct ProviderStatus: Decodable, Equatable {
     public let id: String
-    public let available: Bool?
-    public let label: String?
+    public let displayName: String?
+    public let available: Bool
+    public let model: String?
+    public let modelLabel: String?
+    public let detail: String?
+    public let hints: [ProviderHint]
+    public let capabilities: ProviderCapabilities?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+            ?? c.decodeIfPresent(String.self, forKey: .label)
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        modelLabel = try c.decodeIfPresent(String.self, forKey: .modelLabel)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        hints = try c.decodeIfPresent([ProviderHint].self, forKey: .hints) ?? []
+        capabilities = try c.decodeIfPresent(ProviderCapabilities.self, forKey: .capabilities)
+    }
+
+    public var pillText: String {
+        let modelPart = modelLabel ?? model ?? ""
+        if available {
+            return modelPart.isEmpty ? "Pi 就绪" : "Pi · \(modelPart)"
+        }
+        let hint = hints.first?.message ?? detail ?? "不可用"
+        return "Pi · \(hint)"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, available, model, detail, hints, capabilities
+        case displayName, modelLabel, label
+    }
+}
+
+public struct ValidateSummary: Decodable, Equatable {
+    public let ok: Bool
+    public let errors: [String]
+    public let warnings: [String]
+    public let files: [String]
+    public let toolId: String?
+    public let toolName: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        errors = try c.decodeIfPresent([String].self, forKey: .errors) ?? []
+        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        files = try c.decodeIfPresent([String].self, forKey: .files) ?? []
+        toolId = try c.decodeIfPresent(String.self, forKey: .toolId)
+        toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ok, errors, warnings, files, toolId, toolName
+    }
+}
+
+public struct PreviewAction: Decodable, Equatable {
+    public let id: String
+    public let label: String
+    public let confirm: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? id
+        confirm = try c.decodeIfPresent(Bool.self, forKey: .confirm) ?? false
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, confirm
+    }
+}
+
+public struct DraftFile: Decodable, Equatable {
+    public let path: String
+    public let name: String
+    public let content: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path, name, content
+    }
+}
+
+public struct DraftPreview: Decodable, Equatable {
+    public let id: String
+    public let name: String
+    public let group: String?
+    public let icon: String?
+    public let toolType: String?
+    public let runtime: String?
+    public let actions: [PreviewAction]
+    public let permissions: [String]
+    public let dangerousPermissions: Bool
+    public let files: [DraftFile]
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        group = try c.decodeIfPresent(String.self, forKey: .group)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        toolType = try c.decodeIfPresent(String.self, forKey: .toolType)
+        runtime = try c.decodeIfPresent(String.self, forKey: .runtime)
+        actions = try c.decodeIfPresent([PreviewAction].self, forKey: .actions) ?? []
+        permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
+        dangerousPermissions = try c.decodeIfPresent(Bool.self, forKey: .dangerousPermissions) ?? false
+        files = try c.decodeIfPresent([DraftFile].self, forKey: .files) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, group, icon, runtime, actions, permissions, files
+        case toolType, dangerousPermissions
+    }
+}
+
+public struct TestSummary: Decodable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let output: String?
+    public let error: String?
+    public let durationMs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, message, output, error, durationMs
+    }
+}
+
+public struct CreatorInstallResult: Decodable, Equatable {
+    public let ok: Bool
+    public let id: String
+    public let path: String
+    public let backup: String?
+    public let message: String?
+}
+
+public struct RelatedToolContext: Decodable, Equatable, Identifiable {
+    public let toolId: String
+    public let name: String
+    public let description: String?
+    public let actions: [String]
+    public let score: Double
+
+    public var id: String { toolId }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        toolId = try c.decode(String.self, forKey: .toolId)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        actions = try c.decodeIfPresent([String].self, forKey: .actions) ?? []
+        score = try c.decodeIfPresent(Double.self, forKey: .score) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case toolId, name, description, actions, score
+    }
 }
 
 public struct CreatorDraftView: Decodable, Equatable {
     public let id: String
     public let provider: String
     public let prompt: String
-    public let phase: String
+    public let phase: DraftPhase
+    public let events: [CreatorEvent]
+    public let files: [String]
+    public let validate: ValidateSummary?
+    public let preview: DraftPreview?
+    public let test: TestSummary?
+    public let install: CreatorInstallResult?
     public let draftDir: String
+    public let createdAt: UInt64?
+    public let updatedAt: UInt64?
+    public let runtimePref: String?
+    public let toolIdHint: String?
+    public let nameHint: String?
+    public let relatedTools: [RelatedToolContext]
+    public let error: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        if let p = try? c.decode(DraftPhase.self, forKey: .phase) {
+            phase = p
+        } else if let s = try? c.decode(String.self, forKey: .phase),
+                  let p = DraftPhase(rawValue: s) {
+            phase = p
+        } else {
+            phase = .idle
+        }
+        events = try c.decodeIfPresent([CreatorEvent].self, forKey: .events) ?? []
+        files = try c.decodeIfPresent([String].self, forKey: .files) ?? []
+        validate = try c.decodeIfPresent(ValidateSummary.self, forKey: .validate)
+        preview = try c.decodeIfPresent(DraftPreview.self, forKey: .preview)
+        test = try c.decodeIfPresent(TestSummary.self, forKey: .test)
+        install = try c.decodeIfPresent(CreatorInstallResult.self, forKey: .install)
+        draftDir = try c.decodeIfPresent(String.self, forKey: .draftDir) ?? ""
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt)
+        runtimePref = try c.decodeIfPresent(String.self, forKey: .runtimePref)
+        toolIdHint = try c.decodeIfPresent(String.self, forKey: .toolIdHint)
+        nameHint = try c.decodeIfPresent(String.self, forKey: .nameHint)
+        relatedTools = try c.decodeIfPresent([RelatedToolContext].self, forKey: .relatedTools) ?? []
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, provider, prompt, phase
-        case draftDir
+        case id, provider, prompt, phase, events, files, validate, preview, test, install, error
+        case draftDir, createdAt, updatedAt, runtimePref, toolIdHint, nameHint, relatedTools
+    }
+}
+
+public struct CreatorBootstrap: Decodable, Equatable {
+    public let providers: [ProviderStatus]
+    public let defaultProvider: String
+    public let draft: CreatorDraftView?
+    public let skillPath: String?
+    public let examplePrompts: [String]
+    public let defaultTimeoutSecs: UInt64
+    public let creatorShortcutDefault: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        providers = try c.decodeIfPresent([ProviderStatus].self, forKey: .providers) ?? []
+        defaultProvider = try c.decodeIfPresent(String.self, forKey: .defaultProvider) ?? "pi"
+        draft = try c.decodeIfPresent(CreatorDraftView.self, forKey: .draft)
+        skillPath = try c.decodeIfPresent(String.self, forKey: .skillPath)
+        examplePrompts = try c.decodeIfPresent([String].self, forKey: .examplePrompts) ?? []
+        defaultTimeoutSecs = try c.decodeIfPresent(UInt64.self, forKey: .defaultTimeoutSecs) ?? 180
+        creatorShortcutDefault = try c.decodeIfPresent(String.self, forKey: .creatorShortcutDefault) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case providers, defaultProvider, draft, skillPath
+        case examplePrompts, defaultTimeoutSecs, creatorShortcutDefault
     }
 }
 

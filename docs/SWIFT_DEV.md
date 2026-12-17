@@ -26,8 +26,14 @@ swift run --package-path macos Quickbar
 
 ## 布局
 
-- `QuickbarKit`：UnixSocket / IPCClient / EventStream / Models / DaemonController / Accelerator / SpotlightGeometry
-- `Quickbar`：AppDelegate、菜单栏、HotKey、Spotlight NSPanel 原型
-- `QuickbarKitTests`：IPC mock socket、EventStream、DTO fixture、Accelerator、几何
+- `QuickbarKit`：UnixSocket / IPCClient / EventStream / Models / DaemonController / Accelerator / SpotlightGeometry；Phase 3 逻辑：`ActionSearch` / `GhostCompletion` / `LocalStores` / `DebouncedSearch` / `CreatorChat` / `IconDisplay` / `SpotlightLogic`
+- `Quickbar`：AppDelegate、菜单栏、HotKey、Spotlight NSPanel（工具 / 创建 / 历史三 tab；设置与 Wizard 属 Phase 4）
+- `QuickbarKitTests`：IPC mock socket、EventStream、DTO fixture、Accelerator、几何、Phase 3 过滤/草稿/防抖/creator 事件映射
+
+### Phase 3 面板要点
+
+- 工具：分组折叠、工具卡片展开、本地+索引合并搜索、ghost（Tab）、AI suggest（≥350ms debounce）、确认弹窗与 toast
+- 创建：`quickbar.creatorPromptDraft` 持久化、IME 友好 Enter/Shift+Enter、creator 全生命周期与流式 chat
+- 历史：audit tail + 250ms 防抖 `search_history`、选中行 ↵、⌘R 刷新、高度贴合（≤屏高 70%）
 
 App bundle 图标源在 `macos/Resources/`（`icon.icns` / `icon.png` / `icon-source.png`）；tray 模板在 `macos/Sources/Quickbar/Resources/`。

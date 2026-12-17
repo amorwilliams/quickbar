@@ -196,7 +196,7 @@ swift run --package-path macos Quickbar
 # 用完后 kill daemon；清理 $QUICKBAR_DATA
 ```
 
-详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本保持 **0.5.0**；App 打包 / universal / 更新器见 Phase 5（[`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)）。
+详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本保持 **0.5.0**。Spotlight **工具 / 创建 / 历史** 三 tab 为 Phase 3（设置 / Wizard 属 Phase 4）；App 打包 / universal / 更新器见 Phase 5（[`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)）。
 
 ### CI
 
