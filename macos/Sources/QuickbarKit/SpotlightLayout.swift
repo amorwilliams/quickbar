@@ -21,7 +21,7 @@ public enum SpotlightLayout {
     /// Kept for source compatibility; body shares the unified panel radius.
     public static let bodyCornerRadius: CGFloat = expandedCornerRadius
     public static let bodyGap: CGFloat = 0
-    public static let dividerTopGap: CGFloat = 8
+    public static let dividerTopGap: CGFloat = 0
     public static let dividerHeight: CGFloat = 1
     public static let dividerHorizontalInset: CGFloat = 14
     public static let bodyPadding: CGFloat = 8
