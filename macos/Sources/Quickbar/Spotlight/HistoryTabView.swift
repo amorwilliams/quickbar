@@ -153,11 +153,6 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         refreshButton.isBordered = false
         refreshButton.imagePosition = .imageOnly
         refreshButton.contentTintColor = .secondaryLabelColor
-        refreshButton.wantsLayer = true
-        refreshButton.layer?.cornerRadius = 10
-        refreshButton.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-        refreshButton.layer?.borderWidth = 1
-        refreshButton.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
         refreshButton.toolTip = "刷新 (⌘R)"
@@ -222,7 +217,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         searchBox.addSubview(searchIcon)
         searchBox.addSubview(searchField)
         searchBox.addSubview(clearButton)
-        addSubview(refreshButton)
+        searchBox.addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(loadingIndicator)
         addSubview(scroll)
@@ -231,14 +226,14 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
         NSLayoutConstraint.activate([
             searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            searchBox.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
+            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             searchBox.heightAnchor.constraint(equalToConstant: 34),
-            searchBox.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -8),
+            searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
 
-            refreshButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            refreshButton.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            refreshButton.widthAnchor.constraint(equalToConstant: 34),
-            refreshButton.heightAnchor.constraint(equalToConstant: 34),
+            refreshButton.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -6),
+            refreshButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            refreshButton.widthAnchor.constraint(equalToConstant: 24),
+            refreshButton.heightAnchor.constraint(equalToConstant: 24),
 
             searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
             searchIcon.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
@@ -246,10 +241,10 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             searchIcon.heightAnchor.constraint(equalToConstant: 15),
 
             searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 6),
-            searchField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
+            searchField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4),
             searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            clearButton.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            clearButton.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -2),
             clearButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
             clearButton.widthAnchor.constraint(equalToConstant: 16),
             clearButton.heightAnchor.constraint(equalToConstant: 16),
