@@ -736,8 +736,17 @@ final class CreateTabView: NSView {
 
 extension CreateTabView: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
-        placeholderLabel.isHidden = !promptField.string.isEmpty
+        // Hide the placeholder while IME composition (marked text) is drawn,
+        // even though the committed string is still empty.
+        placeholderLabel.isHidden = !promptField.string.isEmpty || promptField.hasMarkedText()
         onPromptChange?(promptField.string)
+    }
+
+    func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if let replacementString {
+            placeholderLabel.isHidden = !replacementString.isEmpty || !textView.string.isEmpty || textView.hasMarkedText()
+        }
+        return true
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
