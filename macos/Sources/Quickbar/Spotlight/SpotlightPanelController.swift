@@ -376,6 +376,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         createTab.onDiscard = { [weak self] in
             Task { await self?.viewModel.creatorDiscard() }
         }
+        createTab.onFinish = { [weak self] in
+            Task { await self?.viewModel.finishCreator() }
+        }
         createTab.onJumpTool = { [weak self] id in
             self?.viewModel.jumpToTool(id)
             self?.render()

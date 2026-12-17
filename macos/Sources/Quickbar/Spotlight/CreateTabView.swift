@@ -57,6 +57,7 @@ final class CreateTabView: NSView {
     private let testButton = NSButton(title: "测试", target: nil, action: nil)
     private let installButton = NSButton(title: "安装", target: nil, action: nil)
     private let discardButton = NSButton(title: "丢弃", target: nil, action: nil)
+    private let finishButton = NSButton(title: "完成", target: nil, action: nil)
 
     private var relatedTools: [RelatedToolContext] = []
     private var chatLines: [CreatorChatLine] = []
@@ -71,6 +72,7 @@ final class CreateTabView: NSView {
     var onTest: (() -> Void)?
     var onInstall: (() -> Void)?
     var onDiscard: (() -> Void)?
+    var onFinish: (() -> Void)?
     var onJumpTool: ((String) -> Void)?
     var onEscape: (() -> Void)?
     var onToggleDetails: (() -> Void)?
@@ -183,9 +185,10 @@ final class CreateTabView: NSView {
         retryButton.isHidden = !(phase == .result && draft?.phase == .failed)
         testButton.isHidden = !(phase == .result && draft?.phase == .ready)
         installButton.isHidden = !(phase == .result && draft?.phase == .ready)
-        discardButton.isHidden = draft == nil || phase == .input || running
+        discardButton.isHidden = draft == nil || phase == .input || phase == .done || running
+        finishButton.isHidden = !(phase == .done && !running)
 
-        let anyVisible = [retryButton, testButton, installButton, discardButton]
+        let anyVisible = [finishButton, retryButton, testButton, installButton, discardButton]
             .contains { !$0.isHidden }
         buttonContainer.isHidden = !anyVisible
         applyButtonStyles()
@@ -609,11 +612,12 @@ final class CreateTabView: NSView {
         styleButton(testButton, primary: false)
         styleButton(installButton, primary: true)
         styleButton(discardButton, primary: false)
+        styleButton(finishButton, primary: true)
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 8
         buttonRow.alignment = .centerY
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
-        for btn in [discardButton, testButton, retryButton, installButton] {
+        for btn in [discardButton, testButton, retryButton, installButton, finishButton] {
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
             buttonRow.addArrangedSubview(btn)
@@ -622,6 +626,7 @@ final class CreateTabView: NSView {
         testButton.target = self; testButton.action = #selector(testClicked)
         installButton.target = self; installButton.action = #selector(installClicked)
         discardButton.target = self; discardButton.action = #selector(discardClicked)
+        finishButton.target = self; finishButton.action = #selector(finishClicked)
         buttonContainer.addSubview(buttonRow)
         NSLayoutConstraint.activate([
             buttonContainer.heightAnchor.constraint(equalToConstant: 30),
@@ -723,6 +728,7 @@ final class CreateTabView: NSView {
         styleButton(installButton, primary: true)
         styleButton(testButton, primary: false)
         styleButton(discardButton, primary: false)
+        styleButton(finishButton, primary: true)
     }
 
     // MARK: - Chat layout
@@ -757,6 +763,7 @@ final class CreateTabView: NSView {
     @objc private func testClicked() { onTest?() }
     @objc private func installClicked() { onInstall?() }
     @objc private func discardClicked() { onDiscard?() }
+    @objc private func finishClicked() { onFinish?() }
 
     @objc private func relatedClicked(_ sender: NSButton) {
         onJumpTool?(sender.identifier?.rawValue ?? "")

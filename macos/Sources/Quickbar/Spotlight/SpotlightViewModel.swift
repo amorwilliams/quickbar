@@ -684,6 +684,13 @@ final class SpotlightViewModel {
         }
     }
 
+    func finishCreator() async {
+        await creatorDiscard()
+        creatorPrompt = ""
+        PromptDraftStore.clear(from: kvStore)
+        notify()
+    }
+
     func creatorDiscard() async {
         do {
             _ = try await client.creatorDiscard()
