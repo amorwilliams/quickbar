@@ -20,7 +20,7 @@ enum SettingsTheme {
     static let cornerInput: CGFloat = 8
     static let sidebarWidth: CGFloat = 224
     static let contentMaxWidth: CGFloat = 700
-    static let trafficLightInset: CGFloat = 40
+    static let trafficLightInset: CGFloat = 34
     static let rowMinHeight: CGFloat = 52
     static let sectionSpacing: CGFloat = 20
     static let contentPadding: CGFloat = 26

@@ -20,6 +20,7 @@ struct SettingsRootView: View {
                 .frame(width: 1)
             contentPane
         }
+        .ignoresSafeArea(.container, edges: .top)
         .background(SettingsTheme.contentBackground)
         .sheet(item: Binding(
             get: { model.editingTool.map(IdentifiableTool.init) },
@@ -167,8 +168,7 @@ struct SettingsRootView: View {
             Text(model.tab.navLabel)
                 .font(.system(size: 15, weight: .semibold))
                 .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .padding(.top, 4)
+                .frame(height: 36)
 
             ScrollView {
                 content
