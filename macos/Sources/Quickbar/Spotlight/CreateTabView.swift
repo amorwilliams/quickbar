@@ -40,6 +40,7 @@ final class CreateTabView: NSView {
     private let draftDetailLabel = NSTextField(labelWithString: "")
     private let draftPermissionLabel = NSTextField(labelWithString: "")
     private let draftErrorLabel = NSTextField(wrappingLabelWithString: "")
+    private var rootStackTopConstraint: NSLayoutConstraint?
     private let validateRow = DraftCheckRow(title: "校验")
     private let testRow = DraftCheckRow(title: "测试")
     private let installRow = DraftCheckRow(title: "安装")
@@ -106,6 +107,12 @@ final class CreateTabView: NSView {
 
         phase = CreatorChat.uiPhase(for: draft)
         let running = busy || phase == .running
+        // Keep vertical breathing room balanced with the surrounding chrome.
+        switch phase {
+        case .input: rootStackTopConstraint?.constant = 12
+        case .running: rootStackTopConstraint?.constant = 7
+        case .result, .done: rootStackTopConstraint?.constant = 0
+        }
 
         promptCard.isHidden = phase != .input
         promptSummaryCard.isHidden = phase == .input
@@ -637,10 +644,12 @@ final class CreateTabView: NSView {
         }
         chatCard.setContentHuggingPriority(.defaultLow, for: .vertical)
         chatCard.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        let rootTop = rootStack.topAnchor.constraint(equalTo: topAnchor, constant: 0)
+        rootStackTopConstraint = rootTop
         NSLayoutConstraint.activate([
             rootStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            rootStack.topAnchor.constraint(equalTo: topAnchor),
+            rootTop,
         ])
         let bottom = rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
         bottom.priority = .init(750)
