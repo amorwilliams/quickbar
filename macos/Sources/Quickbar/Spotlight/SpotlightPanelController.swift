@@ -359,6 +359,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.viewModel.jumpToTool(id)
             self?.render()
         }
+        createTab.onToggleDetails = { [weak self] in
+            self?.viewModel.toggleCreatorDetails()
+        }
         createTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
@@ -479,7 +482,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 draft: viewModel.creatorDraft,
                 lines: viewModel.creatorChatLines,
                 error: viewModel.creatorError,
-                busy: viewModel.creatorBusy
+                busy: viewModel.creatorBusy,
+                detailsExpanded: viewModel.creatorDetailsExpanded
             )
         case .history:
             historyTab.render(

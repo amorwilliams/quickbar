@@ -43,6 +43,7 @@ final class SpotlightViewModel {
     private(set) var creatorChatLines: [CreatorChatLine] = []
     private(set) var creatorBusy = false
     private(set) var creatorError: String?
+    private(set) var creatorDetailsExpanded = false
 
     // History tab
     private(set) var historyQuery: String = ""
@@ -490,6 +491,7 @@ final class SpotlightViewModel {
             return SpotlightHeight.createHeight(
                 chatLines: creatorChatLines.count,
                 phase: CreatorChat.uiPhase(for: creatorDraft),
+                detailsExpanded: creatorDetailsExpanded,
                 visibleHeight: visibleHeight
             )
         case .history:
@@ -638,6 +640,11 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func toggleCreatorDetails() {
+        creatorDetailsExpanded.toggle()
+        notify()
+    }
+
     func creatorStart() async {
         let prompt = creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
@@ -646,6 +653,7 @@ final class SpotlightViewModel {
         }
         creatorBusy = true
         creatorError = nil
+        creatorDetailsExpanded = false
         liveEvents = []
         creatorChatLines = []
         notify()

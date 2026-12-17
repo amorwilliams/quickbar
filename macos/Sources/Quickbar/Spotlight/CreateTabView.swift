@@ -21,7 +21,14 @@ final class CreateTabView: NSView {
 
     private let guideCard = CardView(cornerRadius: 12)
 
+    private let progressCard = CardView(cornerRadius: 10, fillAlpha: 0.04, borderAlpha: 0.07)
+    private let activityLabel = NSTextField(labelWithString: "正在生成…")
+    private let activityCountLabel = NSTextField(labelWithString: "")
+    private let expandButton = NSButton(title: "展开", target: nil, action: nil)
+
     private let chatCard = CardView(cornerRadius: 12, fillAlpha: 0.04, borderAlpha: 0.07)
+    private let chatCountLabel = NSTextField(labelWithString: "")
+    private let collapseButton = NSButton(title: "收起", target: nil, action: nil)
     private let chatScroll = NSScrollView()
     private let chatScroller = OverlayScrollerView()
     private let chatDoc = ChatDocumentView()
@@ -65,6 +72,7 @@ final class CreateTabView: NSView {
     var onDiscard: (() -> Void)?
     var onJumpTool: ((String) -> Void)?
     var onEscape: (() -> Void)?
+    var onToggleDetails: (() -> Void)?
 
     // MARK: - Init
 
@@ -87,7 +95,7 @@ final class CreateTabView: NSView {
 
     func render(prompt: String, providers: [ProviderStatus], providerId: String,
                 draft: CreatorDraftView?, lines: [CreatorChatLine],
-                error: String?, busy: Bool) {
+                error: String?, busy: Bool, detailsExpanded: Bool = false) {
         if promptField.string != prompt {
             promptField.string = prompt
         }
@@ -102,7 +110,8 @@ final class CreateTabView: NSView {
         promptCard.isHidden = phase != .input
         promptSummaryCard.isHidden = phase == .input
         guideCard.isHidden = phase != .input
-        chatCard.isHidden = phase != .running
+        progressCard.isHidden = !(phase == .running && !detailsExpanded)
+        chatCard.isHidden = !(phase == .running && detailsExpanded)
         draftCard.isHidden = !(phase == .result || phase == .done)
         relatedRow.isHidden = relatedToolsEmpty(draft) || phase == .input || phase == .running
 
@@ -123,10 +132,22 @@ final class CreateTabView: NSView {
             populateDraftCard(draft: draft)
         }
 
-        // Chat transcript
+        // Chat transcript / collapsed activity line
         if phase == .running {
             chatLines = lines
-            layoutChatIfNeeded(force: true)
+            let latest = lines.last(where: { $0.role == .system && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                ?? lines.last(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            let raw = latest?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "正在生成…"
+            let firstLine = raw.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? raw
+            activityLabel.stringValue = firstLine.count > 64 ? String(firstLine.prefix(64)) + "…" : firstLine
+            activityLabel.textColor = latest?.role == .error ? .systemRed : .secondaryLabelColor
+            activityCountLabel.stringValue = "\(lines.count) 条记录"
+            chatCountLabel.stringValue = "\(lines.count) 条记录 · 实时输出"
+            if detailsExpanded {
+                layoutChatIfNeeded(force: true)
+            } else {
+                chatDoc.removeAllLineViews()
+            }
         } else {
             chatLines = []
             chatDoc.removeAllLineViews()
@@ -380,7 +401,65 @@ final class CreateTabView: NSView {
             guideStack.bottomAnchor.constraint(lessThanOrEqualTo: guideCard.bottomAnchor, constant: -6),
         ])
 
-        // Chat card
+        // Collapsed progress card (default while generating)
+        let activityTile = GradientIconTile(
+            symbol: "sparkles",
+            size: 22,
+            start: NSColor.systemPurple,
+            end: NSColor.systemIndigo,
+            symbolSize: 10
+        )
+        activityTile.translatesAutoresizingMaskIntoConstraints = false
+        activityLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        activityLabel.textColor = .secondaryLabelColor
+        activityLabel.lineBreakMode = .byTruncatingTail
+        activityLabel.translatesAutoresizingMaskIntoConstraints = false
+        activityCountLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        activityCountLabel.textColor = .tertiaryLabelColor
+        activityCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        activityCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        activityCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        expandButton.bezelStyle = .rounded
+        expandButton.controlSize = .small
+        expandButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        expandButton.target = self
+        expandButton.action = #selector(toggleDetailsClicked)
+        expandButton.translatesAutoresizingMaskIntoConstraints = false
+        progressCard.addSubview(activityTile)
+        progressCard.addSubview(activityLabel)
+        progressCard.addSubview(activityCountLabel)
+        progressCard.addSubview(expandButton)
+        NSLayoutConstraint.activate([
+            progressCard.heightAnchor.constraint(equalToConstant: 46),
+            activityTile.leadingAnchor.constraint(equalTo: progressCard.leadingAnchor, constant: 12),
+            activityTile.centerYAnchor.constraint(equalTo: progressCard.centerYAnchor),
+            activityLabel.leadingAnchor.constraint(equalTo: activityTile.trailingAnchor, constant: 10),
+            activityLabel.centerYAnchor.constraint(equalTo: progressCard.centerYAnchor),
+            activityCountLabel.leadingAnchor.constraint(greaterThanOrEqualTo: activityLabel.trailingAnchor, constant: 8),
+            activityCountLabel.centerYAnchor.constraint(equalTo: progressCard.centerYAnchor),
+            expandButton.leadingAnchor.constraint(equalTo: activityCountLabel.trailingAnchor, constant: 8),
+            expandButton.trailingAnchor.constraint(equalTo: progressCard.trailingAnchor, constant: -12),
+            expandButton.centerYAnchor.constraint(equalTo: progressCard.centerYAnchor),
+        ])
+        activityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        // Chat card (expanded details)
+        let chatHeaderTitle = NSTextField(labelWithString: "生成过程")
+        chatHeaderTitle.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        chatHeaderTitle.textColor = .secondaryLabelColor
+        chatHeaderTitle.translatesAutoresizingMaskIntoConstraints = false
+        chatCountLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
+        chatCountLabel.textColor = .tertiaryLabelColor
+        chatCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        collapseButton.bezelStyle = .rounded
+        collapseButton.controlSize = .small
+        collapseButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        collapseButton.target = self
+        collapseButton.action = #selector(toggleDetailsClicked)
+        collapseButton.translatesAutoresizingMaskIntoConstraints = false
+        chatCard.addSubview(chatHeaderTitle)
+        chatCard.addSubview(chatCountLabel)
+        chatCard.addSubview(collapseButton)
         chatScroll.drawsBackground = false
         chatScroll.hasVerticalScroller = false
         chatScroll.borderType = .noBorder
@@ -393,9 +472,15 @@ final class CreateTabView: NSView {
         chatScroller.attach(to: chatScroll)
         NSLayoutConstraint.activate([
             chatCard.heightAnchor.constraint(greaterThanOrEqualToConstant: 88),
+            chatHeaderTitle.leadingAnchor.constraint(equalTo: chatCard.leadingAnchor, constant: 12),
+            chatHeaderTitle.topAnchor.constraint(equalTo: chatCard.topAnchor, constant: 8),
+            chatCountLabel.leadingAnchor.constraint(equalTo: chatHeaderTitle.trailingAnchor, constant: 8),
+            chatCountLabel.centerYAnchor.constraint(equalTo: chatHeaderTitle.centerYAnchor),
+            collapseButton.trailingAnchor.constraint(equalTo: chatCard.trailingAnchor, constant: -10),
+            collapseButton.centerYAnchor.constraint(equalTo: chatHeaderTitle.centerYAnchor),
             chatScroll.leadingAnchor.constraint(equalTo: chatCard.leadingAnchor, constant: 2),
             chatScroll.trailingAnchor.constraint(equalTo: chatCard.trailingAnchor, constant: -2),
-            chatScroll.topAnchor.constraint(equalTo: chatCard.topAnchor, constant: 2),
+            chatScroll.topAnchor.constraint(equalTo: chatHeaderTitle.bottomAnchor, constant: 6),
             chatScroll.bottomAnchor.constraint(equalTo: chatCard.bottomAnchor, constant: -2),
             chatScroller.leadingAnchor.constraint(equalTo: chatCard.leadingAnchor),
             chatScroller.trailingAnchor.constraint(equalTo: chatCard.trailingAnchor),
@@ -541,7 +626,7 @@ final class CreateTabView: NSView {
         rootStack.spacing = 8
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
-        for view in [headerRow, promptCard, promptSummaryCard, guideCard, chatCard, draftCard, relatedRow, errorLabel, buttonContainer] {
+        for view in [headerRow, promptCard, promptSummaryCard, guideCard, progressCard, chatCard, draftCard, relatedRow, errorLabel, buttonContainer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootStack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
@@ -579,17 +664,23 @@ final class CreateTabView: NSView {
     private func styleButton(_ button: NSButton, primary: Bool) {
         button.bezelStyle = .rounded
         button.controlSize = .regular
-        button.font = NSFont.systemFont(ofSize: 12, weight: primary ? .semibold : .medium)
+        let font = NSFont.systemFont(ofSize: 12, weight: primary ? .semibold : .medium)
+        let title = button.title
+        let textColor: NSColor
         if primary, button.isEnabled {
             button.bezelColor = .controlAccentColor
-            button.contentTintColor = .white
+            textColor = .white
         } else if !button.isEnabled {
             button.bezelColor = nil
-            button.contentTintColor = .tertiaryLabelColor
+            textColor = .tertiaryLabelColor
         } else {
             button.bezelColor = nil
-            button.contentTintColor = nil
+            textColor = .labelColor
         }
+        button.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: font, .foregroundColor: textColor]
+        )
     }
 
     private func applyButtonStyles() {
@@ -613,6 +704,10 @@ final class CreateTabView: NSView {
         let maxScroll = max(0, chatDoc.frame.height - chatScroll.contentSize.height)
         chatScroll.contentView.scroll(to: NSPoint(x: 0, y: maxScroll))
         chatScroll.reflectScrolledClipView(chatScroll.contentView)
+    }
+
+    @objc private func toggleDetailsClicked() {
+        onToggleDetails?()
     }
 
     @objc private func headerActionClicked() {
@@ -780,9 +875,9 @@ private final class ChatDocumentView: NSView {
         let bubble = NSView(frame: .zero)
         bubble.wantsLayer = true
         bubble.layer?.cornerRadius = 10
-        bubble.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+        bubble.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
         bubble.layer?.borderWidth = 1
-        bubble.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        bubble.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
 
         let tile = GradientIconTile(
             symbol: "sparkles",
@@ -794,7 +889,7 @@ private final class ChatDocumentView: NSView {
         let bubbleX: CGFloat = 28
         let textWidth = max(120, width - bubbleX - 20)
         let font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
         let bounds = attr.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -808,7 +903,7 @@ private final class ChatDocumentView: NSView {
 
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = font
-        label.textColor = .labelColor
+        label.textColor = .secondaryLabelColor
         label.maximumNumberOfLines = 0
         label.frame = NSRect(x: 10, y: 8, width: textWidth, height: textHeight)
         bubble.addSubview(label)
@@ -821,7 +916,7 @@ private final class ChatDocumentView: NSView {
 
     private func makeSystemLine(_ text: String, width: CGFloat) -> NSView {
         let font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
         let textWidth = max(120, width - 14)
         let bounds = attr.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
@@ -836,7 +931,7 @@ private final class ChatDocumentView: NSView {
 
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = font
-        label.textColor = .secondaryLabelColor
+        label.textColor = .tertiaryLabelColor
         label.maximumNumberOfLines = 0
         label.frame = NSRect(x: 12, y: 0, width: textWidth, height: textHeight)
 
