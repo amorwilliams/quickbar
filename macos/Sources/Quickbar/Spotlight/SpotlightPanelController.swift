@@ -198,6 +198,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
     }
 
+    func searchFieldCommandReturn() {
+        if viewModel.tab == .automation {
+            _ = automationTab.runSelectedNow()
+            return
+        }
+        if viewModel.tab == .create {
+            Task { await viewModel.creatorStart() }
+        }
+    }
+
     func searchFieldDidCancel() {
         switch viewModel.cancelEsc() {
         case .hide:

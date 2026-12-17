@@ -504,12 +504,12 @@ struct SettingsRootView: View {
     private let fixedShortcutRows: [ShortcutRowSpec] = [
         ShortcutRowSpec(
             id: "fixed-tabs",
-            title: "切换 工具 / 创建 / 历史",
+            title: "切换 工具 / 聊天 / 自动化 / 创建 / 历史",
             display: "⌘1–⌘5",
             hasValue: true,
             kind: nil,
             compactDisplay: false,
-            keywords: "标签 tab 切换 工具 创建 历史"
+            keywords: "标签 tab 切换 工具 聊天 自动化 创建 历史"
         ),
         ShortcutRowSpec(
             id: "fixed-refresh",
@@ -528,6 +528,15 @@ struct SettingsRootView: View {
             kind: nil,
             compactDisplay: false,
             keywords: "生成 草稿 创建 提交 enter return"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-automation-run",
+            title: "立即运行选中自动化",
+            display: "⌘↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "自动化 automation 立即运行 run now enter return"
         ),
         ShortcutRowSpec(
             id: "fixed-move",

@@ -11,6 +11,8 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldAcceptGhostOrExpand()
     func searchFieldSelectTab(_ index: Int)
     func searchFieldReload()
+    /// ⌘↩ — used by Automation tab for “run now”.
+    func searchFieldCommandReturn()
 }
 
 /// Spotlight search row content (icon + field + ghost). The glass surface is
@@ -159,14 +161,21 @@ final class SearchField: NSView, NSTextFieldDelegate {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if hasMarkedText { return super.performKeyEquivalent(with: event) }
-        if event.modifierFlags.contains(.command),
-           let chars = event.charactersIgnoringModifiers {
-            switch chars {
-            case "1": searchDelegate?.searchFieldSelectTab(0); return true
-            case "2": searchDelegate?.searchFieldSelectTab(1); return true
-            case "3": searchDelegate?.searchFieldSelectTab(2); return true
-            case "r", "R": searchDelegate?.searchFieldReload(); return true
-            default: break
+        if event.modifierFlags.contains(.command) {
+            if event.keyCode == 36 || event.keyCode == 76 {
+                searchDelegate?.searchFieldCommandReturn()
+                return true
+            }
+            if let chars = event.charactersIgnoringModifiers {
+                switch chars {
+                case "1": searchDelegate?.searchFieldSelectTab(0); return true
+                case "2": searchDelegate?.searchFieldSelectTab(1); return true
+                case "3": searchDelegate?.searchFieldSelectTab(2); return true
+                case "4": searchDelegate?.searchFieldSelectTab(3); return true
+                case "5": searchDelegate?.searchFieldSelectTab(4); return true
+                case "r", "R": searchDelegate?.searchFieldReload(); return true
+                default: break
+                }
             }
         }
         return super.performKeyEquivalent(with: event)

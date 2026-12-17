@@ -16,6 +16,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     private var items: [AutomationView] = []
     private var selected = 0
     private var rowViews: [AutomationRowView] = []
+    private var busy = false
 
     var onDraft: ((String) -> Void)?
     var onRefresh: (() -> Void)?
@@ -64,7 +65,15 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         let changed = items != self.items
         self.items = items
         self.selected = selected
-        metaLabel.stringValue = status ?? "\(items.count) 条自动化"
+        self.busy = busy
+        let base = status ?? "\(items.count) 条自动化"
+        if items.isEmpty {
+            metaLabel.stringValue = base
+        } else if busy {
+            metaLabel.stringValue = "\(base) · 运行中…"
+        } else {
+            metaLabel.stringValue = "\(base) · ⌘↩ 立即运行"
+        }
         draftButton.isEnabled = !busy
         if changed {
             rebuildRows()
@@ -124,12 +133,43 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         emptyLabel.maximumNumberOfLines = 3
 
         let menu = NSMenu()
-        menu.addItem(withTitle: "立即运行", action: #selector(runSelected), keyEquivalent: "")
+        let runItem = NSMenuItem(title: "立即运行", action: #selector(runSelected), keyEquivalent: "\r")
+        runItem.keyEquivalentModifierMask = [.command]
+        menu.addItem(runItem)
         menu.addItem(withTitle: "启用/暂停", action: #selector(toggleSelected), keyEquivalent: "")
         menu.addItem(withTitle: "删除", action: #selector(deleteSelected), keyEquivalent: "")
         menu.addItem(withTitle: "确认草稿并启用", action: #selector(confirmDraft), keyEquivalent: "")
         for item in menu.items { item.target = self }
         self.menu = menu
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    /// ⌘↩ runs the selected automation immediately (manual run, not schedule).
+    @discardableResult
+    func runSelectedNow() -> Bool {
+        guard !busy, !items.isEmpty, selected >= 0, selected < items.count else { return false }
+        onRun?(items[selected].id)
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Self.isCommandReturn(event), runSelectedNow() {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.isCommandReturn(event), runSelectedNow() {
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private static func isCommandReturn(_ event: NSEvent) -> Bool {
+        event.modifierFlags.contains(.command)
+            && (event.keyCode == 36 || event.keyCode == 76)
     }
 
     private func rebuildRows() {
@@ -208,8 +248,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     @objc private func refresh() { onRefresh?() }
 
     @objc private func runSelected() {
-        guard selected >= 0, selected < items.count else { return }
-        onRun?(items[selected].id)
+        _ = runSelectedNow()
     }
 
     @objc private func toggleSelected() {
@@ -227,6 +266,12 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.command) {
+                // Consume ⌘↩ even when empty/busy so it never creates a draft.
+                _ = runSelectedNow()
+                return true
+            }
             makeDraft()
             return true
         }
