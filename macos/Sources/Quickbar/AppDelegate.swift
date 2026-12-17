@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openQuickbarMenu(_ sender: Any?) {
-        spotlight.toggle()
+        Task { @MainActor in self.spotlight.toggle() }
     }
 
     @objc func openSettingsMenu(_ sender: Any?) {
