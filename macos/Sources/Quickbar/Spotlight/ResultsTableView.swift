@@ -4,6 +4,7 @@ import QuickbarKit
 
 final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private let scroll = NSScrollView()
+    private let overlayScroller = OverlayScrollerView()
     private let table = SpotlightTableView()
     private var rows: [DisplayRow] = []
     private var suppressSelectionNotify = false
@@ -37,11 +38,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         layer?.backgroundColor = NSColor.clear.cgColor
 
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
         scroll.hasHorizontalScroller = false
-        scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
-        scroll.autohidesScrollers = true
 
         table.headerView = nil
         table.backgroundColor = .clear
@@ -71,6 +70,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         table.addTableColumn(col)
         scroll.documentView = table
         addSubview(scroll)
+        addSubview(overlayScroller)
+        overlayScroller.attach(to: scroll)
     }
 
     required init?(coder: NSCoder) {
@@ -80,6 +81,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     override func layout() {
         super.layout()
         scroll.frame = bounds
+        overlayScroller.frame = bounds
+        overlayScroller.refresh()
     }
 
     func setRows(_ rows: [DisplayRow], selectedSelectableIndex: Int) {
@@ -96,6 +99,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             suppressSelectionNotify = true
             table.reloadData()
             suppressSelectionNotify = false
+            overlayScroller.refresh()
         }
 
         guard let targetRow else {

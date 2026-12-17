@@ -8,6 +8,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private let refreshButton = NSButton(title: "↻", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
+    private let overlayScroller = OverlayScrollerView()
     private let table = NSTableView()
     private var items: [HistoryListItem] = []
     private var selectedIndex = 0
@@ -90,9 +91,9 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
         scroll.borderType = .noBorder
-        scroll.autohidesScrollers = true
+        overlayScroller.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         table.headerView = nil
@@ -108,6 +109,8 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(scroll)
+        addSubview(overlayScroller)
+        overlayScroller.attach(to: scroll)
 
         NSLayoutConstraint.activate([
             searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
@@ -130,6 +133,11 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+
+            overlayScroller.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            overlayScroller.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            overlayScroller.topAnchor.constraint(equalTo: scroll.topAnchor),
+            overlayScroller.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
         ])
     }
 
