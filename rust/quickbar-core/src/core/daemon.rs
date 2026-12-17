@@ -1973,7 +1973,13 @@ impl Daemon {
         let model_name = model
             .map(|s| s.to_string())
             .or(session.model.clone())
-            .unwrap_or_else(|| "local/default".into());
+            .or_else(crate::core::intent::default_chat_model_label)
+            .ok_or_else(|| "no local chat model discovered".to_string())?;
+        if crate::core::intent::is_placeholder_model(&model_name) {
+            return Err(format!(
+                "chat model `{model_name}` is a placeholder; pick a discovered Splash/Ollama model"
+            ));
+        }
         crate::core::chat::append_message(
             session_id,
             crate::core::chat::ChatRole::User,
@@ -1983,6 +1989,11 @@ impl Daemon {
         session = crate::core::chat::load_session(session_id)?;
         let (base, model_id, locality) =
             crate::core::chat::resolve_provider_base(&model_name);
+        if crate::core::intent::is_placeholder_model(&model_id) {
+            return Err(format!(
+                "resolved chat model `{model_id}` is still a placeholder"
+            ));
+        }
         let reply = crate::core::chat::complete_chat(base, &model_id, &session.messages, 120)
             .map_err(|e| format!("chat complete failed ({locality}): {e}"))?;
         let assistant = crate::core::chat::append_message(

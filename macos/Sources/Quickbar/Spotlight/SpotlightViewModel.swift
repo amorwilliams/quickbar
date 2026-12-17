@@ -61,16 +61,13 @@ final class SpotlightViewModel {
     private let chatClient = ChatClient()
     private(set) var chatSessionId: String?
     private(set) var chatTitle: String = "新聊天"
-    private(set) var chatModel: String = "local/default"
+    private(set) var chatModel: String = ""
     private(set) var chatLocality: String = "本地"
     private(set) var chatMessages: [ChatMessageView] = []
     private(set) var chatStreaming = false
     private(set) var chatStatus: String?
-    private(set) var chatModels: [String] = [
-        "local/default",
-        "splash/local/qwen4-35b-a3b",
-        "ollama/llama3.2",
-    ]
+    /// Populated from Splash/Ollama `/v1/models` (and splash discover); never hardcodes local/default.
+    private(set) var chatModels: [String] = []
     private(set) var chatSessions: [ChatSessionSummaryView] = []
 
     // Automation tab
@@ -121,12 +118,64 @@ final class SpotlightViewModel {
         await refreshAll()
         await refreshCreatorBootstrap()
         await refreshAuditTail()
+        await refreshChatModels()
         do {
             theme = try await client.themeGet()
             opacityPercent = try await client.spotlightOpacityGet()
         } catch {
             // defaults
         }
+        notify()
+    }
+
+    /// Discover live Splash/Ollama chat models; pick a real default (never local/default).
+    func refreshChatModels() async {
+        var labels = await chatClient.discoverChatModelLabels()
+        // Merge daemon Splash discovery (filesystem) so stopped Splash still lists known models.
+        if let listed = try? await client.models(tool: "splash") {
+            for m in listed {
+                let id = m.model.isEmpty ? m.id : m.model
+                if id.isEmpty || ChatClient.isEmbeddingModel(id) { continue }
+                if !labels.contains(id) {
+                    labels.insert(id, at: 0)
+                }
+            }
+            if let active = listed.first(where: { $0.active }) {
+                let id = active.model.isEmpty ? active.id : active.model
+                if !id.isEmpty, !ChatClient.isPlaceholderModel(id), !labels.contains(id) {
+                    labels.insert(id, at: 0)
+                }
+                if !id.isEmpty,
+                   !ChatClient.isPlaceholderModel(id),
+                   (chatModel.isEmpty || ChatClient.isPlaceholderModel(chatModel))
+                {
+                    chatModel = id
+                }
+            }
+        }
+        chatModels = labels
+        let needsDefault = chatModel.isEmpty
+            || ChatClient.isPlaceholderModel(chatModel)
+            || !labels.contains(chatModel)
+        if needsDefault {
+            let bareIds = labels.map { label -> String in
+                if label.hasPrefix("ollama/") { return String(label.dropFirst(7)) }
+                if label.hasPrefix("splash/") { return String(label.dropFirst(7)) }
+                return label
+            }
+            if let picked = ChatClient.pickChatModel(
+                from: bareIds,
+                preferred: ChatClient.isPlaceholderModel(chatModel) ? nil : chatModel
+            ),
+               let label = labels.first(where: { $0 == picked || $0 == "ollama/\(picked)" || $0 == "splash/\(picked)" })
+            {
+                chatModel = label
+            } else if let first = labels.first {
+                chatModel = first
+            }
+        }
+        let resolved = ChatClient.resolve(model: chatModel)
+        chatLocality = resolved.0.locality
         notify()
     }
 
@@ -1068,8 +1117,16 @@ final class SpotlightViewModel {
     // MARK: - Chat
 
     func ensureChatSession() async {
+        if chatModels.isEmpty || chatModel.isEmpty || ChatClient.isPlaceholderModel(chatModel) {
+            await refreshChatModels()
+        }
         if chatSessionId != nil {
             await refreshChatSessions()
+            return
+        }
+        guard !chatModel.isEmpty, !ChatClient.isPlaceholderModel(chatModel) else {
+            chatStatus = "未发现本地聊天模型（Splash/Ollama）"
+            notify()
             return
         }
         do {
@@ -1266,7 +1323,9 @@ final class SpotlightViewModel {
     private func applyChatSession(_ session: ChatSessionView) {
         chatSessionId = session.id
         chatTitle = session.title
-        chatModel = session.model ?? chatModel
+        if let model = session.model, !ChatClient.isPlaceholderModel(model) {
+            chatModel = model
+        }
         chatMessages = session.messages
         let resolved = ChatClient.resolve(model: chatModel)
         chatLocality = resolved.0.locality

@@ -1,12 +1,19 @@
 //! Best-effort local LLM helpers for intent / automation draft.
 //! Uses OpenAI-compatible Splash (11435) then Ollama (11434). Never blocks the
 //! caller on missing models — callers must fall back to rules.
+//!
+//! Model ids are discovered from `/v1/models` (and prefs). Hardcoded placeholders
+//! like `local/default` / `llama3.2` are never sent as chat completion models.
 
 use serde_json::{json, Value};
 use std::time::Duration;
 
 const CONNECT_SECS: u64 = 1;
-const READ_SECS: u64 = 8;
+/// Local 27B/35B drafts need more than a few seconds; still capped so missing
+/// models fall back to rules instead of blocking the UI indefinitely.
+const READ_SECS: u64 = 45;
+const SPLASH_BASE: &str = "http://127.0.0.1:11435/v1";
+const OLLAMA_BASE: &str = "http://127.0.0.1:11434/v1";
 
 #[derive(Debug, Clone)]
 pub struct LlmEndpoint {
@@ -15,8 +22,195 @@ pub struct LlmEndpoint {
     pub label: String,
 }
 
-/// Prefer configured Splash suggestion target, then plain Splash, then Ollama.
+/// True for legacy / unknown-default ids that must not be POSTed to the API.
+pub fn is_placeholder_model(model: &str) -> bool {
+    matches!(
+        model.trim().to_ascii_lowercase().as_str(),
+        "" | "local"
+            | "local/default"
+            | "default"
+            | "llama3.2"
+            | "llama3.2:latest"
+            | "splash/local/default"
+    )
+}
+
+/// Embedding / non-chat models that should not be used for draft or chat.
+pub fn is_embedding_model(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.contains("embed")
+        || lower.contains("bge-")
+        || lower.contains("bge_")
+        || lower.starts_with("bge")
+        || lower.contains("nomic-embed")
+        || lower.contains("minilm")
+}
+
+/// Parse OpenAI-compatible `GET /v1/models` JSON into model ids.
+pub fn parse_openai_model_ids(body: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let Some(arr) = v.get("data").and_then(|d| d.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        if let Some(id) = item.get("id").and_then(|x| x.as_str()) {
+            let id = id.trim();
+            if !id.is_empty() {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn score_chat_model(id: &str) -> i32 {
+    let lower = id.to_ascii_lowercase();
+    if is_embedding_model(&lower) {
+        return -1000;
+    }
+    let mut score = 10;
+    if lower.contains("qwen4") {
+        score += 50;
+    } else if lower.contains("qwen3") || lower.contains("qwen") {
+        score += 30;
+    } else if lower.contains("llama") {
+        score += 5;
+    }
+    if lower.contains("instruct") || lower.contains("chat") {
+        score += 5;
+    }
+    // Prefer longer / more specific splash ids over short aliases when tied.
+    score += (lower.len().min(40) as i32) / 10;
+    score
+}
+
+fn normalize_preferred(preferred: &str) -> String {
+    let p = preferred.trim();
+    if let Some(rest) = p.strip_prefix("splash/") {
+        return rest.to_string();
+    }
+    if let Some(rest) = p.strip_prefix("ollama/") {
+        return rest.to_string();
+    }
+    if let Some(rest) = p.strip_prefix("ollama:") {
+        return rest.to_string();
+    }
+    p.to_string()
+}
+
+/// Match a preferred id against discovered ids (exact, case-insensitive, or prefix/alias).
+pub fn match_discovered_model(ids: &[String], preferred: &str) -> Option<String> {
+    let pref = normalize_preferred(preferred);
+    if pref.is_empty() || is_placeholder_model(&pref) {
+        return None;
+    }
+    if let Some(hit) = ids.iter().find(|id| id.as_str() == pref) {
+        return Some(hit.clone());
+    }
+    let pref_l = pref.to_ascii_lowercase();
+    if let Some(hit) = ids
+        .iter()
+        .find(|id| id.eq_ignore_ascii_case(&pref) || id.to_ascii_lowercase() == pref_l)
+    {
+        return Some(hit.clone());
+    }
+    // Alias / short name: `local/qwen4` → `local/qwen4-35b-a3b`
+    let mut best: Option<(i32, String)> = None;
+    for id in ids {
+        let id_l = id.to_ascii_lowercase();
+        if is_embedding_model(&id_l) {
+            continue;
+        }
+        let ok = id_l == pref_l
+            || id_l.starts_with(&pref_l)
+            || (pref_l.len() >= 4 && id_l.contains(&pref_l));
+        if ok {
+            let s = score_chat_model(id);
+            if best.as_ref().map(|(bs, _)| s > *bs).unwrap_or(true) {
+                best = Some((s, id.clone()));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Pick a chat-capable model from a discovered list.
+/// Placeholders / empty preferred → best scored chat model.
+pub fn pick_chat_model(ids: &[String], preferred: Option<&str>) -> Option<String> {
+    let chat_ids: Vec<String> = ids
+        .iter()
+        .filter(|id| !is_embedding_model(id))
+        .cloned()
+        .collect();
+    if chat_ids.is_empty() {
+        return None;
+    }
+    if let Some(p) = preferred {
+        if let Some(m) = match_discovered_model(&chat_ids, p) {
+            return Some(m);
+        }
+        if !is_placeholder_model(p) {
+            // Explicit model not present — do not invent a request id.
+            return None;
+        }
+    }
+    chat_ids
+        .into_iter()
+        .max_by_key(|id| score_chat_model(id))
+}
+
+/// GET `/v1/models` and return ids (empty / error → Err).
+pub fn list_models_at(base_url: &str) -> Result<Vec<String>, String> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(CONNECT_SECS))
+        .timeout_read(Duration::from_secs(2))
+        .build();
+    let resp = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("models {url}: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("models body: {e}"))?;
+    let ids = parse_openai_model_ids(&text);
+    if ids.is_empty() {
+        Err(format!("models empty at {url}"))
+    } else {
+        Ok(ids)
+    }
+}
+
+/// Resolve a real model id for `base_url`, or None if nothing usable.
+pub fn resolve_model_for_base(base_url: &str, preferred: Option<&str>) -> Option<String> {
+    let ids = list_models_at(base_url).ok()?;
+    pick_chat_model(&ids, preferred)
+}
+
+fn push_endpoint(
+    out: &mut Vec<LlmEndpoint>,
+    base_url: &str,
+    label: &str,
+    preferred: Option<&str>,
+) {
+    if let Some(model) = resolve_model_for_base(base_url, preferred) {
+        if is_placeholder_model(&model) {
+            return;
+        }
+        out.push(LlmEndpoint {
+            base_url: base_url.to_string(),
+            model,
+            label: label.to_string(),
+        });
+    }
+}
+
+/// Prefer configured Splash suggestion target, then discovered Splash, then Ollama.
 /// Explicit `off` returns no endpoints so callers fall back to rules immediately.
+/// Never emits placeholder model ids.
 pub fn candidate_endpoints(ai_suggestions: Option<&str>) -> Vec<LlmEndpoint> {
     let mut out = Vec::new();
     if let Some(s) = ai_suggestions {
@@ -26,42 +220,69 @@ pub fn candidate_endpoints(ai_suggestions: Option<&str>) -> Vec<LlmEndpoint> {
                 return Vec::new();
             }
             crate::core::suggest::SuggestionTarget::Splash { model } => {
-                out.push(LlmEndpoint {
-                    base_url: "http://127.0.0.1:11435/v1".into(),
-                    model: model.unwrap_or_else(|| "local/default".into()),
-                    label: "splash".into(),
-                });
+                let pref = model
+                    .as_deref()
+                    .filter(|m| !is_placeholder_model(m));
+                push_endpoint(&mut out, SPLASH_BASE, "splash", pref);
             }
             crate::core::suggest::SuggestionTarget::Pi { provider, model } => {
-                // Prefer local backends only for this fast draft path.
                 if provider == "splash" || provider == "ollama" {
                     let base = if provider == "ollama" {
-                        "http://127.0.0.1:11434/v1"
+                        OLLAMA_BASE
                     } else {
-                        "http://127.0.0.1:11435/v1"
+                        SPLASH_BASE
                     };
-                    out.push(LlmEndpoint {
-                        base_url: base.into(),
-                        model,
-                        label: format!("pi:{provider}"),
-                    });
+                    let pref = if is_placeholder_model(&model) {
+                        None
+                    } else {
+                        Some(model.as_str())
+                    };
+                    push_endpoint(&mut out, base, &format!("pi:{provider}"), pref);
                 }
             }
         }
     }
-    out.push(LlmEndpoint {
-        base_url: "http://127.0.0.1:11435/v1".into(),
-        model: "local/default".into(),
-        label: "splash-default".into(),
-    });
-    out.push(LlmEndpoint {
-        base_url: "http://127.0.0.1:11434/v1".into(),
-        model: "llama3.2".into(),
-        label: "ollama-default".into(),
-    });
-    // Dedup by base+model
+    push_endpoint(&mut out, SPLASH_BASE, "splash-discovered", None);
+    push_endpoint(&mut out, OLLAMA_BASE, "ollama-discovered", None);
     let mut seen = std::collections::HashSet::new();
     out.retain(|e| seen.insert(format!("{}|{}", e.base_url, e.model)));
+    out
+}
+
+/// Best-effort default chat model label for UI / daemon (`local/...` or `ollama/...`).
+pub fn default_chat_model_label() -> Option<String> {
+    if let Some(m) = resolve_model_for_base(SPLASH_BASE, None) {
+        return Some(m);
+    }
+    resolve_model_for_base(OLLAMA_BASE, None).map(|m| {
+        if m.starts_with("ollama/") {
+            m
+        } else {
+            format!("ollama/{m}")
+        }
+    })
+}
+
+/// List display ids for chat picker (Splash first, then Ollama).
+pub fn list_chat_model_labels() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(ids) = list_models_at(SPLASH_BASE) {
+        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
+            out.push(id);
+        }
+    }
+    if let Ok(ids) = list_models_at(OLLAMA_BASE) {
+        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
+            let label = if id.starts_with("ollama/") {
+                id
+            } else {
+                format!("ollama/{id}")
+            };
+            if !out.iter().any(|x| x == &label) {
+                out.push(label);
+            }
+        }
+    }
     out
 }
 
@@ -69,19 +290,13 @@ fn chat_url(base: &str) -> String {
     format!("{}/chat/completions", base.trim_end_matches('/'))
 }
 
-fn endpoint_reachable(base: &str) -> bool {
-    let url = format!("{}/models", base.trim_end_matches('/'));
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(CONNECT_SECS))
-        .timeout_read(Duration::from_secs(2))
-        .build();
-    agent.get(&url).call().is_ok()
-}
-
 /// Non-streaming chat completion. Returns assistant text or error.
 pub fn chat_completion(endpoint: &LlmEndpoint, system: &str, user: &str) -> Result<String, String> {
-    if !endpoint_reachable(&endpoint.base_url) {
-        return Err(format!("{} unreachable", endpoint.label));
+    if is_placeholder_model(&endpoint.model) {
+        return Err(format!(
+            "{} refuses placeholder model {}",
+            endpoint.label, endpoint.model
+        ));
     }
     let body = json!({
         "model": endpoint.model,
@@ -105,7 +320,8 @@ pub fn chat_completion(endpoint: &LlmEndpoint, system: &str, user: &str) -> Resu
     let text = resp
         .into_string()
         .map_err(|e| format!("{} body: {e}", endpoint.label))?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{} json: {e}", endpoint.label))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{} json: {e}", endpoint.label))?;
     value
         .pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
@@ -120,7 +336,11 @@ pub fn chat_completion_first(
     user: &str,
 ) -> Result<(String, String), String> {
     let mut last = "no local model".to_string();
-    for ep in candidate_endpoints(ai_suggestions) {
+    let endpoints = candidate_endpoints(ai_suggestions);
+    if endpoints.is_empty() {
+        return Err(last);
+    }
+    for ep in endpoints {
         match chat_completion(&ep, system, user) {
             Ok(content) => return Ok((content, ep.label)),
             Err(e) => last = e,
@@ -146,6 +366,9 @@ pub fn extract_json_object(content: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
 
     #[test]
     fn extract_fenced_and_plain() {
@@ -156,14 +379,124 @@ mod tests {
     }
 
     #[test]
-    fn candidates_include_splash_and_ollama() {
-        let eps = candidate_endpoints(Some("splash:local/qwen"));
-        assert!(eps.iter().any(|e| e.base_url.contains("11435")));
-        assert!(eps.iter().any(|e| e.base_url.contains("11434")));
+    fn parse_models_picks_qwen4_over_embed() {
+        let body = r#"{"object":"list","data":[
+            {"id":"bge-m3:latest"},
+            {"id":"local/qwen3.8-27b-q8"},
+            {"id":"local/qwen4-35b-a3b"}
+        ]}"#;
+        let ids = parse_openai_model_ids(body);
+        assert_eq!(ids.len(), 3);
+        let picked = pick_chat_model(&ids, None).unwrap();
+        assert_eq!(picked, "local/qwen4-35b-a3b");
+        assert!(is_embedding_model("bge-m3:latest"));
+        assert!(!is_embedding_model("local/qwen4-35b-a3b"));
+    }
+
+    #[test]
+    fn alias_local_qwen4_resolves() {
+        let ids = vec![
+            "local/qwen3.8-27b-q8".into(),
+            "local/qwen4-35b-a3b".into(),
+        ];
+        assert_eq!(
+            match_discovered_model(&ids, "local/qwen4").as_deref(),
+            Some("local/qwen4-35b-a3b")
+        );
+        assert_eq!(
+            pick_chat_model(&ids, Some("local/default")).as_deref(),
+            Some("local/qwen4-35b-a3b")
+        );
+    }
+
+    #[test]
+    fn explicit_missing_model_returns_none() {
+        let ids = vec!["local/qwen4-35b-a3b".into()];
+        assert!(pick_chat_model(&ids, Some("local/does-not-exist")).is_none());
     }
 
     #[test]
     fn candidates_off_is_empty() {
         assert!(candidate_endpoints(Some("off")).is_empty());
+    }
+
+    #[test]
+    fn placeholder_detection() {
+        assert!(is_placeholder_model("local/default"));
+        assert!(is_placeholder_model("llama3.2"));
+        assert!(!is_placeholder_model("local/qwen4-35b-a3b"));
+        assert!(!is_placeholder_model("qwen4:35b-a3b"));
+    }
+
+    #[test]
+    fn mock_v1_models_selects_qwen4() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let json = r#"{"data":[{"id":"bge-m3"},{"id":"local/qwen4-35b-a3b"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+            json.len(),
+            json
+        );
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let base = format!("http://{addr}/v1");
+        let ids = list_models_at(&base).unwrap();
+        assert!(ids.iter().any(|id| id.contains("qwen4")));
+        let model = pick_chat_model(&ids, Some("local/default")).unwrap();
+        assert_eq!(model, "local/qwen4-35b-a3b");
+        assert!(!is_placeholder_model(&model));
+    }
+
+    #[test]
+    fn chat_completion_rejects_placeholder() {
+        let ep = LlmEndpoint {
+            base_url: SPLASH_BASE.into(),
+            model: "local/default".into(),
+            label: "test".into(),
+        };
+        let err = chat_completion(&ep, "sys", "user").unwrap_err();
+        assert!(err.contains("placeholder"));
+    }
+
+    #[test]
+    fn configured_splash_pref_uses_discovery_not_hardcoded_default() {
+        // Unreachable splash with explicit good id still fails discovery → no bogus local/default.
+        // Using off-path: when splash configured but down, candidates may still include ollama if up.
+        // Assert the helper never invents local/default without listing.
+        let ids: Vec<String> = vec![];
+        assert!(pick_chat_model(&ids, Some("local/default")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn live_discovers_ollama_qwen_not_placeholder() {
+        let ids = match list_models_at(OLLAMA_BASE) {
+            Ok(ids) => ids,
+            Err(e) => {
+                eprintln!("skip live ollama: {e}");
+                return;
+            }
+        };
+        // Hardcoded llama3.2 must not be sent; discovery picks a real chat model.
+        let best = pick_chat_model(&ids, Some("llama3.2")).expect("chat model from discovery");
+        assert!(!is_placeholder_model(&best));
+        assert!(!ids.iter().any(|id| id == "local/default"));
+        let eps = candidate_endpoints(None);
+        assert!(
+            eps.iter()
+                .any(|e| e.base_url.contains("11434") && !is_placeholder_model(&e.model)),
+            "candidates={eps:?}"
+        );
+        eprintln!("live ollama picked model={best}");
     }
 }

@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub use llm::{
-    candidate_endpoints, chat_completion, chat_completion_first, extract_json_object, LlmEndpoint,
+    candidate_endpoints, chat_completion, chat_completion_first, default_chat_model_label,
+    extract_json_object, is_placeholder_model, list_chat_model_labels, list_models_at,
+    match_discovered_model, parse_openai_model_ids, pick_chat_model, resolve_model_for_base,
+    LlmEndpoint,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -722,5 +725,26 @@ mod tests {
     fn non_automation_intent_stays_chat() {
         let r = route_intent("今天天气怎么样");
         assert_ne!(r.kind, IntentKind::AutomationCreate);
+    }
+
+    #[test]
+    fn live_ai_draft_returns_short_name() {
+        let d = draft_automation_with_ai("帮我每天 9 点检查 Splash 并通知我", None);
+        eprintln!(
+            "live draft source={} warning={:?} name={:?}",
+            d.source,
+            d.warning,
+            d.value.get("name")
+        );
+        if d.source != "ai" {
+            eprintln!("skip assert: no live model ({:?})", d.warning);
+            return;
+        }
+        let name = d.value.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        assert!(name.chars().count() <= 18, "name too long: {name}");
+        assert_ne!(name, "帮我每天 9 点检查 Splash 并通知我");
+        let prompt = d.value.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
+        assert!(!prompt.contains("执行步骤："));
+        assert!(!prompt.contains("1. 用 model-status"));
     }
 }

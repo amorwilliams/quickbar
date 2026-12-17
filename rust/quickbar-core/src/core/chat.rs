@@ -487,19 +487,58 @@ pub fn complete_chat(
 pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str) {
     // Returns (base_url, model_id, locality label)
     let m = model.trim();
+    if crate::core::intent::is_placeholder_model(m) {
+        if let Some(label) = crate::core::intent::default_chat_model_label() {
+            return resolve_provider_base(&label);
+        }
+        return (
+            "http://127.0.0.1:11435/v1",
+            m.to_string(),
+            "本地",
+        );
+    }
     if m.starts_with("ollama/") || m.starts_with("ollama:") {
         let id = m.split_once(['/', ':']).map(|(_, r)| r).unwrap_or(m);
-        return ("http://127.0.0.1:11434/v1", id.to_string(), "本地");
+        let resolved = crate::core::intent::resolve_model_for_base(
+            "http://127.0.0.1:11434/v1",
+            Some(id),
+        )
+        .unwrap_or_else(|| id.to_string());
+        return ("http://127.0.0.1:11434/v1", resolved, "本地");
     }
-    if m.starts_with("splash/") || m.starts_with("local/") {
-        return ("http://127.0.0.1:11435/v1", m.to_string(), "本地");
+    if m.starts_with("splash/") {
+        let id = m.trim_start_matches("splash/");
+        let resolved = crate::core::intent::resolve_model_for_base(
+            "http://127.0.0.1:11435/v1",
+            Some(id),
+        )
+        .unwrap_or_else(|| id.to_string());
+        return ("http://127.0.0.1:11435/v1", resolved, "本地");
+    }
+    if m.starts_with("local/") {
+        let resolved = crate::core::intent::resolve_model_for_base(
+            "http://127.0.0.1:11435/v1",
+            Some(m),
+        )
+        .unwrap_or_else(|| m.to_string());
+        return ("http://127.0.0.1:11435/v1", resolved, "本地");
     }
     if m.starts_with("pi:") {
         // Hosted via local OpenAI shim is not assumed; caller may fall back.
         let id = m.trim_start_matches("pi:");
         return ("http://127.0.0.1:11435/v1", id.to_string(), "云端/pi");
     }
-    // Default Splash
+    // Bare id: try Splash discovery, else pass through.
+    if let Some(resolved) =
+        crate::core::intent::resolve_model_for_base("http://127.0.0.1:11435/v1", Some(m))
+    {
+        return ("http://127.0.0.1:11435/v1", resolved, "本地");
+    }
+    if let Some(resolved) =
+        crate::core::intent::resolve_model_for_base("http://127.0.0.1:11434/v1", Some(m))
+    {
+        return ("http://127.0.0.1:11434/v1", resolved, "本地");
+    }
     ("http://127.0.0.1:11435/v1", m.to_string(), "本地")
 }
 

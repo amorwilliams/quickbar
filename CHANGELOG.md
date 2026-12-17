@@ -10,6 +10,7 @@
 - **快速聊天**：Spotlight「聊天」Tab；session 存 `<data>/chats/<id>.jsonl`；流式输出/停止/重试/多 session/模型选择（Splash/Ollama）。
 - **AI 命令入口**：自然语言意图路由（工具/聊天/提醒/创建 automation/创建工具）；automation 草稿可确认启用。
 - **AI 自动化草稿**：`route_intent` / `automation_draft` 优先走本地 Splash/Ollama 判断并生成结构化草稿（短名称、cron、改写 prompt、能力）；模型关闭/不可用/解析失败回退规则草稿并提示；命中后切到自动化 Tab，在列表顶部内联编辑名称/prompt 并「确认添加」，无独立确认卡弹层。
+- **本地模型发现**：草稿/聊天不再写死 `local/default` 或 `llama3.2`；从 Splash/Ollama `/v1/models`（及 Splash 发现列表）选取实际可用模型，占位 id 拒绝发请求。
 - **Tab 顺序**：工具 / 聊天 / 自动化 / 创建 / 历史（⌘1–⌘5）。
 
 
