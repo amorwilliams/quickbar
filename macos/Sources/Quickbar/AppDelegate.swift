@@ -195,7 +195,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 spotlight.applyOpacity(percent: opacity)
             }
         } catch {
-            // Keep defaults.
         }
 
         do {

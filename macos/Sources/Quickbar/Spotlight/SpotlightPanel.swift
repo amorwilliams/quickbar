@@ -5,9 +5,11 @@ final class SpotlightPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    let rootView = NSView()
     let effectView = NSVisualEffectView()
     let tintView = NSView()
-    private var maskLayer = CAShapeLayer()
+    /// Transparent overlay hosting the actual UI controls above the vibrancy layer.
+    let overlayView = NSView()
 
     init() {
         super.init(
@@ -21,30 +23,54 @@ final class SpotlightPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
         becomesKeyOnlyIfNeeded = false
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
 
+        rootView.wantsLayer = true
+        rootView.layer?.masksToBounds = true
+        rootView.layer?.backgroundColor = NSColor.clear.cgColor
+        contentView = rootView
+
         effectView.material = .hudWindow
         effectView.blendingMode = .behindWindow
         effectView.state = .active
-        effectView.wantsLayer = true
-        contentView = effectView
+        effectView.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(effectView)
 
         tintView.wantsLayer = true
         tintView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
-        effectView.addSubview(tintView)
+        tintView.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(tintView)
 
-        effectView.layer?.mask = maskLayer
+        overlayView.wantsLayer = true
+        overlayView.layer?.backgroundColor = NSColor.clear.cgColor
+        overlayView.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(overlayView)
+
+        NSLayoutConstraint.activate([
+            effectView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            effectView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            effectView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            tintView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            tintView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            tintView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            tintView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            overlayView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            overlayView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            overlayView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            overlayView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+        ])
+
         updateCornerMask(height: 72, corner: 28)
     }
 
     override func layoutIfNeeded() {
         super.layoutIfNeeded()
-        tintView.frame = effectView.bounds
         updateCornerMask(height: frame.height, corner: frame.height <= 80 ? 28 : 18)
     }
 
@@ -63,16 +89,16 @@ final class SpotlightPanel: NSPanel {
 
     func setSurfaceOpacity(_ percent: UInt8) {
         let p = max(55, min(100, Int(percent)))
-        let alpha = CGFloat(p) / 100.0
-        tintView.alphaValue = 1.0 - alpha + 0.05
-        alphaValue = max(alpha, 0.55)
+        effectView.alphaValue = CGFloat(p) / 100.0
+        tintView.alphaValue = 1.0
     }
 
     func updateCornerMask(height: CGFloat, corner: CGFloat) {
-        let bounds = CGRect(x: 0, y: 0, width: frame.width, height: height)
-        let path = CGPath(roundedRect: bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        maskLayer.frame = bounds
-        maskLayer.path = path
-        effectView.layer?.mask = maskLayer
+        _ = height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rootView.layer?.cornerRadius = corner
+        rootView.layer?.masksToBounds = true
+        CATransaction.commit()
     }
 }

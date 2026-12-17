@@ -178,12 +178,15 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
     // MARK: - Private
 
     private func setupUI() {
-        let root = panel.effectView
+        let root = panel.overlayView
         searchField.searchDelegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        results.translatesAutoresizingMaskIntoConstraints = false
-        createTab.translatesAutoresizingMaskIntoConstraints = false
-        historyTab.translatesAutoresizingMaskIntoConstraints = false
+        results.translatesAutoresizingMaskIntoConstraints = true
+        createTab.translatesAutoresizingMaskIntoConstraints = true
+        historyTab.translatesAutoresizingMaskIntoConstraints = true
+        results.autoresizingMask = []
+        createTab.autoresizingMask = []
+        historyTab.autoresizingMask = []
         toast.translatesAutoresizingMaskIntoConstraints = false
         loadingIndicator.style = .spinning
         loadingIndicator.controlSize = .small
@@ -200,23 +203,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         NSLayoutConstraint.activate([
             searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
-            searchField.heightAnchor.constraint(equalToConstant: 60),
-
-            results.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
-            results.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            results.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
-            results.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-
-            createTab.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            createTab.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            createTab.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
-            createTab.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
-
-            historyTab.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            historyTab.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            historyTab.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
-            historyTab.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            searchField.heightAnchor.constraint(equalToConstant: 58),
 
             toast.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             toast.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
@@ -354,6 +342,21 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         }
 
         setContentHeight(viewModel.contentHeight())
+        panel.layoutIfNeeded()
+        layoutPanes()
+    }
+
+    private func layoutPanes() {
+        let w = panel.rootView.bounds.width
+        let h = panel.rootView.bounds.height
+        let field = searchField.frame
+        let contentBottom: CGFloat = 8
+        let contentTop = max(contentBottom, field.minY - 4)
+        let paneHeight = max(0, contentTop - contentBottom)
+        results.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: max(0, field.minY - 8 - 8))
+        createTab.frame = NSRect(x: 0, y: contentBottom, width: w, height: paneHeight)
+        historyTab.frame = NSRect(x: 0, y: contentBottom, width: w, height: paneHeight)
+        _ = h
     }
 
     private func focusActiveTab() {
@@ -380,6 +383,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         if reduce || !panel.isVisible {
             panel.setFrame(newFrame, display: true)
             panel.updateCornerMask(height: newFrame.height, corner: newFrame.height <= 80 ? 28 : 18)
+            panel.layoutIfNeeded()
+            layoutPanes()
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.16
@@ -389,6 +394,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
             } completionHandler: { [weak self] in
                 guard let self, gen == self.heightAnimGen else { return }
                 self.panel.updateCornerMask(height: newFrame.height, corner: newFrame.height <= 80 ? 28 : 18)
+                self.panel.layoutIfNeeded()
+                self.layoutPanes()
             }
         }
     }
@@ -399,24 +406,18 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
             return
         }
         panel.alphaValue = 0
-        if let layer = panel.contentView?.layer {
-            layer.anchorPoint = CGPoint(x: 0.5, y: 1)
-            let frame = panel.frame
-            layer.position = CGPoint(x: frame.midX, y: frame.maxY)
-            layer.setAffineTransform(CGAffineTransform(scaleX: 0.96, y: 0.96))
-        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
-        if let layer = panel.contentView?.layer {
+        if let rootLayer = panel.rootView.layer {
             let anim = CABasicAnimation(keyPath: "transform.scale")
             anim.fromValue = 0.96
             anim.toValue = 1.0
             anim.duration = 0.22
-            layer.add(anim, forKey: "pop")
-            layer.setAffineTransform(.identity)
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            rootLayer.add(anim, forKey: "pop")
         }
     }
 

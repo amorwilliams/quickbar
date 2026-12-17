@@ -32,32 +32,40 @@ final class HotKeyManager {
         unregisterAll()
         panelAccelerator = panel
         creatorAccelerator = creator
-        if let panel, let accel = try? Accelerator.parse(panel) {
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
-                accel.keyCode,
-                accel.carbonModifiers,
-                panelID,
-                GetEventDispatcherTarget(),
-                0,
-                &ref
-            )
-            if status == noErr {
-                panelRef = ref
+        if let panel {
+            do {
+                let accel = try Accelerator.parse(panel)
+                var ref: EventHotKeyRef?
+                let status = RegisterEventHotKey(
+                    accel.keyCode,
+                    accel.carbonModifiers,
+                    panelID,
+                    GetEventDispatcherTarget(),
+                    0,
+                    &ref
+                )
+                if status == noErr {
+                    panelRef = ref
+                }
+            } catch {
             }
         }
-        if let creator, let accel = try? Accelerator.parse(creator) {
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
-                accel.keyCode,
-                accel.carbonModifiers,
-                creatorID,
-                GetEventDispatcherTarget(),
-                0,
-                &ref
-            )
-            if status == noErr {
-                creatorRef = ref
+        if let creator {
+            do {
+                let accel = try Accelerator.parse(creator)
+                var ref: EventHotKeyRef?
+                let status = RegisterEventHotKey(
+                    accel.keyCode,
+                    accel.carbonModifiers,
+                    creatorID,
+                    GetEventDispatcherTarget(),
+                    0,
+                    &ref
+                )
+                if status == noErr {
+                    creatorRef = ref
+                }
+            } catch {
             }
         }
     }
