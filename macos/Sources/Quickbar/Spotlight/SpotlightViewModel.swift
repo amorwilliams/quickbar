@@ -4,8 +4,10 @@ import QuickbarKit
 
 enum SpotlightTab: Int {
     case tools = 0
-    case create = 1
-    case history = 2
+    case chat = 1
+    case automation = 2
+    case create = 3
+    case history = 4
 }
 
 enum SpotlightMode {
@@ -54,6 +56,31 @@ final class SpotlightViewModel {
     private(set) var historyError: String?
     private(set) var historyLoading = false
     private(set) var historySelectedIndex: Int = 0
+
+    // Chat tab
+    private let chatClient = ChatClient()
+    private(set) var chatSessionId: String?
+    private(set) var chatTitle: String = "新聊天"
+    private(set) var chatModel: String = "local/default"
+    private(set) var chatLocality: String = "本地"
+    private(set) var chatMessages: [ChatMessageView] = []
+    private(set) var chatStreaming = false
+    private(set) var chatStatus: String?
+    private(set) var chatModels: [String] = [
+        "local/default",
+        "splash/local/qwen4-35b-a3b",
+        "ollama/llama3.2",
+    ]
+    private(set) var chatSessions: [ChatSessionSummaryView] = []
+
+    // Automation tab
+    private(set) var automations: [AutomationView] = []
+    private(set) var automationSelectedIndex: Int = 0
+    private(set) var automationDraftJSON: String?
+    private(set) var automationDraftPayload: [String: Any]?
+    private(set) var automationStatus: String?
+    private(set) var automationBusy = false
+    private(set) var lastIntent: IntentRoute?
 
     func setSelectedIndex(_ index: Int) {
         selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(toolSelectionCount(), 1))
@@ -276,7 +303,12 @@ final class SpotlightViewModel {
             historySelectedIndex = SpotlightKeyboard.moveSelection(
                 current: historySelectedIndex, delta: delta, count: count
             )
-        case .create:
+        case .automation:
+            let count = max(automations.count, 1)
+            automationSelectedIndex = SpotlightKeyboard.moveSelection(
+                current: automationSelectedIndex, delta: delta, count: count
+            )
+        case .create, .chat:
             break
         }
         notify()
@@ -289,6 +321,18 @@ final class SpotlightViewModel {
             } else {
                 selectTab(.tools)
             }
+            return .collapse
+        }
+        if tab == .chat {
+            if chatStreaming {
+                stopChat()
+            } else {
+                selectTab(.tools)
+            }
+            return .collapse
+        }
+        if tab == .automation {
+            selectTab(.tools)
             return .collapse
         }
         if tab == .history {
@@ -332,6 +376,12 @@ final class SpotlightViewModel {
         }
         if tab == .create {
             Task { await refreshCreatorBootstrap() }
+        }
+        if tab == .chat {
+            Task { await ensureChatSession() }
+        }
+        if tab == .automation {
+            Task { await refreshAutomations() }
         }
         notify()
     }
@@ -554,6 +604,16 @@ final class SpotlightViewModel {
                 rowCount: historyDisplayRows().count,
                 visibleHeight: visibleHeight
             )
+        case .chat:
+            return SpotlightHeight.chatHeight(
+                messageCount: max(chatMessages.count, 1),
+                visibleHeight: visibleHeight
+            )
+        case .automation:
+            return SpotlightHeight.automationHeight(
+                rowCount: max(automations.count, 1),
+                visibleHeight: visibleHeight
+            )
         }
     }
 
@@ -587,6 +647,8 @@ final class SpotlightViewModel {
             await rerunSelectedHistory(confirmHandler: confirmHandler)
         case .create:
             await creatorStart()
+        case .chat, .automation:
+            break
         }
     }
 
@@ -994,6 +1056,329 @@ final class SpotlightViewModel {
             await refreshAuditTail()
         } catch {
             toast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Chat
+
+    func ensureChatSession() async {
+        if chatSessionId != nil {
+            await refreshChatSessions()
+            return
+        }
+        do {
+            let session: ChatSessionView = try await client.call(
+                "chat_new",
+                params: ["model": chatModel],
+                as: ChatSessionView.self
+            )
+            applyChatSession(session)
+            await refreshChatSessions()
+        } catch {
+            chatStatus = error.localizedDescription
+            notify()
+        }
+    }
+
+    func refreshChatSessions() async {
+        do {
+            chatSessions = try await client.call("chat_list", params: [:], as: [ChatSessionSummaryView].self)
+        } catch {
+            // best-effort
+        }
+        notify()
+    }
+
+    func newChat() async {
+        do {
+            let session: ChatSessionView = try await client.call(
+                "chat_new",
+                params: ["model": chatModel],
+                as: ChatSessionView.self
+            )
+            applyChatSession(session)
+            await refreshChatSessions()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func openChatSession(_ id: String) async {
+        do {
+            let session: ChatSessionView = try await client.call(
+                "chat_show",
+                params: ["id": id],
+                as: ChatSessionView.self
+            )
+            applyChatSession(session)
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func setChatModel(_ model: String) {
+        chatModel = model
+        let resolved = ChatClient.resolve(model: model)
+        chatLocality = resolved.0.locality
+        if let id = chatSessionId {
+            Task {
+                _ = try? await client.call(
+                    "chat_set_model",
+                    params: ["id": id, "model": model],
+                    as: ChatSessionView.self
+                )
+            }
+        }
+        notify()
+    }
+
+    func sendChat(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if chatSessionId == nil {
+            await ensureChatSession()
+        }
+        guard let sessionId = chatSessionId else { return }
+
+        let userMsg = ChatMessageView(
+            role: "user",
+            content: trimmed,
+            createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
+        )
+        chatMessages.append(userMsg)
+        _ = try? await client.call(
+            "chat_append",
+            params: ["id": sessionId, "role": "user", "content": trimmed],
+            as: ChatMessageView.self
+        )
+
+        let placeholder = ChatMessageView(
+            role: "assistant",
+            content: "",
+            createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
+        )
+        chatMessages.append(placeholder)
+        chatStreaming = true
+        chatStatus = "生成中…"
+        notify()
+
+        let resolved = ChatClient.resolve(model: chatModel)
+        let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
+        do {
+            let full = try await chatClient.stream(
+                provider: resolved.0,
+                model: resolved.1,
+                messages: Array(history)
+            ) { [weak self] piece in
+                Task { @MainActor in
+                    guard let self, !self.chatMessages.isEmpty else { return }
+                    let last = self.chatMessages.count - 1
+                    let prev = self.chatMessages[last]
+                    self.chatMessages[last] = ChatMessageView(
+                        role: "assistant",
+                        content: prev.content + piece,
+                        createdAt: prev.createdAt,
+                        id: prev.messageId
+                    )
+                    self.notify()
+                }
+            }
+            _ = try? await client.call(
+                "chat_append",
+                params: ["id": sessionId, "role": "assistant", "content": full],
+                as: ChatMessageView.self
+            )
+            chatStatus = "\(resolved.0.locality) · \(chatModel)"
+            await refreshChatSessions()
+        } catch {
+            if chatMessages.last?.content.isEmpty == true {
+                chatMessages.removeLast()
+            }
+            chatStatus = error.localizedDescription
+            toast(error.localizedDescription)
+        }
+        chatStreaming = false
+        notify()
+    }
+
+    func stopChat() {
+        chatClient.cancel()
+        chatStreaming = false
+        chatStatus = "已停止"
+        notify()
+    }
+
+    func retryLastChat() async {
+        guard let lastUser = chatMessages.last(where: { $0.role == "user" }) else { return }
+        while chatMessages.last?.role == "assistant" {
+            chatMessages.removeLast()
+        }
+        if chatMessages.last?.role == "user" {
+            chatMessages.removeLast()
+        }
+        await sendChat(lastUser.content)
+    }
+
+    private func applyChatSession(_ session: ChatSessionView) {
+        chatSessionId = session.id
+        chatTitle = session.title
+        chatModel = session.model ?? chatModel
+        chatMessages = session.messages
+        let resolved = ChatClient.resolve(model: chatModel)
+        chatLocality = resolved.0.locality
+        chatStatus = session.title
+        notify()
+    }
+
+    // MARK: - Automation
+
+    func refreshAutomations() async {
+        do {
+            automations = try await client.call(
+                "automation_list",
+                params: [:],
+                as: [AutomationView].self
+            )
+            automationStatus = "\(automations.count) 条自动化"
+        } catch {
+            automationStatus = error.localizedDescription
+        }
+        notify()
+    }
+
+    func setAutomationSelectedIndex(_ index: Int) {
+        automationSelectedIndex = SpotlightKeyboard.clampSelection(index, count: max(automations.count, 1))
+        notify()
+    }
+
+    func draftAutomation(from query: String) async {
+        automationBusy = true
+        notify()
+        defer { automationBusy = false; notify() }
+        do {
+            let raw: AnyCodable = try await client.call(
+                "automation_draft",
+                params: ["query": query],
+                as: AnyCodable.self
+            )
+            if let dict = raw.value as? [String: Any] {
+                automationDraftPayload = dict
+                if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+                   let text = String(data: data, encoding: .utf8) {
+                    automationDraftJSON = text
+                }
+                let name = dict["name"] as? String ?? "草稿"
+                automationStatus = "草稿已生成：\(name)（右键确认启用）"
+            }
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func confirmAutomationDraft() async {
+        guard let draft = automationDraftPayload else {
+            toast("没有可确认的草稿")
+            return
+        }
+        automationBusy = true
+        notify()
+        defer { automationBusy = false; notify() }
+        do {
+            var params = draft
+            params["overwrite"] = true
+            // Flatten for IPC create
+            let createParams: [String: Any] = [
+                "name": draft["name"] as? String ?? "自动化",
+                "prompt": draft["prompt"] as? String ?? "",
+                "trigger": draft["trigger"] as Any,
+                "agent": draft["agent"] as Any,
+                "resultsTo": draft["resultsTo"] as? String ?? "notification",
+                "enabled": true,
+                "overwrite": true,
+            ]
+            let _: AutomationView = try await client.call(
+                "automation_create",
+                params: createParams,
+                as: AutomationView.self
+            )
+            automationDraftPayload = nil
+            automationDraftJSON = nil
+            toast("自动化已启用")
+            await refreshAutomations()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func runAutomation(id: String) async {
+        automationBusy = true
+        notify()
+        defer { automationBusy = false; notify() }
+        do {
+            let run: AutomationRunView = try await client.call(
+                "automation_run",
+                params: ["id": id, "manual": true],
+                as: AutomationRunView.self
+            )
+            toast("运行 \(run.status)：\(run.outputSummary ?? run.error ?? run.runId)")
+            await refreshAutomations()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func toggleAutomation(id: String, enabled: Bool) async {
+        let method = enabled ? "automation_enable" : "automation_disable"
+        do {
+            let _: AutomationView = try await client.call(method, params: ["id": id], as: AutomationView.self)
+            await refreshAutomations()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func deleteAutomation(id: String) async {
+        do {
+            let _: [String: Bool] = try await client.call(
+                "automation_delete",
+                params: ["id": id],
+                as: [String: Bool].self
+            )
+            await refreshAutomations()
+        } catch {
+            // Some envelopes return {ok:true}
+            _ = try? await client.call("automation_delete", params: ["id": id], as: AnyCodable.self)
+            await refreshAutomations()
+        }
+    }
+
+    func routeQueryIntent() async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        do {
+            let route: IntentRoute = try await client.call(
+                "route_intent",
+                params: ["query": q],
+                as: IntentRoute.self
+            )
+            lastIntent = route
+            switch route.kind {
+            case "chat":
+                selectTab(.chat)
+                await sendChat(q)
+            case "automation_create":
+                selectTab(.automation)
+                await draftAutomation(from: q)
+            case "tool_create":
+                transferQueryToCreator()
+                selectTab(.create)
+            case "reminder":
+                toast("提醒：\(route.title ?? q)（需 EventKit 权限，确认卡后续完善）")
+            default:
+                break
+            }
+        } catch {
+            // ignore routing failures
         }
     }
 

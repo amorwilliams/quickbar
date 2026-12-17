@@ -22,7 +22,8 @@
 
 ## 3. UI / UX
 
-- **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；**三 Tab** = 工具 / 创建 / 历史；独立 creator 窗口并入「创建」tab。
+- **Spotlight 第一公民（0.4.0）**：单一居中悬浮主窗口，完全取代旧托盘贴边 panel；独立 creator 窗口并入「创建」tab。
+- **Spotlight Tab（0.7.0）**：**五 Tab** = 工具 / 聊天 / 自动化 / 创建 / 历史（⌘1–⌘5）；自然语言意图可路由到聊天 / 自动化草稿 / 创建工具。
 - **纯 Spotlight 铬**：无 app 标题栏 / logo / 拖动条；窗口全透明无外框；铬只在搜索胶囊与展开 body；高度变化顶部锚定向下延展。
 - **呼出 Q 弹**：每次窗口显示（`spotlight-shown` / 首次加载）对壳做 opacity + scale overshoot（~260ms）；内部 collapsed/results/full 切换不重播；隐藏可短淡出；`prefers-reduced-motion` 关闭。
 - **呼出防闪**：所有隐藏路径 `hide_spotlight` → `spotlight-hidden` + 隐藏态缩到胶囊高度；打开时先 `spotlight-prepare-show`（仍隐藏）让前端重置 collapsed/`is-preparing`（opacity 0），再 `reveal_spotlight` show+focus（80ms 超时兜底）；避免先 show 再清上次展开内容/420 高度的首帧闪烁。
@@ -46,7 +47,7 @@
 - UI：**Swift / AppKit**（`macos/`）；已弃用 Tauri / Svelte（结构清理提前执行，见 `NATIVE_MACOS_PLAN` Phase 6）。展示层与 `rust/quickbar-core` daemon 经 Unix socket IPC。
 - 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**（Swift 侧迁移中）。
 - 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**打开期间冻结排序**（关闭重开才按偏好重排）。
-- 快捷键：`CmdOrCtrl+Shift+Space` 切换 Spotlight；`CmdOrCtrl+Shift+K` 打开并定位「创建」；⌘1/2/3 切 tab；`Cmd+,` 开设置。
+- 快捷键：`CmdOrCtrl+Shift+Space` 切换 Spotlight；`CmdOrCtrl+Shift+K` 打开并定位「创建」；⌘1–⌘5 切 tab；`Cmd+,` 开设置。
 
 ## 4. 工具目录与 seed
 
@@ -56,8 +57,10 @@
 
 ## 5. 明确不做
 
-- **不做**后台任务 / 定时器 / 文件系统触发器一类「常驻调度」。  
-  AI-native 用法：直接 CLI / socket 调用动作。
+- ~~**不做**后台任务 / 定时器 / 文件系统触发器一类「常驻调度」。~~（2026-12-18 变更：v0.7 起做 Quickbar **AI-native Automation**：trigger + prompt + agent + allowedCapabilities，无写死 steps；daemon 调度执行 agent 经能力目录 CLI 自主调用；见 `V0.7_PLAN.md`）
+  AI-native 用法仍保留：直接 CLI / socket 调用动作与能力。
+- 仍不做 Finder/文件系统搜索一类与 Spotlight 重叠的系统搜索。
+- 不做完整 IM 客户端；聊天为快速问答 / 本地 session（`chats/<id>.jsonl`）。
 
 ## 6. CI / 发布
 

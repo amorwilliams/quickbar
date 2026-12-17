@@ -1,6 +1,6 @@
 # Swift 原生 UI 开发
 
-版本 **0.6.2**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
+版本 **0.7.0**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
 
 ## 命令
 
@@ -42,7 +42,7 @@ swift run --package-path macos Quickbar
 ## 布局
 
 - `QuickbarKit`：UnixSocket / IPCClient / EventStream / Models / DaemonController / Accelerator / SpotlightGeometry / WindowGeometry；Phase 3：`ActionSearch` / `GhostCompletion` / `LocalStores` / `DebouncedSearch` / `CreatorChat` / `IconDisplay` / `SpotlightLogic`；Phase 4：`SettingsLogic`
-- `Quickbar`：AppDelegate、菜单栏、HotKey、Spotlight NSPanel（工具 / 创建 / 历史）、Settings（SwiftUI 六分类）、Wizard（7 步）
+- `Quickbar`：AppDelegate、菜单栏、HotKey、Spotlight NSPanel（工具 / 聊天 / 自动化 / 创建 / 历史）、Settings（SwiftUI 六分类）、Wizard（7 步）
 - `QuickbarKitTests`：IPC mock、EventStream、DTO、Accelerator、几何、Phase 3/4 逻辑（opacity/快捷键参数/语义拉取进度/wizard 映射/window_state）
 
 ### Phase 3 面板要点
@@ -56,7 +56,7 @@ swift run --package-path macos Quickbar
 - 窗口本身透明无外框；圆角毛玻璃只画在**搜索胶囊**与**内容 body 卡片**上（`SpotlightSurfaceView`），外圈留约 8px 透明边距
 - 收起态（高约 72）：仅居中搜索胶囊（左侧 magnifyingglass、17pt 输入、muted placeholder）；**不显示**工具/创建/历史 tabs
 - 搜索结果态：顶部胶囊 + 下方 body 卡片（圆角 ~16、间距 8）；仍无 tabs
-- 完整态（↓ / ⌘1–3）：缩小胶囊 + 自定义 tab 胶囊（非 `NSSegmentedControl`）+ body；布局常量在 `QuickbarKit/SpotlightLayout`
+- 完整态（↓ / ⌘1–5）：缩小胶囊 + 自定义 tab 胶囊（非 `NSSegmentedControl`）+ body；布局常量在 `QuickbarKit/SpotlightLayout`
 - `SpotlightPanel`：`rootView` + 透明 `overlayView` 放控件；动画只做 panel alpha + `rootView.layer` scale（不要把 layer.position 写成屏幕坐标）
 - 高度仍由 `SpotlightViewModel` / `SpotlightHeight` 决定；`results` / `create` / `history` 用手动 `layoutPanes`，勿用会撑高窗口的隐藏 Auto Layout
 

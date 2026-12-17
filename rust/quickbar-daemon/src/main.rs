@@ -89,6 +89,13 @@ fn main() {
         server.info.socket
     );
 
+    let sched_stop = Arc::new(AtomicBool::new(false));
+    let _scheduler = quickbar_core::core::automation::spawn_scheduler(
+        daemon.clone(),
+        sched_stop.clone(),
+    );
+    eprintln!("quickbar-daemon: automation scheduler started");
+
     install_signal_handlers();
 
     while !SIGNALED.load(Ordering::SeqCst) && !daemon.is_shutdown_requested() {
@@ -96,6 +103,7 @@ fn main() {
     }
 
     eprintln!("quickbar-daemon: shutting down");
+    sched_stop.store(true, Ordering::SeqCst);
     server.request_stop();
     drop(server);
     clear_runtime_if_ours();

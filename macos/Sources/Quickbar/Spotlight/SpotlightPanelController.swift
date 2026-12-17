@@ -11,6 +11,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private let divider = NSView()
     private let bodyView = NSView()
     private let results = ResultsTableView()
+    private let chatTab = ChatTabView()
+    private let automationTab = AutomationTabView()
     private let createTab = CreateTabView()
     private let historyTab = HistoryTabView()
     private let toast = ToastView()
@@ -180,8 +182,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     func searchFieldDidSubmit() {
         Task { @MainActor in
-            await viewModel.runSelected(confirmHandler: confirm)
-            if viewModel.tab == .create, panel.isVisible {
+            if viewModel.tab == .tools,
+               viewModel.mode == .searchResults,
+               viewModel.mergedHits.isEmpty,
+               !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                await viewModel.routeQueryIntent()
+            } else {
+                await viewModel.runSelected(confirmHandler: confirm)
+            }
+            if viewModel.tab == .create || viewModel.tab == .chat || viewModel.tab == .automation,
+               panel.isVisible {
                 render()
                 focusActiveTab()
             }
@@ -298,6 +308,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         divider.translatesAutoresizingMaskIntoConstraints = true
         bodyView.translatesAutoresizingMaskIntoConstraints = true
         results.translatesAutoresizingMaskIntoConstraints = true
+        chatTab.translatesAutoresizingMaskIntoConstraints = true
+        automationTab.translatesAutoresizingMaskIntoConstraints = true
         createTab.translatesAutoresizingMaskIntoConstraints = true
         historyTab.translatesAutoresizingMaskIntoConstraints = true
         searchField.autoresizingMask = []
@@ -306,6 +318,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         divider.autoresizingMask = []
         bodyView.autoresizingMask = []
         results.autoresizingMask = []
+        chatTab.autoresizingMask = []
+        automationTab.autoresizingMask = []
         createTab.autoresizingMask = []
         historyTab.autoresizingMask = []
         bodyView.wantsLayer = true
@@ -324,6 +338,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         root.addSubview(bodyView)
         bodyView.addSubview(tabBar)
         bodyView.addSubview(results)
+        bodyView.addSubview(chatTab)
+        bodyView.addSubview(automationTab)
         bodyView.addSubview(createTab)
         bodyView.addSubview(historyTab)
         root.addSubview(toast)
@@ -417,6 +433,69 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         historyTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
+
+        chatTab.onSend = { [weak self] text in
+            Task { await self?.viewModel.sendChat(text) }
+        }
+        chatTab.onStop = { [weak self] in
+            self?.viewModel.stopChat()
+        }
+        chatTab.onNewChat = { [weak self] in
+            Task { await self?.viewModel.newChat() }
+        }
+        chatTab.onShowSessions = { [weak self] in
+            guard let self else { return }
+            Task {
+                await self.viewModel.refreshChatSessions()
+                let sessions = self.viewModel.chatSessions
+                guard !sessions.isEmpty else {
+                    self.viewModel.toast("暂无历史会话")
+                    return
+                }
+                let alert = NSAlert()
+                alert.messageText = "选择会话"
+                for s in sessions.prefix(12) {
+                    alert.addButton(withTitle: s.title)
+                }
+                alert.addButton(withTitle: "取消")
+                let response = alert.runModal()
+                let idx = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                if idx >= 0, idx < min(sessions.count, 12) {
+                    await self.viewModel.openChatSession(sessions[idx].id)
+                }
+            }
+        }
+        chatTab.onModelChange = { [weak self] model in
+            self?.viewModel.setChatModel(model)
+        }
+        chatTab.onEscape = { [weak self] in
+            self?.searchFieldDidCancel()
+        }
+
+        automationTab.onDraft = { [weak self] q in
+            Task { await self?.viewModel.draftAutomation(from: q) }
+        }
+        automationTab.onRefresh = { [weak self] in
+            Task { await self?.viewModel.refreshAutomations() }
+        }
+        automationTab.onRun = { [weak self] id in
+            Task { await self?.viewModel.runAutomation(id: id) }
+        }
+        automationTab.onToggle = { [weak self] id, enabled in
+            Task { await self?.viewModel.toggleAutomation(id: id, enabled: enabled) }
+        }
+        automationTab.onDelete = { [weak self] id in
+            Task { await self?.viewModel.deleteAutomation(id: id) }
+        }
+        automationTab.onSelect = { [weak self] idx in
+            self?.viewModel.setAutomationSelectedIndex(idx)
+        }
+        automationTab.onConfirmDraft = { [weak self] in
+            Task { await self?.viewModel.confirmAutomationDraft() }
+        }
+        automationTab.onEscape = { [weak self] in
+            self?.searchFieldDidCancel()
+        }
     }
 
     private func currentChrome() -> SpotlightLayout.ChromeMode {
@@ -459,6 +538,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         bodyView.isHidden = !keepBodyVisible
         divider.isHidden = !keepBodyVisible
         results.isHidden = !keepBodyVisible || viewModel.tab != .tools
+        chatTab.isHidden = !keepBodyVisible || viewModel.tab != .chat
+        automationTab.isHidden = !keepBodyVisible || viewModel.tab != .automation
         createTab.isHidden = !keepBodyVisible || viewModel.tab != .create
         historyTab.isHidden = !keepBodyVisible || viewModel.tab != .history
         let keepTabs = SpotlightLayout.showsTabs(chrome) || (collapsingToCapsule && previousChrome == .full)
@@ -483,7 +564,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             shouldCollapseAnimated: shouldCollapseAnimated
         )
 
-        if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading {
+        if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading
+            || viewModel.chatStreaming || viewModel.automationBusy {
             loadingIndicator.startAnimation(nil)
         } else {
             loadingIndicator.stopAnimation(nil)
@@ -511,6 +593,24 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 }
             }
             results.setRows(display, selectedSelectableIndex: viewModel.selectedIndex)
+        case .chat:
+            chatTab.render(
+                title: viewModel.chatTitle,
+                model: viewModel.chatModel,
+                locality: viewModel.chatLocality,
+                messages: viewModel.chatMessages,
+                streaming: viewModel.chatStreaming,
+                status: viewModel.chatStatus,
+                models: viewModel.chatModels
+            )
+        case .automation:
+            automationTab.render(
+                items: viewModel.automations,
+                selected: viewModel.automationSelectedIndex,
+                draftPreview: viewModel.automationDraftJSON,
+                status: viewModel.automationStatus,
+                busy: viewModel.automationBusy
+            )
         case .create:
             createTab.render(
                 prompt: viewModel.creatorPrompt,
@@ -570,6 +670,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         // Tabs and content are already in body-local coordinates.
         tabBar.frame = layout.tabs
         results.frame = layout.content
+        chatTab.frame = layout.content
+        automationTab.frame = layout.content
         createTab.frame = layout.content
         historyTab.frame = layout.content
     }
@@ -634,6 +736,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         switch viewModel.tab {
         case .tools:
             searchField.focus()
+        case .chat:
+            chatTab.focusInput()
+        case .automation:
+            automationTab.focusDraft()
         case .create:
             createTab.focusPrompt()
         case .history:

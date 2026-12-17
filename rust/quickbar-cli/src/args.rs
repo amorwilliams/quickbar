@@ -165,6 +165,134 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Unified capability catalog (tools + core + context)
+    Capabilities {
+        #[command(subcommand)]
+        action: CapabilitiesCmd,
+    },
+    /// Invoke a capability by id
+    Capability {
+        #[command(subcommand)]
+        action: CapabilityCmd,
+    },
+    /// AI-native automations (trigger + prompt + agent)
+    Automation {
+        #[command(subcommand)]
+        action: AutomationCmd,
+    },
+    /// Quick Chat sessions (JSONL under data/chats)
+    Chat {
+        #[command(subcommand)]
+        action: ChatCmd,
+    },
+    /// Route a natural-language intent
+    Intent {
+        query: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CapabilitiesCmd {
+    List {
+        #[arg(long)]
+        query: Option<String>,
+    },
+    Show {
+        id: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CapabilityCmd {
+    Invoke {
+        id: String,
+        #[arg(long)]
+        args: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        unattended: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AutomationCmd {
+    List,
+    Show { id: String },
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        cron: Option<String>,
+        #[arg(long)]
+        timezone: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        enabled: Option<bool>,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    Update {
+        id: String,
+        #[arg(long)]
+        patch: String,
+    },
+    Delete { id: String },
+    Enable { id: String },
+    Disable { id: String },
+    Run {
+        id: String,
+        #[arg(long)]
+        scheduled: bool,
+    },
+    Runs {
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    Logs {
+        id: String,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    Draft {
+        query: String,
+    },
+    Cancel {
+        #[arg(long)]
+        run_id: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ChatCmd {
+    List {
+        #[arg(long)]
+        query: Option<String>,
+    },
+    Show { id: String },
+    New {
+        #[arg(long)]
+        model: Option<String>,
+    },
+    Delete { id: String },
+    Rename {
+        id: String,
+        title: String,
+    },
+    Clear { id: String },
+    Send {
+        id: String,
+        message: String,
+        #[arg(long)]
+        model: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]

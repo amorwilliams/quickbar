@@ -505,7 +505,7 @@ struct SettingsRootView: View {
         ShortcutRowSpec(
             id: "fixed-tabs",
             title: "切换 工具 / 创建 / 历史",
-            display: "⌘1  ⌘2  ⌘3",
+            display: "⌘1–⌘5",
             hasValue: true,
             kind: nil,
             compactDisplay: false,

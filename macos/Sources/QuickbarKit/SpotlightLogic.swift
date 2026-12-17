@@ -130,6 +130,26 @@ public enum SpotlightHeight {
         return max(min(raw, cap), min(raw, 220))
     }
 
+    public static func chatHeight(messageCount: Int, visibleHeight: CGFloat) -> CGFloat {
+        let top = SpotlightLayout.topChromeHeight(for: .full)
+        let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
+        let body = 120 + min(CGFloat(messageCount) * 36, 360)
+        return SpotlightGeometry.clampHeight(
+            top + bottom + body,
+            visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
+        )
+    }
+
+    public static func automationHeight(rowCount: Int, visibleHeight: CGFloat) -> CGFloat {
+        let top = SpotlightLayout.topChromeHeight(for: .full)
+        let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
+        let list = min(CGFloat(rowCount) * 56 + 80, 420)
+        return SpotlightGeometry.clampHeight(
+            top + bottom + list + 48,
+            visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
+        )
+    }
+
     public static func createHeight(chatLines: Int, phase: CreatorUIPhase, detailsExpanded: Bool = false, extraResultHeight: CGFloat = 0, visibleHeight: CGFloat) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)

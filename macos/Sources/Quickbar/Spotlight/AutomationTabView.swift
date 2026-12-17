@@ -1,0 +1,221 @@
+import AppKit
+import QuickbarKit
+
+@MainActor
+final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private let draftCard = CardView(cornerRadius: 10, fillAlpha: 0.04, borderAlpha: 0.08)
+    private let draftField = NSTextField()
+    private let draftButton = NSButton(title: "生成草稿", target: nil, action: nil)
+    private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
+    private let metaLabel = NSTextField(labelWithString: "")
+    private let scroll = NSScrollView()
+    private let table = SpotlightTableView()
+    private let emptyLabel = NSTextField(labelWithString: "还没有自动化。用自然语言描述，生成草稿后确认启用。")
+
+    private var items: [AutomationView] = []
+    private var selected = 0
+    private var suppress = false
+
+    var onDraft: ((String) -> Void)?
+    var onRefresh: (() -> Void)?
+    var onRun: ((String) -> Void)?
+    var onToggle: ((String, Bool) -> Void)?
+    var onDelete: ((String) -> Void)?
+    var onSelect: ((Int) -> Void)?
+    var onConfirmDraft: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    private var draftPreview: String?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func focusDraft() {
+        window?.makeFirstResponder(draftField)
+    }
+
+    func render(
+        items: [AutomationView],
+        selected: Int,
+        draftPreview: String?,
+        status: String?,
+        busy: Bool
+    ) {
+        self.draftPreview = draftPreview
+        let changed = items != self.items
+        self.items = items
+        self.selected = selected
+        metaLabel.stringValue = status ?? "\(items.count) 条自动化"
+        draftButton.isEnabled = !busy
+        if changed {
+            suppress = true
+            table.reloadData()
+            suppress = false
+        }
+        emptyLabel.isHidden = !items.isEmpty || draftPreview != nil
+        if !items.isEmpty {
+            let idx = min(max(0, selected), items.count - 1)
+            suppress = true
+            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+            suppress = false
+        }
+        needsLayout = true
+    }
+
+    private func setup() {
+        addSubview(draftCard)
+        draftCard.addSubview(draftField)
+        draftCard.addSubview(draftButton)
+        addSubview(refreshButton)
+        addSubview(metaLabel)
+        addSubview(scroll)
+        addSubview(emptyLabel)
+
+        draftField.placeholderString = "例如：工作日早上 9 点检查 Splash 并通知我"
+        draftField.isBordered = false
+        draftField.focusRingType = .none
+        draftField.backgroundColor = .clear
+        draftField.font = .systemFont(ofSize: 13)
+        draftField.delegate = self
+        draftField.target = self
+        draftField.action = #selector(makeDraft)
+
+        draftButton.target = self
+        draftButton.action = #selector(makeDraft)
+        draftButton.isBordered = false
+        draftButton.font = .systemFont(ofSize: 11, weight: .semibold)
+
+        refreshButton.target = self
+        refreshButton.action = #selector(refresh)
+        refreshButton.isBordered = false
+        refreshButton.font = .systemFont(ofSize: 11)
+
+        metaLabel.font = .systemFont(ofSize: 10)
+        metaLabel.textColor = SpotlightTokens.muted
+
+        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.textColor = SpotlightTokens.muted
+        emptyLabel.alignment = .center
+        emptyLabel.maximumNumberOfLines = 3
+
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = table
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .regular
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 56
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("a"))
+        table.addTableColumn(col)
+        table.allowsEmptySelection = true
+
+        let menu = NSMenu()
+        menu.addItem(withTitle: "立即运行", action: #selector(runSelected), keyEquivalent: "")
+        menu.addItem(withTitle: "启用/暂停", action: #selector(toggleSelected), keyEquivalent: "")
+        menu.addItem(withTitle: "删除", action: #selector(deleteSelected), keyEquivalent: "")
+        menu.addItem(withTitle: "确认草稿并启用", action: #selector(confirmDraft), keyEquivalent: "")
+        table.menu = menu
+        for item in menu.items { item.target = self }
+    }
+
+    override func layout() {
+        super.layout()
+        let pad: CGFloat = 8
+        draftCard.frame = NSRect(x: pad, y: bounds.height - 44, width: bounds.width - pad * 2, height: 36)
+        draftButton.frame = NSRect(x: draftCard.bounds.width - 72, y: 4, width: 64, height: 28)
+        draftField.frame = NSRect(x: 10, y: 6, width: draftButton.frame.minX - 16, height: 24)
+        refreshButton.frame = NSRect(x: bounds.width - pad - 40, y: draftCard.frame.minY - 22, width: 40, height: 18)
+        metaLabel.frame = NSRect(x: pad, y: draftCard.frame.minY - 22, width: bounds.width - 60, height: 16)
+        let top = metaLabel.frame.minY - 4
+        scroll.frame = NSRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(40, top - pad))
+        emptyLabel.frame = scroll.frame.insetBy(dx: 20, dy: 40)
+        if let col = table.tableColumns.first {
+            col.width = scroll.contentSize.width
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("AutomationRow")
+        let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView) ?? {
+            let v = NSTableCellView()
+            v.identifier = id
+            let text = NSTextField(labelWithString: "")
+            text.drawsBackground = false
+            text.isBordered = false
+            text.lineBreakMode = .byTruncatingTail
+            text.maximumNumberOfLines = 2
+            v.addSubview(text)
+            v.textField = text
+            return v
+        }()
+        guard row >= 0, row < items.count else { return cell }
+        let a = items[row]
+        let next = a.trigger?.nextRunAt.map { "next \($0)" } ?? "手动"
+        let flag = a.enabled ? "●" : "○"
+        cell.textField?.attributedStringValue = NSAttributedString(
+            string: "\(flag) \(a.name)\n\(a.id) · \(next)",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: SpotlightTokens.text,
+            ]
+        )
+        cell.textField?.frame = NSRect(x: 8, y: 4, width: tableView.bounds.width - 16, height: 48)
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !suppress else { return }
+        onSelect?(table.selectedRow)
+    }
+
+    @objc private func makeDraft() {
+        let q = draftField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        onDraft?(q)
+    }
+
+    @objc private func refresh() { onRefresh?() }
+
+    @objc private func runSelected() {
+        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
+        onRun?(items[table.selectedRow].id)
+    }
+
+    @objc private func toggleSelected() {
+        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
+        let a = items[table.selectedRow]
+        onToggle?(a.id, !a.enabled)
+    }
+
+    @objc private func deleteSelected() {
+        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
+        onDelete?(items[table.selectedRow].id)
+    }
+
+    @objc private func confirmDraft() { onConfirmDraft?() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            makeDraft()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onEscape?()
+            return true
+        }
+        return false
+    }
+}

@@ -49,6 +49,9 @@ public struct IPCClientConfiguration: Sendable {
             "creator_install": 60,
             "deps_install": 300,
             "pull_embedding_model": 300,
+            "automation_run": 360,
+            "chat_complete": 180,
+            "capability_invoke": 120,
         ]
     ) {
         self.socketPath = socketPath
