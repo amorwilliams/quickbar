@@ -9,7 +9,7 @@ final class CreateTabView: NSView {
     private let headerRow = NSView()
     private let headerTitle = NSTextField(labelWithString: "创建工具")
     private let providerLabel = NSTextField(labelWithString: "Pi")
-    private let shortcutLabel = KeycapLabel(text: "⌘↩ 生成")
+    private let headerActionButton = NSButton(title: "⌘↩ 生成", target: nil, action: nil)
 
     private let promptCard = CardView(cornerRadius: 12)
     private let placeholderLabel = NSTextField(wrappingLabelWithString: "描述你想要的工具，例如：选中文本后翻译成英文，或一键整理下载目录…")
@@ -45,8 +45,6 @@ final class CreateTabView: NSView {
     private let buttonContainer = NSView()
     private let buttonRow = NSStackView()
 
-    private let startButton = NSButton(title: "生成", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
     private let retryButton = NSButton(title: "重试", target: nil, action: nil)
     private let testButton = NSButton(title: "测试", target: nil, action: nil)
     private let installButton = NSButton(title: "安装", target: nil, action: nil)
@@ -55,6 +53,7 @@ final class CreateTabView: NSView {
     private var relatedTools: [RelatedToolContext] = []
     private var chatLines: [CreatorChatLine] = []
     private var phase: CreatorUIPhase = .input
+    private var headerActionIsCancel = false
     private var builtChatWidth: CGFloat = 0
 
     var onPromptChange: ((String) -> Void)?
@@ -137,16 +136,28 @@ final class CreateTabView: NSView {
         relatedTools = (phase == .result || phase == .done) ? (draft?.relatedTools ?? []) : []
         rebuildRelatedTools()
 
-        // Buttons
-        startButton.isHidden = !(phase == .input && !running)
-        cancelButton.isHidden = !running
+        // Header action: "⌘↩ 生成" in input, "取消" while generating; bottom row for draft actions.
+        if phase == .input, !running {
+            headerActionIsCancel = false
+            headerActionButton.title = "⌘↩ 生成"
+            headerActionButton.isHidden = false
+            headerActionButton.isEnabled = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } else if running {
+            headerActionIsCancel = true
+            headerActionButton.title = "取消"
+            headerActionButton.isHidden = false
+            headerActionButton.isEnabled = true
+        } else {
+            headerActionIsCancel = false
+            headerActionButton.isHidden = true
+            headerActionButton.isEnabled = false
+        }
         retryButton.isHidden = !(phase == .result && draft?.phase == .failed)
         testButton.isHidden = !(phase == .result && draft?.phase == .ready)
         installButton.isHidden = !(phase == .result && draft?.phase == .ready)
         discardButton.isHidden = draft == nil || phase == .input || running
-        startButton.isEnabled = !busy && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        let anyVisible = [startButton, cancelButton, retryButton, testButton, installButton, discardButton]
+        let anyVisible = [retryButton, testButton, installButton, discardButton]
             .contains { !$0.isHidden }
         buttonContainer.isHidden = !anyVisible
         applyButtonStyles()
@@ -268,18 +279,23 @@ final class CreateTabView: NSView {
         titleStack.alignment = .leading
         titleStack.spacing = 1
         titleStack.translatesAutoresizingMaskIntoConstraints = false
-        shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerActionButton.bezelStyle = .rounded
+        headerActionButton.controlSize = .small
+        headerActionButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        headerActionButton.target = self
+        headerActionButton.action = #selector(headerActionClicked)
+        headerActionButton.translatesAutoresizingMaskIntoConstraints = false
         headerRow.addSubview(headerTile)
         headerRow.addSubview(titleStack)
-        headerRow.addSubview(shortcutLabel)
+        headerRow.addSubview(headerActionButton)
         NSLayoutConstraint.activate([
             headerTile.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor, constant: 2),
             headerTile.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
             titleStack.leadingAnchor.constraint(equalTo: headerTile.trailingAnchor, constant: 10),
             titleStack.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
-            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: shortcutLabel.leadingAnchor, constant: -8),
-            shortcutLabel.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor, constant: -2),
-            shortcutLabel.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
+            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: headerActionButton.leadingAnchor, constant: -8),
+            headerActionButton.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor, constant: -2),
+            headerActionButton.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor),
             headerRow.heightAnchor.constraint(equalToConstant: 34),
         ])
 
@@ -495,8 +511,6 @@ final class CreateTabView: NSView {
         errorLabel.preferredMaxLayoutWidth = 600
 
         // Buttons
-        styleButton(startButton, primary: true)
-        styleButton(cancelButton, primary: false)
         styleButton(retryButton, primary: true)
         styleButton(testButton, primary: false)
         styleButton(installButton, primary: true)
@@ -505,13 +519,11 @@ final class CreateTabView: NSView {
         buttonRow.spacing = 8
         buttonRow.alignment = .centerY
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
-        for btn in [discardButton, testButton, cancelButton, retryButton, installButton, startButton] {
+        for btn in [discardButton, testButton, retryButton, installButton] {
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
             buttonRow.addArrangedSubview(btn)
         }
-        startButton.target = self; startButton.action = #selector(startClicked)
-        cancelButton.target = self; cancelButton.action = #selector(cancelClicked)
         retryButton.target = self; retryButton.action = #selector(retryClicked)
         testButton.target = self; testButton.action = #selector(testClicked)
         installButton.target = self; installButton.action = #selector(installClicked)
@@ -581,12 +593,9 @@ final class CreateTabView: NSView {
     }
 
     private func applyButtonStyles() {
-        // Retry becomes primary in failed state; start/install/retry are accent.
-        styleButton(startButton, primary: true)
         styleButton(retryButton, primary: true)
         styleButton(installButton, primary: true)
         styleButton(testButton, primary: false)
-        styleButton(cancelButton, primary: false)
         styleButton(discardButton, primary: false)
     }
 
@@ -606,8 +615,14 @@ final class CreateTabView: NSView {
         chatScroll.reflectScrolledClipView(chatScroll.contentView)
     }
 
-    @objc private func startClicked() { onSubmit?() }
-    @objc private func cancelClicked() { onCancel?() }
+    @objc private func headerActionClicked() {
+        if headerActionIsCancel {
+            onCancel?()
+        } else {
+            onSubmit?()
+        }
+    }
+
     @objc private func retryClicked() { onRetry?() }
     @objc private func testClicked() { onTest?() }
     @objc private func installClicked() { onInstall?() }
@@ -649,30 +664,6 @@ extension CreateTabView: NSTextViewDelegate {
 }
 
 // MARK: - Small components
-
-private final class KeycapLabel: NSView {
-    init(text: String) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        label.textColor = .tertiaryLabelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
-        ])
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-}
 
 private final class DraftCheckRow: NSView {
     private let icon = NSImageView()
