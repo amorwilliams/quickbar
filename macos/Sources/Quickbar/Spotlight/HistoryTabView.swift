@@ -3,6 +3,7 @@ import QuickbarKit
 
 @MainActor
 final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private let searchBox = NSView()
     private let searchField = NSTextField()
     private let refreshButton = NSButton(title: "↻", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
@@ -66,7 +67,15 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         searchField.placeholderString = "搜索历史…"
         searchField.font = NSFont.systemFont(ofSize: 14)
         searchField.isBordered = false
+        searchField.drawsBackground = false
         searchField.focusRingType = .none
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        searchBox.wantsLayer = true
+        searchBox.layer?.cornerRadius = 8
+        searchBox.layer?.borderWidth = 1
+        searchBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        searchBox.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
@@ -94,21 +103,27 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main")))
         scroll.documentView = table
 
-        addSubview(searchField)
+        addSubview(searchBox)
+        searchBox.addSubview(searchField)
         addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(scroll)
 
         NSLayoutConstraint.activate([
-            searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            searchField.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            searchField.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -8),
+            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            searchBox.heightAnchor.constraint(equalToConstant: 28),
+            searchBox.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -8),
+
+            searchField.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 8),
+            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
             refreshButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            refreshButton.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            refreshButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            metaLabel.leadingAnchor.constraint(equalTo: searchField.leadingAnchor),
-            metaLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
+            metaLabel.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor),
+            metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 4),
             metaLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
 
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),

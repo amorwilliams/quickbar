@@ -56,7 +56,7 @@ public struct SpotlightKeyboard {
 public enum SpotlightHeight {
     public static let searchChrome: CGFloat = SpotlightGeometry.collapsedHeight
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
-    public static let createInputChrome: CGFloat = 160
+    public static let createInputChrome: CGFloat = 260
     public static let historyChrome: CGFloat = 110
     public static let rowHeight: CGFloat = 44
     public static let groupHeaderHeight: CGFloat = 26

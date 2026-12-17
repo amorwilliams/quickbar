@@ -4,6 +4,7 @@ import QuickbarKit
 @MainActor
 final class CreateTabView: NSView {
     private let promptField = NSTextView()
+    private let promptBox = NSView()
     private let promptScroll = NSScrollView()
     private let providerLabel = NSTextField(labelWithString: "")
     private let chatScroll = NSScrollView()
@@ -114,8 +115,18 @@ final class CreateTabView: NSView {
         promptField.delegate = self
         promptScroll.documentView = promptField
         promptScroll.hasVerticalScroller = true
+        promptScroll.autohidesScrollers = true
+        promptBox.wantsLayer = true
+        promptBox.layer?.cornerRadius = 10
+        promptBox.layer?.borderWidth = 1
+        promptBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+        promptBox.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+        promptBox.translatesAutoresizingMaskIntoConstraints = false
         promptScroll.borderType = .noBorder
         promptScroll.drawsBackground = false
+        promptField.drawsBackground = false
+        promptField.backgroundColor = .clear
+        promptField.textContainerInset = NSSize(width: 8, height: 6)
         promptScroll.translatesAutoresizingMaskIntoConstraints = false
         promptField.minSize = NSSize(width: 0, height: 0)
         promptField.maxSize = NSSize(width: 10_000, height: 10_000)
@@ -129,6 +140,7 @@ final class CreateTabView: NSView {
         chatStack.translatesAutoresizingMaskIntoConstraints = false
         chatScroll.documentView = chatStack
         chatScroll.hasVerticalScroller = true
+        chatScroll.autohidesScrollers = true
         chatScroll.drawsBackground = false
         chatScroll.borderType = .noBorder
         chatScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -160,6 +172,7 @@ final class CreateTabView: NSView {
         discardButton.target = self; discardButton.action = #selector(discardClicked)
 
         addSubview(providerLabel)
+        addSubview(promptBox)
         addSubview(promptScroll)
         addSubview(chatScroll)
         addSubview(relatedStack)
@@ -171,10 +184,15 @@ final class CreateTabView: NSView {
             providerLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             providerLabel.topAnchor.constraint(equalTo: topAnchor, constant: 4),
 
-            promptScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            promptScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            promptScroll.topAnchor.constraint(equalTo: providerLabel.bottomAnchor, constant: 6),
+            promptScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            promptScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            promptScroll.topAnchor.constraint(equalTo: providerLabel.bottomAnchor, constant: 10),
             promptScroll.heightAnchor.constraint(equalToConstant: 72),
+
+            promptBox.leadingAnchor.constraint(equalTo: promptScroll.leadingAnchor, constant: -6),
+            promptBox.trailingAnchor.constraint(equalTo: promptScroll.trailingAnchor, constant: 6),
+            promptBox.topAnchor.constraint(equalTo: promptScroll.topAnchor, constant: -6),
+            promptBox.bottomAnchor.constraint(equalTo: promptScroll.bottomAnchor, constant: 6),
 
             chatScroll.leadingAnchor.constraint(equalTo: promptScroll.leadingAnchor),
             chatScroll.trailingAnchor.constraint(equalTo: promptScroll.trailingAnchor),
@@ -192,7 +210,7 @@ final class CreateTabView: NSView {
             previewLabel.trailingAnchor.constraint(equalTo: promptScroll.trailingAnchor),
             previewLabel.topAnchor.constraint(equalTo: errorLabel.bottomAnchor, constant: 4),
 
-            buttonRow.leadingAnchor.constraint(equalTo: promptScroll.leadingAnchor),
+            buttonRow.trailingAnchor.constraint(equalTo: promptScroll.trailingAnchor),
             buttonRow.topAnchor.constraint(equalTo: previewLabel.bottomAnchor, constant: 8),
             buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])

@@ -24,7 +24,7 @@ final class TabBarView: NSView {
             btn.isBordered = false
             btn.bezelStyle = .inline
             btn.wantsLayer = true
-            btn.layer?.cornerRadius = 999
+            btn.layer?.cornerRadius = 14
             btn.focusRingType = .none
             buttons.append(btn)
             addSubview(btn)
