@@ -1,6 +1,6 @@
 # Swift 原生 UI 开发
 
-版本保持 **0.5.0**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
+版本 **0.6.0**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
 
 ## 命令
 
@@ -8,7 +8,20 @@
 swift build --package-path macos
 swift test --package-path macos
 swift run --package-path macos Quickbar
+./scripts/build-swift-universal.sh
+./scripts/package-macos.sh
 ```
+
+## 更新器（QuickbarKit/Updater）
+
+- `SemVer` / `UpdateManifest` / `UpdateVerifier` / `QuickbarUpdater` / `UpdateInstaller` / `UpdaterPublicKey`
+- 生产 latest：`https://github.com/amorwilliams/quickbar/releases/latest/download/latest.json`
+- 本地测试：`QUICKBAR_UPDATE_URL=http://127.0.0.1:8787/latest.json`（仍强制验签）；仅当 `QUICKBAR_UPDATE_DEV=1` 时可用 `QUICKBAR_UPDATE_PUBLIC_KEY` 覆盖公钥
+- UI：`Quickbar/Updater/QuickbarUpdateController.swift`；菜单与设置通用 tab「检查更新…」
+
+## 资源加载
+
+打包后托盘图等优先从 `Contents/Resources/` 顶层读取，再试 `Quickbar_Quickbar.bundle/Resources/`，开发时回退 `Bundle.module`（见 `AppResources`）。`Quickbar_Quickbar.bundle` 必须在 `Contents/Resources/`（不可放 `.app` 根，否则 codesign 失败）。
 
 ## 与 daemon 联调
 

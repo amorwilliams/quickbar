@@ -224,9 +224,21 @@ struct SettingsRootView: View {
                     get: { model.autostart },
                     set: { v in Task { await model.setAutostart(v) } }
                 ))
-                Text("更新检查将在 Phase 5 接入")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+            }
+
+            section("更新") {
+                Text("当前版本 v\(model.version)")
+                    .font(.system(size: 12))
+                Button("检查更新…") {
+                    model.checkUpdates()
+                }
+                .disabled(model.updateBusy)
+                if !model.updateStatus.isEmpty {
+                    Text(model.updateStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(model.updateStatusError ? Color.red : Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }

@@ -47,21 +47,98 @@ jobs:
       - name: Cargo test (workspace)
         run: cargo test --manifest-path rust/Cargo.toml --workspace
 
-      - name: Cargo build release bins
-        run: cargo build --manifest-path rust/Cargo.toml --release --bins
-
       - name: Swift build
         run: swift build --package-path macos
 
       - name: Swift test
         run: swift test --package-path macos
 
-      - name: Upload release bins
-        if: github.event_name != 'pull_request'
+  release-macos:
+    name: Release macOS universal
+    runs-on: macos-15
+    needs: [rust-linux, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node (npx tauri signer)
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Setup Rust (universal targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          save-if: "false"
+
+      - name: Verify VERSION matches tag
+        run: test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
+
+      - name: Package and dual-sign
+        env:
+          QUICKBAR_UPDATE_SIGNING_KEY: ${{ secrets.QUICKBAR_UPDATE_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          test -n "$QUICKBAR_UPDATE_SIGNING_KEY"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          ./scripts/package-macos.sh --require-signing
+
+      - name: Verify release artifacts
+        run: |
+          codesign --verify --deep --strict --verbose=2 build/macos/Quickbar.app
+          for b in Quickbar quickbar-daemon quickbar-cli; do
+            archs="$(lipo -archs "build/macos/Quickbar.app/Contents/MacOS/$b")"
+            echo "$b: $archs"
+            echo "$archs" | grep -q arm64
+            echo "$archs" | grep -q x86_64
+          done
+          tar_top="$(tar -tzf dist/Quickbar.app.tar.gz | head -n 1 || true)"
+          test "$tar_top" = "Quickbar.app/"
+          test -s dist/Quickbar.app.tar.gz.sig
+          test -s dist/Quickbar.app.tar.gz.ed25519
+          test -s dist/latest.json
+          PUB="$(sed -n 's/.*static let base64 = "\(.*\)".*/\1/p' macos/Sources/QuickbarKit/Updater/UpdaterPublicKey.swift)"
+          test -n "$PUB"
+          swift scripts/update-signer.swift verify \
+            --file dist/Quickbar.app.tar.gz \
+            --signature-file dist/Quickbar.app.tar.gz.ed25519 \
+            --public-key "$PUB"
+
+      - name: Upload release assets
         uses: actions/upload-artifact@v4
         with:
-          name: quickbar-macos-bins
+          name: quickbar-macos-release
           path: |
-            rust/target/release/quickbar
-            rust/target/release/quickbar-daemon
+            dist/Quickbar-macos-universal.dmg
+            dist/Quickbar-macos-universal.app.zip
+            dist/Quickbar.app.tar.gz
+            dist/Quickbar.app.tar.gz.sig
+            dist/quickbar-cli-macos-universal
+            dist/quickbar-cli-macos-universal.zip
+            dist/latest.json
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/Quickbar-macos-universal.dmg
+            dist/Quickbar-macos-universal.app.zip
+            dist/Quickbar.app.tar.gz
+            dist/Quickbar.app.tar.gz.sig
+            dist/quickbar-cli-macos-universal
+            dist/quickbar-cli-macos-universal.zip
+            dist/latest.json
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

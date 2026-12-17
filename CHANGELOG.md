@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.6.0
+
+2026-12-18
+
+- **Swift 原生 UI**：Spotlight 三 tab（工具 / 创建 / 历史）、设置窗口、安装向导；布局与视觉重做；创建 / 历史输入框修复。
+- **自研更新器**：菜单与设置通用 tab「检查更新…」；下载 → SHA256 + Ed25519 校验 → 确认安装 → 退出替换并重启；备份与失败回滚；无权限 / App Translocation 中文提示并引导手动下载 DMG。
+- **双签名发布**：`latest.json` 保留旧 Tauri minisign `signature`，新增 `sha256` + `signatureEd25519`；tag 发布缺任一签名 fail fast。
+- **universal 打包**：`scripts/build-rust-universal.sh` / `build-swift-universal.sh` / `package-macos.sh`；产物含 DMG、app.zip、`Quickbar.app.tar.gz`、CLI、兼容 `quickbar-app` shim。
+- **CI Release**：`macos-15` 上 PR/main 跑测试；`v*` tag 构建并上传 7 个资产（`softprops/action-gh-release`）。
+- **版本统一**：根 `VERSION` + Cargo workspace `version.workspace` + `scripts/bump-version.sh`；Info.plist / AppVersion 读 bundle 版本。
+- **旧 0.5.0 兼容**：bundle id / 数据目录不变；继续生成旧 `.sig`；保留 `Contents/MacOS/quickbar-app` shim。
+
 ## 0.5.0
 
 2026-12-17

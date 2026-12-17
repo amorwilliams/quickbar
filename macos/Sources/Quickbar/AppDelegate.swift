@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var viewModel: SpotlightViewModel!
     private var settings: SettingsWindowController!
     private var wizard: WizardWindowController!
+    private var updateController: QuickbarUpdateController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
@@ -20,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spotlight = SpotlightPanelController(viewModel: viewModel)
         settings = SettingsWindowController(client: daemon.client)
         wizard = WizardWindowController(client: daemon.client)
+
+        updateController = QuickbarUpdateController()
+        updateController.attach(settings: settings.viewModel)
+        updateController.prepareForInstall = { [weak self] in
+            await self?.prepareForUpdateInstall()
+        }
 
         settings.viewModel.onOpenWizard = { [weak self] in self?.openWizard() }
         settings.viewModel.onPrefsApplied = { [weak self] theme, opacity, global, creator in
@@ -46,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = StatusItemController(
             onOpen: { [weak self] in self?.spotlight.toggle() },
             onSettings: { [weak self] in self?.openSettings() },
-            onCheckUpdates: { [weak self] in self?.checkForUpdates() },
+            onCheckUpdates: { [weak self] in self?.updateController.checkForUpdates(interactive: true) },
             onFullQuit: { [weak self] in self?.fullQuit() },
             onQuit: { [weak self] in self?.quit() }
         )
@@ -102,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func checkUpdatesMenu(_ sender: Any?) {
-        checkForUpdates()
+        updateController.checkForUpdates(interactive: true)
     }
 
     @objc func fullQuitMenu(_ sender: Any?) {
@@ -111,63 +118,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func quitMenu(_ sender: Any?) {
         quit()
-    }
-
-    private func currentVersion() -> String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.5.0"
-    }
-
-    private static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
-        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
-        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
-        let n = max(pa.count, pb.count)
-        for i in 0..<n {
-            let va = i < pa.count ? pa[i] : 0
-            let vb = i < pb.count ? pb[i] : 0
-            if va != vb { return va < vb ? .orderedAscending : .orderedDescending }
-        }
-        return .orderedSame
-    }
-
-    private func checkForUpdates() {
-        let current = currentVersion()
-        let url = URL(string: "https://github.com/amorwilliams/quickbar/releases/latest/download/latest.json")!
-        let task = URLSession.shared.dataTask(with: url) { data, _, error in
-            DispatchQueue.main.async {
-                if let error {
-                    let alert = NSAlert()
-                    alert.messageText = "检查更新失败"
-                    alert.informativeText = error.localizedDescription
-                    alert.runModal()
-                    return
-                }
-                guard let data,
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let latest = obj["version"] as? String
-                else {
-                    let alert = NSAlert()
-                    alert.messageText = "检查更新失败"
-                    alert.informativeText = "无法解析更新信息"
-                    alert.runModal()
-                    return
-                }
-                let alert = NSAlert()
-                alert.messageText = "检查更新"
-                if Self.compareVersions(latest, current) == .orderedDescending {
-                    alert.informativeText = "发现新版本 v\(latest)（当前 v\(current)）。"
-                    alert.addButton(withTitle: "打开下载页")
-                    alert.addButton(withTitle: "稍后")
-                    if alert.runModal() == .alertFirstButtonReturn,
-                       let page = URL(string: "https://github.com/amorwilliams/quickbar/releases/latest") {
-                        NSWorkspace.shared.open(page)
-                    }
-                } else {
-                    alert.informativeText = "当前已是最新版本 v\(current)。"
-                    alert.runModal()
-                }
-            }
-        }
-        task.resume()
     }
 
     private func openSettings() {
@@ -250,6 +200,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appMenu.addItem(item)
         }
         return menu
+    }
+
+    /// Cleanup before updater helper replaces the app. Returns daemon PID if known.
+    private func prepareForUpdateInstall() async -> Int32? {
+        var daemonPID: Int32?
+        if case .running(let pid) = daemon?.status {
+            daemonPID = pid
+        }
+        events?.stop()
+        hotKeys?.unregisterAll()
+        await daemon?.stop()
+        return daemonPID
     }
 
     /// Plain 退出: leave the daemon running for CLI/other agents.

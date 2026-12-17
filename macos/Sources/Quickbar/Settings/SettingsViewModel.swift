@@ -10,7 +10,11 @@ final class SettingsViewModel: ObservableObject {
     @Published var tab: SettingsTabId = .general
     @Published var status = ""
     @Published var statusError = false
-    @Published var version = "0.5.0"
+    @Published var version = AppVersion.current()
+    @Published var updateStatus = ""
+    @Published var updateStatusError = false
+    @Published var updateBusy = false
+    var onCheckUpdates: (() -> Void)?
 
     @Published var themePreference: ThemePreference = .followSystem
     @Published var spotlightOpacity: Double = Double(SettingsLogic.opacityDefault)
@@ -73,10 +77,14 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func boot() async {
-        if let ping = try? await client.ping() {
-            version = ping.version ?? version
-        }
+        version = AppVersion.current()
+        // Daemon version is diagnostic-only; keep app version in the header.
+        _ = try? await client.ping()
         await refreshAll()
+    }
+
+    func checkUpdates() {
+        onCheckUpdates?()
     }
 
     func refreshAll() async {

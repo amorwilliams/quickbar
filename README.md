@@ -2,7 +2,7 @@
 
 个人工具托盘（**macOS 优先**）：**Swift 原生 App** + **Rust daemon/CLI**。托盘 / Spotlight 走 Swift；`quickbar-daemon` 经 Unix domain socket 持有全部状态；`quickbar` CLI 是薄壳客户端。
 
-> 版本：**0.5.0**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
+> 版本：**0.6.0**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
 
 ## 架构
 
@@ -169,6 +169,26 @@ quickbar models
 
 优先级：**环境变量 > preferences.json 用户设置 > tools/splash.yaml 默认值**（支持 `~`）。设置写入数据目录的 `preferences.json`，运行中的 daemon 立即生效。
 
+## 安装与更新（macOS）
+
+发行资产（`v*` tag → GitHub Releases）：
+
+| 资产 | 用途 |
+|---|---|
+| `Quickbar-macos-universal.dmg` | 推荐安装：拖到「应用程序」 |
+| `Quickbar-macos-universal.app.zip` | 解压得 `Quickbar.app` |
+| `Quickbar.app.tar.gz` (+ `.sig`) | 自动更新 / 旧 0.5.0 Tauri 客户端升级 |
+| `quickbar-cli-macos-universal(.zip)` | 独立 CLI |
+| `latest.json` | 更新清单（含旧 minisign + 新 Ed25519/SHA256） |
+
+**首次打开（ad-hoc 签名）**：浏览器下载的 DMG/zip 会带 quarantine，Gatekeeper 可能提示「无法验证开发者」。请右键 → 打开，或：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Quickbar.app
+```
+
+**应用内更新**：菜单 / 设置 → 通用 →「检查更新…」。有更新时确认 → 下载 → 校验 SHA256 + Ed25519 → 确认安装 → 退出替换并重启；同目录保留隐藏备份，失败回滚。从 DMG 直接运行（App Translocation）或无写权限时会提示手动下载 DMG。旧 0.5.0 客户端仍走 minisign `.sig`；新客户端只信任 `sha256` + `signatureEd25519`。
+
 ## 开发 / 构建
 
 ```bash
@@ -176,6 +196,7 @@ quickbar models
 cargo test --manifest-path rust/Cargo.toml --workspace
 cargo build --manifest-path rust/Cargo.toml --bins          # debug
 ./scripts/build-rust.sh release                             # release bins
+./scripts/build-rust-universal.sh                           # arm64+x86_64 → rust/target/macos-universal/
 # → rust/target/debug|release/quickbar-daemon
 # → rust/target/debug|release/quickbar
 
@@ -183,6 +204,14 @@ cargo build --manifest-path rust/Cargo.toml --bins          # debug
 swift build --package-path macos
 swift test --package-path macos
 swift run --package-path macos Quickbar
+./scripts/build-swift-universal.sh                          # → build/universal/Quickbar
+
+# 打包 .app + dist 资产（本地无密钥时跳过签名 / latest.json）
+./scripts/package-macos.sh
+# CI tag：./scripts/package-macos.sh --require-signing
+
+# 版本 bump（根 VERSION 为真源）
+./scripts/bump-version.sh 0.6.1
 
 # 联调：临时数据目录起 daemon，再跑 Swift / CLI
 cargo build --manifest-path rust/Cargo.toml --bins
@@ -196,7 +225,7 @@ swift run --package-path macos Quickbar
 # 用完后 kill daemon；清理 $QUICKBAR_DATA
 ```
 
-详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本保持 **0.5.0**。Spotlight 三 tab（Phase 3）与设置 / 向导 / 语义下载（Phase 4）已在 Swift 原生实现；App 打包 / universal / 更新器见 Phase 5（[`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)）。
+详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本 **0.6.0**。Spotlight / 设置 / 向导已落地；Phase 5 自研更新器 + universal 打包 / CI Release 已接入。
 
 ### CI
 
@@ -204,8 +233,9 @@ swift run --package-path macos Quickbar
 
 - 触发：`push`/`PR` 到 `main`、`workflow_dispatch`、`v*` tags
 - **Ubuntu**：`cargo test --manifest-path rust/Cargo.toml --workspace`
-- **macOS**：同上 + `swift build/test --package-path macos` + `cargo build --release --bins`（上传 artifact；完整发布打包 Phase 5）
-- 锁文件：`rust/Cargo.lock`（已提交）
+- **macOS（macos-15）**：Rust workspace 测试 + `swift build/test --package-path macos`（PR/main 不上传安装包）
+- **tag `v*`**：`release-macos` 跑 `package-macos.sh --require-signing`（旧 minisign + 新 Ed25519 缺一不可），校验 lipo/codesign/tar，上传 7 个 Release 资产
+- 锁文件：`rust/Cargo.lock`（已提交）；版本真源：根 `VERSION`
 
 
 ## CLI

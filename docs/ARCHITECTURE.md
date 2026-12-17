@@ -1,6 +1,6 @@
 # Quickbar 目标架构与扩展计划
 
-> 版本锚定：**0.5.0**（Spotlight 第一公民；本文描述当前落地与后续路线）  
+> 版本锚定：**0.6.0**（Spotlight 第一公民；Swift 自研更新器 + universal 发布；本文描述当前落地与后续路线）  
 > 相关：[`PLAN.md`](./PLAN.md)（产品规划）、[`README.md`](../README.md)（使用说明）
 
 ## 1. 一句话目标
@@ -28,7 +28,7 @@ Splash 是第一个**内置 Rust 插件**；`type: script` 工具是**脚本插�
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │  Host (quickbar-daemon + Swift UI)                                │
-│  registry · panel · IPC · prefs · tray                            │
+│  registry · panel · IPC · prefs · tray · updater (Swift/CryptoKit)│
 │                         │                                         │
 │                         ▼                                         │
 │              PluginRuntime（调度：匹配插件 → 委托）                 │

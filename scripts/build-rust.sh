@@ -13,9 +13,7 @@ case "$MODE" in
     cargo build --manifest-path "$MANIFEST" --release --bins
     ;;
   universal)
-    # Placeholder: build release for host; Phase 5 can lipo multi-arch.
-    echo "build-rust.sh: universal placeholder — building host release bins" >&2
-    cargo build --manifest-path "$MANIFEST" --release --bins
+    exec "$ROOT/scripts/build-rust-universal.sh"
     ;;
   *)
     echo "usage: $0 [debug|release|universal]" >&2

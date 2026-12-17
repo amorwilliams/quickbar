@@ -33,7 +33,7 @@ final class StatusItemController {
         self.onQuit = onQuit
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            if let img = loadTrayImage() {
+            if let img = AppResources.trayImage() {
                 button.image = img
             } else {
                 button.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Quickbar")
@@ -90,13 +90,4 @@ final class StatusItemController {
     @objc private func checkUpdatesAction() { onCheckUpdates() }
     @objc private func fullQuitAction() { onFullQuit() }
     @objc private func quitAction() { onQuit() }
-
-    private func loadTrayImage() -> NSImage? {
-        if let url = Bundle.module.url(forResource: "tray-template", withExtension: "png") {
-            let img = NSImage(contentsOf: url)
-            img?.isTemplate = true
-            return img
-        }
-        return nil
-    }
 }
