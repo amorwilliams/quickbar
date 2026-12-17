@@ -457,22 +457,18 @@ final class SpotlightViewModel {
         switch tab {
         case .tools:
             let rows = toolDisplayRows()
-            let countable = rows.reduce(0) { partial, row -> Int in
-                switch row {
-                case .groupHeader: return partial + 1
-                case .toolHeader: return partial + 1
-                case .action: return partial + 1
-                case .empty: return partial + 1
-                default: return partial
-                }
-            }
+            let list = SpotlightHeight.listContentHeight(rows: rows)
             let modeKey: String
             switch mode {
             case .collapsed: modeKey = "collapsed"
             case .searchResults: modeKey = "results"
             case .allTools: modeKey = "full"
             }
-            return SpotlightHeight.toolsHeight(mode: modeKey, rowCount: countable, visibleHeight: visibleHeight)
+            return SpotlightHeight.toolsHeight(
+                mode: modeKey,
+                listContentHeight: list,
+                visibleHeight: visibleHeight
+            )
         case .create:
             return SpotlightHeight.createHeight(
                 chatLines: creatorChatLines.count,

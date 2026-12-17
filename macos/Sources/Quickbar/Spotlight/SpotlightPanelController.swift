@@ -21,6 +21,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var animationTargetTop: CGFloat?
     private var previousApp: NSRunningApplication?
     private var resignWorkItem: DispatchWorkItem?
+    private var dismissingWithoutRestore = false
     private var opacityPercent: UInt8 = 93
     private var solidFallback = false
 
@@ -80,13 +81,25 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     func hide() {
+        dismiss(restorePreviousApp: true)
+    }
+
+    /// Hide the Spotlight panel. When `restorePreviousApp` is false (e.g. opening
+    /// Settings/Wizard), do not steal focus back from our own key window.
+    func dismiss(restorePreviousApp: Bool = true) {
         generation &+= 1
         heightAnimGen &+= 1
         heightAnimTimer?.invalidate()
         heightAnimTimer = nil
         animationTargetTop = nil
         resignWorkItem?.cancel()
+        resignWorkItem = nil
+        if !restorePreviousApp {
+            dismissingWithoutRestore = true
+            previousApp = nil
+        }
         PromptDraftStore.save(viewModel.creatorPrompt, into: UserDefaults.standard)
+        let shouldRestore = restorePreviousApp
         let reduce = SpotlightChrome.reduceMotion()
         let finish = { [weak self] in
             guard let self else { return }
@@ -97,10 +110,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self.panel.setFrame(collapsed, display: false)
             self.searchField.stringValue = ""
             self.viewModel.setQuery("")
-            self.previousApp?.activate(options: [])
+            if shouldRestore {
+                self.previousApp?.activate(options: [])
+            }
             self.previousApp = nil
+            self.dismissingWithoutRestore = false
         }
-        if reduce {
+        if reduce || !panel.isVisible {
             finish()
         } else {
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -108,6 +124,20 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 panel.animator().alphaValue = 0
             }, completionHandler: finish)
         }
+    }
+
+    /// Collapse Spotlight before showing Settings/Wizard so resign-key cannot
+    /// re-activate the prior frontmost app and steal focus from that window.
+    func dismissForInternalWindow() {
+        resignWorkItem?.cancel()
+        resignWorkItem = nil
+        dismissingWithoutRestore = true
+        previousApp = nil
+        guard panel.isVisible || panel.isKeyWindow else {
+            dismissingWithoutRestore = false
+            return
+        }
+        dismiss(restorePreviousApp: false)
     }
 
     func applyTheme(_ theme: ThemeStatus) {
@@ -193,12 +223,23 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         resignWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.panel.isVisible && !self.panel.isKeyWindow {
-                self.hide()
+            guard self.panel.isVisible, !self.panel.isKeyWindow else { return }
+            if self.dismissingWithoutRestore || self.shouldDeferToInternalWindow() {
+                self.dismiss(restorePreviousApp: false)
+                return
             }
+            self.dismiss(restorePreviousApp: true)
         }
         resignWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    /// True when focus moved to another Quickbar window (Settings/Wizard) rather
+    /// than leaving the app entirely — do not restore the previous frontmost app.
+    private func shouldDeferToInternalWindow() -> Bool {
+        guard NSApp.isActive else { return false }
+        guard let key = NSApp.keyWindow else { return false }
+        return key !== panel
     }
 
     // MARK: - Private

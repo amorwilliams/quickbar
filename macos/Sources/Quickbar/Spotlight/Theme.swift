@@ -99,16 +99,41 @@ enum SpotlightTokens {
         accent.withAlphaComponent(isDark ? 0.42 : 0.45)
     }
 
+    /// Selected row fill — soft system Spotlight style (no stroke).
     static var rowSelected: NSColor {
-        isDark
-            ? NSColor.white.withAlphaComponent(0.035)
-            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.05)
+        if isDark {
+            let white = NSColor.white.withAlphaComponent(0.10)
+            let tint = accent.withAlphaComponent(0.22)
+            return blend(white, tint, t: 0.45)
+        }
+        let ink = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.06)
+        let tint = accent.withAlphaComponent(0.12)
+        return blend(ink, tint, t: 0.55)
     }
 
     static var rowHover: NSColor {
         isDark
-            ? NSColor.white.withAlphaComponent(0.03)
+            ? NSColor.white.withAlphaComponent(0.04)
             : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.04)
+    }
+
+    static var iconTileFill: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.08)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.06)
+    }
+
+    private static func blend(_ a: NSColor, _ b: NSColor, t: CGFloat) -> NSColor {
+        let t = min(1, max(0, t))
+        guard let ac = a.usingColorSpace(.sRGB), let bc = b.usingColorSpace(.sRGB) else {
+            return a
+        }
+        return NSColor(
+            srgbRed: ac.redComponent * (1 - t) + bc.redComponent * t,
+            green: ac.greenComponent * (1 - t) + bc.greenComponent * t,
+            blue: ac.blueComponent * (1 - t) + bc.blueComponent * t,
+            alpha: ac.alphaComponent * (1 - t) + bc.alphaComponent * t
+        )
     }
 
     static func badgeColor(_ badge: ResultBadge) -> NSColor {

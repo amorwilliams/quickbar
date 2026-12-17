@@ -41,7 +41,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .none
         table.rowHeight = SpotlightHeight.rowHeight
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.intercellSpacing = NSSize(width: 0, height: 0)
         table.style = .plain
         table.delegate = self
         table.dataSource = self
@@ -79,7 +79,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         case .group: return SpotlightHeight.groupHeaderHeight
         case .tool: return SpotlightHeight.toolHeaderHeight
         case .action: return SpotlightHeight.rowHeight
-        case .empty: return 64
+        case .empty: return SpotlightHeight.emptyHeight
         }
     }
 
@@ -148,54 +148,99 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Cells
 
     private func groupCell(name: String, collapsed: Bool, count: Int) -> NSView {
+        _ = count
         let wrap = NSView()
-        let label = NSTextField(labelWithString: "\(collapsed ? "▸" : "▾")  \(name)  (\(count))")
+        let chevron = NSImageView()
+        let symbol = collapsed ? "chevron.right" : "chevron.down"
+        chevron.image = NSImage(
+            systemSymbolName: symbol,
+            accessibilityDescription: collapsed ? "展开" : "折叠"
+        )
+        chevron.contentTintColor = SpotlightTokens.muted
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: name)
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         label.textColor = SpotlightTokens.muted
         label.translatesAutoresizingMaskIntoConstraints = false
+
+        wrap.addSubview(chevron)
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 10),
+            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
+            chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 10),
+            chevron.heightAnchor.constraint(equalToConstant: 10),
+            label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -12),
         ])
         return wrap
     }
 
     private func toolCell(tool: ToolView, expanded: Bool) -> NSView {
         let wrap = NSView()
-        let icon = makeIconView(for: tool)
+        let chevron = NSImageView()
+        chevron.image = NSImage(
+            systemSymbolName: expanded ? "chevron.down" : "chevron.right",
+            accessibilityDescription: expanded ? "折叠" : "展开"
+        )
+        chevron.contentTintColor = SpotlightTokens.muted
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = makeIconTile(
+            presentation: IconDisplay.presentation(
+                iconUrl: tool.iconUrl,
+                iconGlyph: tool.iconGlyph,
+                fallbackIcon: tool.icon
+            ),
+            fallbackSymbol: "wrench.and.screwdriver.fill"
+        )
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let title = NSTextField(labelWithString: "\(expanded ? "▾" : "▸")  \(tool.name)")
-        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+
+        let title = NSTextField(labelWithString: tool.name)
+        title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         title.textColor = SpotlightTokens.text
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
+
         let status = NSTextField(labelWithString: ActionSearch.shortStatus(of: tool))
-        status.font = NSFont.systemFont(ofSize: 11)
+        status.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         status.textColor = SpotlightTokens.muted
         status.translatesAutoresizingMaskIntoConstraints = false
+
         let dot = NSView()
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+        dot.layer?.cornerRadius = 3.5
         dot.layer?.backgroundColor = statusColor(ActionSearch.statusKind(of: tool)).cgColor
         dot.translatesAutoresizingMaskIntoConstraints = false
+
+        wrap.addSubview(chevron)
         wrap.addSubview(icon)
         wrap.addSubview(title)
         wrap.addSubview(dot)
         wrap.addSubview(status)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 10),
+            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 10),
+            chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 10),
+            chevron.heightAnchor.constraint(equalToConstant: 10),
+            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 8),
             icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 22),
-            icon.heightAnchor.constraint(equalToConstant: 22),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            icon.widthAnchor.constraint(equalToConstant: 24),
+            icon.heightAnchor.constraint(equalToConstant: 24),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
             title.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            dot.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8),
-            dot.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
-            status.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
+            status.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
             status.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -10),
+            dot.trailingAnchor.constraint(equalTo: status.leadingAnchor, constant: -6),
+            dot.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 7),
+            dot.heightAnchor.constraint(equalToConstant: 7),
         ])
         return wrap
     }
@@ -203,33 +248,58 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private func actionCell(match: ActionMatch) -> NSView {
         let wrap = NSView()
         let badge = ResultBadge.from(source: match.source, kind: match.kind)
+
+        let icon = makeIconTile(
+            presentation: IconDisplay.presentation(
+                iconUrl: match.iconUrl,
+                iconGlyph: match.iconGlyph,
+                fallbackIcon: nil
+            ),
+            fallbackSymbol: match.kind == .aiCreate ? "sparkles" : "bolt.fill"
+        )
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
         let title = NSTextField(labelWithString: match.label)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         title.textColor = SpotlightTokens.text
         title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
+
         let subParts = [match.toolName, match.reason].compactMap { $0 }.filter { !$0.isEmpty }
         let sub = NSTextField(labelWithString: subParts.joined(separator: " · "))
-        sub.font = NSFont.systemFont(ofSize: 11)
+        sub.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         sub.textColor = SpotlightTokens.muted
         sub.lineBreakMode = .byTruncatingTail
+        sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sub.translatesAutoresizingMaskIntoConstraints = false
+
         let badgeLabel = NSTextField(labelWithString: badge.label)
-        badgeLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        badgeLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         badgeLabel.textColor = SpotlightTokens.badgeColor(badge)
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(title)
-        wrap.addSubview(sub)
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let textStack = NSStackView(views: [title, sub])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        wrap.addSubview(icon)
+        wrap.addSubview(textStack)
         wrap.addSubview(badgeLabel)
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
-            title.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -8),
-            title.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 6),
-            sub.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            sub.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -12),
-            sub.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
-            badgeLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -12),
-            badgeLabel.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            icon.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
+            icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 24),
+            icon.heightAnchor.constraint(equalToConstant: 24),
+            textStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            textStack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            textStack.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -10),
+            badgeLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+            badgeLabel.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
         ])
         return wrap
     }
@@ -239,22 +309,33 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 8
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let symbol = NSImageView()
+        symbol.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        symbol.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.7)
+        symbol.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        symbol.translatesAutoresizingMaskIntoConstraints = false
+
         let label = NSTextField(labelWithString: message.isEmpty ? "无匹配动作" : message)
-        label.font = NSFont.systemFont(ofSize: 13)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         label.textColor = SpotlightTokens.muted
         label.alignment = .center
+
+        stack.addArrangedSubview(symbol)
         stack.addArrangedSubview(label)
+
         if showCreate {
-            let cta = NSTextField(labelWithString: "✦ 用 AI 创建")
-            cta.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-            cta.textColor = SpotlightTokens.accent
-            cta.alignment = .center
+            let cta = EmptyCreateButton()
+            cta.onClick = { [weak self] in self?.onCreateEmpty?() }
             stack.addArrangedSubview(cta)
         }
+
         wrap.addSubview(stack)
         NSLayoutConstraint.activate([
+            symbol.widthAnchor.constraint(equalToConstant: 28),
+            symbol.heightAnchor.constraint(equalToConstant: 28),
             stack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: 12),
@@ -263,23 +344,42 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         return wrap
     }
 
-    private func makeIconView(for tool: ToolView) -> NSView {
-        let presentation = IconDisplay.presentation(
-            iconUrl: tool.iconUrl,
-            iconGlyph: tool.iconGlyph,
-            fallbackIcon: tool.icon
-        )
+    // MARK: - Icons
+
+    private func makeIconTile(presentation: IconPresentation, fallbackSymbol: String) -> NSView {
+        let tile = NSView()
+        tile.wantsLayer = true
+        tile.layer?.cornerRadius = 6
+        tile.layer?.backgroundColor = SpotlightTokens.iconTileFill.cgColor
+
         switch presentation {
         case .glyph(let g):
             let label = NSTextField(labelWithString: g)
-            label.font = NSFont.systemFont(ofSize: 16)
+            label.font = NSFont.systemFont(ofSize: 13)
+            label.alignment = .center
             label.isEditable = false
             label.isBordered = false
             label.drawsBackground = false
-            return label
+            label.translatesAutoresizingMaskIntoConstraints = false
+            tile.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            ])
         case .url(let urlString):
             let imageView = NSImageView()
             imageView.imageScaling = .scaleProportionallyUpOrDown
+            imageView.wantsLayer = true
+            imageView.layer?.cornerRadius = 5
+            imageView.layer?.masksToBounds = true
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            tile.addSubview(imageView)
+            NSLayoutConstraint.activate([
+                imageView.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 2),
+                imageView.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -2),
+                imageView.topAnchor.constraint(equalTo: tile.topAnchor, constant: 2),
+                imageView.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -2),
+            ])
             if urlString.hasPrefix("data:"), let img = decodeDataURL(urlString) {
                 imageView.image = img
             } else if let url = URL(string: urlString) {
@@ -289,14 +389,20 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                     }
                 }
             }
-            return imageView
         case .placeholder:
-            let box = NSView()
-            box.wantsLayer = true
-            box.layer?.cornerRadius = 4
-            box.layer?.backgroundColor = SpotlightTokens.muted.withAlphaComponent(0.25).cgColor
-            return box
+            let imageView = NSImageView()
+            imageView.image = NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: nil)
+            imageView.contentTintColor = .white
+            imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            tile.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.72).cgColor
+            tile.addSubview(imageView)
+            NSLayoutConstraint.activate([
+                imageView.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+                imageView.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            ])
         }
+        return tile
     }
 
     private func decodeDataURL(_ s: String) -> NSImage? {
@@ -317,7 +423,35 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 }
 
+// MARK: - Row chrome (selection / hover, no stroke)
+
 private final class SpotlightTableRowView: NSTableRowView {
+    private var hover = false
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hover = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hover = false
+        needsDisplay = true
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         drawSelectedChrome()
     }
@@ -329,15 +463,73 @@ private final class SpotlightTableRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         if isSelected {
             drawSelectedChrome()
+        } else if hover {
+            drawHoverChrome()
         }
     }
 
+    private func selectionRect() -> NSRect {
+        bounds.insetBy(dx: 6, dy: 1)
+    }
+
     private func drawSelectedChrome() {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 10, yRadius: 10)
+        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 8, yRadius: 8)
         SpotlightTokens.rowSelected.setFill()
         path.fill()
-        SpotlightTokens.accentBorder.setStroke()
-        path.lineWidth = 1
-        path.stroke()
+    }
+
+    private func drawHoverChrome() {
+        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 8, yRadius: 8)
+        SpotlightTokens.rowHover.setFill()
+        path.fill()
+    }
+}
+
+// MARK: - Empty-state CTA
+
+private final class EmptyCreateButton: NSView {
+    var onClick: (() -> Void)?
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "用 AI 创建")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.14).cgColor
+
+        icon.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        icon.contentTintColor = SpotlightTokens.accent
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        label.textColor = SpotlightTokens.accent
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(icon)
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            icon.heightAnchor.constraint(equalToConstant: 14),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 30),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
     }
 }

@@ -51,15 +51,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         statusItem = StatusItemController(
-            onOpen: { [weak self] in self?.spotlight.toggle() },
-            onSettings: { [weak self] in self?.openSettings() },
+            onOpen: { [weak self] in
+                Task { @MainActor in self?.spotlight.toggle() }
+            },
+            onSettings: { [weak self] in
+                MainActor.assumeIsolated { self?.openSettings() }
+            },
             onCheckUpdates: { [weak self] in self?.updateController.checkForUpdates(interactive: true) },
             onFullQuit: { [weak self] in self?.fullQuit() },
             onQuit: { [weak self] in self?.quit() }
         )
         hotKeys = HotKeyManager()
-        hotKeys.onPanel = { [weak self] in self?.spotlight.toggle() }
-        hotKeys.onCreator = { [weak self] in self?.spotlight.show(tab: .create) }
+        hotKeys.onPanel = { [weak self] in
+            Task { @MainActor in self?.spotlight.toggle() }
+        }
+        hotKeys.onCreator = { [weak self] in
+            Task { @MainActor in self?.spotlight.show(tab: .create) }
+        }
 
         events = EventStream(configuration: .init(socketPath: daemon.client.configuration.socketPath))
         events.onEvent { [weak self] frame in
@@ -105,7 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettingsMenu(_ sender: Any?) {
-        openSettings()
+        // Menu actions run on the main thread; dismiss Spotlight synchronously
+        // before Settings becomes key so resign-key cannot restore the prior app.
+        MainActor.assumeIsolated { openSettings() }
     }
 
     @objc func checkUpdatesMenu(_ sender: Any?) {
@@ -120,11 +130,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quit()
     }
 
+    @MainActor
     private func openSettings() {
+        spotlight.dismissForInternalWindow()
         settings.showSettings()
     }
 
+    @MainActor
     private func openWizard() {
+        spotlight.dismissForInternalWindow()
         wizard.showWizard()
     }
 

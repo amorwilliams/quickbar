@@ -13,9 +13,9 @@ public enum SpotlightLayout {
     public static let capsuleHorizontalPadding: CGFloat = 22
     public static let capsuleIconSize: CGFloat = 16
     public static let capsuleIconGap: CGFloat = 10
-    public static let bodyCornerRadius: CGFloat = 16
+    public static let bodyCornerRadius: CGFloat = 20
     public static let bodyGap: CGFloat = 8
-    public static let bodyPadding: CGFloat = 11
+    public static let bodyPadding: CGFloat = 10
     public static let tabBarHeight: CGFloat = 32
     public static let tabBarGap: CGFloat = 6
     public static let tabFontSize: CGFloat = 13

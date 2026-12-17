@@ -130,9 +130,91 @@ final class SpotlightLayoutTests: XCTestCase {
             SpotlightLayout.capsuleHeight / 2,
             accuracy: 0.1
         )
-        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyCornerRadius, 16)
-        XCTAssertLessThanOrEqual(SpotlightLayout.bodyCornerRadius, 18)
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyCornerRadius, 20)
+        XCTAssertLessThanOrEqual(SpotlightLayout.bodyCornerRadius, 22)
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyPadding, 10)
+        XCTAssertLessThanOrEqual(SpotlightLayout.bodyPadding, 11)
         XCTAssertEqual(SpotlightLayout.windowInset, 8, accuracy: 0.1)
         XCTAssertEqual(SpotlightLayout.tabFontSize, 13, accuracy: 0.1)
+    }
+
+    func testSpotlightRowHeightsMatchAppleStyle() {
+        XCTAssertEqual(SpotlightHeight.rowHeight, 46, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.groupHeaderHeight, 28, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.toolHeaderHeight, 46, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.emptyHeight, 80, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(SpotlightHeight.listVerticalPadding, 6)
+        XCTAssertLessThanOrEqual(SpotlightHeight.listVerticalPadding, 8)
+    }
+
+    func testListContentHeightSumsRowKinds() {
+        let match = ActionMatch(
+            toolId: "t1",
+            toolName: "Test",
+            actionId: "open",
+            label: "Open",
+            key: "open",
+            kind: .action,
+            score: 1,
+            source: .local
+        )
+        let rows: [SpotlightRowKind] = [
+            .groupHeader(name: "链接", collapsed: false, count: 1),
+            .action(match: match),
+            .empty(message: "无匹配", showCreate: true),
+        ]
+        let expected =
+            SpotlightHeight.groupHeaderHeight
+            + SpotlightHeight.rowHeight
+            + SpotlightHeight.emptyHeight
+            + SpotlightHeight.listVerticalPadding * 2
+        XCTAssertEqual(SpotlightHeight.listContentHeight(rows: rows), expected, accuracy: 0.1)
+        XCTAssertEqual(
+            SpotlightHeight.rowHeight(for: .groupHeader(name: "x", collapsed: true, count: 0)),
+            SpotlightHeight.groupHeaderHeight,
+            accuracy: 0.1
+        )
+        XCTAssertEqual(
+            SpotlightHeight.rowHeight(for: .action(match: match)),
+            SpotlightHeight.rowHeight,
+            accuracy: 0.1
+        )
+    }
+
+    func testToolsHeightUsesListContent() {
+        let list = SpotlightHeight.listContentHeight(rows: [
+            .action(match: ActionMatch(
+                toolId: "t",
+                toolName: "T",
+                actionId: "a",
+                label: "A",
+                key: "a",
+                kind: .action,
+                score: 1,
+                source: .local
+            )),
+            .action(match: ActionMatch(
+                toolId: "t",
+                toolName: "T",
+                actionId: "b",
+                label: "B",
+                key: "b",
+                kind: .action,
+                score: 1,
+                source: .aiSuggest
+            )),
+        ])
+        let h = SpotlightHeight.toolsHeight(
+            mode: "results",
+            listContentHeight: list,
+            visibleHeight: 900
+        )
+        XCTAssertGreaterThan(h, SpotlightGeometry.collapsedHeight)
+        XCTAssertEqual(
+            ResultBadge.from(source: .aiSuggest, kind: .action).label,
+            "AI 建议"
+        )
+        XCTAssertEqual(ResultBadge.local.label, "本地")
+        XCTAssertEqual(ResultBadge.history.label, "历史")
     }
 }

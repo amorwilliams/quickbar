@@ -58,13 +58,45 @@ public enum SpotlightHeight {
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
     public static let createInputChrome: CGFloat = 260
     public static let historyChrome: CGFloat = 110
-    public static let rowHeight: CGFloat = 44
-    public static let groupHeaderHeight: CGFloat = 26
-    public static let toolHeaderHeight: CGFloat = 48
+    /// Action result row (title + subtitle).
+    public static let rowHeight: CGFloat = 46
+    public static let groupHeaderHeight: CGFloat = 28
+    public static let toolHeaderHeight: CGFloat = 46
+    public static let emptyHeight: CGFloat = 80
+    /// Vertical breathing room above first / below last row inside the body card.
+    public static let listVerticalPadding: CGFloat = 7
+
+    public static func rowHeight(for kind: SpotlightRowKind) -> CGFloat {
+        switch kind {
+        case .groupHeader: return groupHeaderHeight
+        case .toolHeader: return toolHeaderHeight
+        case .action: return rowHeight
+        case .empty: return emptyHeight
+        case .history, .historyHit: return rowHeight
+        }
+    }
+
+    public static func listContentHeight(rows: [SpotlightRowKind]) -> CGFloat {
+        if rows.isEmpty { return emptyHeight }
+        let sum = rows.reduce(CGFloat(0)) { $0 + rowHeight(for: $1) }
+        return sum + listVerticalPadding * 2
+    }
 
     public static func toolsHeight(
         mode: String,
         rowCount: Int,
+        visibleHeight: CGFloat
+    ) -> CGFloat {
+        // Approximate when only a count is known (all action-sized rows).
+        let list = rowCount == 0
+            ? emptyHeight
+            : CGFloat(rowCount) * rowHeight + listVerticalPadding * 2
+        return toolsHeight(mode: mode, listContentHeight: list, visibleHeight: visibleHeight)
+    }
+
+    public static func toolsHeight(
+        mode: String,
+        listContentHeight: CGFloat,
         visibleHeight: CGFloat
     ) -> CGFloat {
         let chrome = SpotlightLayout.chromeMode(tabIsTools: true, toolsMode: mode)
@@ -76,13 +108,7 @@ public enum SpotlightHeight {
             let bottom = SpotlightLayout.bottomChromeHeight(for: chrome)
             let pad = SpotlightLayout.bodyPadding * 2
             let tabChrome = SpotlightLayout.bodyTabChrome(for: chrome)
-            if rowCount == 0 {
-                return SpotlightGeometry.clampHeight(
-                    top + pad + tabChrome + 72 + bottom,
-                    visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
-                )
-            }
-            let list = CGFloat(rowCount) * rowHeight + 12
+            let list = max(listContentHeight, emptyHeight)
             return SpotlightGeometry.clampHeight(
                 top + pad + tabChrome + min(list, 520) + bottom,
                 visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
