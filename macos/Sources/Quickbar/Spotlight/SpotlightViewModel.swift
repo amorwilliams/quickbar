@@ -336,6 +336,32 @@ final class SpotlightViewModel {
         notify()
     }
 
+    /// Left/Right on a selected group or tool header: Left collapses, Right
+    /// expands. Actions and empty rows are left untouched.
+    func adjustSelectedToolExpansion(delta: Int) {
+        guard tab == .tools, mode == .allTools, delta != 0 else { return }
+        let rows = navigableToolDisplayRows()
+        guard selectedIndex >= 0, selectedIndex < rows.count else { return }
+        switch rows[selectedIndex] {
+        case .groupHeader(let name, let collapsed, _):
+            if delta > 0 {
+                if collapsed { groupCollapse.setCollapsed(name, false) }
+            } else if !collapsed {
+                groupCollapse.setCollapsed(name, true)
+            }
+        case .toolHeader(let tool, let expanded):
+            if delta > 0 {
+                if !expanded { toolExpand.setExpanded(tool.id, true) }
+            } else if expanded {
+                toolExpand.setExpanded(tool.id, false)
+            }
+        default:
+            return
+        }
+        clampToolSelectionIfNeeded()
+        notify()
+    }
+
     func toggleGroup(_ name: String) {
         groupCollapse.toggle(name)
         clampToolSelectionIfNeeded()

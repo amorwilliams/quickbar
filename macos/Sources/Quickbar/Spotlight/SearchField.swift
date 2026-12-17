@@ -7,6 +7,7 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldDidSubmit()
     func searchFieldDidCancel()
     func searchFieldMoveSelection(delta: Int)
+    func searchFieldMoveHorizontal(delta: Int) -> Bool
     func searchFieldAcceptGhostOrExpand()
     func searchFieldSelectTab(_ index: Int)
     func searchFieldReload()
@@ -139,6 +140,14 @@ final class SearchField: NSView, NSTextFieldDelegate {
         if commandSelector == #selector(NSResponder.moveUp(_:)) {
             searchDelegate?.searchFieldMoveSelection(delta: -1)
             return true
+        }
+        if commandSelector == #selector(NSResponder.moveLeft(_:)) {
+            if searchDelegate?.searchFieldMoveHorizontal(delta: -1) == true { return true }
+            return false
+        }
+        if commandSelector == #selector(NSResponder.moveRight(_:)) {
+            if searchDelegate?.searchFieldMoveHorizontal(delta: 1) == true { return true }
+            return false
         }
         if commandSelector == #selector(NSResponder.insertTab(_:)) {
             searchDelegate?.searchFieldAcceptGhostOrExpand()

@@ -210,6 +210,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         render()
     }
 
+    func searchFieldMoveHorizontal(delta: Int) -> Bool {
+        guard viewModel.tab == .tools, viewModel.mode == .allTools else { return false }
+        viewModel.adjustSelectedToolExpansion(delta: delta)
+        render()
+        return true
+    }
+
     func searchFieldAcceptGhostOrExpand() {
         viewModel.acceptGhost()
         searchField.stringValue = viewModel.query
