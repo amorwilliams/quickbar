@@ -68,7 +68,7 @@ final class SpotlightSurfaceView: NSView {
         } else {
             effectView.material = .hudWindow
             effectView.blendingMode = .behindWindow
-            effectView.alphaValue = CGFloat(max(55, min(100, Int(opacityPercent)))) / 100.0
+            effectView.alphaValue = 1
             tintView.layer?.backgroundColor = SpotlightTokens.surfaceFill(opacityPercent: opacityPercent).cgColor
             tintView.alphaValue = 1
         }

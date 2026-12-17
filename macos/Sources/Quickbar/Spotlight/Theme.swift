@@ -30,12 +30,23 @@ enum SpotlightTokens {
         return matched == .darkAqua
     }
 
-    static func surfaceFill(opacityPercent: UInt8) -> NSColor {
-        let p = CGFloat(max(55, min(100, Int(opacityPercent)))) / 100.0
-        if isDark {
-            return NSColor(srgbRed: 30 / 255, green: 33 / 255, blue: 40 / 255, alpha: p)
+    /// Tint alpha over the behind-window blur. The slider's 55…100 range maps
+    /// to a translucent frosted tint rather than a near-opaque fill so the
+    /// NSVisualEffectView blur stays visible at the default 93.
+    static func glassTintAlpha(opacityPercent: UInt8) -> CGFloat {
+        let p = CGFloat(max(55, min(100, Int(opacityPercent))))
+        if p <= 93 {
+            return 0.08 + (p - 55) / (93 - 55) * 0.40
         }
-        return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: p)
+        return 0.48 + (p - 93) / (100 - 93) * 0.27
+    }
+
+    static func surfaceFill(opacityPercent: UInt8) -> NSColor {
+        let alpha = glassTintAlpha(opacityPercent: opacityPercent)
+        if isDark {
+            return NSColor(srgbRed: 30 / 255, green: 33 / 255, blue: 40 / 255, alpha: alpha)
+        }
+        return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha)
     }
 
     static func surfaceElevated(opacityPercent: UInt8) -> NSColor {
