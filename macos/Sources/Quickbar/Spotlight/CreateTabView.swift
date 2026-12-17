@@ -362,7 +362,10 @@ final class CreateTabView: NSView {
         promptSummaryLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         promptSummaryLabel.textColor = .secondaryLabelColor
         promptSummaryLabel.maximumNumberOfLines = 2
+        promptSummaryLabel.usesSingleLineMode = false
         promptSummaryLabel.lineBreakMode = .byTruncatingTail
+        promptSummaryLabel.cell?.wraps = true
+        promptSummaryLabel.cell?.isScrollable = false
         promptSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
         let quoteIcon = NSImageView()
         quoteIcon.image = (NSImage(systemSymbolName: "text.bubble", accessibilityDescription: nil))?

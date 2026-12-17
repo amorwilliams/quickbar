@@ -217,6 +217,18 @@ impl Daemon {
                 );
             })));
         }
+        {
+            let bus = events.clone();
+            let weak = Arc::downgrade(&creator);
+            creator.set_state_hook(Some(Arc::new(move || {
+                if let Some(svc) = weak.upgrade() {
+                    bus.broadcast(
+                        "creator-changed",
+                        json!({ "draft": svc.current_draft() }),
+                    );
+                }
+            })));
+        }
         Self {
             registry: RwLock::new(registry),
             search_index: RwLock::new(search_index),

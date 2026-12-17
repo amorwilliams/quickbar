@@ -92,10 +92,13 @@ struct LiveDraft {
 }
 
 /// In-memory creator session (one active draft).
+pub type StateHook = Arc<dyn Fn() + Send + Sync>;
+
 pub struct CreatorService {
     draft: Mutex<Option<LiveDraft>>,
     providers: Vec<Arc<dyn ToolGenerationProvider>>,
     event_hook: Mutex<Option<EventSink>>,
+    state_hook: Mutex<Option<StateHook>>,
 }
 
 impl Default for CreatorService {
@@ -110,11 +113,22 @@ impl CreatorService {
             draft: Mutex::new(None),
             providers: vec![Arc::new(PiProvider)],
             event_hook: Mutex::new(None),
+            state_hook: Mutex::new(None),
         }
     }
 
     pub fn set_event_hook(&self, hook: Option<EventSink>) {
         *self.event_hook.lock() = hook;
+    }
+
+    pub fn set_state_hook(&self, hook: Option<StateHook>) {
+        *self.state_hook.lock() = hook;
+    }
+
+    fn notify_state_changed(&self) {
+        if let Some(hook) = self.state_hook.lock().as_ref() {
+            hook();
+        }
     }
 
     pub fn list_providers(&self, ctx: &ProviderContext) -> Vec<ProviderStatus> {
@@ -517,6 +531,8 @@ impl CreatorService {
             }
             d.view.updated_at = now_secs();
         }
+        drop(guard);
+        self.notify_state_changed();
         Ok(())
     }
 
@@ -530,6 +546,8 @@ impl CreatorService {
             d.view.error = Some(message.into());
             d.view.updated_at = now_secs();
         }
+        drop(guard);
+        self.notify_state_changed();
     }
 }
 
