@@ -797,7 +797,8 @@ final class SpotlightViewModel {
         historyLoading = true
         notify()
         do {
-            auditTail = try await client.getAuditTail(limit: 80)
+            // Daemon returns the audit tail oldest→newest; show newest first.
+            auditTail = Array(try await client.getAuditTail(limit: 80).reversed())
             historyError = nil
             if historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 historyHits = []
