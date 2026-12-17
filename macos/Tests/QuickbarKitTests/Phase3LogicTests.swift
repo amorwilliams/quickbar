@@ -84,6 +84,20 @@ final class Phase3LogicTests: XCTestCase {
         ))
     }
 
+    func testAutomationHeightGrowsWithRowsWithoutNestedCap() {
+        let one = SpotlightHeight.automationHeight(rowCount: 1, visibleHeight: 2000)
+        let three = SpotlightHeight.automationHeight(rowCount: 3, visibleHeight: 2000)
+        let delta = three - one
+        XCTAssertEqual(
+            delta,
+            SpotlightHeight.automationRowHeight * 2,
+            accuracy: 0.5
+        )
+        // No hard 420pt list cap: more rows keep increasing height (until screen clamp).
+        let many = SpotlightHeight.automationHeight(rowCount: 8, visibleHeight: 2000)
+        XCTAssertGreaterThan(many, three + SpotlightHeight.automationRowHeight * 4 - 1)
+    }
+
     func testCreatorChatMapping() throws {
         let events: [CreatorEvent] = [
             .status(message: "启动 pi provider=splash prompt=hi"),

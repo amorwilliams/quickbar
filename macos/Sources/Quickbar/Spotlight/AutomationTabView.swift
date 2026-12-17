@@ -2,19 +2,20 @@ import AppKit
 import QuickbarKit
 
 @MainActor
-final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+final class AutomationTabView: NSView, NSTextFieldDelegate {
+    static let rowHeight: CGFloat = 56
+    static let chromeHeight: CGFloat = 66
+
     private let draftCard = CardView(cornerRadius: 10, fillAlpha: 0.04, borderAlpha: 0.08)
     private let draftField = NSTextField()
     private let draftButton = NSButton(title: "生成草稿", target: nil, action: nil)
     private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
-    private let scroll = NSScrollView()
-    private let table = SpotlightTableView()
     private let emptyLabel = NSTextField(labelWithString: "还没有自动化。用自然语言描述，生成草稿后确认启用。")
 
     private var items: [AutomationView] = []
     private var selected = 0
-    private var suppress = false
+    private var rowViews: [AutomationRowView] = []
 
     var onDraft: ((String) -> Void)?
     var onRefresh: (() -> Void)?
@@ -41,6 +42,17 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         window?.makeFirstResponder(draftField)
     }
 
+    /// Intrinsic body height for panel sizing (no nested scroll).
+    var preferredContentHeight: CGFloat {
+        let list: CGFloat
+        if items.isEmpty {
+            list = draftPreview == nil ? 72 : 0
+        } else {
+            list = CGFloat(items.count) * Self.rowHeight
+        }
+        return Self.chromeHeight + list
+    }
+
     func render(
         items: [AutomationView],
         selected: Int,
@@ -55,17 +67,11 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         metaLabel.stringValue = status ?? "\(items.count) 条自动化"
         draftButton.isEnabled = !busy
         if changed {
-            suppress = true
-            table.reloadData()
-            suppress = false
+            rebuildRows()
+        } else {
+            refreshSelection()
         }
         emptyLabel.isHidden = !items.isEmpty || draftPreview != nil
-        if !items.isEmpty {
-            let idx = min(max(0, selected), items.count - 1)
-            suppress = true
-            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-            suppress = false
-        }
         needsLayout = true
     }
 
@@ -75,7 +81,6 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         draftCard.addSubview(draftButton)
         addSubview(refreshButton)
         addSubview(metaLabel)
-        addSubview(scroll)
         addSubview(emptyLabel)
 
         draftField.placeholderString = "例如：工作日早上 9 点检查 Splash 并通知我"
@@ -118,28 +123,42 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 3
 
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView = table
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.selectionHighlightStyle = .regular
-        table.dataSource = self
-        table.delegate = self
-        table.rowHeight = 56
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("a"))
-        table.addTableColumn(col)
-        table.allowsEmptySelection = true
-
         let menu = NSMenu()
         menu.addItem(withTitle: "立即运行", action: #selector(runSelected), keyEquivalent: "")
         menu.addItem(withTitle: "启用/暂停", action: #selector(toggleSelected), keyEquivalent: "")
         menu.addItem(withTitle: "删除", action: #selector(deleteSelected), keyEquivalent: "")
         menu.addItem(withTitle: "确认草稿并启用", action: #selector(confirmDraft), keyEquivalent: "")
-        table.menu = menu
         for item in menu.items { item.target = self }
+        self.menu = menu
+    }
+
+    private func rebuildRows() {
+        for v in rowViews { v.removeFromSuperview() }
+        rowViews.removeAll()
+        for (idx, item) in items.enumerated() {
+            let row = AutomationRowView()
+            row.configure(item: item, selected: idx == selected)
+            row.onActivate = { [weak self] in
+                self?.selectRow(idx)
+            }
+            addSubview(row)
+            rowViews.append(row)
+        }
+    }
+
+    private func refreshSelection() {
+        for (idx, row) in rowViews.enumerated() {
+            row.setSelected(idx == selected)
+            if idx < items.count {
+                row.configure(item: items[idx], selected: idx == selected)
+            }
+        }
+    }
+
+    private func selectRow(_ index: Int) {
+        selected = index
+        refreshSelection()
+        onSelect?(index)
     }
 
     override func layout() {
@@ -163,48 +182,21 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         )
         refreshButton.frame = NSRect(x: bounds.width - pad - 40, y: draftCard.frame.minY - 22, width: 40, height: 18)
         metaLabel.frame = NSRect(x: pad, y: draftCard.frame.minY - 22, width: bounds.width - 60, height: 16)
-        let top = metaLabel.frame.minY - 4
-        scroll.frame = NSRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(40, top - pad))
-        emptyLabel.frame = scroll.frame.insetBy(dx: 20, dy: 40)
-        if let col = table.tableColumns.first {
-            col.width = scroll.contentSize.width
+
+        // Rows sit under meta, stacked top→bottom (AppKit y-up: first row highest).
+        var y = metaLabel.frame.minY - 4
+        let rowW = bounds.width - pad * 2
+        for row in rowViews {
+            y -= Self.rowHeight
+            row.frame = NSRect(x: pad, y: y, width: rowW, height: Self.rowHeight)
         }
-    }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let id = NSUserInterfaceItemIdentifier("AutomationRow")
-        let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView) ?? {
-            let v = NSTableCellView()
-            v.identifier = id
-            let text = NSTextField(labelWithString: "")
-            text.drawsBackground = false
-            text.isBordered = false
-            text.lineBreakMode = .byTruncatingTail
-            text.maximumNumberOfLines = 2
-            v.addSubview(text)
-            v.textField = text
-            return v
-        }()
-        guard row >= 0, row < items.count else { return cell }
-        let a = items[row]
-        let next = a.trigger?.nextRunAt.map { TimeDisplay.formatNextRunAt($0) } ?? "手动"
-        let flag = a.enabled ? "●" : "○"
-        cell.textField?.attributedStringValue = NSAttributedString(
-            string: "\(flag) \(a.name)\n\(a.id) · \(next)",
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 12),
-                .foregroundColor: SpotlightTokens.text,
-            ]
+        emptyLabel.frame = NSRect(
+            x: pad + 20,
+            y: metaLabel.frame.minY - 76,
+            width: bounds.width - pad * 2 - 40,
+            height: 64
         )
-        cell.textField?.frame = NSRect(x: 8, y: 4, width: tableView.bounds.width - 16, height: 48)
-        return cell
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !suppress else { return }
-        onSelect?(table.selectedRow)
     }
 
     @objc private func makeDraft() {
@@ -216,19 +208,19 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
     @objc private func refresh() { onRefresh?() }
 
     @objc private func runSelected() {
-        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-        onRun?(items[table.selectedRow].id)
+        guard selected >= 0, selected < items.count else { return }
+        onRun?(items[selected].id)
     }
 
     @objc private func toggleSelected() {
-        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-        let a = items[table.selectedRow]
+        guard selected >= 0, selected < items.count else { return }
+        let a = items[selected]
         onToggle?(a.id, !a.enabled)
     }
 
     @objc private func deleteSelected() {
-        guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-        onDelete?(items[table.selectedRow].id)
+        guard selected >= 0, selected < items.count else { return }
+        onDelete?(items[selected].id)
     }
 
     @objc private func confirmDraft() { onConfirmDraft?() }
@@ -243,5 +235,65 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
             return true
         }
         return false
+    }
+}
+
+// MARK: - Row
+
+@MainActor
+private final class AutomationRowView: NSView {
+    private let flagLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
+
+    var onActivate: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+
+        for label in [flagLabel, titleLabel, subtitleLabel] {
+            label.drawsBackground = false
+            label.isBordered = false
+            label.lineBreakMode = .byTruncatingTail
+            addSubview(label)
+        }
+        flagLabel.font = .systemFont(ofSize: 14)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        titleLabel.textColor = SpotlightTokens.text
+        subtitleLabel.font = .systemFont(ofSize: 11)
+        subtitleLabel.textColor = SpotlightTokens.muted
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(item: AutomationView, selected: Bool) {
+        let next = item.trigger?.nextRunAt.map { TimeDisplay.formatNextRunAt($0) } ?? "手动"
+        flagLabel.stringValue = item.enabled ? "●" : "○"
+        flagLabel.textColor = item.enabled ? SpotlightTokens.accent : SpotlightTokens.muted
+        titleLabel.stringValue = item.name
+        subtitleLabel.stringValue = "\(item.id) · \(next)"
+        setSelected(selected)
+        needsLayout = true
+    }
+
+    func setSelected(_ value: Bool) {
+        layer?.backgroundColor = value
+            ? SpotlightTokens.accent.withAlphaComponent(0.12).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        flagLabel.frame = NSRect(x: 8, y: 18, width: 18, height: 20)
+        titleLabel.frame = NSRect(x: 30, y: 28, width: max(0, bounds.width - 40), height: 18)
+        subtitleLabel.frame = NSRect(x: 30, y: 8, width: max(0, bounds.width - 40), height: 16)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onActivate?()
     }
 }
