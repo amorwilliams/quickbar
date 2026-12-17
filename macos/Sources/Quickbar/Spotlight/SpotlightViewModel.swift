@@ -842,9 +842,34 @@ final class SpotlightViewModel {
     func historyDisplayRows() -> [HistoryListItem] {
         let trimmed = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return auditTail.map { .audit($0) }
+            return auditTail.map { .audit($0, title: historyTitle(for: $0)) }
         }
         return historyHits.map { .hit($0) }
+    }
+
+    /// Friendly "工具名称 · 动作名称" for a raw audit record, falling back to
+    /// raw ids when the tool/action no longer exists.
+    private func historyTitle(for r: AuditRecord) -> String {
+        let tool: ToolView? = tools.first(where: { $0.id == r.toolId })
+        let toolName: String
+        if let tool, !tool.name.isEmpty {
+            toolName = tool.name
+        } else if r.toolId == "creator" {
+            toolName = "AI 创建工具"
+        } else {
+            toolName = r.toolId
+        }
+        if let action = tool?.actions.first(where: { $0.id == r.actionId }), !action.label.isEmpty {
+            return "\(toolName) · \(action.label)"
+        }
+        let actionTitle: String
+        switch r.actionId {
+        case "start_generate": actionTitle = "生成草稿"
+        case "creator_install": actionTitle = "安装"
+        case "creator_test": actionTitle = "测试"
+        default: actionTitle = r.actionId
+        }
+        return "\(toolName) · \(actionTitle)"
     }
 
     func rerunSelectedHistory(confirmHandler: @escaping (String) -> Bool) async {
@@ -857,7 +882,7 @@ final class SpotlightViewModel {
         let label: String
         let requires: Bool
         switch item {
-        case .audit(let r):
+        case .audit(let r, _):
             toolId = r.toolId
             actionId = r.actionId
             model = r.model
@@ -919,6 +944,6 @@ enum SpotlightEscAction {
 }
 
 enum HistoryListItem: Equatable {
-    case audit(AuditRecord)
+    case audit(AuditRecord, title: String)
     case hit(HistoryHit)
 }

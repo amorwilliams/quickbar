@@ -343,7 +343,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
     private func rowModel(_ item: HistoryListItem) -> RowModel {
         switch item {
-        case .audit(let r):
+        case .audit(let r, let title):
             let failed = !r.ok
             var sub = r.message ?? r.error ?? r.outcome
             if sub.isEmpty { sub = r.outcome }
@@ -351,21 +351,29 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             return RowModel(
                 symbol: failed ? "xmark" : "checkmark",
                 tileColor: failed ? .systemRed : .systemGreen,
-                title: "\(r.toolId) · \(r.actionId)",
+                title: title,
                 subtitle: sub,
                 badge: failed ? "失败" : "成功",
                 badgeColor: failed ? .systemRed : .systemGreen,
                 time: Self.relativeTime(r.tsStart)
             )
         case .hit(let h):
-            var sub = h.toolName ?? h.toolId
-            if h.occurrences > 1 { sub += " ×\(h.occurrences)" }
-            if let msg = h.message, !msg.isEmpty { sub += " · \(msg)" }
+            let toolTitle = (h.toolName?.isEmpty == false ? h.toolName! : h.toolId)
+            let actionTitle = (h.actionLabel?.isEmpty == false ? h.actionLabel! : h.actionId)
+            var parts: [String] = []
+            if let msg = h.message?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                parts.append(msg)
+            } else if let err = h.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
+                parts.append(err)
+            }
+            if h.durationMs > 0 { parts.append("\(h.durationMs)ms") }
+            if h.occurrences > 1 { parts.append("×\(h.occurrences)") }
+            let sub = parts.isEmpty ? h.outcome : parts.joined(separator: " · ")
             let isSemantic = h.matchKind == "semantic"
             return RowModel(
                 symbol: isSemantic ? "sparkles" : "magnifyingglass",
                 tileColor: isSemantic ? .systemPurple : .systemCyan,
-                title: h.actionLabel ?? h.actionId,
+                title: "\(toolTitle) · \(actionTitle)",
                 subtitle: sub,
                 badge: isSemantic ? "语义" : (h.matchKind == "keyword" ? "关键词" : h.matchKind),
                 badgeColor: isSemantic ? .systemPurple : .systemCyan,
