@@ -488,7 +488,10 @@ pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str
     // Returns (base_url, model_id, locality label)
     let m = model.trim();
     if crate::core::intent::is_placeholder_model(m) {
-        if let Some(label) = crate::core::intent::default_chat_model_label() {
+        let prefs = crate::core::prefs::Prefs::load();
+        if let Some(label) =
+            crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
+        {
             return resolve_provider_base(&label);
         }
         return (

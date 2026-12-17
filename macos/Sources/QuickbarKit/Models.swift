@@ -862,6 +862,21 @@ public struct SuggestionModelOption: Decodable, Equatable, Identifiable {
     public let group: String?
 }
 
+/// Chat / AI draft / automation default model option from daemon discovery.
+public struct LlmModelOption: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let kind: String
+    public let available: Bool
+    public let detail: String?
+}
+
+public struct DefaultLlmModelView: Decodable, Equatable {
+    public let configured: String
+    public let effective: String?
+    public let models: [LlmModelOption]
+}
+
 public struct RecommendedEmbeddingModel: Decodable, Equatable, Identifiable {
     public let id: String
     public let label: String

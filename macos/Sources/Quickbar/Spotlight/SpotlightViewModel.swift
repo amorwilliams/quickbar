@@ -128,48 +128,33 @@ final class SpotlightViewModel {
         notify()
     }
 
-    /// Discover live Splash/Ollama chat models; pick a real default (never local/default).
+    /// Discover live Splash/Ollama chat models; default follows settings (`default_llm_model`).
     func refreshChatModels() async {
-        var labels = await chatClient.discoverChatModelLabels()
-        // Merge daemon Splash discovery (filesystem) so stopped Splash still lists known models.
-        if let listed = try? await client.models(tool: "splash") {
-            for m in listed {
-                let id = m.model.isEmpty ? m.id : m.model
-                if id.isEmpty || ChatClient.isEmbeddingModel(id) { continue }
-                if !labels.contains(id) {
-                    labels.insert(id, at: 0)
-                }
+        var labels: [String] = []
+        var settingsDefault: String?
+        if let view = try? await client.getDefaultLlmModel() {
+            labels = view.models.map(\.id).filter { !$0.isEmpty }
+            settingsDefault = view.effective
+            if let configured = Optional(view.configured),
+               !configured.isEmpty,
+               !ChatClient.isPlaceholderModel(configured),
+               labels.contains(configured)
+            {
+                settingsDefault = configured
+            } else if let effective = view.effective, !effective.isEmpty {
+                settingsDefault = effective
             }
-            if let active = listed.first(where: { $0.active }) {
-                let id = active.model.isEmpty ? active.id : active.model
-                if !id.isEmpty, !ChatClient.isPlaceholderModel(id), !labels.contains(id) {
-                    labels.insert(id, at: 0)
-                }
-                if !id.isEmpty,
-                   !ChatClient.isPlaceholderModel(id),
-                   (chatModel.isEmpty || ChatClient.isPlaceholderModel(chatModel))
-                {
-                    chatModel = id
-                }
-            }
+        }
+        if labels.isEmpty {
+            labels = await chatClient.discoverChatModelLabels()
         }
         chatModels = labels
         let needsDefault = chatModel.isEmpty
             || ChatClient.isPlaceholderModel(chatModel)
-            || !labels.contains(chatModel)
+            || (!labels.isEmpty && !labels.contains(chatModel))
         if needsDefault {
-            let bareIds = labels.map { label -> String in
-                if label.hasPrefix("ollama/") { return String(label.dropFirst(7)) }
-                if label.hasPrefix("splash/") { return String(label.dropFirst(7)) }
-                return label
-            }
-            if let picked = ChatClient.pickChatModel(
-                from: bareIds,
-                preferred: ChatClient.isPlaceholderModel(chatModel) ? nil : chatModel
-            ),
-               let label = labels.first(where: { $0 == picked || $0 == "ollama/\(picked)" || $0 == "splash/\(picked)" })
-            {
-                chatModel = label
+            if let pref = settingsDefault, labels.contains(pref) {
+                chatModel = pref
             } else if let first = labels.first {
                 chatModel = first
             }
@@ -208,10 +193,12 @@ final class SpotlightViewModel {
             if let payload = frame.payload {
                 appendCreatorEventPayload(payload)
             }
-        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed":
+        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed",
+             "default-llm-model-changed":
             Task {
                 theme = try? await client.themeGet()
                 opacityPercent = (try? await client.spotlightOpacityGet()) ?? opacityPercent
+                await refreshChatModels()
                 notify()
             }
         default:

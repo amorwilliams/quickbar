@@ -1415,6 +1415,7 @@ impl Daemon {
             theme: None,
             creator_shortcut: None,
             ai_suggestions: None,
+            default_llm_model: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1431,6 +1432,7 @@ impl Daemon {
             "creatorShortcut",
             "spotlightOpacity",
             "aiSuggestions",
+            "defaultLlmModel",
             "semanticRerank",
         ]);
         Ok(())
@@ -1860,10 +1862,52 @@ impl Daemon {
         crate::core::automation::list_runs(automation_id, limit)
     }
 
+    pub fn list_llm_models(&self) -> Vec<crate::core::intent::LlmModelOption> {
+        crate::core::intent::list_llm_model_options()
+    }
+
+    pub fn get_default_llm_model(&self) -> serde_json::Value {
+        let prefs = Prefs::load();
+        let configured = prefs
+            .default_llm_model
+            .clone()
+            .unwrap_or_default();
+        let effective = crate::core::intent::effective_model_label(
+            prefs.default_llm_model.as_deref(),
+        );
+        json!({
+            "configured": configured,
+            "effective": effective,
+            "models": self.list_llm_models(),
+        })
+    }
+
+    pub fn set_default_llm_model(&self, model: &str) -> Result<serde_json::Value, String> {
+        let trimmed = model.trim();
+        // Empty or local/default → auto.
+        let stored = if trimmed.is_empty()
+            || crate::core::intent::is_placeholder_model(trimmed)
+        {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        let mut prefs = Prefs::load();
+        prefs.default_llm_model = stored;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["defaultLlmModel"]);
+        self.events.broadcast(
+            "default-llm-model-changed",
+            json!({ "configured": prefs.default_llm_model.clone().unwrap_or_default() }),
+        );
+        Ok(self.get_default_llm_model())
+    }
+
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
         let prefs = Prefs::load();
         let drafted = crate::core::intent::draft_automation_with_ai(
             query,
+            prefs.default_llm_model.as_deref(),
             prefs.ai_suggestions.as_deref(),
         );
         let mut draft = drafted.value;
@@ -1893,7 +1937,11 @@ impl Daemon {
 
     pub fn route_intent(&self, query: &str) -> crate::core::intent::IntentRoute {
         let prefs = Prefs::load();
-        crate::core::intent::route_intent_with_ai(query, prefs.ai_suggestions.as_deref())
+        crate::core::intent::route_intent_with_ai(
+            query,
+            prefs.default_llm_model.as_deref(),
+            prefs.ai_suggestions.as_deref(),
+        )
     }
 
     pub fn chat_list(
@@ -1970,10 +2018,14 @@ impl Daemon {
         model: Option<&str>,
     ) -> Result<serde_json::Value, String> {
         let mut session = crate::core::chat::load_session(session_id)?;
+        let prefs = Prefs::load();
         let model_name = model
             .map(|s| s.to_string())
             .or(session.model.clone())
-            .or_else(crate::core::intent::default_chat_model_label)
+            .filter(|m| !crate::core::intent::is_placeholder_model(m))
+            .or_else(|| {
+                crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
+            })
             .ok_or_else(|| "no local chat model discovered".to_string())?;
         if crate::core::intent::is_placeholder_model(&model_name) {
             return Err(format!(

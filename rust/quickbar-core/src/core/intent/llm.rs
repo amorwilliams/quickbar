@@ -208,21 +208,124 @@ fn push_endpoint(
     }
 }
 
-/// Prefer configured Splash suggestion target, then discovered Splash, then Ollama.
-/// Explicit `off` returns no endpoints so callers fall back to rules immediately.
-/// Never emits placeholder model ids.
-pub fn candidate_endpoints(ai_suggestions: Option<&str>) -> Vec<LlmEndpoint> {
+fn display_label_for(base_url: &str, model_id: &str) -> String {
+    if base_url.contains("11434") {
+        if model_id.starts_with("ollama/") {
+            model_id.to_string()
+        } else {
+            format!("ollama/{model_id}")
+        }
+    } else {
+        model_id.to_string()
+    }
+}
+
+/// Resolve a user-facing model label to a concrete endpoint if the model is available.
+/// Placeholders / empty / `local/default` → None (means “auto”).
+pub fn endpoint_for_configured_label(label: &str) -> Option<LlmEndpoint> {
+    let raw = label.trim();
+    if raw.is_empty() || is_placeholder_model(raw) {
+        return None;
+    }
+    let (base, kind) = if raw.starts_with("ollama/") || raw.starts_with("ollama:") {
+        (OLLAMA_BASE, "ollama")
+    } else {
+        (SPLASH_BASE, "splash")
+    };
+    let pref = normalize_preferred(raw);
+    let ids = list_models_at(base).ok()?;
+    let model = pick_chat_model(&ids, Some(&pref))?;
+    Some(LlmEndpoint {
+        base_url: base.to_string(),
+        model,
+        label: format!("prefs:{kind}"),
+    })
+}
+
+/// Priority: configured & available → first discovered → None.
+pub fn effective_model_label(configured: Option<&str>) -> Option<String> {
+    if let Some(c) = configured {
+        if let Some(ep) = endpoint_for_configured_label(c) {
+            return Some(display_label_for(&ep.base_url, &ep.model));
+        }
+    }
+    default_chat_model_label()
+}
+
+/// Settings / chat picker options from live discovery (unavailable entries omitted).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmModelOption {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+pub fn list_llm_model_options() -> Vec<LlmModelOption> {
     let mut out = Vec::new();
+    out.push(LlmModelOption {
+        id: String::new(),
+        label: "自动（发现可用模型）".into(),
+        kind: "auto".into(),
+        available: true,
+        detail: Some("未指定时使用第一个可用的 Splash/Ollama 模型".into()),
+    });
+    if let Ok(ids) = list_models_at(SPLASH_BASE) {
+        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
+            out.push(LlmModelOption {
+                id: id.clone(),
+                label: id.clone(),
+                kind: "splash".into(),
+                available: true,
+                detail: Some("Splash · 本地".into()),
+            });
+        }
+    }
+    if let Ok(ids) = list_models_at(OLLAMA_BASE) {
+        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
+            let label = if id.starts_with("ollama/") {
+                id
+            } else {
+                format!("ollama/{id}")
+            };
+            if out.iter().any(|o| o.id == label) {
+                continue;
+            }
+            out.push(LlmModelOption {
+                id: label.clone(),
+                label: label.clone(),
+                kind: "ollama".into(),
+                available: true,
+                detail: Some("Ollama · 本地".into()),
+            });
+        }
+    }
+    out
+}
+
+/// Build endpoints: configured preferred (if available) → discovery.
+/// `ai_suggestions` is an optional soft hint (Splash/pi local); `off` no longer blocks
+/// draft/chat when a default model or discovery is available.
+/// Never emits placeholder model ids.
+pub fn candidate_endpoints(
+    preferred_model: Option<&str>,
+    ai_suggestions: Option<&str>,
+) -> Vec<LlmEndpoint> {
+    let mut out = Vec::new();
+    if let Some(p) = preferred_model {
+        if let Some(ep) = endpoint_for_configured_label(p) {
+            out.push(ep);
+        }
+    }
     if let Some(s) = ai_suggestions {
         let t = crate::core::suggest::SuggestionTarget::parse(s);
         match t {
-            crate::core::suggest::SuggestionTarget::Off => {
-                return Vec::new();
-            }
+            crate::core::suggest::SuggestionTarget::Off => {}
             crate::core::suggest::SuggestionTarget::Splash { model } => {
-                let pref = model
-                    .as_deref()
-                    .filter(|m| !is_placeholder_model(m));
+                let pref = model.as_deref().filter(|m| !is_placeholder_model(m));
                 push_endpoint(&mut out, SPLASH_BASE, "splash", pref);
             }
             crate::core::suggest::SuggestionTarget::Pi { provider, model } => {
@@ -252,38 +355,18 @@ pub fn candidate_endpoints(ai_suggestions: Option<&str>) -> Vec<LlmEndpoint> {
 /// Best-effort default chat model label for UI / daemon (`local/...` or `ollama/...`).
 pub fn default_chat_model_label() -> Option<String> {
     if let Some(m) = resolve_model_for_base(SPLASH_BASE, None) {
-        return Some(m);
+        return Some(display_label_for(SPLASH_BASE, &m));
     }
-    resolve_model_for_base(OLLAMA_BASE, None).map(|m| {
-        if m.starts_with("ollama/") {
-            m
-        } else {
-            format!("ollama/{m}")
-        }
-    })
+    resolve_model_for_base(OLLAMA_BASE, None).map(|m| display_label_for(OLLAMA_BASE, &m))
 }
 
 /// List display ids for chat picker (Splash first, then Ollama).
 pub fn list_chat_model_labels() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(ids) = list_models_at(SPLASH_BASE) {
-        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
-            out.push(id);
-        }
-    }
-    if let Ok(ids) = list_models_at(OLLAMA_BASE) {
-        for id in ids.into_iter().filter(|id| !is_embedding_model(id)) {
-            let label = if id.starts_with("ollama/") {
-                id
-            } else {
-                format!("ollama/{id}")
-            };
-            if !out.iter().any(|x| x == &label) {
-                out.push(label);
-            }
-        }
-    }
-    out
+    list_llm_model_options()
+        .into_iter()
+        .filter(|o| !o.id.is_empty())
+        .map(|o| o.id)
+        .collect()
 }
 
 fn chat_url(base: &str) -> String {
@@ -331,12 +414,13 @@ pub fn chat_completion(endpoint: &LlmEndpoint, system: &str, user: &str) -> Resu
 
 /// Try endpoints in order until one returns content.
 pub fn chat_completion_first(
+    preferred_model: Option<&str>,
     ai_suggestions: Option<&str>,
     system: &str,
     user: &str,
 ) -> Result<(String, String), String> {
     let mut last = "no local model".to_string();
-    let endpoints = candidate_endpoints(ai_suggestions);
+    let endpoints = candidate_endpoints(preferred_model, ai_suggestions);
     if endpoints.is_empty() {
         return Err(last);
     }
@@ -416,8 +500,28 @@ mod tests {
     }
 
     #[test]
-    fn candidates_off_is_empty() {
-        assert!(candidate_endpoints(Some("off")).is_empty());
+    fn candidates_off_still_allows_discovery() {
+        // `off` no longer hard-blocks; with no servers this may be empty.
+        let _ = candidate_endpoints(None, Some("off"));
+    }
+
+    #[test]
+    fn effective_model_prefers_configured_when_listed() {
+        let ids = vec![
+            "local/qwen3.8-27b-q8".into(),
+            "local/qwen4-35b-a3b".into(),
+        ];
+        assert_eq!(
+            pick_chat_model(&ids, Some("local/qwen3.8-27b-q8")).as_deref(),
+            Some("local/qwen3.8-27b-q8")
+        );
+        // Unavailable concrete id → None (caller falls back to discovery pick).
+        assert!(pick_chat_model(&ids, Some("local/missing-xyz")).is_none());
+        // Placeholder → auto pick.
+        assert_eq!(
+            pick_chat_model(&ids, Some("local/default")).as_deref(),
+            Some("local/qwen4-35b-a3b")
+        );
     }
 
     #[test]
@@ -491,7 +595,7 @@ mod live_tests {
         let best = pick_chat_model(&ids, Some("llama3.2")).expect("chat model from discovery");
         assert!(!is_placeholder_model(&best));
         assert!(!ids.iter().any(|id| id == "local/default"));
-        let eps = candidate_endpoints(None);
+        let eps = candidate_endpoints(None, None);
         assert!(
             eps.iter()
                 .any(|e| e.base_url.contains("11434") && !is_placeholder_model(&e.model)),

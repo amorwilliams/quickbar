@@ -412,6 +412,16 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("off");
             ser(daemon.set_ai_suggestions(provider)?)
         }
+        "list_llm_models" | "llm_models" => ser(daemon.list_llm_models()),
+        "get_default_llm_model" | "default_llm_model_get" => ser(daemon.get_default_llm_model()),
+        "set_default_llm_model" | "default_llm_model_set" => {
+            let model = params
+                .get("model")
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.set_default_llm_model(model)?)
+        }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
         "refresh_semantic_settings" | "semantic_settings_refresh" => {

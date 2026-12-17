@@ -591,11 +591,38 @@ fn request_agent_plan(
         automation.agent.model
     );
 
-    // Try Splash OpenAI-compatible, then Ollama, then pi --print.
-    if let Ok(plan) = chat_json_plan("http://127.0.0.1:11435/v1", &system, &user, automation) {
+    let model_label = resolve_automation_model(automation)?;
+    let (preferred_base, model_id) = if model_label.starts_with("ollama/")
+        || model_label.starts_with("ollama:")
+        || (!model_label.starts_with("local/") && model_label.contains(':'))
+    {
+        (
+            "http://127.0.0.1:11434/v1",
+            model_label
+                .strip_prefix("ollama/")
+                .or_else(|| model_label.strip_prefix("ollama:"))
+                .unwrap_or(model_label.as_str())
+                .to_string(),
+        )
+    } else {
+        (
+            "http://127.0.0.1:11435/v1",
+            model_label
+                .strip_prefix("splash/")
+                .unwrap_or(model_label.as_str())
+                .to_string(),
+        )
+    };
+    if let Ok(plan) = chat_json_plan(preferred_base, &model_id, &system, &user, automation) {
         return Ok(plan);
     }
-    if let Ok(plan) = chat_json_plan("http://127.0.0.1:11434/v1", &system, &user, automation) {
+    // Fallback other local OpenAI-compatible base, then pi.
+    let other = if preferred_base.contains("11435") {
+        "http://127.0.0.1:11434/v1"
+    } else {
+        "http://127.0.0.1:11435/v1"
+    };
+    if let Ok(plan) = chat_json_plan(other, &model_id, &system, &user, automation) {
         return Ok(plan);
     }
     if let Ok(plan) = pi_print_plan(&system, &user, automation) {
@@ -604,19 +631,41 @@ fn request_agent_plan(
     Err("no local/pi agent available".into())
 }
 
+fn resolve_automation_model(automation: &Automation) -> Result<String, String> {
+    if let Some(m) = automation.agent.model.as_deref() {
+        if !crate::core::intent::is_placeholder_model(m) {
+            if let Some(ep) = crate::core::intent::endpoint_for_configured_label(m) {
+                let label = if ep.base_url.contains("11434") {
+                    if ep.model.starts_with("ollama/") {
+                        ep.model
+                    } else {
+                        format!("ollama/{}", ep.model)
+                    }
+                } else {
+                    ep.model
+                };
+                return Ok(label);
+            }
+            return Ok(m.to_string());
+        }
+    }
+    let prefs = crate::core::prefs::Prefs::load();
+    crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
+        .ok_or_else(|| "no local model for automation agent".to_string())
+}
+
 fn chat_json_plan(
     base: &str,
+    model_id: &str,
     system: &str,
     user: &str,
     automation: &Automation,
 ) -> Result<AgentPlan, String> {
-    let model = automation
-        .agent
-        .model
-        .clone()
-        .unwrap_or_else(|| "local".into());
+    if crate::core::intent::is_placeholder_model(model_id) {
+        return Err("placeholder model".into());
+    }
     let body = json!({
-        "model": model,
+        "model": model_id,
         "temperature": 0.2,
         "messages": [
             { "role": "system", "content": system },

@@ -237,7 +237,7 @@ struct SettingsRootView: View {
             }
 
             SettingsSection(title: "AI 与语义") {
-                SettingsRow(icon: "sparkles", style: .purple, title: "AI 模型", showDivider: true) {
+                SettingsRow(icon: "sparkles", style: .purple, title: "AI 建议", showDivider: true) {
                     Picker("", selection: Binding(
                         get: { model.aiSuggestions },
                         set: { id in Task { await model.setAi(id) } }
@@ -252,6 +252,29 @@ struct SettingsRootView: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 220)
+                }
+
+                SettingsRow(icon: "cpu", style: .purple, title: "默认本地模型", showDivider: true) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Picker("", selection: Binding(
+                            get: { model.defaultLlmModel },
+                            set: { id in Task { await model.setDefaultLlm(id) } }
+                        )) {
+                            if model.llmModels.isEmpty {
+                                Text("自动（发现）").tag("")
+                            }
+                            ForEach(model.llmModels) { m in
+                                Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        if let effective = model.defaultLlmEffective, !effective.isEmpty {
+                            Text("当前：\(effective)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                    }
                 }
 
                 SettingsToggleRow(

@@ -371,6 +371,18 @@ public final class IPCClient: @unchecked Sendable {
         try await call("list_suggestion_models")
     }
 
+    public func listLlmModels() async throws -> [LlmModelOption] {
+        try await call("list_llm_models")
+    }
+
+    public func getDefaultLlmModel() async throws -> DefaultLlmModelView {
+        try await call("get_default_llm_model")
+    }
+
+    public func setDefaultLlmModel(_ model: String) async throws -> DefaultLlmModelView {
+        try await call("set_default_llm_model", params: ["model": model])
+    }
+
     public func getSemanticSettings() async throws -> SemanticSettingsView {
         try await call("get_semantic_settings")
     }

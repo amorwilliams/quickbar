@@ -7,9 +7,10 @@ use serde_json::{json, Value};
 
 pub use llm::{
     candidate_endpoints, chat_completion, chat_completion_first, default_chat_model_label,
-    extract_json_object, is_placeholder_model, list_chat_model_labels, list_models_at,
+    effective_model_label, endpoint_for_configured_label, extract_json_object,
+    is_placeholder_model, list_chat_model_labels, list_llm_model_options, list_models_at,
     match_discovered_model, parse_openai_model_ids, pick_chat_model, resolve_model_for_base,
-    LlmEndpoint,
+    LlmEndpoint, LlmModelOption,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -359,11 +360,20 @@ pub struct DraftResult {
 
 /// Rule-only draft (always available).
 pub fn draft_automation(query: &str) -> Value {
-    let route = route_intent(query);
-    draft_from_route(query, &route, "rules")
+    draft_automation_with_model(query, None)
 }
 
-fn draft_from_route(query: &str, route: &IntentRoute, source: &str) -> Value {
+pub fn draft_automation_with_model(query: &str, preferred_model: Option<&str>) -> Value {
+    let route = route_intent(query);
+    draft_from_route(query, &route, "rules", preferred_model)
+}
+
+fn draft_from_route(
+    query: &str,
+    route: &IntentRoute,
+    source: &str,
+    preferred_model: Option<&str>,
+) -> Value {
     let schedule = route
         .schedule_hint
         .clone()
@@ -381,6 +391,7 @@ fn draft_from_route(query: &str, route: &IntentRoute, source: &str) -> Value {
         name,
         schedule.replace(' ', "")
     ));
+    let agent_model = effective_model_label(preferred_model);
     json!({
         "name": name,
         "id": id_hint,
@@ -393,7 +404,7 @@ fn draft_from_route(query: &str, route: &IntentRoute, source: &str) -> Value {
         },
         "agent": {
             "provider": "pi",
-            "model": null,
+            "model": agent_model,
             "allowedCapabilities": ["tool:*", "notify", "model-status", "context", "history", "audit.search"]
         },
         "resultsTo": "notification",
@@ -405,7 +416,12 @@ fn draft_from_route(query: &str, route: &IntentRoute, source: &str) -> Value {
     })
 }
 
-fn apply_ai_object(query: &str, obj: &Value, source: &str) -> Result<DraftResult, String> {
+fn apply_ai_object(
+    query: &str,
+    obj: &Value,
+    source: &str,
+    preferred_model: Option<&str>,
+) -> Result<DraftResult, String> {
     let kind_str = obj
         .get("kind")
         .and_then(|v| v.as_str())
@@ -502,7 +518,7 @@ fn apply_ai_object(query: &str, obj: &Value, source: &str) -> Result<DraftResult
             },
             "agent": {
                 "provider": "pi",
-                "model": null,
+                "model": effective_model_label(preferred_model),
                 "allowedCapabilities": caps
             },
             "resultsTo": results_to,
@@ -518,16 +534,21 @@ fn apply_ai_object(query: &str, obj: &Value, source: &str) -> Result<DraftResult
 }
 
 /// Try local LLM draft; on any failure return rules draft (+ optional warning).
-pub fn draft_automation_with_ai(query: &str, ai_suggestions: Option<&str>) -> DraftResult {
+/// `preferred_model` comes from prefs (`default_llm_model`); unavailable → discovery.
+pub fn draft_automation_with_ai(
+    query: &str,
+    preferred_model: Option<&str>,
+    ai_suggestions: Option<&str>,
+) -> DraftResult {
     let q = query.trim();
     if q.is_empty() {
         return DraftResult {
-            value: draft_automation(q),
+            value: draft_automation_with_model(q, preferred_model),
             source: "rules",
             warning: Some("empty query".into()),
         };
     }
-    match chat_completion_first(ai_suggestions, DRAFT_SYSTEM, q) {
+    match chat_completion_first(preferred_model, ai_suggestions, DRAFT_SYSTEM, q) {
         Ok((content, label)) => match extract_json_object(&content).and_then(|obj| {
             let kind = obj
                 .get("kind")
@@ -536,20 +557,20 @@ pub fn draft_automation_with_ai(query: &str, ai_suggestions: Option<&str>) -> Dr
             if IntentKind::parse(kind) != IntentKind::AutomationCreate {
                 return Err(format!("not automation ({kind})"));
             }
-            apply_ai_object(q, &obj, &label)
+            apply_ai_object(q, &obj, &label, preferred_model)
         }) {
             Ok(mut d) => {
                 d.source = "ai";
                 d
             }
             Err(e) => DraftResult {
-                value: draft_automation(q),
+                value: draft_automation_with_model(q, preferred_model),
                 source: "rules",
                 warning: Some(format!("AI 草稿解析失败，已用规则：{e}")),
             },
         },
         Err(e) => DraftResult {
-            value: draft_automation(q),
+            value: draft_automation_with_model(q, preferred_model),
             source: "rules",
             warning: Some(format!("本地模型不可用，已用规则：{e}")),
         },
@@ -557,7 +578,11 @@ pub fn draft_automation_with_ai(query: &str, ai_suggestions: Option<&str>) -> Dr
 }
 
 /// Route with optional LLM refinement. Falls back to rules immediately on failure.
-pub fn route_intent_with_ai(query: &str, ai_suggestions: Option<&str>) -> IntentRoute {
+pub fn route_intent_with_ai(
+    query: &str,
+    preferred_model: Option<&str>,
+    ai_suggestions: Option<&str>,
+) -> IntentRoute {
     let rules = route_intent(query);
     // Only ask the model when rules are uncertain or automation-ish — keep latency low.
     let should_ask = matches!(
@@ -568,7 +593,7 @@ pub fn route_intent_with_ai(query: &str, ai_suggestions: Option<&str>) -> Intent
         return rules;
     }
     let system = r#"判断用户一句话的意图。只输出 JSON：{"kind":"automation_create|chat|tool_create|reminder|tool_run","title":"可选短标题","cron":"可选5段cron","reason":"短原因"}。不要 Markdown。"#;
-    match chat_completion_first(ai_suggestions, system, query.trim()) {
+    match chat_completion_first(preferred_model, ai_suggestions, system, query.trim()) {
         Ok((content, label)) => {
             if let Ok(obj) = extract_json_object(&content) {
                 let kind = IntentKind::parse(obj.get("kind").and_then(|v| v.as_str()).unwrap_or(""));
@@ -677,11 +702,14 @@ mod tests {
 
     #[test]
     fn ai_draft_falls_back_without_model() {
-        // Force empty suggestion + unreachable defaults still returns rules.
-        let d = draft_automation_with_ai("帮我每天检查 Splash", Some("off"));
-        assert_eq!(d.source, "rules");
-        assert!(d.warning.is_some());
+        // Rules draft always works; AI path may succeed when a local model is up.
+        let rules = draft_automation("帮我每天检查 Splash");
+        assert_eq!(rules.get("source").and_then(|v| v.as_str()), Some("rules"));
+        let d = draft_automation_with_ai("帮我每天检查 Splash", None, Some("off"));
         assert!(d.value.get("name").is_some());
+        if d.source == "rules" {
+            assert!(d.warning.is_some());
+        }
     }
 
     #[test]
@@ -696,7 +724,7 @@ mod tests {
             "allowedCapabilities": ["notify", "model-status"],
             "resultsTo": "notification"
         });
-        let d = apply_ai_object("帮我每天检查 Splash", &obj, "test").unwrap();
+        let d = apply_ai_object("帮我每天检查 Splash", &obj, "test", None).unwrap();
         assert_eq!(d.value["name"], "早间 Splash 环境检查");
         assert_eq!(d.value["id"], "morning-splash-check");
         assert_eq!(d.value["trigger"]["rrule"], "0 9 * * *");
@@ -706,7 +734,7 @@ mod tests {
     #[test]
     fn apply_ai_rejects_non_automation_kind() {
         let obj = json!({"kind": "chat", "name": "x"});
-        assert!(apply_ai_object("hi", &obj, "test").is_err());
+        assert!(apply_ai_object("hi", &obj, "test", None).is_err());
     }
 
     #[test]
@@ -729,7 +757,7 @@ mod tests {
 
     #[test]
     fn live_ai_draft_returns_short_name() {
-        let d = draft_automation_with_ai("帮我每天 9 点检查 Splash 并通知我", None);
+        let d = draft_automation_with_ai("帮我每天 9 点检查 Splash 并通知我", None, None);
         eprintln!(
             "live draft source={} warning={:?} name={:?}",
             d.source,

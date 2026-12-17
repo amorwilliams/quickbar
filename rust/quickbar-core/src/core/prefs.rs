@@ -68,6 +68,12 @@ pub struct Prefs {
     /// Spotlight AI suggestions provider: `off` (default) | `splash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_suggestions: Option<String>,
+    /// Default local LLM for chat / AI draft / automation agent when unset on the item.
+    /// Storage labels like `local/qwen4-35b-a3b` or `ollama/qwen4:35b-a3b`.
+    /// Empty / missing → auto (first discovered available model).
+    /// `local/default` is treated as an alias for auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_llm_model: Option<String>,
     /// Local semantic rerank before LLM (default true when missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_rerank: Option<bool>,
