@@ -184,6 +184,7 @@ struct SettingsRootView: View {
     private var content: some View {
         switch model.tab {
         case .general: generalTab
+        case .shortcuts: shortcutsTab
         case .splash: splashTab
         case .tools: toolsTab
         case .deps: depsTab
@@ -231,38 +232,6 @@ struct SettingsRootView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .frame(width: 40, alignment: .trailing)
                     }
-                }
-            }
-
-            SettingsSection(title: "快捷键") {
-                shortcutRow(
-                    title: "打开面板",
-                    value: model.globalShortcut.isEmpty ? "（已禁用）" : model.globalShortcutDisplay,
-                    kind: .global,
-                    showDivider: true
-                )
-                shortcutRow(
-                    title: "打开创建",
-                    value: model.creatorShortcut.isEmpty ? "（已禁用）" : model.creatorShortcutDisplay,
-                    kind: .creator,
-                    showDivider: model.recordingKind == nil
-                )
-                if model.recordingKind != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("请按下新快捷键…（Esc 取消）")
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                        ShortcutRecorderView { accel in
-                            if let kind = model.recordingKind {
-                                Task { await model.applyRecordedShortcut(accel, kind: kind) }
-                            }
-                        } onCancel: {
-                            model.recordingKind = nil
-                        }
-                        .frame(height: 1)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
                 }
             }
 
@@ -435,6 +404,44 @@ struct SettingsRootView: View {
                 Button("清除") { Task { await model.clearShortcut(kind: kind) } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: - Shortcuts
+
+    private var shortcutsTab: some View {
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "全局快捷键") {
+                shortcutRow(
+                    title: "打开面板",
+                    value: model.globalShortcut.isEmpty ? "（已禁用）" : model.globalShortcutDisplay,
+                    kind: .global,
+                    showDivider: true
+                )
+                shortcutRow(
+                    title: "打开创建",
+                    value: model.creatorShortcut.isEmpty ? "（已禁用）" : model.creatorShortcutDisplay,
+                    kind: .creator,
+                    showDivider: model.recordingKind == nil
+                )
+                if model.recordingKind != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("请按下新快捷键…（Esc 取消）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                        ShortcutRecorderView { accel in
+                            if let kind = model.recordingKind {
+                                Task { await model.applyRecordedShortcut(accel, kind: kind) }
+                            }
+                        } onCancel: {
+                            model.recordingKind = nil
+                        }
+                        .frame(height: 1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
             }
         }
     }

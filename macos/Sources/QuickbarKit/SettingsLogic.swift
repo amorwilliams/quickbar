@@ -2,6 +2,7 @@ import Foundation
 
 public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
     case general
+    case shortcuts
     case splash
     case tools
     case deps
@@ -13,6 +14,7 @@ public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .general: return "通用"
+        case .shortcuts: return "快捷键"
         case .splash: return "Splash"
         case .tools: return "工具与目录"
         case .deps: return "依赖"

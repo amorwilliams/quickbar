@@ -74,6 +74,7 @@ extension SettingsTabId {
     var navLabel: String {
         switch self {
         case .general: return "通用"
+        case .shortcuts: return "快捷键"
         case .splash: return "Splash"
         case .tools: return "工具"
         case .deps: return "依赖"
@@ -85,6 +86,7 @@ extension SettingsTabId {
     var navSymbol: String {
         switch self {
         case .general: return "gearshape.fill"
+        case .shortcuts: return "keyboard.fill"
         case .splash: return "waveform"
         case .tools: return "wrench.and.screwdriver.fill"
         case .deps: return "arrow.down.circle.fill"
@@ -96,6 +98,7 @@ extension SettingsTabId {
     var navStyle: SettingsIconStyle {
         switch self {
         case .general: return .blueGray
+        case .shortcuts: return .blue
         case .splash: return .purple
         case .tools: return .blue
         case .deps: return .green
@@ -107,7 +110,9 @@ extension SettingsTabId {
     var searchKeywords: [String] {
         switch self {
         case .general:
-            return ["主题", "外观", "快捷键", "AI", "语义", "启动", "更新", "透明度", "Spotlight"]
+            return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行"]
+        case .shortcuts:
+            return ["快捷键", "热键", "shortcut", "面板", "创建", "录制"]
         case .splash:
             return ["模型", "Draft", "目录", "日志", "启动", "停止"]
         case .tools:
