@@ -28,6 +28,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var solidFallback = false
     private var lastRenderedChrome: SpotlightLayout.ChromeMode?
     private var lastRenderedTab: SpotlightTab?
+    private var collapsingToCapsule = false
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -59,6 +60,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         heightAnimTimer?.invalidate()
         heightAnimTimer = nil
         animationTargetTop = nil
+        collapsingToCapsule = false
+        bodyView.alphaValue = 1
         let gen = generation
         viewModel.selectTab(tab)
         previousApp = NSWorkspace.shared.frontmostApplication
@@ -107,6 +110,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         let reduce = SpotlightChrome.reduceMotion()
         let finish = { [weak self] in
             guard let self else { return }
+            self.collapsingToCapsule = false
+            self.bodyView.isHidden = true
+            self.divider.isHidden = true
+            self.bodyView.alphaValue = 1
             self.panel.orderOut(nil)
             self.panel.alphaValue = 0
             let screen = self.screenForMouse()
@@ -384,11 +391,29 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
 
         let showBody = SpotlightLayout.showsBody(chrome)
-        bodyView.isHidden = !showBody
-        divider.isHidden = !showBody
-        results.isHidden = !showBody || viewModel.tab != .tools
-        createTab.isHidden = !showBody || viewModel.tab != .create
-        historyTab.isHidden = !showBody || viewModel.tab != .history
+        let previousChrome = lastRenderedChrome
+        let previousTab = lastRenderedTab
+        let reduceMotion = SpotlightChrome.reduceMotion()
+        let shouldCollapseAnimated = !showBody
+            && previousChrome != nil && previousChrome != .collapsed
+            && panel.isVisible && !reduceMotion
+        let wasCollapsing = collapsingToCapsule
+        if showBody {
+            collapsingToCapsule = false
+            bodyView.alphaValue = 1
+        } else if shouldCollapseAnimated || wasCollapsing {
+            collapsingToCapsule = true
+        } else {
+            collapsingToCapsule = false
+        }
+        let keepBodyVisible = showBody || collapsingToCapsule
+        bodyView.isHidden = !keepBodyVisible
+        divider.isHidden = !keepBodyVisible
+        results.isHidden = !keepBodyVisible || viewModel.tab != .tools
+        createTab.isHidden = !keepBodyVisible || viewModel.tab != .create
+        historyTab.isHidden = !keepBodyVisible || viewModel.tab != .history
+        let keepTabs = SpotlightLayout.showsTabs(chrome) || (collapsingToCapsule && previousChrome == .full)
+        tabBar.isHidden = !keepTabs
         searchField.isHidden = false
 
         let corner = chrome == .collapsed
@@ -401,7 +426,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         )
         divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
         tabBar.refreshStyle()
-        animateBodyTransitionIfNeeded(chrome: chrome, showBody: showBody)
+        animateBodyTransitionIfNeeded(
+            chrome: chrome,
+            showBody: showBody,
+            previousChrome: previousChrome,
+            previousTab: previousTab,
+            shouldCollapseAnimated: shouldCollapseAnimated
+        )
 
         if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading {
             loadingIndicator.startAnimation(nil)
@@ -411,6 +442,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
         switch viewModel.tab {
         case .tools:
+            // While collapsing, keep the previous result rows visible so they
+            // fade and clip out with the panel instead of vanishing instantly.
+            if collapsingToCapsule && !showBody {
+                break
+            }
             let display = viewModel.toolDisplayRows().map { kind -> ResultsTableView.DisplayRow in
                 switch kind {
                 case .groupHeader(let name, let collapsed, let count):
@@ -458,8 +494,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         layoutPanes()
     }
 
-    private func layoutPanes() {
+    private func effectiveLayoutChrome() -> SpotlightLayout.ChromeMode {
         let chrome = currentChrome()
+        if collapsingToCapsule, chrome == .collapsed {
+            return lastRenderedChrome == .full ? .full : .results
+        }
+        return chrome
+    }
+
+    private func layoutPanes() {
+        let chrome = effectiveLayoutChrome()
         let layout = SpotlightLayout.paneLayout(bounds: panel.rootView.bounds, chrome: chrome)
         chromeSurface.frame = layout.surface
         searchField.frame = layout.capsule
@@ -472,14 +516,28 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         historyTab.frame = layout.content
     }
 
-    /// Fade the body content in when the panel expands or the active tab changes.
-    private func animateBodyTransitionIfNeeded(chrome: SpotlightLayout.ChromeMode, showBody: Bool) {
-        let previousChrome = lastRenderedChrome
-        let previousTab = lastRenderedTab
+    /// Fade the body content in when the panel expands or the active tab changes,
+    /// and fade it out while the panel collapses back into the capsule.
+    private func animateBodyTransitionIfNeeded(
+        chrome: SpotlightLayout.ChromeMode,
+        showBody: Bool,
+        previousChrome: SpotlightLayout.ChromeMode?,
+        previousTab: SpotlightTab?,
+        shouldCollapseAnimated: Bool
+    ) {
         lastRenderedChrome = chrome
         lastRenderedTab = viewModel.tab
-        guard showBody else {
+        if shouldCollapseAnimated {
             bodyView.alphaValue = 1
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                bodyView.animator().alphaValue = 0
+            })
+            return
+        }
+        if !showBody {
+            if !collapsingToCapsule { bodyView.alphaValue = 1 }
             return
         }
         let changed = previousChrome != nil
@@ -496,6 +554,22 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         } completionHandler: { [weak self] in
             self?.bodyView.alphaValue = 1
         }
+    }
+
+    /// After the shrink animation reaches the capsule height, swap to collapsed chrome.
+    private func finishCollapseIfNeeded() {
+        guard collapsingToCapsule, currentChrome() == .collapsed else { return }
+        collapsingToCapsule = false
+        bodyView.isHidden = true
+        divider.isHidden = true
+        bodyView.alphaValue = 1
+        let corner = SpotlightLayout.capsuleCornerRadius
+        chromeSurface.configure(
+            cornerRadius: corner,
+            opacityPercent: opacityPercent,
+            solid: solidFallback
+        )
+        layoutPanes()
     }
 
     private func focusActiveTab() {
@@ -537,6 +611,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 panel.layoutIfNeeded()
                 layoutPanes()
             }
+            finishCollapseIfNeeded()
             return
         }
 
@@ -557,6 +632,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         if reduce || !panel.isVisible {
             applyFrame(newFrame)
             animationTargetTop = nil
+            finishCollapseIfNeeded()
             return
         }
 
@@ -620,6 +696,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             panel.layoutIfNeeded()
             layoutPanes()
             animationTargetTop = nil
+            finishCollapseIfNeeded()
         }
     }
 
