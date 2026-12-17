@@ -683,7 +683,17 @@ final class CreateTabView: NSView {
         row.alignment = .centerY
         row.spacing = 7
         row.translatesAutoresizingMaskIntoConstraints = false
-        return row
+
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            row.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            row.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 4),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -4),
+        ])
+        return container
     }
 
     private func styleButton(_ button: NSButton, primary: Bool) {
