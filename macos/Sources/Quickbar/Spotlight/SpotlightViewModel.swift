@@ -486,10 +486,14 @@ final class SpotlightViewModel {
                 visibleHeight: visibleHeight
             )
         case .create:
+            let testLines = creatorDraft?.test?.message
+                .split(whereSeparator: { $0.isNewline }).count ?? 0
+            let extraResult = CGFloat(max(0, min(testLines - 1, 5))) * 15
             return SpotlightHeight.createHeight(
                 chatLines: creatorChatLines.count,
                 phase: CreatorChat.uiPhase(for: creatorDraft),
                 detailsExpanded: creatorDetailsExpanded,
+                extraResultHeight: extraResult,
                 visibleHeight: visibleHeight
             )
         case .history:

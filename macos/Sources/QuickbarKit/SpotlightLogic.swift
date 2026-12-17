@@ -130,7 +130,7 @@ public enum SpotlightHeight {
         return max(min(raw, cap), min(raw, 220))
     }
 
-    public static func createHeight(chatLines: Int, phase: CreatorUIPhase, detailsExpanded: Bool = false, visibleHeight: CGFloat) -> CGFloat {
+    public static func createHeight(chatLines: Int, phase: CreatorUIPhase, detailsExpanded: Bool = false, extraResultHeight: CGFloat = 0, visibleHeight: CGFloat) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
         let chrome = top + bottom
@@ -146,7 +146,7 @@ public enum SpotlightHeight {
                 base = chrome + 210
             }
         case .result, .done:
-            base = chrome + 410
+            base = chrome + 410 + extraResultHeight
         }
         return SpotlightGeometry.clampHeight(base, visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight))
     }

@@ -13,7 +13,7 @@ final class CreateTabView: NSView {
 
     private let promptCard = CardView(cornerRadius: 12)
     private let placeholderLabel = NSTextField(wrappingLabelWithString: "描述你想要的工具，例如：选中文本后翻译成英文，或一键整理下载目录…")
-    private let promptField = NSTextView()
+    private let promptField = PromptTextView()
     private let promptScroll = NSScrollView()
 
     private let promptSummaryCard = CardView(cornerRadius: 10, fillAlpha: 0.04, borderAlpha: 0.07)
@@ -330,6 +330,7 @@ final class CreateTabView: NSView {
         promptField.isRichText = false
         promptField.allowsUndo = true
         promptField.delegate = self
+        promptField.onCommandReturn = { [weak self] in self?.onSubmit?() }
         promptField.drawsBackground = false
         promptField.backgroundColor = .clear
         promptField.textContainerInset = NSSize(width: 8, height: 8)
@@ -752,18 +753,30 @@ extension CreateTabView: NSTextViewDelegate {
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let flags = NSApp.currentEvent?.modifierFlags ?? []
-            if flags.contains(.shift) {
-                textView.insertText("\n", replacementRange: textView.selectedRange())
+            if flags.contains(.command) {
+                onSubmit?()
                 return true
             }
-            onSubmit?()
-            return true
+            // Plain Return inserts a newline (multi-line prompt).
+            return false
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onEscape?()
             return true
         }
         return false
+    }
+}
+
+private final class PromptTextView: NSTextView {
+    var onCommandReturn: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), event.keyCode == 36 || event.keyCode == 76 {
+            onCommandReturn?()
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 
@@ -789,23 +802,28 @@ private final class DraftCheckRow: NSView {
 
         detailLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         detailLabel.textColor = .secondaryLabelColor
-        detailLabel.lineBreakMode = .byTruncatingMiddle
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.maximumNumberOfLines = 6
+        detailLabel.usesSingleLineMode = false
+        detailLabel.cell?.wraps = true
+        detailLabel.cell?.isScrollable = false
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(icon)
         addSubview(titleLabel)
         addSubview(detailLabel)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 20),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
             titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             detailLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
             detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            detailLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detailLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
     }
 

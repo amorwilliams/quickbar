@@ -312,7 +312,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             toast.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
 
             loadingIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -26),
-            loadingIndicator.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
+            loadingIndicator.centerYAnchor.constraint(equalTo: root.topAnchor, constant: 36),
         ])
     }
 
