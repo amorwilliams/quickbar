@@ -17,6 +17,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     private var generation: UInt64 = 0
     private var heightAnimGen: UInt64 = 0
+    private var heightAnimTimer: Timer?
+    private var animationTargetTop: CGFloat?
     private var previousApp: NSRunningApplication?
     private var resignWorkItem: DispatchWorkItem?
     private var opacityPercent: UInt8 = 93
@@ -76,6 +78,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     func hide() {
         generation &+= 1
         heightAnimGen &+= 1
+        heightAnimTimer?.invalidate()
+        heightAnimTimer = nil
+        animationTargetTop = nil
         resignWorkItem?.cancel()
         PromptDraftStore.save(viewModel.creatorPrompt, into: UserDefaults.standard)
         let reduce = SpotlightChrome.reduceMotion()
@@ -329,7 +334,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         searchField.applyChrome(
             opacityPercent: opacityPercent,
             solid: solidFallback,
-            compact: chrome == .full
+            compact: false
         )
         bodySurface.configure(
             cornerRadius: SpotlightLayout.bodyCornerRadius,
@@ -394,18 +399,15 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     private func layoutPanes() {
-        let bounds = panel.rootView.bounds
         let chrome = currentChrome()
-        let frames = SpotlightLayout.contentFrames(in: bounds, chrome: chrome)
-        searchField.frame = frames.capsule
-        bodySurface.frame = frames.body
-        // `frames.tabs` is already in body-local coordinates.
-        tabBar.frame = frames.tabs
-
-        let inner = SpotlightLayout.bodyContentFrame(bodyBounds: bodySurface.bounds, chrome: chrome)
-        results.frame = inner
-        createTab.frame = inner
-        historyTab.frame = inner
+        let layout = SpotlightLayout.paneLayout(bounds: panel.rootView.bounds, chrome: chrome)
+        searchField.frame = layout.capsule
+        bodySurface.frame = layout.body
+        // Tabs are already in body-local coordinates.
+        tabBar.frame = layout.tabs
+        results.frame = layout.content
+        createTab.frame = layout.content
+        historyTab.frame = layout.content
     }
 
     private func focusActiveTab() {
@@ -421,29 +423,105 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     private func setContentHeight(_ height: CGFloat) {
         guard let screen = panel.screen ?? NSScreen.main else { return }
+        let startFrame = panel.frame
+        let targetTop = animationTargetTop ?? startFrame.maxY
+        let anchoredStart = CGRect(
+            x: startFrame.origin.x,
+            y: targetTop - startFrame.height,
+            width: startFrame.width,
+            height: startFrame.height
+        )
         let newFrame = SpotlightGeometry.resizeTopAnchored(
-            current: panel.frame,
+            current: anchoredStart,
             newHeight: height,
             visibleFrame: screen.visibleFrame
         )
+
+        // Skip no-op resizes so typing that keeps the same height never animates.
+        if SpotlightGeometry.heightsApproximatelyEqual(startFrame.height, newFrame.height) {
+            return
+        }
+
         heightAnimGen &+= 1
         let gen = heightAnimGen
+        heightAnimTimer?.invalidate()
+        heightAnimTimer = nil
+        animationTargetTop = newFrame.maxY
+
+        let applyFrame: (CGRect) -> Void = { [weak self] frame in
+            guard let self else { return }
+            self.panel.setFrame(frame, display: true)
+            self.panel.layoutIfNeeded()
+            self.layoutPanes()
+        }
+
         let reduce = SpotlightChrome.reduceMotion()
         if reduce || !panel.isVisible {
-            panel.setFrame(newFrame, display: true)
+            applyFrame(newFrame)
+            animationTargetTop = nil
+            return
+        }
+
+        let duration: CFTimeInterval = 0.16
+        let startTime = CACurrentMediaTime()
+        let visible = screen.visibleFrame
+        let endHeight = newFrame.height
+        let finalFrame = newFrame
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            DispatchQueue.main.async {
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                self.tickHeightAnimation(
+                    timer: timer,
+                    gen: gen,
+                    startTime: startTime,
+                    duration: duration,
+                    startFrame: anchoredStart,
+                    endHeight: endHeight,
+                    finalFrame: finalFrame,
+                    visibleFrame: visible
+                )
+            }
+        }
+        heightAnimTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func tickHeightAnimation(
+        timer: Timer,
+        gen: UInt64,
+        startTime: CFTimeInterval,
+        duration: CFTimeInterval,
+        startFrame: CGRect,
+        endHeight: CGFloat,
+        finalFrame: CGRect,
+        visibleFrame: CGRect
+    ) {
+        guard gen == heightAnimGen else {
+            timer.invalidate()
+            return
+        }
+        let elapsed = CACurrentMediaTime() - startTime
+        let raw = min(1.0, elapsed / duration)
+        let eased = SpotlightGeometry.easeInEaseOut(raw)
+        let frame = SpotlightGeometry.interpolatedFrame(
+            from: startFrame,
+            toHeight: endHeight,
+            progress: eased,
+            visibleFrame: visibleFrame
+        )
+        panel.setFrame(frame, display: true)
+        panel.layoutIfNeeded()
+        layoutPanes()
+        if raw >= 1.0 {
+            timer.invalidate()
+            heightAnimTimer = nil
+            panel.setFrame(finalFrame, display: true)
             panel.layoutIfNeeded()
             layoutPanes()
-        } else {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.16
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                ctx.allowsImplicitAnimation = true
-                panel.animator().setFrame(newFrame, display: true)
-            } completionHandler: { [weak self] in
-                guard let self, gen == self.heightAnimGen else { return }
-                self.panel.layoutIfNeeded()
-                self.layoutPanes()
-            }
+            animationTargetTop = nil
         }
     }
 

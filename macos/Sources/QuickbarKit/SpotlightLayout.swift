@@ -4,8 +4,11 @@ import Foundation
 /// Visual / layout tokens for the native Spotlight shell (capsule + body, no full-bleed chrome).
 public enum SpotlightLayout {
     public static let windowInset: CGFloat = 8
+    /// Capsule height is identical in collapsed / results / full so the search
+    /// field never jumps when chrome mode or panel height changes.
     public static let capsuleHeight: CGFloat = 56
-    public static let capsuleHeightCompact: CGFloat = 42
+    /// Kept for source compatibility; always equals `capsuleHeight`.
+    public static let capsuleHeightCompact: CGFloat = capsuleHeight
     public static let capsuleCornerRadius: CGFloat = 20
     public static let capsuleHorizontalPadding: CGFloat = 22
     public static let capsuleIconSize: CGFloat = 16
@@ -44,7 +47,8 @@ public enum SpotlightLayout {
     }
 
     public static func capsuleHeight(for chrome: ChromeMode) -> CGFloat {
-        chrome == .full ? capsuleHeightCompact : capsuleHeight
+        _ = chrome
+        return capsuleHeight
     }
 
     /// Top chrome above the scrollable body content (insets + capsule + gap).
@@ -133,5 +137,48 @@ public enum SpotlightLayout {
             height: fieldH
         )
         return (icon, field)
+    }
+
+    /// Pure layout for panel panes (capsule / tabs / body / scroll content).
+    public struct PaneLayout: Equatable, Sendable {
+        public var capsule: CGRect
+        public var tabs: CGRect
+        public var body: CGRect
+        public var content: CGRect
+        public var searchIcon: CGRect
+        public var searchField: CGRect
+
+        public init(
+            capsule: CGRect,
+            tabs: CGRect,
+            body: CGRect,
+            content: CGRect,
+            searchIcon: CGRect,
+            searchField: CGRect
+        ) {
+            self.capsule = capsule
+            self.tabs = tabs
+            self.body = body
+            self.content = content
+            self.searchIcon = searchIcon
+            self.searchField = searchField
+        }
+    }
+
+    public static func paneLayout(bounds: CGRect, chrome: ChromeMode) -> PaneLayout {
+        let frames = contentFrames(in: bounds, chrome: chrome)
+        let search = searchFieldFrames(in: frames.capsule)
+        let content = bodyContentFrame(
+            bodyBounds: CGRect(origin: .zero, size: frames.body.size),
+            chrome: chrome
+        )
+        return PaneLayout(
+            capsule: frames.capsule,
+            tabs: frames.tabs,
+            body: frames.body,
+            content: content,
+            searchIcon: search.icon,
+            searchField: search.field
+        )
     }
 }

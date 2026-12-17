@@ -12,11 +12,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let hosting = NSHostingController(rootView: root)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: WindowGeometryStore.defaultWidth, height: WindowGeometryStore.defaultHeight),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Quickbar 设置"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = SettingsTheme.windowBackground
         window.contentViewController = hosting
         window.minSize = NSSize(width: WindowGeometryStore.minWidth, height: WindowGeometryStore.minHeight)
         window.isReleasedWhenClosed = false

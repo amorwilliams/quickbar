@@ -88,4 +88,28 @@ public enum SpotlightGeometry {
         }
         return f
     }
+
+    /// True when two panel heights are close enough that a resize would be a no-op.
+    public static func heightsApproximatelyEqual(_ a: CGFloat, _ b: CGFloat, epsilon: CGFloat = 0.5) -> Bool {
+        abs(a - b) < epsilon
+    }
+
+    /// Ease-in-ease-out curve for height animation (`t` in 0…1).
+    public static func easeInEaseOut(_ t: CGFloat) -> CGFloat {
+        let x = min(max(t, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+
+    /// Interpolate a top-anchored frame between `start.height` and `endHeight`.
+    /// Progress should already be eased (0…1). Top edge stays fixed.
+    public static func interpolatedFrame(
+        from start: CGRect,
+        toHeight endHeight: CGFloat,
+        progress: CGFloat,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        let t = min(max(progress, 0), 1)
+        let height = start.height + (endHeight - start.height) * t
+        return resizeTopAnchored(current: start, newHeight: height, visibleFrame: visibleFrame)
+    }
 }

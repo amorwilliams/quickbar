@@ -4,25 +4,23 @@ import SwiftUI
 
 struct SettingsRootView: View {
     @ObservedObject var model: SettingsViewModel
+    @State private var sidebarQuery = ""
+    @State private var hoveredTab: SettingsTabId?
+
+    private var filteredTabs: [SettingsTabId] {
+        SettingsTabId.allCases.filter { $0.matchesSearch(sidebarQuery) }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            HStack(alignment: .top, spacing: 0) {
-                sidebar
-                    .frame(width: 168)
-                Divider()
-                ScrollView {
-                    content
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Divider()
-            footer
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: SettingsTheme.sidebarWidth)
+            Rectangle()
+                .fill(SettingsTheme.sidebarDivider)
+                .frame(width: 1)
+            contentPane
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsTheme.contentBackground)
         .sheet(item: Binding(
             get: { model.editingTool.map(IdentifiableTool.init) },
             set: { if $0 == nil { model.cancelEdit() } }
@@ -45,37 +43,130 @@ struct SettingsRootView: View {
         }
     }
 
-    private var header: some View {
-        HStack {
-            Text("Quickbar 设置")
-                .font(.system(size: 14, weight: .semibold))
-            Spacer()
-            Text(model.version)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
+    // MARK: - Sidebar
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(SettingsTabId.allCases) { tab in
-                Button {
-                    model.tab = tab
-                } label: {
-                    Text(tab.label)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(model.tab == tab ? Color.accentColor.opacity(0.18) : Color.clear)
-                        .cornerRadius(6)
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: SettingsTheme.trafficLightInset)
+
+            sidebarSearch
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+
+            appIdentity
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if filteredTabs.isEmpty {
+                        Text("没有匹配的设置")
+                            .font(.system(size: 12))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(filteredTabs) { tab in
+                            sidebarRow(tab)
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
             }
-            Spacer()
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .leading, spacing: 4) {
+                if !model.status.isEmpty {
+                    Text(model.status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(model.statusError ? Color.red : SettingsTheme.secondaryLabel)
+                        .lineLimit(2)
+                }
+                Text("v\(model.version)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
         }
-        .padding(8)
+        .background(SettingsTheme.sidebarBackground)
+    }
+
+    private var sidebarSearch: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+            TextField("搜索", text: $sidebarQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var appIdentity: some View {
+        HStack(spacing: 10) {
+            SettingsIconTile(systemName: "bolt.fill", style: .blue, size: 32, symbolSize: 14)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Quickbar")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("本地工具托盘 · v\(model.version)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func sidebarRow(_ tab: SettingsTabId) -> some View {
+        let selected = model.tab == tab
+        let hovered = hoveredTab == tab
+        return Button {
+            model.tab = tab
+        } label: {
+            HStack(spacing: 10) {
+                SettingsIconTile(systemName: tab.navSymbol, style: tab.navStyle, size: 26, symbolSize: 12)
+                Text(tab.navLabel)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? SettingsTheme.selectionFill : (hovered ? SettingsTheme.rowHover : Color.clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+        }
+    }
+
+    // MARK: - Content
+
+    private var contentPane: some View {
+        VStack(spacing: 0) {
+            Text(model.tab.navLabel)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .padding(.top, 4)
+
+            ScrollView {
+                content
+                    .padding(.horizontal, SettingsTheme.contentPadding)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: SettingsTheme.contentMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
     }
 
     @ViewBuilder
@@ -90,386 +181,606 @@ struct SettingsRootView: View {
         }
     }
 
-    private var footer: some View {
-        HStack {
-            Text(model.status.isEmpty ? " " : model.status)
-                .font(.system(size: 11))
-                .foregroundStyle(model.statusError ? Color.red : Color.secondary)
-                .lineLimit(2)
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-    }
-
-    // MARK: Tabs
+    // MARK: - General
 
     private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            section("外观") {
-                Picker("主题", selection: Binding(
-                    get: { model.themePreference },
-                    set: { pref in Task { await model.setTheme(pref) } }
-                )) {
-                    Text("跟随系统").tag(ThemePreference.followSystem)
-                    Text("浅色").tag(ThemePreference.light)
-                    Text("深色").tag(ThemePreference.dark)
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "外观") {
+                SettingsRow(icon: "circle.lefthalf.filled", style: .blueGray, title: "主题", showDivider: true) {
+                    Picker("", selection: Binding(
+                        get: { model.themePreference },
+                        set: { pref in Task { await model.setTheme(pref) } }
+                    )) {
+                        Text("跟随系统").tag(ThemePreference.followSystem)
+                        Text("浅色").tag(ThemePreference.light)
+                        Text("深色").tag(ThemePreference.dark)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
                 }
-                .pickerStyle(.segmented)
 
-                HStack {
-                    Text("Spotlight 透明度")
-                    Slider(
-                        value: Binding(
-                            get: { model.spotlightOpacity },
-                            set: { v in Task { await model.setOpacity(v) } }
-                        ),
-                        in: Double(SettingsLogic.opacityMin)...Double(SettingsLogic.opacityMax),
-                        step: 1
-                    )
-                    Text("\(Int(model.spotlightOpacity))%")
-                        .frame(width: 40, alignment: .trailing)
-                        .font(.system(size: 11, design: .monospaced))
+                SettingsRow(
+                    icon: "slider.horizontal.3",
+                    style: .cyan,
+                    title: "Spotlight 透明度",
+                    showDivider: false
+                ) {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { model.spotlightOpacity },
+                                set: { v in Task { await model.setOpacity(v) } }
+                            ),
+                            in: Double(SettingsLogic.opacityMin)...Double(SettingsLogic.opacityMax),
+                            step: 1
+                        )
+                        .frame(width: 160)
+                        Text("\(Int(model.spotlightOpacity))%")
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 40, alignment: .trailing)
+                    }
                 }
             }
 
-            section("全局快捷键") {
+            SettingsSection(title: "快捷键") {
                 shortcutRow(
                     title: "打开面板",
                     value: model.globalShortcut.isEmpty ? "（已禁用）" : model.globalShortcutDisplay,
-                    kind: .global
+                    kind: .global,
+                    showDivider: true
                 )
                 shortcutRow(
                     title: "打开创建",
                     value: model.creatorShortcut.isEmpty ? "（已禁用）" : model.creatorShortcutDisplay,
-                    kind: .creator
+                    kind: .creator,
+                    showDivider: model.recordingKind == nil
                 )
                 if model.recordingKind != nil {
-                    Text("请按下新快捷键…（Esc 取消）")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    ShortcutRecorderView { accel in
-                        if let kind = model.recordingKind {
-                            Task { await model.applyRecordedShortcut(accel, kind: kind) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("请按下新快捷键…（Esc 取消）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                        ShortcutRecorderView { accel in
+                            if let kind = model.recordingKind {
+                                Task { await model.applyRecordedShortcut(accel, kind: kind) }
+                            }
+                        } onCancel: {
+                            model.recordingKind = nil
                         }
-                    } onCancel: {
-                        model.recordingKind = nil
+                        .frame(height: 1)
                     }
-                    .frame(height: 1)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
             }
 
-            section("AI 建议") {
-                Picker("模型", selection: Binding(
-                    get: { model.aiSuggestions },
-                    set: { id in Task { await model.setAi(id) } }
-                )) {
-                    ForEach(model.aiModels) { m in
-                        Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
-                    }
-                    if model.aiModels.isEmpty {
-                        Text("关闭").tag("off")
-                        Text("Splash").tag("splash")
-                    }
-                }
-            }
-
-            section("本地语义重排") {
-                Toggle("启用 semantic rerank", isOn: Binding(
-                    get: { model.semantic.enabled },
-                    set: { v in Task { await model.setSemanticEnabled(v) } }
-                ))
-                Text(model.semantic.detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text("backend: \(model.semantic.provider) · resolved: \(model.semantic.resolvedModel.isEmpty ? "—" : model.semantic.resolvedModel)")
-                    .font(.system(size: 11, design: .monospaced))
-                HStack {
-                    Picker("embedding", selection: Binding(
-                        get: { model.semantic.embeddingModel },
-                        set: { m in Task { await model.setEmbeddingModel(m) } }
+            SettingsSection(title: "AI 与语义") {
+                SettingsRow(icon: "sparkles", style: .purple, title: "AI 模型", showDivider: true) {
+                    Picker("", selection: Binding(
+                        get: { model.aiSuggestions },
+                        set: { id in Task { await model.setAi(id) } }
                     )) {
-                        Text("自动").tag("")
-                        ForEach(model.semantic.availableModels, id: \.self) { m in
-                            Text(m).tag(m)
+                        ForEach(model.aiModels) { m in
+                            Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                        }
+                        if model.aiModels.isEmpty {
+                            Text("关闭").tag("off")
+                            Text("Splash").tag("splash")
                         }
                     }
-                    Button(model.semantic.detectBusy ? "检测中…" : "重新检测") {
-                        Task { await model.refreshSemantic() }
-                    }
-                    .disabled(model.semantic.detectBusy)
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
                 }
+
+                SettingsToggleRow(
+                    icon: "brain.head.profile",
+                    style: .indigo,
+                    title: "本地语义重排",
+                    subtitle: semanticSubtitle,
+                    isOn: Binding(
+                        get: { model.semantic.enabled },
+                        set: { v in Task { await model.setSemanticEnabled(v) } }
+                    ),
+                    showDivider: true
+                )
+
+                SettingsRow(icon: "cube", style: .teal, title: "Embedding 模型", showDivider: model.semantic.availableModels.isEmpty || model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty) {
+                    HStack(spacing: 8) {
+                        Picker("", selection: Binding(
+                            get: { model.semantic.embeddingModel },
+                            set: { m in Task { await model.setEmbeddingModel(m) } }
+                        )) {
+                            Text("自动").tag("")
+                            ForEach(model.semantic.availableModels, id: \.self) { m in
+                                Text(m).tag(m)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 180)
+                        Button(model.semantic.detectBusy ? "检测中…" : "重新检测") {
+                            Task { await model.refreshSemantic() }
+                        }
+                        .buttonStyle(SettingsSecondaryButtonStyle())
+                        .disabled(model.semantic.detectBusy)
+                    }
+                }
+
                 if model.semantic.availableModels.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("未检测到 embedding 模型，可按需下载（不会自动拉取）：")
                             .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
                         ForEach(model.semantic.recommended) { rec in
                             Button("下载 \(rec.label)（\(rec.sizeHint)）") {
                                 Task { await model.pullModel(rec.id) }
                             }
+                            .buttonStyle(SettingsSecondaryButtonStyle())
                             .disabled(model.pullBusy)
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    if model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty {
+                        SettingsRowDivider()
+                    } else {
+                        EmptyView()
+                    }
                 }
+
                 if model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty {
-                    Text(model.pullError.isEmpty ? model.pullLog : model.pullError)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(model.pullError.isEmpty ? Color.secondary : Color.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsMonoBlock(
+                        text: model.pullError.isEmpty ? model.pullLog : model.pullError,
+                        maxHeight: 100,
+                        isError: !model.pullError.isEmpty
+                    )
+                    .padding(12)
                 }
             }
 
-            section("启动") {
-                Toggle("登录时启动 Quickbar", isOn: Binding(
-                    get: { model.autostart },
-                    set: { v in Task { await model.setAutostart(v) } }
-                ))
-            }
+            SettingsSection(title: "启动与更新") {
+                SettingsToggleRow(
+                    icon: "power",
+                    style: .green,
+                    title: "登录时启动 Quickbar",
+                    isOn: Binding(
+                        get: { model.autostart },
+                        set: { v in Task { await model.setAutostart(v) } }
+                    ),
+                    showDivider: true
+                )
 
-            section("更新") {
-                Text("当前版本 v\(model.version)")
-                    .font(.system(size: 12))
-                Button("检查更新…") {
-                    model.checkUpdates()
-                }
-                .disabled(model.updateBusy)
-                if !model.updateStatus.isEmpty {
-                    Text(model.updateStatus)
-                        .font(.system(size: 11))
-                        .foregroundStyle(model.updateStatusError ? Color.red : Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 0) {
+                    SettingsRow(
+                        icon: "arrow.triangle.2.circlepath",
+                        style: .blue,
+                        title: "当前版本",
+                        subtitle: model.updateStatusError ? nil : (model.updateStatus.isEmpty ? nil : model.updateStatus),
+                        showDivider: !model.updateStatus.isEmpty && model.updateStatusError
+                    ) {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text("v\(model.version)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                            Button("检查更新…") {
+                                model.checkUpdates()
+                            }
+                            .buttonStyle(SettingsPrimaryButtonStyle())
+                            .disabled(model.updateBusy)
+                        }
+                    }
+                    if model.updateStatusError && !model.updateStatus.isEmpty {
+                        Text(model.updateStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 10)
+                    }
                 }
             }
         }
     }
 
+    private var semanticSubtitle: String {
+        let detail = model.semantic.detail
+        let backend = "backend: \(model.semantic.provider) · resolved: \(model.semantic.resolvedModel.isEmpty ? "—" : model.semantic.resolvedModel)"
+        if detail.isEmpty { return backend }
+        return "\(detail)\n\(backend)"
+    }
+
+    private func shortcutRow(title: String, value: String, kind: SettingsViewModel.ShortcutKind, showDivider: Bool) -> some View {
+        SettingsRow(icon: "keyboard", style: .blueGray, title: title, showDivider: showDivider) {
+            HStack(spacing: 6) {
+                SettingsKeycap(text: value)
+                Button("记录") { model.recordingKind = kind }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("重置") { Task { await model.resetShortcut(kind: kind) } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("清除") { Task { await model.clearShortcut(kind: kind) } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: - Splash
+
     private var splashTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            section("目录") {
-                pathRow(
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "目录") {
+                SettingsPathRow(
+                    icon: "folder.fill",
+                    style: .purple,
                     title: "模型目录",
-                    value: model.splashConfig?.splashModelsRoot.value ?? "（未设置）",
                     source: SettingsLogic.sourceLabel(model.splashConfig?.splashModelsRoot.source),
+                    path: model.splashConfig?.splashModelsRoot.value ?? "（未设置）",
+                    showDivider: true,
                     onPick: { Task { await model.pickModelsDir() } },
                     onClear: { Task { await model.clearModelsDir() } }
                 )
-                pathRow(
+                SettingsPathRow(
+                    icon: "doc.text.fill",
+                    style: .indigo,
                     title: "Draft 目录",
-                    value: model.splashConfig?.splashDraftRoot.value ?? "（未设置）",
                     source: SettingsLogic.sourceLabel(model.splashConfig?.splashDraftRoot.source),
+                    path: model.splashConfig?.splashDraftRoot.value ?? "（未设置）",
+                    showDivider: false,
                     onPick: { Task { await model.pickDraftDir() } },
                     onClear: { Task { await model.clearDraftDir() } }
                 )
             }
-            section("状态") {
-                Text(model.splashStatus.map { "\($0.label) · \($0.kind.rawValue)" } ?? "未知")
-                if let detail = model.splashStatus?.detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
-                HStack {
-                    Button("启动") { Task { await model.runSplash(action: "start") } }
-                        .disabled(model.splashBusy)
-                    Button("停止") { Task { await model.runSplash(action: "stop") } }
-                        .disabled(model.splashBusy)
-                    Button("打开日志") { model.openSplashLog() }
+
+            SettingsSection(title: "运行状态") {
+                SettingsRow(
+                    icon: "bolt.horizontal.circle.fill",
+                    style: .purple,
+                    title: model.splashStatus.map { "\($0.label) · \($0.kind.rawValue)" } ?? "未知",
+                    subtitle: model.splashStatus?.detail,
+                    showDivider: true
+                ) {
+                    EmptyView()
+                }
+                SettingsRow(icon: "play.fill", style: .green, title: "控制", showDivider: false) {
+                    HStack(spacing: 6) {
+                        Button("启动") { Task { await model.runSplash(action: "start") } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.splashBusy)
+                        Button("停止") { Task { await model.runSplash(action: "stop") } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.splashBusy)
+                        Button("打开日志") { model.openSplashLog() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
                 }
             }
-            section("模型") {
+
+            SettingsSection(title: "模型") {
                 if model.splashModels.isEmpty {
-                    Text("未扫描到模型").foregroundStyle(.secondary)
+                    Text("未扫描到模型")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
                 } else {
-                    ForEach(model.splashModels) { m in
-                        HStack {
-                            Text(m.label)
-                            Spacer()
-                            if m.active { Text("当前").font(.system(size: 10)).foregroundStyle(.secondary) }
-                            Button("切换") {
-                                Task { await model.runSplash(action: "switch", model: m.model) }
+                    ForEach(Array(model.splashModels.enumerated()), id: \.element.id) { index, m in
+                        SettingsRow(
+                            icon: "cube.fill",
+                            style: .purple,
+                            title: m.label,
+                            subtitle: m.active ? "当前模型" : nil,
+                            showDivider: index < model.splashModels.count - 1
+                        ) {
+                            HStack(spacing: 8) {
+                                if m.active {
+                                    Text("当前")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.18))
+                                        .clipShape(Capsule())
+                                }
+                                Button("切换") {
+                                    Task { await model.runSplash(action: "switch", model: m.model) }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(model.splashBusy || m.active)
                             }
-                            .disabled(model.splashBusy || m.active)
                         }
                     }
                 }
             }
         }
     }
+
+    // MARK: - Tools
 
     private var toolsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            section("目录") {
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "目录") {
                 if let dirs = model.toolsDirs {
-                    pathOpenRow("家目录 tools", dirs.homeDirDisplay.isEmpty ? dirs.homeDir : dirs.homeDirDisplay, dirs.homeDir)
-                    pathOpenRow("数据 tools", dirs.dataDir, dirs.dataDir)
-                    pathOpenRow("内置 tools", dirs.builtinDir, dirs.builtinDir)
+                    SettingsPathRow(
+                        icon: "house.fill",
+                        style: .blue,
+                        title: "家目录 tools",
+                        path: dirs.homeDirDisplay.isEmpty ? dirs.homeDir : dirs.homeDirDisplay,
+                        showClear: false,
+                        openTitle: "打开",
+                        showDivider: true,
+                        onOpen: { model.openPath(dirs.homeDir) }
+                    )
+                    SettingsPathRow(
+                        icon: "externaldrive.fill",
+                        style: .teal,
+                        title: "数据 tools",
+                        path: dirs.dataDir,
+                        showClear: false,
+                        openTitle: "打开",
+                        showDivider: true,
+                        onOpen: { model.openPath(dirs.dataDir) }
+                    )
+                    SettingsPathRow(
+                        icon: "shippingbox.fill",
+                        style: .orange,
+                        title: "内置 tools",
+                        path: dirs.builtinDir,
+                        showClear: false,
+                        openTitle: "打开",
+                        showDivider: false,
+                        onOpen: { model.openPath(dirs.builtinDir) }
+                    )
                 }
             }
-            section("工具管理") {
-                ForEach(model.tools) { tool in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(tool.iconGlyph ?? "·")
-                            .frame(width: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(tool.name)  ·  \(tool.id)")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("\(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                            if let d = tool.description, !d.isEmpty {
-                                Text(d).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                        let editable = SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable)
-                        Button("编辑") { model.beginEdit(tool) }.disabled(!editable)
-                        Button("删除") { model.confirmDelete(tool) }.disabled(!editable)
+
+            SettingsSection(title: "工具管理") {
+                if model.tools.isEmpty {
+                    Text("暂无工具")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
+                } else {
+                    ForEach(Array(model.tools.enumerated()), id: \.element.id) { index, tool in
+                        toolManageRow(tool, showDivider: index < model.tools.count - 1)
                     }
-                    .padding(.vertical, 4)
-                    Divider()
                 }
             }
         }
     }
+
+    private func toolManageRow(_ tool: ToolView, showDivider: Bool) -> some View {
+        let editable = SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable)
+        let subtitle = "\(tool.id) · \(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")"
+        let description = tool.description.flatMap { $0.isEmpty ? nil : $0 }
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                SettingsIconTile(
+                    systemName: toolSFSymbol(tool.iconGlyph),
+                    style: .blue
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tool.name)
+                        .font(.system(size: 13, weight: .medium))
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    if let description {
+                        Text(description)
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    Button("编辑") { model.beginEdit(tool) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!editable)
+                    Button("删除") { model.confirmDelete(tool) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!editable)
+                        .foregroundStyle(Color.red)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: SettingsTheme.rowMinHeight)
+            if showDivider {
+                SettingsRowDivider()
+            }
+        }
+    }
+
+    private func toolSFSymbol(_ glyph: String?) -> String {
+        // Tool glyphs are often emoji; tile always uses a stable SF Symbol.
+        _ = glyph
+        return "wrench.and.screwdriver.fill"
+    }
+
+    // MARK: - Deps
 
     private var depsTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let deps = model.deps {
-                depRow("Splash", deps.splash)
-                depRow("Homebrew", deps.brew)
-                depRow("Node", deps.node)
-                depRow("Deno", deps.deno)
-                HStack {
-                    Button(deps.splash.found ? "已安装 Splash" : "安装 Splash") {
-                        Task { await model.installDep("splash") }
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "环境依赖") {
+                if let deps = model.deps {
+                    depRow("Splash", "drop.fill", .purple, deps.splash, showDivider: true) {
+                        Button(deps.splash.found ? "已安装" : "安装 Splash") {
+                            Task { await model.installDep("splash") }
+                        }
+                        .buttonStyle(SettingsPrimaryButtonStyle())
+                        .disabled(model.depsBusy || deps.splash.found || !deps.brew.found || !deps.platform.splashBrewSupported)
                     }
-                    .disabled(model.depsBusy || deps.splash.found || !deps.brew.found || !deps.platform.splashBrewSupported)
-                    Button("安装 Node") { Task { await model.installDep("node") } }
-                        .disabled(model.depsBusy || deps.node.found)
-                    Button("安装 Deno") { Task { await model.installDep("deno") } }
-                        .disabled(model.depsBusy || deps.deno.found)
-                    Button("打开安装向导") { model.onOpenWizard?() }
+                    depRow("Homebrew", "mug.fill", .orange, deps.brew, showDivider: true) {
+                        if deps.brew.found {
+                            Text("已安装")
+                                .font(.system(size: 12))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                    }
+                    depRow("Node", "chevron.left.forwardslash.chevron.right", .green, deps.node, showDivider: true) {
+                        if deps.node.found {
+                            Text("已安装")
+                                .font(.system(size: 12))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        } else {
+                            Button("安装 Node") { Task { await model.installDep("node") } }
+                                .buttonStyle(SettingsSecondaryButtonStyle())
+                                .disabled(model.depsBusy)
+                        }
+                    }
+                    depRow("Deno", "hare.fill", .cyan, deps.deno, showDivider: true) {
+                        if deps.deno.found {
+                            Text("已安装")
+                                .font(.system(size: 12))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        } else {
+                            Button("安装 Deno") { Task { await model.installDep("deno") } }
+                                .buttonStyle(SettingsSecondaryButtonStyle())
+                                .disabled(model.depsBusy)
+                        }
+                    }
+                    SettingsRow(icon: "wand.and.stars", style: .blue, title: "安装向导", showDivider: !model.depsOutput.isEmpty) {
+                        Button("打开安装向导") { model.onOpenWizard?() }
+                            .buttonStyle(SettingsSecondaryButtonStyle())
+                    }
+                    if !model.depsOutput.isEmpty {
+                        SettingsMonoBlock(text: model.depsOutput, maxHeight: 140)
+                            .padding(12)
+                    }
+                } else {
+                    Text("正在检测…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
                 }
-                if !model.depsOutput.isEmpty {
-                    Text(model.depsOutput)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text("正在检测…")
             }
         }
     }
+
+    private func depRow<Trailing: View>(
+        _ name: String,
+        _ icon: String,
+        _ style: SettingsIconStyle,
+        _ probe: BinaryProbe,
+        showDivider: Bool,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) -> some View {
+        let fmt = SettingsLogic.formatProbe(probe, missing: "未安装")
+        return SettingsRow(
+            icon: icon,
+            style: style,
+            title: name,
+            subtitle: fmt.text,
+            showDivider: showDivider
+        ) {
+            HStack(spacing: 8) {
+                SettingsStatusDot(ok: fmt.ok)
+                trailing()
+            }
+        }
+    }
+
+    // MARK: - Pi
 
     private var piTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let pi = model.pi {
-                let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
-                Text(probe.text).foregroundStyle(probe.ok ? Color.primary : Color.secondary)
-                Text(pi.modelsPath)
-                    .font(.system(size: 11, design: .monospaced))
-                Text(pi.splashConfigured
-                     ? "已配置 Splash · \(pi.splashModelCount) 模型"
-                     : (pi.modelsExists ? "models.json 存在但未配置 splash" : "尚未创建 models.json"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Button(model.piBusy ? "配置中…" : "配置 Pi Splash provider") {
-                    Task { await model.configurePi() }
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "Pi 状态") {
+                if let pi = model.pi {
+                    let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
+                    let configLine = pi.splashConfigured
+                        ? "已配置 Splash · \(pi.splashModelCount) 模型"
+                        : (pi.modelsExists ? "models.json 存在但未配置 splash" : "尚未创建 models.json")
+                    SettingsRow(
+                        icon: "cpu",
+                        style: .indigo,
+                        title: "pi",
+                        subtitle: "\(probe.text)\n\(pi.modelsPath)\n\(configLine)",
+                        showDivider: true
+                    ) {
+                        SettingsStatusDot(ok: probe.ok)
+                    }
+                    SettingsRow(icon: "gearshape.2.fill", style: .blue, title: "Splash provider", subtitle: model.piMessage.isEmpty ? nil : model.piMessage, showDivider: false) {
+                        Button(model.piBusy ? "配置中…" : "配置 Pi Splash provider") {
+                            Task { await model.configurePi() }
+                        }
+                        .buttonStyle(SettingsPrimaryButtonStyle())
+                        .disabled(model.piBusy)
+                    }
+                } else {
+                    Text("正在检测…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
                 }
-                .disabled(model.piBusy)
-                if !model.piMessage.isEmpty {
-                    Text(model.piMessage).font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            } else {
-                Text("正在检测…")
             }
         }
     }
 
+    // MARK: - Maintain
+
     private var maintainTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            section("日志与目录") {
-                Button("打开数据目录") {
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(title: "目录与日志") {
+                SettingsActionRow(icon: "folder.fill", style: .blue, title: "打开数据目录", actionTitle: "打开", showDivider: true) {
                     model.openPath(QuickbarPaths.dataDir().path)
                 }
                 if let dirs = model.toolsDirs {
-                    Button("打开家目录 tools") { model.openPath(dirs.homeDir) }
-                    Button("打开数据 tools") { model.openPath(dirs.dataDir) }
+                    SettingsActionRow(icon: "house.fill", style: .teal, title: "打开家目录 tools", actionTitle: "打开", showDivider: true) {
+                        model.openPath(dirs.homeDir)
+                    }
+                    SettingsActionRow(icon: "externaldrive.fill", style: .cyan, title: "打开数据 tools", actionTitle: "打开", showDivider: true) {
+                        model.openPath(dirs.dataDir)
+                    }
                 }
-                Button("打开审计日志") {
+                SettingsActionRow(icon: "doc.text.fill", style: .orange, title: "打开审计日志", actionTitle: "打开", showDivider: true) {
                     let path = QuickbarPaths.dataDir().appendingPathComponent("audit.jsonl").path
                     model.openPath(path)
                 }
-                Button("打开 daemon 日志") {
+                SettingsActionRow(icon: "terminal.fill", style: .blueGray, title: "打开 daemon 日志", actionTitle: "打开", showDivider: false) {
                     let path = QuickbarPaths.dataDir().appendingPathComponent("daemon.log").path
                     model.openPath(path)
                 }
             }
-            section("诊断 / 指标") {
-                Button("导出诊断…") { Task { await model.exportDiagnostics() } }
-                Button("清零 usage stats") { Task { await model.clearStats() } }
-                Button("重置偏好…") { Task { await model.resetPrefsConfirm() } }
-                Button("重新运行向导") { model.onOpenWizard?() }
-                Text("指标").font(.system(size: 11, weight: .semibold))
-                Text(model.metricsText.isEmpty ? "—" : model.metricsText)
-                    .font(.system(size: 10, design: .monospaced))
-                Text("权限").font(.system(size: 11, weight: .semibold))
-                Text(model.permissionsText.isEmpty ? "—" : model.permissionsText)
-                    .font(.system(size: 10, design: .monospaced))
-                Text("审计尾").font(.system(size: 11, weight: .semibold))
-                Text(model.auditText.isEmpty ? "—" : model.auditText)
-                    .font(.system(size: 10, design: .monospaced))
+
+            SettingsSection(title: "诊断与维护") {
+                SettingsActionRow(icon: "square.and.arrow.up", style: .blue, title: "导出诊断…", actionTitle: "导出", showDivider: true) {
+                    Task { await model.exportDiagnostics() }
+                }
+                SettingsActionRow(icon: "chart.bar.xaxis", style: .green, title: "清零 usage stats", actionTitle: "清零", showDivider: true) {
+                    Task { await model.clearStats() }
+                }
+                SettingsActionRow(icon: "arrow.counterclockwise", style: .red, title: "重置偏好…", actionTitle: "重置", destructive: true, showDivider: true) {
+                    Task { await model.resetPrefsConfirm() }
+                }
+                SettingsActionRow(icon: "wand.and.stars", style: .purple, title: "重新运行向导", actionTitle: "打开", showDivider: false) {
+                    model.onOpenWizard?()
+                }
             }
-        }
-    }
 
-    // MARK: Helpers
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .semibold))
-            content()
-        }
-    }
-
-    private func shortcutRow(title: String, value: String, kind: SettingsViewModel.ShortcutKind) -> some View {
-        HStack {
-            Text(title).frame(width: 72, alignment: .leading)
-            Text(value)
-                .font(.system(size: 11, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("记录") { model.recordingKind = kind }
-            Button("重置") { Task { await model.resetShortcut(kind: kind) } }
-            Button("清除") { Task { await model.clearShortcut(kind: kind) } }
-        }
-    }
-
-    private func pathRow(title: String, value: String, source: String, onPick: @escaping () -> Void, onClear: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11, weight: .medium))
-            Text(value).font(.system(size: 11, design: .monospaced))
-            Text(source).font(.system(size: 10)).foregroundStyle(.secondary)
-            HStack {
-                Button("选择…", action: onPick)
-                Button("清除", action: onClear)
+            SettingsSection(title: "诊断信息") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("指标")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    SettingsMonoBlock(text: model.metricsText, maxHeight: 140)
+                    Text("权限")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    SettingsMonoBlock(text: model.permissionsText, maxHeight: 120)
+                    Text("审计尾")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    SettingsMonoBlock(text: model.auditText, maxHeight: 160)
+                }
+                .padding(14)
             }
-        }
-    }
-
-    private func pathOpenRow(_ title: String, _ display: String, _ path: String) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(title).font(.system(size: 11, weight: .medium))
-                Text(display).font(.system(size: 11, design: .monospaced))
-            }
-            Spacer()
-            Button("打开") { model.openPath(path) }
-        }
-    }
-
-    private func depRow(_ name: String, _ probe: BinaryProbe) -> some View {
-        let fmt = SettingsLogic.formatProbe(probe, missing: "未安装")
-        return HStack {
-            Text(name).frame(width: 80, alignment: .leading)
-            Text(fmt.text)
-                .font(.system(size: 11))
-                .foregroundStyle(fmt.ok ? Color.primary : Color.secondary)
         }
     }
 }
@@ -485,25 +796,35 @@ private struct ToolEditSheet: View {
     let tool: ToolView
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("编辑 \(tool.id)").font(.headline)
-            TextField("名称", text: $model.editName)
-            TextField("分组", text: $model.editGroup)
-            TextField("图标", text: $model.editIcon)
-            TextField("描述", text: $model.editDescription)
-            TextField("关键词（逗号分隔）", text: $model.editKeywords)
-            TextField("别名（逗号分隔）", text: $model.editAliases)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("编辑 \(tool.id)")
+                .font(.system(size: 16, weight: .semibold))
+
+            SettingsTextField(title: "名称", text: $model.editName)
+            SettingsTextField(title: "分组", text: $model.editGroup)
+            SettingsTextField(title: "图标", text: $model.editIcon)
+            SettingsTextField(title: "描述", text: $model.editDescription)
+            SettingsTextField(title: "关键词", text: $model.editKeywords, placeholder: "逗号分隔")
+            SettingsTextField(title: "别名", text: $model.editAliases, placeholder: "逗号分隔")
+
             if !model.editError.isEmpty {
-                Text(model.editError).foregroundStyle(.red).font(.system(size: 11))
+                Text(model.editError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
             }
+
             HStack {
                 Spacer()
                 Button("取消") { model.cancelEdit() }
+                    .buttonStyle(SettingsSecondaryButtonStyle())
                 Button("保存") { Task { await model.saveEdit() } }
+                    .buttonStyle(SettingsPrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 4)
         }
-        .padding(16)
-        .frame(width: 420)
+        .padding(20)
+        .frame(width: 460)
+        .background(SettingsTheme.contentBackground)
     }
 }

@@ -59,7 +59,7 @@ final class SpotlightLayoutTests: XCTestCase {
         let bounds = CGRect(x: 0, y: 0, width: 680, height: 420)
         let frames = SpotlightLayout.contentFrames(in: bounds, chrome: .full)
         XCTAssertEqual(frames.tabs.height, SpotlightLayout.tabBarHeight, accuracy: 0.1)
-        XCTAssertEqual(frames.capsule.height, SpotlightLayout.capsuleHeightCompact, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.height, SpotlightLayout.capsuleHeight, accuracy: 0.1)
         XCTAssertGreaterThan(frames.body.height, 0)
         // Tabs are body-local: top of body content area.
         XCTAssertEqual(
@@ -70,6 +70,25 @@ final class SpotlightLayoutTests: XCTestCase {
         let content = SpotlightLayout.bodyContentFrame(bodyBounds: CGRect(origin: .zero, size: frames.body.size), chrome: .full)
         XCTAssertGreaterThan(content.height, 0)
         XCTAssertEqual(content.maxY, frames.tabs.minY - SpotlightLayout.tabBarGap, accuracy: 0.5)
+    }
+
+    func testCapsuleGeometryStableAcrossChromeModes() {
+        let bounds = CGRect(x: 0, y: 0, width: 680, height: 420)
+        let modes: [SpotlightLayout.ChromeMode] = [.collapsed, .results, .full]
+        let layouts = modes.map { SpotlightLayout.paneLayout(bounds: bounds, chrome: $0) }
+        let topOffset = bounds.maxY - layouts[0].capsule.maxY
+        let capsuleHeight = layouts[0].capsule.height
+        let fieldTop = layouts[0].capsule.maxY - layouts[0].searchField.maxY
+        for layout in layouts {
+            XCTAssertEqual(bounds.maxY - layout.capsule.maxY, topOffset, accuracy: 0.1)
+            XCTAssertEqual(layout.capsule.height, capsuleHeight, accuracy: 0.1)
+            XCTAssertEqual(layout.capsule.height, SpotlightLayout.capsuleHeight, accuracy: 0.1)
+            XCTAssertEqual(
+                layout.capsule.maxY - layout.searchField.maxY,
+                fieldTop,
+                accuracy: 0.1
+            )
+        }
     }
 
     func testSearchFieldFramesHaveHorizontalPadding() {
