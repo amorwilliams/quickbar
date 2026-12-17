@@ -51,15 +51,9 @@ final class StatusItemController {
     }
 
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
-        guard let event = NSApp.currentEvent else {
-            onOpen()
-            return
-        }
-        if event.type == .rightMouseUp {
-            showMenu()
-        } else {
-            onOpen()
-        }
+        // Left and right click both open the status menu; Spotlight opens from
+        // the menu item or the global hotkey.
+        showMenu()
     }
 
     private func showMenu() {

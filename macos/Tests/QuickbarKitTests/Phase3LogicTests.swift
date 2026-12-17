@@ -104,6 +104,10 @@ final class Phase3LogicTests: XCTestCase {
     func testIconDisplayBansRawFilenames() {
         let banned = IconDisplay.presentation(iconUrl: "icon.svg", iconGlyph: nil, fallbackIcon: "splash.svg")
         XCTAssertEqual(banned, .placeholder)
+        XCTAssertEqual(
+            IconDisplay.presentation(iconUrl: nil, iconGlyph: "clock", fallbackIcon: nil),
+            .placeholder
+        )
         let glyph = IconDisplay.presentation(iconUrl: nil, iconGlyph: "⚡️", fallbackIcon: "icon.svg")
         XCTAssertEqual(glyph, .glyph("⚡️"))
         let data = IconDisplay.presentation(iconUrl: "data:image/png;base64,aaa", iconGlyph: nil, fallbackIcon: nil)

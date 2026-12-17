@@ -15,7 +15,9 @@ public enum IconDisplay {
     /// Prefer glyph, then data/http URL; never return bare svg/png filenames as text.
     public static func presentation(iconUrl: String?, iconGlyph: String?, fallbackIcon: String?) -> IconPresentation {
         if let glyph = iconGlyph?.trimmingCharacters(in: .whitespacesAndNewlines), !glyph.isEmpty {
-            return .glyph(glyph)
+            if !isIdentifierWord(glyph) {
+                return .glyph(glyph)
+            }
         }
         if let url = iconUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
             if url.hasPrefix("data:") || url.hasPrefix("http://") || url.hasPrefix("https://") || url.hasPrefix("file://") {
@@ -26,7 +28,7 @@ public enum IconDisplay {
             }
         }
         if let fallback = fallbackIcon?.trimmingCharacters(in: .whitespacesAndNewlines), !fallback.isEmpty {
-            if isBannedFilename(fallback) {
+            if isBannedFilename(fallback) || isIdentifierWord(fallback) {
                 return .placeholder
             }
             // Single emoji / short glyph stored in legacy `icon` field.
@@ -35,6 +37,18 @@ public enum IconDisplay {
             }
         }
         return .placeholder
+    }
+
+    /// Words such as SF Symbol names ("clock") are not displayable glyphs;
+    /// they fall back to the initial-letter tile instead.
+    public static func isIdentifierWord(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.count > 1 else { return false }
+        return s.unicodeScalars.allSatisfy { ch in
+            let v = ch.value
+            return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+                || ch == "_" || ch == "-" || ch == "."
+        }
     }
 }
 

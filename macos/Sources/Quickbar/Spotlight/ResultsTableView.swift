@@ -218,7 +218,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 fallbackIcon: tool.icon
             ),
             fallbackSymbol: "wrench.and.screwdriver.fill",
-            size: 28
+            size: 28,
+            initialTitle: tool.name,
+            initialSeed: tool.id
         )
         icon.translatesAutoresizingMaskIntoConstraints = false
 
@@ -278,7 +280,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 fallbackIcon: nil
             ),
             fallbackSymbol: match.kind == .aiCreate ? "sparkles" : "bolt.fill",
-            size: 32
+            size: 32,
+            initialTitle: match.kind == .aiCreate ? nil : match.label,
+            initialSeed: match.toolId.isEmpty ? match.label : match.toolId
         )
         icon.translatesAutoresizingMaskIntoConstraints = false
 
@@ -369,7 +373,62 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Icons
 
-    private func makeIconTile(presentation: IconPresentation, fallbackSymbol: String, size: CGFloat) -> NSView {
+    private static let initialPalette: [NSColor] = [
+        NSColor(srgbRed: 0.25, green: 0.50, blue: 0.92, alpha: 1),
+        NSColor(srgbRed: 0.45, green: 0.38, blue: 0.88, alpha: 1),
+        NSColor(srgbRed: 0.66, green: 0.38, blue: 0.86, alpha: 1),
+        NSColor(srgbRed: 0.88, green: 0.35, blue: 0.56, alpha: 1),
+        NSColor(srgbRed: 0.92, green: 0.51, blue: 0.22, alpha: 1),
+        NSColor(srgbRed: 0.16, green: 0.66, blue: 0.68, alpha: 1),
+        NSColor(srgbRed: 0.22, green: 0.68, blue: 0.44, alpha: 1),
+        NSColor(srgbRed: 0.86, green: 0.32, blue: 0.30, alpha: 1),
+    ]
+
+    private static func fnv1a(_ s: String) -> UInt32 {
+        var hash: UInt32 = 2166136261
+        for byte in s.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16777619
+        }
+        return hash
+    }
+
+    private func addInitialTile(
+        to tile: NSView,
+        title: String?,
+        seed: String?,
+        size: CGFloat
+    ) -> Bool {
+        let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return false }
+        let key = (seed?.isEmpty == false ? seed! : trimmed)
+        let color = Self.initialPalette[Int(Self.fnv1a(key) % UInt32(Self.initialPalette.count))]
+        tile.layer?.backgroundColor = color.cgColor
+
+        let label = NSTextField(labelWithString: String(first))
+        label.font = NSFont.systemFont(ofSize: size * 0.48, weight: .semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.lineBreakMode = .byClipping
+        label.isEditable = false
+        label.isBordered = false
+        label.drawsBackground = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+        ])
+        return true
+    }
+
+    private func makeIconTile(
+        presentation: IconPresentation,
+        fallbackSymbol: String,
+        size: CGFloat,
+        initialTitle: String? = nil,
+        initialSeed: String? = nil
+    ) -> NSView {
         let tile = NSView()
         tile.wantsLayer = true
         tile.layer?.cornerRadius = size >= 32 ? 8 : 7
@@ -414,6 +473,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 }
             }
         case .placeholder:
+            if addInitialTile(to: tile, title: initialTitle, seed: initialSeed, size: size) {
+                break
+            }
             let imageView = NSImageView()
             imageView.image = NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: nil)
             imageView.contentTintColor = .white
