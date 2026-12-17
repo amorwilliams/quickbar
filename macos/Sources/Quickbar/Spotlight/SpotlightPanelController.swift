@@ -184,6 +184,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .clear, .collapse:
             searchField.stringValue = viewModel.query
             render()
+            if !(viewModel.tab == .create && viewModel.creatorBusy) {
+                focusActiveTab()
+            }
         }
     }
 
@@ -256,6 +259,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     // MARK: - Private
 
     private func setupUI() {
+        panel.onEscapeKey = { [weak self] in
+            self?.searchFieldDidCancel()
+        }
         let root = panel.overlayView
         searchField.searchDelegate = self
         tabBar.delegate = self
@@ -368,6 +374,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         historyTab.onSelectionChange = { [weak self] idx in
             self?.viewModel.setHistorySelectedIndex(idx)
+        }
+        historyTab.onEscape = { [weak self] in
+            self?.searchFieldDidCancel()
         }
     }
 

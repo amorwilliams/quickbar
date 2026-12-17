@@ -27,6 +27,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     var onRefresh: (() -> Void)?
     var onActivate: (() -> Void)?
     var onSelectionChange: ((Int) -> Void)?
+    var onEscape: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -307,10 +308,8 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            if !searchField.stringValue.isEmpty {
-                clearClicked()
-                return true
-            }
+            onEscape?()
+            return true
         }
         return false
     }

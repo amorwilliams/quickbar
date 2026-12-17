@@ -281,8 +281,25 @@ final class SpotlightViewModel {
     }
 
     func cancelEsc() -> SpotlightEscAction {
-        if tab == .create, creatorBusy {
-            Task { await creatorCancel() }
+        if tab == .create {
+            if creatorBusy {
+                Task { await creatorCancel() }
+            } else {
+                selectTab(.tools)
+            }
+            return .collapse
+        }
+        if tab == .history {
+            if !historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                historyQuery = ""
+                historyHits = []
+                historyDegraded = false
+                historyError = nil
+                historySelectedIndex = 0
+                notify()
+            } else {
+                selectTab(.tools)
+            }
             return .collapse
         }
         if mode == .allTools {

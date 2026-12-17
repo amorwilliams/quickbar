@@ -9,6 +9,8 @@ final class SpotlightPanel: NSPanel {
     let rootView = NSView()
     /// Transparent overlay hosting the actual UI controls.
     let overlayView = NSView()
+    /// Invoked when Escape is pressed while focus is outside the text editors.
+    var onEscapeKey: (() -> Void)?
 
     init() {
         super.init(
@@ -45,6 +47,18 @@ final class SpotlightPanel: NSPanel {
             overlayView.topAnchor.constraint(equalTo: rootView.topAnchor),
             overlayView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
         ])
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {
+            onEscapeKey?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscapeKey?()
     }
 
     func setSolidFallback(_ solid: Bool) {
