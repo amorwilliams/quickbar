@@ -9,14 +9,18 @@ final class WizardWindowController: NSWindowController, NSWindowDelegate {
         self.model = WizardViewModel(client: client)
         let hosting = NSHostingController(rootView: WizardRootView(model: model))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 680),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Quickbar 安装向导"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = SettingsTheme.windowBackground
         window.contentViewController = hosting
-        window.minSize = NSSize(width: 640, height: 480)
+        window.setContentSize(NSSize(width: 720, height: 680))
+        window.minSize = NSSize(width: 660, height: 600)
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)

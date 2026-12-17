@@ -12,17 +12,16 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldReload()
 }
 
-/// Spotlight-style search capsule: icon + vertically centered field.
+/// Spotlight search row content (icon + field + ghost). The glass surface is
+/// owned by `SpotlightPanelController` so collapsed pill and expanded panel
+/// share one continuous material.
 final class SearchField: NSView, NSTextFieldDelegate {
     weak var searchDelegate: SearchFieldDelegate?
 
-    private let surface = SpotlightSurfaceView()
     private let iconView = NSImageView()
     private let field = NSTextField()
     private let ghostLabel = NSTextField(labelWithString: "")
-    private var opacityPercent: UInt8 = 93
-    private var solidFallback = false
-    private var compact = false
+    private let placeholder = "搜索工具 / 动作… 输入需求可创建工具"
 
     var stringValue: String {
         get { field.stringValue }
@@ -35,9 +34,6 @@ final class SearchField: NSView, NSTextFieldDelegate {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-
-        surface.translatesAutoresizingMaskIntoConstraints = true
-        addSubview(surface)
 
         let symbol = NSImage(
             systemSymbolName: "magnifyingglass",
@@ -52,19 +48,10 @@ final class SearchField: NSView, NSTextFieldDelegate {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .medium)
+        field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .regular)
         field.textColor = SpotlightTokens.text
-        field.placeholderString = "搜索工具 / 动作… 输入需求可创建工具"
+        field.placeholderString = placeholder
         field.delegate = self
-        if let cell = field.cell as? NSTextFieldCell {
-            cell.placeholderAttributedString = NSAttributedString(
-                string: "搜索工具 / 动作… 输入需求可创建工具",
-                attributes: [
-                    .foregroundColor: SpotlightTokens.placeholder,
-                    .font: field.font as Any,
-                ]
-            )
-        }
         addSubview(field)
 
         ghostLabel.font = field.font
@@ -74,11 +61,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
         ghostLabel.drawsBackground = false
         addSubview(ghostLabel)
 
-        surface.configure(
-            cornerRadius: SpotlightLayout.capsuleCornerRadius,
-            opacityPercent: opacityPercent,
-            solid: solidFallback
-        )
+        refreshColors()
     }
 
     required init?(coder: NSCoder) {
@@ -87,7 +70,6 @@ final class SearchField: NSView, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
         let frames = SpotlightLayout.searchFieldFrames(in: bounds)
         iconView.frame = frames.icon
         field.frame = frames.field
@@ -110,38 +92,20 @@ final class SearchField: NSView, NSTextFieldDelegate {
         layoutGhost()
     }
 
-    func applyChrome(opacityPercent: UInt8, solid: Bool, compact: Bool) {
-        self.opacityPercent = opacityPercent
-        self.solidFallback = solid
-        self.compact = compact
-        _ = compact
-        surface.configure(
-            cornerRadius: SpotlightLayout.capsuleCornerRadius,
-            opacityPercent: opacityPercent,
-            solid: solid
-        )
-        field.font = NSFont.systemFont(
-            ofSize: compact ? 15 : SpotlightLayout.searchFontSize,
-            weight: .medium
-        )
-        ghostLabel.font = field.font
-        refreshColors()
-        needsLayout = true
-    }
-
     func refreshColors() {
         field.textColor = SpotlightTokens.text
         iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
         if let cell = field.cell as? NSTextFieldCell {
             cell.placeholderAttributedString = NSAttributedString(
-                string: "搜索工具 / 动作… 输入需求可创建工具",
+                string: placeholder,
                 attributes: [
                     .foregroundColor: SpotlightTokens.placeholder,
                     .font: field.font as Any,
                 ]
             )
         }
-        surface.applyAppearance()
+        ghostLabel.textColor = SpotlightTokens.muted.withAlphaComponent(0.78)
+        needsLayout = true
     }
 
     func focus() {

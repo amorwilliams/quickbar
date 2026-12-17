@@ -58,13 +58,13 @@ public enum SpotlightHeight {
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
     public static let createInputChrome: CGFloat = 260
     public static let historyChrome: CGFloat = 110
-    /// Action result row (title + subtitle).
-    public static let rowHeight: CGFloat = 46
-    public static let groupHeaderHeight: CGFloat = 28
-    public static let toolHeaderHeight: CGFloat = 46
-    public static let emptyHeight: CGFloat = 80
-    /// Vertical breathing room above first / below last row inside the body card.
-    public static let listVerticalPadding: CGFloat = 7
+    /// Action result row (title + subtitle), macOS Spotlight proportions.
+    public static let rowHeight: CGFloat = 60
+    public static let groupHeaderHeight: CGFloat = 30
+    public static let toolHeaderHeight: CGFloat = 48
+    public static let emptyHeight: CGFloat = 104
+    /// Vertical breathing room above first / below last row inside the panel.
+    public static let listVerticalPadding: CGFloat = 4
 
     public static func rowHeight(for kind: SpotlightRowKind) -> CGFloat {
         switch kind {

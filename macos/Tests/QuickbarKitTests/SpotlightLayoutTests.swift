@@ -47,11 +47,12 @@ final class SpotlightLayoutTests: XCTestCase {
         let frames = SpotlightLayout.contentFrames(in: bounds, chrome: .results)
         XCTAssertGreaterThan(frames.body.height, 0)
         XCTAssertEqual(frames.tabs.height, 0, accuracy: 0.1)
-        XCTAssertEqual(
-            frames.capsule.minY - frames.body.maxY,
-            SpotlightLayout.bodyGap,
-            accuracy: 0.5
-        )
+        // Shared glass surface covers the whole expanded panel.
+        XCTAssertEqual(frames.surface.minY, bounds.minY + SpotlightLayout.windowInset, accuracy: 0.1)
+        XCTAssertEqual(frames.surface.maxY, bounds.maxY - SpotlightLayout.windowInset, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.minY - frames.divider.maxY, SpotlightLayout.dividerTopGap, accuracy: 0.5)
+        XCTAssertEqual(frames.divider.height, SpotlightLayout.dividerHeight, accuracy: 0.1)
+        XCTAssertEqual(frames.body.maxY, frames.divider.minY, accuracy: 0.1)
         XCTAssertEqual(frames.body.minY, SpotlightLayout.windowInset, accuracy: 0.1)
     }
 
@@ -130,21 +131,22 @@ final class SpotlightLayoutTests: XCTestCase {
             SpotlightLayout.capsuleHeight / 2,
             accuracy: 0.1
         )
-        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyCornerRadius, 20)
-        XCTAssertLessThanOrEqual(SpotlightLayout.bodyCornerRadius, 22)
-        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyPadding, 10)
-        XCTAssertLessThanOrEqual(SpotlightLayout.bodyPadding, 11)
+        XCTAssertEqual(SpotlightLayout.bodyCornerRadius, SpotlightLayout.expandedCornerRadius, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.expandedCornerRadius, 22)
+        XCTAssertLessThanOrEqual(SpotlightLayout.expandedCornerRadius, 26)
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyPadding, 8)
+        XCTAssertLessThanOrEqual(SpotlightLayout.bodyPadding, 10)
         XCTAssertEqual(SpotlightLayout.windowInset, 8, accuracy: 0.1)
         XCTAssertEqual(SpotlightLayout.tabFontSize, 13, accuracy: 0.1)
     }
 
     func testSpotlightRowHeightsMatchAppleStyle() {
-        XCTAssertEqual(SpotlightHeight.rowHeight, 46, accuracy: 0.1)
-        XCTAssertEqual(SpotlightHeight.groupHeaderHeight, 28, accuracy: 0.1)
-        XCTAssertEqual(SpotlightHeight.toolHeaderHeight, 46, accuracy: 0.1)
-        XCTAssertEqual(SpotlightHeight.emptyHeight, 80, accuracy: 0.1)
-        XCTAssertGreaterThanOrEqual(SpotlightHeight.listVerticalPadding, 6)
-        XCTAssertLessThanOrEqual(SpotlightHeight.listVerticalPadding, 8)
+        XCTAssertEqual(SpotlightHeight.rowHeight, 60, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.groupHeaderHeight, 30, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.toolHeaderHeight, 48, accuracy: 0.1)
+        XCTAssertEqual(SpotlightHeight.emptyHeight, 104, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(SpotlightHeight.listVerticalPadding, 2)
+        XCTAssertLessThanOrEqual(SpotlightHeight.listVerticalPadding, 6)
     }
 
     func testListContentHeightSumsRowKinds() {

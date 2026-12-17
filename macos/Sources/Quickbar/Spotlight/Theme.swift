@@ -102,9 +102,9 @@ enum SpotlightTokens {
     /// Selected row fill — soft system Spotlight style (no stroke).
     static var rowSelected: NSColor {
         if isDark {
-            let white = NSColor.white.withAlphaComponent(0.10)
-            let tint = accent.withAlphaComponent(0.22)
-            return blend(white, tint, t: 0.45)
+            let white = NSColor.white.withAlphaComponent(0.12)
+            let tint = accent.withAlphaComponent(0.12)
+            return blend(white, tint, t: 0.22)
         }
         let ink = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.06)
         let tint = accent.withAlphaComponent(0.12)
@@ -115,6 +115,18 @@ enum SpotlightTokens {
         isDark
             ? NSColor.white.withAlphaComponent(0.04)
             : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.04)
+    }
+
+    static var tabTrack: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.05)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.05)
+    }
+
+    static var tabSelected: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.13)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.09)
     }
 
     static var iconTileFill: NSColor {

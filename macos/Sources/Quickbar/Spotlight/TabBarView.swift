@@ -18,13 +18,15 @@ final class TabBarView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.masksToBounds = true
         for (i, _) in titles.enumerated() {
             let btn = NSButton(title: "", target: self, action: #selector(tap(_:)))
             btn.tag = i
             btn.isBordered = false
             btn.bezelStyle = .inline
             btn.wantsLayer = true
-            btn.layer?.cornerRadius = 14
+            btn.layer?.cornerRadius = 8
             btn.focusRingType = .none
             buttons.append(btn)
             addSubview(btn)
@@ -57,6 +59,7 @@ final class TabBarView: NSView {
     }
 
     func refreshStyle() {
+        layer?.backgroundColor = SpotlightTokens.tabTrack.cgColor
         for (i, btn) in buttons.enumerated() {
             let active = i == selectedIndex
             let title = NSMutableAttributedString()
@@ -77,15 +80,9 @@ final class TabBarView: NSView {
                 ]
             ))
             btn.attributedTitle = title
-            if active {
-                btn.layer?.backgroundColor = SpotlightTokens.accentSoft.cgColor
-                btn.layer?.borderWidth = 1
-                btn.layer?.borderColor = SpotlightTokens.accentBorder.withAlphaComponent(0.35).cgColor
-            } else {
-                btn.layer?.backgroundColor = SpotlightTokens.rowHover.cgColor
-                btn.layer?.borderWidth = 0
-                btn.layer?.borderColor = nil
-            }
+            btn.layer?.backgroundColor = (active ? SpotlightTokens.tabSelected : NSColor.clear).cgColor
+            btn.layer?.borderWidth = 0
+            btn.layer?.borderColor = nil
         }
     }
 

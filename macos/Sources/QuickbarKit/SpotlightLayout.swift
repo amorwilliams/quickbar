@@ -1,25 +1,34 @@
 import CoreGraphics
 import Foundation
 
-/// Visual / layout tokens for the native Spotlight shell (capsule + body, no full-bleed chrome).
+/// Visual / layout tokens for the native Spotlight shell.
+///
+/// Collapsed: a single pill capsule. Expanded (results / full): one continuous
+/// glass panel containing the search row, a hairline divider and the body.
 public enum SpotlightLayout {
     public static let windowInset: CGFloat = 8
-    /// Capsule height is identical in collapsed / results / full so the search
-    /// field never jumps when chrome mode or panel height changes.
+    /// Search row height is identical in every mode so the field never jumps.
     public static let capsuleHeight: CGFloat = 56
     /// Kept for source compatibility; always equals `capsuleHeight`.
     public static let capsuleHeightCompact: CGFloat = capsuleHeight
+    /// Collapsed pill radius (full pill).
     public static let capsuleCornerRadius: CGFloat = capsuleHeight / 2
+    /// Expanded unified panel corner radius.
+    public static let expandedCornerRadius: CGFloat = 24
     public static let capsuleHorizontalPadding: CGFloat = 22
-    public static let capsuleIconSize: CGFloat = 16
+    public static let capsuleIconSize: CGFloat = 18
     public static let capsuleIconGap: CGFloat = 10
-    public static let bodyCornerRadius: CGFloat = 20
-    public static let bodyGap: CGFloat = 8
-    public static let bodyPadding: CGFloat = 10
+    /// Kept for source compatibility; body shares the unified panel radius.
+    public static let bodyCornerRadius: CGFloat = expandedCornerRadius
+    public static let bodyGap: CGFloat = 0
+    public static let dividerTopGap: CGFloat = 8
+    public static let dividerHeight: CGFloat = 1
+    public static let dividerHorizontalInset: CGFloat = 14
+    public static let bodyPadding: CGFloat = 8
     public static let tabBarHeight: CGFloat = 32
     public static let tabBarGap: CGFloat = 6
     public static let tabFontSize: CGFloat = 13
-    public static let searchFontSize: CGFloat = 17
+    public static let searchFontSize: CGFloat = 20
     public static let panelContentWidth: CGFloat = SpotlightGeometry.panelWidth
 
     public enum ChromeMode: String, Equatable, Sendable {
@@ -28,7 +37,7 @@ public enum SpotlightLayout {
         case full
     }
 
-    /// Derive chrome from tools mode + active tab (matches former Svelte shellMode).
+    /// Derive chrome from tools mode + active tab.
     public static func chromeMode(tabIsTools: Bool, toolsMode: String) -> ChromeMode {
         if !tabIsTools { return .full }
         switch toolsMode {
@@ -51,46 +60,65 @@ public enum SpotlightLayout {
         return capsuleHeight
     }
 
-    /// Top chrome above the scrollable body content (insets + capsule + gap).
-    /// Full-mode tabs live *inside* the body card (matching legacy Svelte).
+    /// Panel height above the body area (top inset + search row + divider).
     public static func topChromeHeight(for chrome: ChromeMode) -> CGFloat {
         let capsule = capsuleHeight(for: chrome)
         switch chrome {
         case .collapsed:
             return windowInset + capsule + windowInset
         case .results, .full:
-            return windowInset + capsule + bodyGap
+            return windowInset + capsule + dividerTopGap + dividerHeight
         }
     }
 
-    /// Extra height reserved inside the body card for the tab strip (full mode only).
+    /// Extra height reserved inside the body for the tab strip (full mode only).
     public static func bodyTabChrome(for chrome: ChromeMode) -> CGFloat {
         showsTabs(chrome) ? (tabBarHeight + tabBarGap) : 0
     }
 
-    /// Bottom window inset under the body card.
+    /// Bottom window inset under the unified panel.
     public static func bottomChromeHeight(for chrome: ChromeMode) -> CGFloat {
         chrome == .collapsed ? 0 : windowInset
     }
 
+    /// Pure geometry for the unified panel.
+    /// - `surface`: the single glass surface (pill when collapsed, full panel when expanded).
+    /// - `capsule`: the search row (identical screen rect in every mode).
+    /// - `divider`: hairline under the search row (zero when collapsed).
+    /// - `body`: content container frame in panel coordinates (zero when collapsed).
+    /// - `tabs`: tab strip in body-local coordinates (full mode only).
     public static func contentFrames(
         in bounds: CGRect,
         chrome: ChromeMode
-    ) -> (capsule: CGRect, tabs: CGRect, body: CGRect) {
+    ) -> (surface: CGRect, capsule: CGRect, divider: CGRect, tabs: CGRect, body: CGRect) {
         let inset = windowInset
         let innerWidth = max(0, bounds.width - inset * 2)
         let x = bounds.minX + inset
         let capsuleH = capsuleHeight(for: chrome)
-        // AppKit y grows upward: capsule sits near the top of the panel.
+        // AppKit y grows upward: the search row sits near the top of the panel.
         let capsuleY = bounds.maxY - inset - capsuleH
         let capsule = CGRect(x: x, y: capsuleY, width: innerWidth, height: capsuleH)
 
-        let bodyTop = capsule.minY - bodyGap
+        guard showsBody(chrome) else {
+            return (capsule, capsule, .zero, .zero, .zero)
+        }
+
+        let surface = CGRect(
+            x: x,
+            y: bounds.minY + inset,
+            width: innerWidth,
+            height: max(0, bounds.height - inset * 2)
+        )
+        let divider = CGRect(
+            x: x + dividerHorizontalInset,
+            y: capsule.minY - dividerTopGap - dividerHeight,
+            width: max(0, innerWidth - dividerHorizontalInset * 2),
+            height: dividerHeight
+        )
         let bodyBottom = bounds.minY + inset
-        let bodyHeight = showsBody(chrome) ? max(0, bodyTop - bodyBottom) : 0
+        let bodyHeight = max(0, divider.minY - bodyBottom)
         let body = CGRect(x: x, y: bodyBottom, width: innerWidth, height: bodyHeight)
 
-        // Tabs are laid out in body-local coordinates by the panel controller.
         var tabs = CGRect.zero
         if showsTabs(chrome), bodyHeight > bodyPadding * 2 + tabBarHeight {
             tabs = CGRect(
@@ -100,7 +128,7 @@ public enum SpotlightLayout {
                 height: tabBarHeight
             )
         }
-        return (capsule, tabs, body)
+        return (surface, capsule, divider, tabs, body)
     }
 
     public static func bodyContentFrame(bodyBounds: CGRect, chrome: ChromeMode) -> CGRect {
@@ -118,11 +146,9 @@ public enum SpotlightLayout {
         return inner
     }
 
-    /// Frame height for the text field inside the capsule. NSTextField draws text
-    /// from the top of its frame, so match the 17pt system font line height
-    /// (~20.02pt) exactly; the centered frame then puts glyphs on the capsule's
-    /// vertical center.
-    public static let searchFieldLineHeight: CGFloat = 20
+    /// Line height for the 20pt system search font (~23.6pt); matching it keeps
+    /// glyphs vertically centered in the 56pt search row.
+    public static let searchFieldLineHeight: CGFloat = 24
 
     public static func searchFieldFrames(in capsuleBounds: CGRect) -> (icon: CGRect, field: CGRect) {
         let pad = capsuleHorizontalPadding
@@ -141,9 +167,11 @@ public enum SpotlightLayout {
         return (icon, field)
     }
 
-    /// Pure layout for panel panes (capsule / tabs / body / scroll content).
+    /// Pure layout for panel panes.
     public struct PaneLayout: Equatable, Sendable {
+        public var surface: CGRect
         public var capsule: CGRect
+        public var divider: CGRect
         public var tabs: CGRect
         public var body: CGRect
         public var content: CGRect
@@ -151,14 +179,18 @@ public enum SpotlightLayout {
         public var searchField: CGRect
 
         public init(
+            surface: CGRect,
             capsule: CGRect,
+            divider: CGRect,
             tabs: CGRect,
             body: CGRect,
             content: CGRect,
             searchIcon: CGRect,
             searchField: CGRect
         ) {
+            self.surface = surface
             self.capsule = capsule
+            self.divider = divider
             self.tabs = tabs
             self.body = body
             self.content = content
@@ -175,7 +207,9 @@ public enum SpotlightLayout {
             chrome: chrome
         )
         return PaneLayout(
+            surface: frames.surface,
             capsule: frames.capsule,
+            divider: frames.divider,
             tabs: frames.tabs,
             body: frames.body,
             content: content,

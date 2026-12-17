@@ -7,7 +7,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private let panel = SpotlightPanel()
     private let searchField = SearchField()
     private let tabBar = TabBarView()
-    private let bodySurface = SpotlightSurfaceView()
+    private let chromeSurface = SpotlightSurfaceView()
+    private let divider = NSView()
+    private let bodyView = NSView()
     private let results = ResultsTableView()
     private let createTab = CreateTabView()
     private let historyTab = HistoryTabView()
@@ -24,6 +26,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var dismissingWithoutRestore = false
     private var opacityPercent: UInt8 = 93
     private var solidFallback = false
+    private var lastRenderedChrome: SpotlightLayout.ChromeMode?
+    private var lastRenderedTab: SpotlightTab?
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -144,7 +148,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.appearance = SpotlightChrome.appearance(for: theme)
         searchField.refreshColors()
         tabBar.refreshStyle()
-        bodySurface.applyAppearance()
+        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
         render()
     }
 
@@ -250,28 +254,38 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         tabBar.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = true
         tabBar.translatesAutoresizingMaskIntoConstraints = true
-        bodySurface.translatesAutoresizingMaskIntoConstraints = true
+        chromeSurface.translatesAutoresizingMaskIntoConstraints = true
+        divider.translatesAutoresizingMaskIntoConstraints = true
+        bodyView.translatesAutoresizingMaskIntoConstraints = true
         results.translatesAutoresizingMaskIntoConstraints = true
         createTab.translatesAutoresizingMaskIntoConstraints = true
         historyTab.translatesAutoresizingMaskIntoConstraints = true
         searchField.autoresizingMask = []
         tabBar.autoresizingMask = []
-        bodySurface.autoresizingMask = []
+        chromeSurface.autoresizingMask = []
+        divider.autoresizingMask = []
+        bodyView.autoresizingMask = []
         results.autoresizingMask = []
         createTab.autoresizingMask = []
         historyTab.autoresizingMask = []
+        bodyView.wantsLayer = true
+        bodyView.layer?.backgroundColor = NSColor.clear.cgColor
+        divider.wantsLayer = true
+        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
         toast.translatesAutoresizingMaskIntoConstraints = false
         loadingIndicator.style = .spinning
         loadingIndicator.controlSize = .small
         loadingIndicator.isDisplayedWhenStopped = false
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
 
+        root.addSubview(chromeSurface)
         root.addSubview(searchField)
-        root.addSubview(bodySurface)
-        bodySurface.addSubview(tabBar)
-        bodySurface.addSubview(results)
-        bodySurface.addSubview(createTab)
-        bodySurface.addSubview(historyTab)
+        root.addSubview(divider)
+        root.addSubview(bodyView)
+        bodyView.addSubview(tabBar)
+        bodyView.addSubview(results)
+        bodyView.addSubview(createTab)
+        bodyView.addSubview(historyTab)
         root.addSubview(toast)
         root.addSubview(loadingIndicator)
 
@@ -370,23 +384,24 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
 
         let showBody = SpotlightLayout.showsBody(chrome)
-        bodySurface.isHidden = !showBody
+        bodyView.isHidden = !showBody
+        divider.isHidden = !showBody
         results.isHidden = !showBody || viewModel.tab != .tools
         createTab.isHidden = !showBody || viewModel.tab != .create
         historyTab.isHidden = !showBody || viewModel.tab != .history
         searchField.isHidden = false
 
-        searchField.applyChrome(
-            opacityPercent: opacityPercent,
-            solid: solidFallback,
-            compact: false
-        )
-        bodySurface.configure(
-            cornerRadius: SpotlightLayout.bodyCornerRadius,
+        let corner = chrome == .collapsed
+            ? SpotlightLayout.capsuleCornerRadius
+            : SpotlightLayout.expandedCornerRadius
+        chromeSurface.configure(
+            cornerRadius: corner,
             opacityPercent: opacityPercent,
             solid: solidFallback
         )
+        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
         tabBar.refreshStyle()
+        animateBodyTransitionIfNeeded(chrome: chrome, showBody: showBody)
 
         if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading {
             loadingIndicator.startAnimation(nil)
@@ -446,13 +461,41 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private func layoutPanes() {
         let chrome = currentChrome()
         let layout = SpotlightLayout.paneLayout(bounds: panel.rootView.bounds, chrome: chrome)
+        chromeSurface.frame = layout.surface
         searchField.frame = layout.capsule
-        bodySurface.frame = layout.body
-        // Tabs are already in body-local coordinates.
+        divider.frame = layout.divider
+        bodyView.frame = layout.body
+        // Tabs and content are already in body-local coordinates.
         tabBar.frame = layout.tabs
         results.frame = layout.content
         createTab.frame = layout.content
         historyTab.frame = layout.content
+    }
+
+    /// Fade the body content in when the panel expands or the active tab changes.
+    private func animateBodyTransitionIfNeeded(chrome: SpotlightLayout.ChromeMode, showBody: Bool) {
+        let previousChrome = lastRenderedChrome
+        let previousTab = lastRenderedTab
+        lastRenderedChrome = chrome
+        lastRenderedTab = viewModel.tab
+        guard showBody else {
+            bodyView.alphaValue = 1
+            return
+        }
+        let changed = previousChrome != nil
+            && (previousChrome != chrome || previousTab != viewModel.tab)
+        guard changed, panel.isVisible, !SpotlightChrome.reduceMotion() else {
+            bodyView.alphaValue = 1
+            return
+        }
+        bodyView.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            bodyView.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            self?.bodyView.alphaValue = 1
+        }
     }
 
     private func focusActiveTab() {

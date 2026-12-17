@@ -1,10 +1,13 @@
 import AppKit
+import QuartzCore
 import QuickbarKit
 
 final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private let scroll = NSScrollView()
     private let table = NSTableView()
     private var rows: [DisplayRow] = []
+    private var suppressSelectionNotify = false
+    private var lastNotifiedIndex = -1
     var onActivate: ((DisplayRow) -> Void)?
     var onToggleGroup: ((String) -> Void)?
     var onToggleTool: ((String) -> Void)?
@@ -30,6 +33,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
@@ -45,6 +51,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         table.style = .plain
         table.delegate = self
         table.dataSource = self
+        table.gridStyleMask = []
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
         col.width = 640
         table.addTableColumn(col)
@@ -62,14 +69,40 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func setRows(_ rows: [DisplayRow], selectedSelectableIndex: Int) {
-        self.rows = rows
-        table.reloadData()
         let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
-        guard !selectable.isEmpty else { return }
-        let idx = min(max(0, selectedSelectableIndex), selectable.count - 1)
-        let row = selectable[idx]
-        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        table.scrollRowToVisible(row)
+        let targetRow: Int? = {
+            guard !selectable.isEmpty else { return nil }
+            let idx = min(max(0, selectedSelectableIndex), selectable.count - 1)
+            return selectable[idx]
+        }()
+
+        let rowsChanged = rows != self.rows
+        if rowsChanged {
+            self.rows = rows
+            suppressSelectionNotify = true
+            table.reloadData()
+            suppressSelectionNotify = false
+        }
+
+        guard let targetRow else {
+            if table.selectedRow != -1 {
+                suppressSelectionNotify = true
+                table.deselectAll(nil)
+                suppressSelectionNotify = false
+            }
+            return
+        }
+
+        // Only move the selection when it actually changes; this avoids
+        // rebuilding row views / flashing the highlight on every arrow key.
+        if table.selectedRow != targetRow || table.selectedRowIndexes.count != 1 {
+            suppressSelectionNotify = true
+            table.selectRowIndexes(IndexSet(integer: targetRow), byExtendingSelection: false)
+            suppressSelectionNotify = false
+            table.scrollRowToVisible(targetRow)
+        } else if rowsChanged {
+            table.scrollRowToVisible(targetRow)
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -106,15 +139,14 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !suppressSelectionNotify else { return }
         let row = table.selectedRow
         guard row >= 0 else { return }
         let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
-        if let idx = selectable.firstIndex(of: row) {
-            onSelectionChange?(idx)
-        }
-        table.enumerateAvailableRowViews { rowView, _ in
-            rowView.needsDisplay = true
-        }
+        guard let idx = selectable.firstIndex(of: row) else { return }
+        guard idx != lastNotifiedIndex else { return }
+        lastNotifiedIndex = idx
+        onSelectionChange?(idx)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -151,17 +183,16 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         _ = count
         let wrap = NSView()
         let chevron = NSImageView()
-        let symbol = collapsed ? "chevron.right" : "chevron.down"
         chevron.image = NSImage(
-            systemSymbolName: symbol,
+            systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
             accessibilityDescription: collapsed ? "展开" : "折叠"
         )
         chevron.contentTintColor = SpotlightTokens.muted
-        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         chevron.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: name)
-        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         label.textColor = SpotlightTokens.muted
         label.translatesAutoresizingMaskIntoConstraints = false
 
@@ -170,8 +201,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         NSLayoutConstraint.activate([
             chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
             chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 10),
-            chevron.heightAnchor.constraint(equalToConstant: 10),
+            chevron.widthAnchor.constraint(equalToConstant: 11),
+            chevron.heightAnchor.constraint(equalToConstant: 11),
             label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -12),
@@ -187,7 +218,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             accessibilityDescription: expanded ? "折叠" : "展开"
         )
         chevron.contentTintColor = SpotlightTokens.muted
-        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
         chevron.translatesAutoresizingMaskIntoConstraints = false
 
         let icon = makeIconTile(
@@ -196,19 +227,20 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 iconGlyph: tool.iconGlyph,
                 fallbackIcon: tool.icon
             ),
-            fallbackSymbol: "wrench.and.screwdriver.fill"
+            fallbackSymbol: "wrench.and.screwdriver.fill",
+            size: 28
         )
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: tool.name)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        title.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         title.textColor = SpotlightTokens.text
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let status = NSTextField(labelWithString: ActionSearch.shortStatus(of: tool))
-        status.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        status.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         status.textColor = SpotlightTokens.muted
         status.translatesAutoresizingMaskIntoConstraints = false
 
@@ -224,18 +256,18 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         wrap.addSubview(dot)
         wrap.addSubview(status)
         NSLayoutConstraint.activate([
-            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 10),
+            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
             chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 10),
-            chevron.heightAnchor.constraint(equalToConstant: 10),
+            chevron.widthAnchor.constraint(equalToConstant: 11),
+            chevron.heightAnchor.constraint(equalToConstant: 11),
             icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 8),
             icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 24),
-            icon.heightAnchor.constraint(equalToConstant: 24),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            icon.widthAnchor.constraint(equalToConstant: 28),
+            icon.heightAnchor.constraint(equalToConstant: 28),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
             title.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
-            status.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+            status.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
             status.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             dot.trailingAnchor.constraint(equalTo: status.leadingAnchor, constant: -6),
             dot.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
@@ -255,12 +287,13 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 iconGlyph: match.iconGlyph,
                 fallbackIcon: nil
             ),
-            fallbackSymbol: match.kind == .aiCreate ? "sparkles" : "bolt.fill"
+            fallbackSymbol: match.kind == .aiCreate ? "sparkles" : "bolt.fill",
+            size: 32
         )
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: match.label)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        title.font = NSFont.systemFont(ofSize: 15, weight: .medium)
         title.textColor = SpotlightTokens.text
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -268,14 +301,14 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let subParts = [match.toolName, match.reason].compactMap { $0 }.filter { !$0.isEmpty }
         let sub = NSTextField(labelWithString: subParts.joined(separator: " · "))
-        sub.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        sub.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         sub.textColor = SpotlightTokens.muted
         sub.lineBreakMode = .byTruncatingTail
         sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sub.translatesAutoresizingMaskIntoConstraints = false
 
         let badgeLabel = NSTextField(labelWithString: badge.label)
-        badgeLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        badgeLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         badgeLabel.textColor = SpotlightTokens.badgeColor(badge)
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -293,12 +326,12 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
             icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 24),
-            icon.heightAnchor.constraint(equalToConstant: 24),
-            textStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            icon.widthAnchor.constraint(equalToConstant: 32),
+            icon.heightAnchor.constraint(equalToConstant: 32),
+            textStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
             textStack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            textStack.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -10),
-            badgeLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -14),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -10),
+            badgeLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
             badgeLabel.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
         ])
         return wrap
@@ -314,12 +347,12 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         let symbol = NSImageView()
         symbol.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        symbol.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.7)
-        symbol.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        symbol.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.65)
+        symbol.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 24, weight: .regular)
         symbol.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: message.isEmpty ? "无匹配动作" : message)
-        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        label.font = NSFont.systemFont(ofSize: 14, weight: .regular)
         label.textColor = SpotlightTokens.muted
         label.alignment = .center
 
@@ -334,8 +367,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         wrap.addSubview(stack)
         NSLayoutConstraint.activate([
-            symbol.widthAnchor.constraint(equalToConstant: 28),
-            symbol.heightAnchor.constraint(equalToConstant: 28),
+            symbol.widthAnchor.constraint(equalToConstant: 30),
+            symbol.heightAnchor.constraint(equalToConstant: 30),
             stack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: 12),
@@ -346,16 +379,17 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Icons
 
-    private func makeIconTile(presentation: IconPresentation, fallbackSymbol: String) -> NSView {
+    private func makeIconTile(presentation: IconPresentation, fallbackSymbol: String, size: CGFloat) -> NSView {
         let tile = NSView()
         tile.wantsLayer = true
-        tile.layer?.cornerRadius = 6
+        tile.layer?.cornerRadius = size >= 32 ? 8 : 7
         tile.layer?.backgroundColor = SpotlightTokens.iconTileFill.cgColor
+        tile.layer?.masksToBounds = true
 
         switch presentation {
         case .glyph(let g):
             let label = NSTextField(labelWithString: g)
-            label.font = NSFont.systemFont(ofSize: 13)
+            label.font = NSFont.systemFont(ofSize: size * 0.55)
             label.alignment = .center
             label.isEditable = false
             label.isBordered = false
@@ -370,7 +404,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let imageView = NSImageView()
             imageView.imageScaling = .scaleProportionallyUpOrDown
             imageView.wantsLayer = true
-            imageView.layer?.cornerRadius = 5
+            imageView.layer?.cornerRadius = 6
             imageView.layer?.masksToBounds = true
             imageView.translatesAutoresizingMaskIntoConstraints = false
             tile.addSubview(imageView)
@@ -393,9 +427,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let imageView = NSImageView()
             imageView.image = NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: nil)
             imageView.contentTintColor = .white
-            imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size * 0.45, weight: .semibold)
             imageView.translatesAutoresizingMaskIntoConstraints = false
-            tile.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.72).cgColor
+            tile.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.78).cgColor
             tile.addSubview(imageView)
             NSLayoutConstraint.activate([
                 imageView.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
@@ -473,13 +507,13 @@ private final class SpotlightTableRowView: NSTableRowView {
     }
 
     private func drawSelectedChrome() {
-        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 8, yRadius: 8)
+        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 12, yRadius: 12)
         SpotlightTokens.rowSelected.setFill()
         path.fill()
     }
 
     private func drawHoverChrome() {
-        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 8, yRadius: 8)
+        let path = NSBezierPath(roundedRect: selectionRect(), xRadius: 12, yRadius: 12)
         SpotlightTokens.rowHover.setFill()
         path.fill()
     }
@@ -495,12 +529,12 @@ private final class EmptyCreateButton: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.14).cgColor
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.16).cgColor
 
         icon.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         icon.contentTintColor = SpotlightTokens.accent
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         label.font = NSFont.systemFont(ofSize: 13, weight: .medium)
@@ -510,14 +544,14 @@ private final class EmptyCreateButton: NSView {
         addSubview(icon)
         addSubview(label)
         NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 34),
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 14),
             icon.heightAnchor.constraint(equalToConstant: 14),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
@@ -527,9 +561,5 @@ private final class EmptyCreateButton: NSView {
 
     override func mouseDown(with event: NSEvent) {
         onClick?()
-    }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
     }
 }
