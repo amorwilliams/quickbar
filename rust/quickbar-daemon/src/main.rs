@@ -4,11 +4,29 @@ use quickbar_core::core::{
     seed_from_paths, watcher, Daemon, ToolsPaths,
 };
 use quickbar_core::plugins;
+use std::os::unix::io::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 static SIGNALED: AtomicBool = AtomicBool::new(false);
+
+fn acquire_instance_lock() -> Result<std::fs::File, String> {
+    let dir = quickbar_core::core::resolve_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create data dir {}: {e}", dir.display()))?;
+    let path = dir.join("daemon.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        return Err(format!("another daemon holds {}", path.display()));
+    }
+    Ok(file)
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -25,6 +43,16 @@ fn main() {
         std::process::id(),
         std::os::unix::process::parent_id()
     );
+
+    // Hold an exclusive lock for the daemon lifetime so concurrent launches
+    // can never replace the socket and leave orphaned daemons behind.
+    let _instance_lock = match acquire_instance_lock() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("quickbar-daemon: {e}; exiting");
+            return;
+        }
+    };
 
     if let Some(info) = daemon_reachable(400) {
         eprintln!(

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.2
+
+2026-12-18
+
+- **执行动作后焦点**：从 Spotlight 回车执行动作（如打开活动监视器）时面板直接收起且不恢复之前的 app，目标 app 保持前台焦点。
+- **daemon 单实例**：daemon 启动加 `daemon.lock` 排他锁，Swift `DaemonController` 启动前重试 ping、清理无响应旧 daemon 进程并避免并发重复拉起，杜绝多 daemon/孤儿进程堆积。
+
 ## 0.6.1
 
 2026-12-18

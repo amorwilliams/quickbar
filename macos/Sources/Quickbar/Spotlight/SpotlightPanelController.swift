@@ -39,6 +39,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         viewModel.onChange = { [weak self] in
             self?.render()
         }
+        viewModel.onActionWillRun = { [weak self] in
+            // Dismiss without re-activating the previously frontmost app so a
+            // launched app (e.g. Activity Monitor) keeps focus.
+            self?.dismiss(restorePreviousApp: false)
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleResignKey(_:)),

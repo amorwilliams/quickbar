@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum DaemonStatus: Equatable, Sendable {
@@ -38,6 +39,8 @@ public final class DaemonController: @unchecked Sendable {
     private var statusHandlers: [(DaemonStatus) -> Void] = []
     private var ipc: IPCClient
     private var stopping = false
+    private var starting = false
+    private let startLock = NSLock()
 
     public var client: IPCClient { ipc }
 
@@ -58,14 +61,40 @@ public final class DaemonController: @unchecked Sendable {
     }
 
     public func startIfNeeded() async throws {
+        startLock.lock()
+        if starting {
+            startLock.unlock()
+            return
+        }
+        starting = true
+        startLock.unlock()
+        defer {
+            startLock.lock()
+            starting = false
+            startLock.unlock()
+        }
         stopping = false
         publish(.starting)
-        if await pingOK(timeout: 0.4) {
+        if await pingWithRetry() {
             launchedByUs = false
             publish(.running(pid: readRuntimePid()))
             startMonitor()
             return
         }
+
+        // A recorded-but-unresponsive daemon from an older launch would stay
+        // orphaned forever once the socket is replaced; terminate it first.
+        if let pid = readRuntimePid(), pid > 0, pid != getpid(), isProcessAlive(pid) {
+            _ = Darwin.kill(pid, SIGTERM)
+            let deadline = Date().addingTimeInterval(0.8)
+            while Date() < deadline && isProcessAlive(pid) {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if isProcessAlive(pid) {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+        stopOwnedProcess()
 
         let path = try resolveDaemonPath()
         try launch(path: path)
@@ -162,9 +191,13 @@ public final class DaemonController: @unchecked Sendable {
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-        proc.terminationHandler = { [weak self] _ in
-            guard let self else { return }
-            if self.stopping { return }
+        proc.terminationHandler = { [weak self, weak proc] _ in
+            guard let self, let proc else { return }
+            guard self.stopping == false else { return }
+            self.lock.lock()
+            let isCurrent = self.process === proc
+            self.lock.unlock()
+            guard isCurrent else { return }
             self.publish(.reconnecting)
             Task {
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -183,6 +216,37 @@ public final class DaemonController: @unchecked Sendable {
             return true
         } catch {
             return false
+        }
+    }
+
+    private func pingWithRetry(attempts: Int = 3) async -> Bool {
+        for attempt in 0..<attempts {
+            if await pingOK(timeout: 0.45) { return true }
+            if attempt < attempts - 1 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+        return false
+    }
+
+    private func isProcessAlive(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        return Darwin.kill(pid, 0) == 0
+    }
+
+    private func stopOwnedProcess() {
+        lock.lock()
+        let old = process
+        process = nil
+        lock.unlock()
+        guard let old, old.isRunning else { return }
+        old.terminate()
+        let deadline = Date().addingTimeInterval(0.5)
+        while old.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if old.isRunning {
+            Darwin.kill(old.processIdentifier, SIGKILL)
         }
     }
 
@@ -211,7 +275,7 @@ public final class DaemonController: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self, !self.stopping else { return }
             Task {
-                if await self.pingOK(timeout: 0.4) {
+                if await self.pingWithRetry() {
                     self.publish(.running(pid: self.readRuntimePid()))
                 } else if !self.stopping {
                     self.publish(.reconnecting)

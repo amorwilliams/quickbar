@@ -65,6 +65,9 @@ final class SpotlightViewModel {
     }
 
     var onChange: (() -> Void)?
+    /// Called right before an action is sent to the daemon so the panel can
+    /// dismiss without restoring the previous app (the action may open one).
+    var onActionWillRun: (() -> Void)?
 
     private var searchTask: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
@@ -531,6 +534,7 @@ final class SpotlightViewModel {
             guard ok else { return }
             confirmed = true
         }
+        onActionWillRun?()
         isRunning = true
         notify()
         defer {
@@ -561,6 +565,7 @@ final class SpotlightViewModel {
         } catch let IPCError.remote(msg, _) where msg.lowercased().contains("confirm") {
             let ok = confirmHandler(msg)
             guard ok else { return }
+            onActionWillRun?()
             do {
                 let result = try await client.run(
                     tool: match.toolId,
@@ -902,6 +907,7 @@ final class SpotlightViewModel {
         } else {
             guard confirmHandler("重新执行 \(label)？") else { return }
         }
+        onActionWillRun?()
         isRunning = true
         notify()
         defer { isRunning = false; notify() }
