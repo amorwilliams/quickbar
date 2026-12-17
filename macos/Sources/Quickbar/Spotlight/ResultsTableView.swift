@@ -24,12 +24,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
         let kind: Kind
 
-        var isSelectable: Bool {
-            switch kind {
-            case .action, .tool, .empty: return true
-            case .group: return false
-            }
-        }
+        var isSelectable: Bool { true }
     }
 
     override init(frame frameRect: NSRect) {

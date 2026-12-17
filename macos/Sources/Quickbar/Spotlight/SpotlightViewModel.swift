@@ -421,16 +421,10 @@ final class SpotlightViewModel {
         }
     }
 
-    /// Rows that arrow keys can land on in the full tool list: tool headers
-    /// (so selection can cross group boundaries) plus their action rows.
-    /// Group headers stay click-only and are skipped by keyboard navigation.
+    /// Every row in the full tool list is keyboard-selectable, including group
+    /// headers so they can be expanded / collapsed with Return.
     func navigableToolDisplayRows() -> [SpotlightRowKind] {
-        toolDisplayRows().filter { row in
-            switch row {
-            case .toolHeader, .action, .empty: return true
-            case .groupHeader, .history, .historyHit: return false
-            }
-        }
+        toolDisplayRows()
     }
 
     func toolSelectionCount() -> Int {
@@ -557,6 +551,8 @@ final class SpotlightViewModel {
                     await run(match: match, confirmHandler: confirmHandler)
                 case .toolHeader(let tool, _):
                     toggleToolExpand(tool.id)
+                case .groupHeader(let name, _, _):
+                    toggleGroup(name)
                 default:
                     break
                 }
