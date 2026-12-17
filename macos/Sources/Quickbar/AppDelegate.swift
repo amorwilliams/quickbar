@@ -44,10 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         statusItem = StatusItemController(
-            onToggle: { [weak self] in self?.spotlight.toggle() },
+            onOpen: { [weak self] in self?.spotlight.toggle() },
             onSettings: { [weak self] in self?.openSettings() },
-            onWizard: { [weak self] in self?.openWizard() },
-            onReload: { [weak self] in Task { try? await self?.viewModel.reloadTools() } },
+            onCheckUpdates: { [weak self] in self?.checkForUpdates() },
+            onFullQuit: { [weak self] in self?.fullQuit() },
             onQuit: { [weak self] in self?.quit() }
         )
         hotKeys = HotKeyManager()
@@ -86,13 +86,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         events?.stop()
         hotKeys?.unregisterAll()
-        Task {
-            await daemon?.stop()
-        }
+        // Plain 退出 leaves the daemon alive (CLI/agents keep working);
+        // 完全退出… stops it explicitly before termination.
+    }
+
+    @objc func openQuickbarMenu(_ sender: Any?) {
+        spotlight.toggle()
     }
 
     @objc func openSettingsMenu(_ sender: Any?) {
         openSettings()
+    }
+
+    @objc func checkUpdatesMenu(_ sender: Any?) {
+        checkForUpdates()
+    }
+
+    @objc func fullQuitMenu(_ sender: Any?) {
+        fullQuit()
+    }
+
+    @objc func quitMenu(_ sender: Any?) {
+        quit()
+    }
+
+    private func currentVersion() -> String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.5.0"
+    }
+
+    private static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
+        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
+        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va != vb { return va < vb ? .orderedAscending : .orderedDescending }
+        }
+        return .orderedSame
+    }
+
+    private func checkForUpdates() {
+        let current = currentVersion()
+        let url = URL(string: "https://github.com/amorwilliams/quickbar/releases/latest/download/latest.json")!
+        let task = URLSession.shared.dataTask(with: url) { data, _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    let alert = NSAlert()
+                    alert.messageText = "检查更新失败"
+                    alert.informativeText = error.localizedDescription
+                    alert.runModal()
+                    return
+                }
+                guard let data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let latest = obj["version"] as? String
+                else {
+                    let alert = NSAlert()
+                    alert.messageText = "检查更新失败"
+                    alert.informativeText = "无法解析更新信息"
+                    alert.runModal()
+                    return
+                }
+                let alert = NSAlert()
+                alert.messageText = "检查更新"
+                if Self.compareVersions(latest, current) == .orderedDescending {
+                    alert.informativeText = "发现新版本 v\(latest)（当前 v\(current)）。"
+                    alert.addButton(withTitle: "打开下载页")
+                    alert.addButton(withTitle: "稍后")
+                    if alert.runModal() == .alertFirstButtonReturn,
+                       let page = URL(string: "https://github.com/amorwilliams/quickbar/releases/latest") {
+                        NSWorkspace.shared.open(page)
+                    }
+                } else {
+                    alert.informativeText = "当前已是最新版本 v\(current)。"
+                    alert.runModal()
+                }
+            }
+        }
+        task.resume()
     }
 
     private func openSettings() {
@@ -151,20 +223,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
-        appMenu.addItem(withTitle: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
-        appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "退出 Quickbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for title in StatusItemController.menuTitles {
+            guard let title else {
+                appMenu.addItem(NSMenuItem.separator())
+                continue
+            }
+            let item: NSMenuItem
+            switch title {
+            case "设置":
+                item = NSMenuItem(title: title, action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
+                item.keyEquivalentModifierMask = [.command]
+            case "检查更新…":
+                item = NSMenuItem(title: title, action: #selector(checkUpdatesMenu(_:)), keyEquivalent: "")
+            case "完全退出…":
+                item = NSMenuItem(title: title, action: #selector(fullQuitMenu(_:)), keyEquivalent: "")
+            case "退出":
+                item = NSMenuItem(title: title, action: #selector(quitMenu(_:)), keyEquivalent: "q")
+            case "打开 Quickbar":
+                item = NSMenuItem(title: title, action: #selector(openQuickbarMenu(_:)), keyEquivalent: "")
+            default:
+                item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            }
+            item.target = self
+            appMenu.addItem(item)
+        }
         return menu
     }
 
+    /// Plain 退出: leave the daemon running for CLI/other agents.
     private func quit() {
         events?.stop()
         hotKeys?.unregisterAll()
-        Task {
-            await daemon.stop()
-            await MainActor.run {
-                NSApp.terminate(nil)
-            }
+        NSApp.terminate(nil)
+    }
+
+    /// 完全退出…: confirm, stop daemon, then terminate.
+    private func fullQuit() {
+        let alert = NSAlert()
+        alert.messageText = "完全退出 Quickbar？"
+        alert.informativeText = "将退出 Quickbar 并停止后台 daemon（本地 Splash 服务不会自动停止）。"
+        alert.addButton(withTitle: "完全退出")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        events?.stop()
+        hotKeys?.unregisterAll()
+        Task { @MainActor in
+            await daemon?.stop()
+            NSApp.terminate(nil)
         }
     }
 }
