@@ -3,16 +3,25 @@ import QuickbarKit
 
 @MainActor
 final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    private let searchBox = NSView()
+    private let searchBox = CardView(cornerRadius: 10)
+    private let searchIcon = NSImageView()
     private let searchField = NSTextField()
-    private let refreshButton = NSButton(title: "↻", target: nil, action: nil)
+    private let clearButton = NSButton()
+    private let refreshButton = NSButton()
     private let metaLabel = NSTextField(labelWithString: "")
+    private let loadingIndicator = NSProgressIndicator()
     private let scroll = NSScrollView()
     private let overlayScroller = OverlayScrollerView()
-    private let table = NSTableView()
+    private let table = SpotlightTableView()
+    private let emptyView = NSStackView()
+    private let emptyIcon = NSImageView()
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptySubtitle = NSTextField(labelWithString: "")
+
     private var items: [HistoryListItem] = []
     private var selectedIndex = 0
     private var suppressSelectionNotify = false
+    private var lastQuery = ""
 
     var onQueryChange: ((String) -> Void)?
     var onRefresh: (() -> Void)?
@@ -21,6 +30,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
         setup()
     }
 
@@ -37,107 +47,231 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         error: String?,
         loading: Bool
     ) {
+        lastQuery = query
         if searchField.stringValue != query {
             searchField.stringValue = query
         }
+        clearButton.isHidden = query.isEmpty
+
+        let itemsChanged = items != self.items
         self.items = items
         selectedIndex = selected
-        table.reloadData()
-        if !items.isEmpty {
-            let idx = min(max(0, selected), items.count - 1)
+        if itemsChanged {
             suppressSelectionNotify = true
-            table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-            table.scrollRowToVisible(idx)
+            table.reloadData()
             suppressSelectionNotify = false
+            overlayScroller.refresh()
         }
+        if items.isEmpty {
+            suppressSelectionNotify = true
+            table.deselectAll(nil)
+            suppressSelectionNotify = false
+        } else {
+            let idx = min(max(0, selected), items.count - 1)
+            if table.selectedRow != idx || table.selectedRowIndexes.count != 1 {
+                suppressSelectionNotify = true
+                table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+                suppressSelectionNotify = false
+                table.scrollRowToVisible(idx)
+            } else if itemsChanged {
+                table.scrollRowToVisible(idx)
+            }
+        }
+
+        if loading {
+            loadingIndicator.startAnimation(nil)
+            loadingIndicator.isHidden = false
+        } else {
+            loadingIndicator.stopAnimation(nil)
+            loadingIndicator.isHidden = true
+        }
+
         var meta: [String] = []
-        if loading { meta.append("加载中…") }
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            meta.append("provider: \(provider)")
-            if degraded { meta.append("degraded") }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if loading {
+            meta.append("加载中…")
+        } else if !items.isEmpty {
+            if trimmed.isEmpty {
+                meta.append("\(items.count) 条记录")
+                meta.append("选中后 ↵ 重跑")
+            } else {
+                meta.append("\(items.count) 个匹配")
+                meta.append("语义 · \(provider)")
+                if degraded { meta.append("降级") }
+            }
         }
         if let error, !error.isEmpty { meta.append(error) }
-        if items.isEmpty, !loading {
-            meta.append(query.isEmpty ? "暂无历史" : "无匹配历史")
-        }
         metaLabel.stringValue = meta.joined(separator: " · ")
         metaLabel.textColor = error == nil ? .secondaryLabelColor : .systemRed
+        metaLabel.isHidden = meta.isEmpty
+
+        let showEmpty = items.isEmpty && !loading
+        emptyView.isHidden = !showEmpty
+        scroll.isHidden = showEmpty
+        overlayScroller.isHidden = showEmpty
+        if showEmpty {
+            let searching = !trimmed.isEmpty
+            emptyTitle.stringValue = searching ? "无匹配历史" : "暂无历史记录"
+            emptySubtitle.stringValue = searching ? "换个关键词，或用语义描述试试" : "执行过的工具动作会出现在这里"
+            emptyIcon.image = NSImage(
+                systemSymbolName: searching ? "magnifyingglass" : "clock.arrow.circlepath",
+                accessibilityDescription: nil
+            )
+        }
     }
 
     private func setup() {
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
+
+        searchIcon.image = (NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil))?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+        searchIcon.contentTintColor = .secondaryLabelColor
+        searchIcon.imageScaling = .scaleProportionallyDown
+        searchIcon.translatesAutoresizingMaskIntoConstraints = false
+
         searchField.placeholderString = "搜索历史…"
-        searchField.font = NSFont.systemFont(ofSize: 14)
+        searchField.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         searchField.isBordered = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchBox.wantsLayer = true
-        searchBox.layer?.cornerRadius = 8
-        searchBox.layer?.borderWidth = 1
-        searchBox.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
-        searchBox.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
-        searchBox.translatesAutoresizingMaskIntoConstraints = false
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 
-        refreshButton.bezelStyle = .inline
+        clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "清除搜索")
+        clearButton.isBordered = false
+        clearButton.imagePosition = .imageOnly
+        clearButton.contentTintColor = .tertiaryLabelColor
+        clearButton.target = self
+        clearButton.action = #selector(clearClicked)
+        clearButton.toolTip = "清除搜索"
+        clearButton.isHidden = true
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+
+        refreshButton.image = (NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "刷新"))?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        refreshButton.isBordered = false
+        refreshButton.imagePosition = .imageOnly
+        refreshButton.contentTintColor = .secondaryLabelColor
+        refreshButton.wantsLayer = true
+        refreshButton.layer?.cornerRadius = 10
+        refreshButton.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+        refreshButton.layer?.borderWidth = 1
+        refreshButton.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
         refreshButton.toolTip = "刷新 (⌘R)"
+        refreshButton.translatesAutoresizingMaskIntoConstraints = false
 
-        metaLabel.font = NSFont.systemFont(ofSize: 11)
+        metaLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
         metaLabel.textColor = .secondaryLabelColor
+        metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        loadingIndicator.style = .spinning
+        loadingIndicator.controlSize = .small
+        loadingIndicator.isDisplayedWhenStopped = false
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
         scroll.borderType = .noBorder
-        overlayScroller.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        overlayScroller.translatesAutoresizingMaskIntoConstraints = false
 
         table.headerView = nil
         table.backgroundColor = .clear
-        table.rowHeight = 44
+        table.selectionHighlightStyle = .none
+        table.rowHeight = 56
+        table.intercellSpacing = NSSize(width: 0, height: 0)
+        table.style = .plain
+        table.gridStyleMask = []
         table.delegate = self
         table.dataSource = self
-        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main")))
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
+        col.width = 640
+        table.addTableColumn(col)
+        table.onRowClick = { [weak self] row, clicks in
+            guard let self, row >= 0, row < self.items.count else { return }
+            if clicks >= 2 {
+                self.onSelectionChange?(row)
+                self.onActivate?()
+            }
+        }
         scroll.documentView = table
-
-        addSubview(searchBox)
-        searchBox.addSubview(searchField)
-        addSubview(refreshButton)
-        addSubview(metaLabel)
-        addSubview(scroll)
-        addSubview(overlayScroller)
         overlayScroller.attach(to: scroll)
 
+        emptyIcon.contentTintColor = .tertiaryLabelColor
+        emptyIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
+        emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        emptyTitle.textColor = .secondaryLabelColor
+        emptySubtitle.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        emptySubtitle.textColor = .tertiaryLabelColor
+        emptyView.orientation = .vertical
+        emptyView.alignment = .centerX
+        emptyView.spacing = 6
+        emptyView.translatesAutoresizingMaskIntoConstraints = false
+        emptyView.addArrangedSubview(emptyIcon)
+        emptyView.addArrangedSubview(emptyTitle)
+        emptyView.addArrangedSubview(emptySubtitle)
+        emptyView.isHidden = true
+
+        addSubview(searchBox)
+        searchBox.addSubview(searchIcon)
+        searchBox.addSubview(searchField)
+        searchBox.addSubview(clearButton)
+        addSubview(refreshButton)
+        addSubview(metaLabel)
+        addSubview(loadingIndicator)
+        addSubview(scroll)
+        addSubview(overlayScroller)
+        addSubview(emptyView)
+
         NSLayoutConstraint.activate([
-            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            searchBox.heightAnchor.constraint(equalToConstant: 28),
+            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            searchBox.centerYAnchor.constraint(equalTo: refreshButton.centerYAnchor),
+            searchBox.heightAnchor.constraint(equalToConstant: 34),
             searchBox.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -8),
 
-            searchField.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 8),
-            searchField.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            refreshButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            refreshButton.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            refreshButton.widthAnchor.constraint(equalToConstant: 34),
+            refreshButton.heightAnchor.constraint(equalToConstant: 34),
+
+            searchIcon.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 10),
+            searchIcon.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            searchIcon.widthAnchor.constraint(equalToConstant: 15),
+            searchIcon.heightAnchor.constraint(equalToConstant: 15),
+
+            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 6),
+            searchField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
             searchField.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
 
-            refreshButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            refreshButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            clearButton.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -8),
+            clearButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 16),
+            clearButton.heightAnchor.constraint(equalToConstant: 16),
 
-            metaLabel.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor),
-            metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 4),
-            metaLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            metaLabel.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 4),
+            metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6),
+            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: loadingIndicator.leadingAnchor, constant: -6),
 
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            loadingIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            loadingIndicator.centerYAnchor.constraint(equalTo: metaLabel.centerYAnchor),
+
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
             overlayScroller.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             overlayScroller.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             overlayScroller.topAnchor.constraint(equalTo: scroll.topAnchor),
             overlayScroller.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+
+            emptyView.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            emptyView.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -6),
         ])
     }
 
@@ -147,7 +281,15 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
     @objc private func refreshClicked() { onRefresh?() }
 
+    @objc private func clearClicked() {
+        searchField.stringValue = ""
+        clearButton.isHidden = true
+        onQueryChange?("")
+        window?.makeFirstResponder(searchField)
+    }
+
     func controlTextDidChange(_ obj: Notification) {
+        clearButton.isHidden = searchField.stringValue.isEmpty
         onQueryChange?(searchField.stringValue)
     }
 
@@ -164,69 +306,195 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             onSelectionChange?(selectedIndex - 1)
             return true
         }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !searchField.stringValue.isEmpty {
+                clearClicked()
+                return true
+            }
+        }
         return false
     }
 
+    // MARK: - Table
+
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 56 }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SpotlightTableRowView()
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let item = items[row]
-        let selected = row == table.selectedRow
-        let wrap = NSView()
-        let title: String
-        let sub: String
-        let badge: String
-        switch item {
-        case .audit(let r):
-            title = "\(r.toolId) · \(r.actionId)"
-            sub = r.message ?? r.error ?? r.outcome
-            badge = r.ok ? "ok" : "err"
-        case .hit(let h):
-            title = h.actionLabel ?? h.actionId
-            let occ = h.occurrences > 1 ? " ×\(h.occurrences)" : ""
-            sub = "\(h.toolName ?? h.toolId) · \(h.matchKind)\(occ)"
-            badge = h.matchKind
-        }
-        let titleField = NSTextField(labelWithString: title + (selected ? "  ↵" : ""))
-        titleField.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        titleField.translatesAutoresizingMaskIntoConstraints = false
-        let subField = NSTextField(labelWithString: sub)
-        subField.font = NSFont.systemFont(ofSize: 11)
-        subField.textColor = .secondaryLabelColor
-        subField.translatesAutoresizingMaskIntoConstraints = false
-        let badgeField = NSTextField(labelWithString: badge)
-        badgeField.font = NSFont.systemFont(ofSize: 10)
-        badgeField.textColor = .tertiaryLabelColor
-        badgeField.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(titleField)
-        wrap.addSubview(subField)
-        wrap.addSubview(badgeField)
-        NSLayoutConstraint.activate([
-            titleField.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 10),
-            titleField.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 4),
-            titleField.trailingAnchor.constraint(equalTo: badgeField.leadingAnchor, constant: -8),
-            subField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
-            subField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 2),
-            subField.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -10),
-            badgeField.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -10),
-            badgeField.centerYAnchor.constraint(equalTo: titleField.centerYAnchor),
-        ])
-        return wrap
+        HistoryCellView(model: rowModel(items[row]))
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !suppressSelectionNotify else { return }
-        onSelectionChange?(table.selectedRow)
+        let row = table.selectedRow
+        guard row >= 0 else { return }
+        selectedIndex = row
+        onSelectionChange?(row)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let loc = table.convert(event.locationInWindow, from: nil)
-        let row = table.row(at: loc)
-        if row >= 0, event.clickCount >= 2 {
-            onSelectionChange?(row)
-            onActivate?()
-        } else {
-            super.mouseDown(with: event)
+    struct RowModel {
+        var symbol: String
+        var tileColor: NSColor
+        var title: String
+        var subtitle: String
+        var badge: String
+        var badgeColor: NSColor
+        var time: String
+    }
+
+    private func rowModel(_ item: HistoryListItem) -> RowModel {
+        switch item {
+        case .audit(let r):
+            let failed = !r.ok
+            var sub = r.message ?? r.error ?? r.outcome
+            if sub.isEmpty { sub = r.outcome }
+            if r.durationMs > 0 { sub += " · \(r.durationMs)ms" }
+            return RowModel(
+                symbol: failed ? "xmark" : "checkmark",
+                tileColor: failed ? .systemRed : .systemGreen,
+                title: "\(r.toolId) · \(r.actionId)",
+                subtitle: sub,
+                badge: failed ? "失败" : "成功",
+                badgeColor: failed ? .systemRed : .systemGreen,
+                time: Self.relativeTime(r.tsStart)
+            )
+        case .hit(let h):
+            var sub = h.toolName ?? h.toolId
+            if h.occurrences > 1 { sub += " ×\(h.occurrences)" }
+            if let msg = h.message, !msg.isEmpty { sub += " · \(msg)" }
+            let isSemantic = h.matchKind == "semantic"
+            return RowModel(
+                symbol: isSemantic ? "sparkles" : "magnifyingglass",
+                tileColor: isSemantic ? .systemPurple : .systemCyan,
+                title: h.actionLabel ?? h.actionId,
+                subtitle: sub,
+                badge: isSemantic ? "语义" : (h.matchKind == "keyword" ? "关键词" : h.matchKind),
+                badgeColor: isSemantic ? .systemPurple : .systemCyan,
+                time: Self.relativeTime(h.tsStart)
+            )
         }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
+    private static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static func relativeTime(_ ts: UInt64) -> String {
+        guard ts > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(ts))
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "今天 \(clockFormatter.string(from: date))" }
+        if cal.isDateInYesterday(date) { return "昨天 \(clockFormatter.string(from: date))" }
+        return timeFormatter.string(from: date)
+    }
+}
+
+// MARK: - Row view
+
+private final class HistoryCellView: NSView {
+    init(model: HistoryTabView.RowModel) {
+        super.init(frame: .zero)
+        let tile = HistoryIconTile(symbol: model.symbol, color: model.tileColor)
+        tile.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = NSTextField(labelWithString: model.title)
+        title.font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        title.textColor = .labelColor
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let sub = NSTextField(labelWithString: model.subtitle)
+        sub.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        sub.textColor = .secondaryLabelColor
+        sub.lineBreakMode = .byTruncatingTail
+        sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sub.translatesAutoresizingMaskIntoConstraints = false
+
+        let textStack = NSStackView(views: [title, sub])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let badge = NSTextField(labelWithString: model.badge)
+        badge.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        badge.textColor = model.badgeColor
+        badge.alignment = .right
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badge.translatesAutoresizingMaskIntoConstraints = false
+
+        let time = NSTextField(labelWithString: model.time)
+        time.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        time.textColor = .tertiaryLabelColor
+        time.alignment = .right
+        time.translatesAutoresizingMaskIntoConstraints = false
+
+        let trailing = NSStackView(views: [badge, time])
+        trailing.orientation = .vertical
+        trailing.alignment = .trailing
+        trailing.spacing = 2
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(tile)
+        addSubview(textStack)
+        addSubview(trailing)
+        NSLayoutConstraint.activate([
+            tile.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            tile.centerYAnchor.constraint(equalTo: centerYAnchor),
+            tile.widthAnchor.constraint(equalToConstant: 28),
+            tile.heightAnchor.constraint(equalToConstant: 28),
+            textStack.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 12),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -12),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class HistoryIconTile: NSView {
+    init(symbol: String, color: NSColor) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.backgroundColor = color.withAlphaComponent(0.22).cgColor
+        let image = NSImageView()
+        image.image = (NSImage(systemSymbolName: symbol, accessibilityDescription: nil))?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        image.contentTintColor = color
+        image.imageScaling = .scaleProportionallyDown
+        image.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(image)
+        NSLayoutConstraint.activate([
+            image.centerXAnchor.constraint(equalTo: centerXAnchor),
+            image.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }

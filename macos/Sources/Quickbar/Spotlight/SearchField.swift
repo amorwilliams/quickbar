@@ -35,10 +35,10 @@ final class SearchField: NSView, NSTextFieldDelegate {
         super.init(frame: frameRect)
         wantsLayer = true
 
-        let symbol = NSImage(
+        let symbol = (NSImage(
             systemSymbolName: "magnifyingglass",
             accessibilityDescription: "Search"
-        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 24, weight: .regular))
+        ))?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 24, weight: .regular))
         iconView.image = symbol
         iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
         iconView.imageScaling = .scaleProportionallyDown

@@ -56,7 +56,7 @@ public struct SpotlightKeyboard {
 public enum SpotlightHeight {
     public static let searchChrome: CGFloat = SpotlightGeometry.collapsedHeight
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
-    public static let createInputChrome: CGFloat = 260
+    public static let createInputChrome: CGFloat = 320
     public static let historyChrome: CGFloat = 110
     /// Action result row (title + subtitle), macOS Spotlight proportions.
     public static let rowHeight: CGFloat = 60
@@ -119,13 +119,15 @@ public enum SpotlightHeight {
     public static func historyHeight(rowCount: Int, visibleHeight: CGFloat) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
-        return ContentFitHeight.listHeight(
+        let raw = ContentFitHeight.listHeight(
             rowCount: rowCount,
-            rowHeight: 44,
+            rowHeight: 56,
             chrome: top + bottom + historyChrome - SpotlightLayout.windowInset,
             visibleHeight: visibleHeight,
             emptyChrome: 72
         )
+        let cap = min(visibleHeight * 0.70, 640)
+        return max(min(raw, cap), min(raw, 220))
     }
 
     public static func createHeight(chatLines: Int, phase: CreatorUIPhase, visibleHeight: CGFloat) -> CGFloat {
@@ -137,11 +139,10 @@ public enum SpotlightHeight {
         case .input:
             base = chrome + createInputChrome
         case .running:
-            let body = max(CGFloat(chatLines) * 22, 48)
-            base = chrome + 48 + min(body, 280)
+            let chat = min(max(CGFloat(chatLines) * 24, 72), 260)
+            base = chrome + 210 + chat
         case .result, .done:
-            let body = max(CGFloat(chatLines) * 22 + 120, 160)
-            base = chrome + 48 + min(body, 360)
+            base = chrome + 410
         }
         return SpotlightGeometry.clampHeight(base, visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight))
     }

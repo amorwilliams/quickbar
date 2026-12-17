@@ -449,7 +449,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
 // MARK: - Row chrome (selection / hover, no stroke)
 
-private final class SpotlightTableRowView: NSTableRowView {
+final class SpotlightTableRowView: NSTableRowView {
     private var hover = false
     private var tracking: NSTrackingArea?
 
@@ -557,7 +557,7 @@ private final class EmptyCreateButton: NSView {
 
 /// Table view that reports row clicks before AppKit's selection handling so
 /// non-selectable group / tool rows can toggle and action rows can activate.
-private final class SpotlightTableView: NSTableView {
+final class SpotlightTableView: NSTableView {
     var onRowClick: ((Int, Int) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
@@ -571,6 +571,6 @@ private final class SpotlightTableView: NSTableView {
 }
 
 /// Cell container that never swallows mouse events; clicks reach the table.
-private final class PassthroughView: NSView {
+final class PassthroughView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
