@@ -68,7 +68,7 @@ final class SettingsViewModel: ObservableObject {
     var onOpenWizard: (() -> Void)?
     var onPrefsApplied: ((ThemeStatus?, UInt8?, ShortcutStatus?, ShortcutStatus?) -> Void)?
 
-    enum ShortcutKind { case global, creator }
+    enum ShortcutKind: Equatable { case global, creator }
 
     init(client: IPCClient) {
         self.client = client

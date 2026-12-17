@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsRootView: View {
     @ObservedObject var model: SettingsViewModel
     @State private var sidebarQuery = ""
+    @State private var shortcutQuery = ""
     @State private var hoveredTab: SettingsTabId?
 
     private var filteredTabs: [SettingsTabId] {
@@ -412,38 +413,300 @@ struct SettingsRootView: View {
 
     private var shortcutsTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
-            SettingsSection(title: "全局快捷键") {
-                shortcutRow(
-                    title: "打开面板",
-                    value: model.globalShortcut.isEmpty ? "（已禁用）" : model.globalShortcutDisplay,
-                    kind: .global,
-                    showDivider: true
-                )
-                shortcutRow(
-                    title: "打开创建",
-                    value: model.creatorShortcut.isEmpty ? "（已禁用）" : model.creatorShortcutDisplay,
-                    kind: .creator,
-                    showDivider: model.recordingKind == nil
-                )
-                if model.recordingKind != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("请按下新快捷键…（Esc 取消）")
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                        ShortcutRecorderView { accel in
-                            if let kind = model.recordingKind {
-                                Task { await model.applyRecordedShortcut(accel, kind: kind) }
-                            }
-                        } onCancel: {
-                            model.recordingKind = nil
-                        }
-                        .frame(height: 1)
+            shortcutSearchBar
+
+            let globalRows = filteredShortcutRows(globalShortcutRows)
+            let fixedRows = filteredShortcutRows(fixedShortcutRows)
+
+            if !globalRows.isEmpty {
+                SettingsSection(
+                    title: "全局快捷键",
+                    footnote: "点击键帽重新录制，× 清除；右键可恢复默认。"
+                ) {
+                    ForEach(Array(globalRows.enumerated()), id: \.element.id) { idx, row in
+                        shortcutRow(row, showDivider: idx < globalRows.count - 1)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                }
+            }
+
+            if !fixedRows.isEmpty {
+                SettingsSection(
+                    title: "面板内快捷键",
+                    footnote: "在 Quickbar 面板内生效，固定不可修改。"
+                ) {
+                    ForEach(Array(fixedRows.enumerated()), id: \.element.id) { idx, row in
+                        shortcutRow(row, showDivider: idx < fixedRows.count - 1)
+                    }
+                }
+            }
+
+            if globalRows.isEmpty && fixedRows.isEmpty {
+                SettingsCard {
+                    Text("没有匹配的快捷键")
+                        .font(.system(size: 13))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
                 }
             }
         }
+    }
+
+    private var shortcutSearchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+            TextField("搜索快捷键", text: $shortcutQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !shortcutQuery.isEmpty {
+                Button {
+                    shortcutQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var globalShortcutRows: [ShortcutRowSpec] {
+        [
+            ShortcutRowSpec(
+                id: "global-panel",
+                title: "打开 Quickbar 面板",
+                display: model.globalShortcut.isEmpty ? "" : model.globalShortcut,
+                hasValue: !model.globalShortcut.isEmpty,
+                kind: .global,
+                compactDisplay: true,
+                keywords: "全局 打开 面板 Spotlight 热键 shortcut"
+            ),
+            ShortcutRowSpec(
+                id: "global-creator",
+                title: "用 AI 创建工具",
+                display: model.creatorShortcut.isEmpty ? "" : model.creatorShortcut,
+                hasValue: !model.creatorShortcut.isEmpty,
+                kind: .creator,
+                compactDisplay: true,
+                keywords: "全局 创建 工具 AI 热键 shortcut"
+            ),
+        ]
+    }
+
+    private let fixedShortcutRows: [ShortcutRowSpec] = [
+        ShortcutRowSpec(
+            id: "fixed-tabs",
+            title: "切换 工具 / 创建 / 历史",
+            display: "⌘1  ⌘2  ⌘3",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "标签 tab 切换 工具 创建 历史"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-refresh",
+            title: "刷新列表",
+            display: "⌘R",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "刷新 reload 工具 历史"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-generate",
+            title: "生成草稿（创建页）",
+            display: "⌘↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "生成 草稿 创建 提交 enter return"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-move",
+            title: "选择上 / 下",
+            display: "↑  ↓",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "选择 移动 方向键 up down"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-esc",
+            title: "清空 / 返回 / 收起",
+            display: "Esc",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "取消 退出 返回 清空 收起 escape"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-enter",
+            title: "执行选中 / 重跑历史",
+            display: "↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "回车 执行 重跑 历史 return enter"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-tab",
+            title: "展开全部工具 / 采纳联想",
+            display: "Tab ⇥",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "展开 全部 联想 ghost tab"
+        ),
+    ]
+
+    private func filteredShortcutRows(_ rows: [ShortcutRowSpec]) -> [ShortcutRowSpec] {
+        let q = shortcutQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return rows }
+        return rows.filter { row in
+            row.title.lowercased().contains(q)
+                || row.display.lowercased().contains(q)
+                || row.keywords.lowercased().contains(q)
+        }
+    }
+
+    private func shortcutRow(_ row: ShortcutRowSpec, showDivider: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(row.title)
+                    .font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 8)
+                shortcutChip(for: row)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: SettingsTheme.rowMinHeight)
+            if showDivider {
+                Rectangle()
+                    .fill(SettingsTheme.divider)
+                    .frame(height: 1)
+                    .padding(.leading, 14)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func shortcutChip(for row: ShortcutRowSpec) -> some View {
+        if let kind = row.kind {
+            if model.recordingKind == kind {
+                HStack(spacing: 6) {
+                    Text("按下新的快捷键")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white)
+                    Button {
+                        model.recordingKind = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消录制")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.accentColor)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(
+                    ShortcutRecorderView(
+                        onCapture: { accel in
+                            Task { await model.applyRecordedShortcut(accel, kind: kind) }
+                        },
+                        onCancel: { model.recordingKind = nil }
+                    )
+                    .frame(width: 0, height: 0)
+                )
+            } else {
+                HStack(spacing: 6) {
+                    Button {
+                        model.recordingKind = kind
+                    } label: {
+                        Text(row.hasValue ? shortDisplay(row.display, compact: row.compactDisplay) : "未设置")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(row.hasValue ? Color.primary : SettingsTheme.secondaryLabel)
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击重新录制")
+
+                    if row.hasValue {
+                        Button {
+                            Task { await model.clearShortcut(kind: kind) }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清除快捷键")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .contextMenu {
+                    Button("重置为默认") {
+                        Task { await model.resetShortcut(kind: kind) }
+                    }
+                    if row.hasValue {
+                        Button("清除快捷键") {
+                            Task { await model.clearShortcut(kind: kind) }
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(row.display)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                )
+        }
+    }
+
+    private func shortDisplay(_ display: String, compact: Bool) -> String {
+        guard compact else { return display }
+        let parts = display.split(separator: "+").map { part -> String in
+            switch part.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "cmd", "command", "cmdorctrl", "commandorcontrol", "cmd/ctrl": return "⌘"
+            case "ctrl", "control": return "⌃"
+            case "shift": return "⇧"
+            case "alt", "option": return "⌥"
+            case "space": return "Space"
+            case "enter", "return": return "↩"
+            case "tab": return "⇥"
+            case "esc", "escape": return "⎋"
+            case "backspace", "delete": return "⌫"
+            case "up": return "↑"
+            case "down": return "↓"
+            case "left": return "←"
+            case "right": return "→"
+            default: return String(part)
+            }
+        }
+        return parts.joined()
     }
 
     // MARK: - Splash
@@ -829,6 +1092,16 @@ struct SettingsRootView: View {
             }
         }
     }
+}
+
+private struct ShortcutRowSpec: Identifiable {
+    let id: String
+    let title: String
+    let display: String
+    let hasValue: Bool
+    let kind: SettingsViewModel.ShortcutKind?
+    let compactDisplay: Bool
+    let keywords: String
 }
 
 private struct IdentifiableTool: Identifiable {
