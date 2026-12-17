@@ -167,22 +167,22 @@ public final class IPCClient: @unchecked Sendable {
         }
 
         let resultData: Data
-        do {
-            resultData = try JSONSerialization.data(withJSONObject: obj["result"] as Any, options: [])
-        } catch {
-            // result may be a JSON primitive
-            if let n = obj["result"] as? NSNumber {
-                resultData = try JSONSerialization.data(withJSONObject: n, options: [])
-            } else if let s = obj["result"] as? String {
-                resultData = try JSONSerialization.data(withJSONObject: s, options: [])
-            } else if obj["result"] is NSNull {
-                if T.self == EmptyResult.self {
-                    return EmptyResult() as! T
-                }
-                throw IPCError.decoding("null result")
-            } else {
-                throw IPCError.decoding("result serialize: \(error.localizedDescription)")
+        let rawResult = obj["result"] as Any
+        if rawResult is NSNull {
+            if T.self == EmptyResult.self {
+                return EmptyResult() as! T
             }
+            throw IPCError.decoding("null result")
+        }
+        do {
+            // `.fragmentsAllowed` accepts string/number/bool results without throwing
+            // an uncatchable NSInvalidArgumentException from JSONSerialization.
+            resultData = try JSONSerialization.data(
+                withJSONObject: rawResult,
+                options: [.fragmentsAllowed]
+            )
+        } catch {
+            throw IPCError.decoding("result serialize: \(error.localizedDescription)")
         }
 
         do {
