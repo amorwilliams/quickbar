@@ -15,6 +15,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private let historyTab = HistoryTabView()
     private let toast = ToastView()
     private let loadingIndicator = NSProgressIndicator()
+    private let contentHost = NSView()
     private let viewModel: SpotlightViewModel
 
     private var generation: UInt64 = 0
@@ -106,6 +107,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             previousApp = nil
         }
         PromptDraftStore.save(viewModel.creatorPrompt, into: UserDefaults.standard)
+        contentHost.layer?.removeAnimation(forKey: "pop")
         let shouldRestore = restorePreviousApp
         let reduce = SpotlightChrome.reduceMotion()
         let finish = { [weak self] in
@@ -266,7 +268,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.onEscapeKey = { [weak self] in
             self?.searchFieldDidCancel()
         }
-        let root = panel.overlayView
+        // Host all content in a layer-backed container anchored at its center
+        // so the show animation can spring-scale around the panel midpoint.
+        contentHost.translatesAutoresizingMaskIntoConstraints = true
+        contentHost.autoresizingMask = [.width, .height]
+        contentHost.wantsLayer = true
+        contentHost.layer?.backgroundColor = NSColor.clear.cgColor
+        contentHost.layer?.masksToBounds = false
+        panel.overlayView.addSubview(contentHost)
+        contentHost.frame = panel.overlayView.bounds
+        let root = contentHost
         searchField.searchDelegate = self
         tabBar.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = true
@@ -527,6 +538,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     private func layoutPanes() {
+        let hostBounds = panel.overlayView.bounds
+        if contentHost.frame.size != hostBounds.size || contentHost.frame.origin != .zero {
+            contentHost.frame = hostBounds
+        }
+        if let layer = contentHost.layer {
+            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            layer.position = CGPoint(x: hostBounds.midX, y: hostBounds.midY)
+        }
         let chrome = effectiveLayoutChrome()
         let layout = SpotlightLayout.paneLayout(bounds: panel.rootView.bounds, chrome: chrome)
         chromeSurface.frame = layout.surface
@@ -725,23 +744,29 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     private func animateShow() {
+        contentHost.layer?.removeAnimation(forKey: "pop")
         if SpotlightChrome.reduceMotion() {
             panel.alphaValue = 1
             return
         }
         panel.alphaValue = 0
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
+            ctx.duration = 0.12
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
-        if let rootLayer = panel.rootView.layer {
-            let anim = CABasicAnimation(keyPath: "transform.scale")
-            anim.fromValue = 0.96
+        if let hostLayer = contentHost.layer {
+            // Snappy macOS Spotlight-style pop: quick scale-in with a slight
+            // spring overshoot, anchored at the panel center.
+            let anim = CASpringAnimation(keyPath: "transform.scale")
+            anim.fromValue = 0.90
             anim.toValue = 1.0
-            anim.duration = 0.22
-            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            rootLayer.add(anim, forKey: "pop")
+            anim.mass = 1
+            anim.stiffness = 520
+            anim.damping = 24
+            anim.initialVelocity = 0
+            anim.duration = anim.settlingDuration
+            hostLayer.add(anim, forKey: "pop")
         }
     }
 
