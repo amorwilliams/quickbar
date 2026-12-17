@@ -10,11 +10,13 @@
 > 已定长期决策（CLI 薄壳、创建窗口、CI 等）见 **[`docs/DECISIONS.md`](docs/DECISIONS.md)**。
 
 ```
-quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke
+quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke / Swift (迁移中)
                                       │
-                                 quickbar-app
-                                 (Daemon + PluginRuntime + IPC)
+                    quickbar-app (Tauri 过渡) 或 quickbar-daemon（无头）
+                    ← quickbar-core（Daemon + PluginRuntime + IPC v2）
 ```
+
+Phase 1 起 Rust 内核在 `src-tauri/crates/quickbar-core`，无头守护进程为 `quickbar-daemon`（`scripts/build-daemon.mjs`）。CLI 可拉起 `Quickbar.app` / `quickbar-daemon` / 旧 `quickbar-app`。详见 [`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)。
 
 - **插件**（工具能力）：内置 Rust（Splash）、脚本插件（`tool.yaml` + 外部脚本）、声明式 command/app/url；**bash/node/deno 是 ScriptRuntime 的脚本运行时，不是插件**。
 - **适配器**（host 执行）：in-process / 声明式 / ScriptRuntime（探测、权限、spawn、超时与进程清理）；面板/CLI 经统一调度委托。

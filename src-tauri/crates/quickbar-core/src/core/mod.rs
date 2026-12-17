@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod deps;
 pub mod detach;
 pub mod embed;
+pub mod events;
 pub mod history;
 pub mod icons;
 pub mod ipc;
@@ -24,6 +25,7 @@ pub mod seed;
 pub mod status;
 pub mod suggest;
 pub mod tooldev;
+pub mod watcher;
 pub mod window_state;
 
 pub use actions::{run_action, run_action_with_model, ActionError, ActionResult, ActionRunner};
@@ -31,7 +33,8 @@ pub use autostart::{
     disable as autostart_disable, enable as autostart_enable, is_enabled as autostart_is_enabled,
     status_report as autostart_status, AutostartStatus,
 };
-pub use daemon::{Daemon, MetricsReport, PermissionRow, PrefsInfo, ToolView};
+pub use daemon::{Daemon, MetricsReport, PermissionRow, PrefsInfo, ShortcutStatus, ToolView};
+pub use events::{EventBus, EventFrame};
 pub use audit::{ActionSource, AuditRecord};
 pub use embed::{
     EmbeddingProvider, LexicalEmbeddingProvider, OllamaEmbeddingProvider, OllamaEnsureResult,

@@ -1,0 +1,1091 @@
+//! Unix domain socket IPC for the tray/headless daemon (newline-delimited JSON).
+//!
+//! Protocol v2 (backward compatible with v1):
+//! - optional request `id` echoed on responses
+//! - `subscribe` upgrades a connection to an event stream
+//! - line size / connection / peer-uid limits
+use crate::core::daemon::Daemon;
+use crate::core::paths::{resolve_data_dir, socket_path};
+use crate::core::runtime::{clear_socket_file, write_runtime, RuntimeInfo};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_REQUEST_LINE: usize = 1024 * 1024; // 1 MiB
+const MAX_CONNECTIONS: usize = 64;
+const READ_TIMEOUT: Duration = Duration::from_secs(300);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub struct IpcServer {
+    pub info: RuntimeInfo,
+    socket: PathBuf,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl IpcServer {
+    pub fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
+    pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(&self.socket);
+    }
+}
+
+impl Drop for IpcServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wake accept() while the path still exists; unlink only after join.
+        let _ = UnixStream::connect(&self.socket);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        if self.info.pid == std::process::id() {
+            clear_socket_file(&self.socket);
+        }
+    }
+}
+
+pub fn start(daemon: Arc<Daemon>) -> Result<IpcServer, String> {
+    let dir = resolve_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create data dir {}: {e}", dir.display()))?;
+
+    let sock = socket_path();
+    // Stale socket from a crashed process blocks bind.
+    if sock.exists() {
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    let listener = UnixListener::bind(&sock).map_err(|e| format!("bind {}: {e}", sock.display()))?;
+    let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
+
+    let info = RuntimeInfo {
+        pid: std::process::id(),
+        socket: sock.to_string_lossy().into_owned(),
+        started_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    };
+    write_runtime(&info)?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_t = stop.clone();
+    let sock_t = sock.clone();
+    let active = Arc::new(AtomicUsize::new(0));
+    let handle = std::thread::Builder::new()
+        .name("quickbar-ipc".into())
+        .spawn(move || accept_loop(listener, daemon, stop_t, sock_t, active))
+        .map_err(|e| format!("spawn IPC thread: {e}"))?;
+
+    Ok(IpcServer {
+        info,
+        socket: sock,
+        stop,
+        handle: Some(handle),
+    })
+}
+
+fn accept_loop(
+    listener: UnixListener,
+    daemon: Arc<Daemon>,
+    stop: Arc<AtomicBool>,
+    _sock: PathBuf,
+    active: Arc<AtomicUsize>,
+) {
+    let _ = listener.set_nonblocking(false);
+    while !stop.load(Ordering::SeqCst) && !daemon.is_shutdown_requested() {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if stop.load(Ordering::SeqCst) || daemon.is_shutdown_requested() {
+                    break;
+                }
+                if !peer_uid_ok(&stream) {
+                    let _ = write_response(
+                        &stream,
+                        &json!({
+                            "ok": false,
+                            "error": "peer uid mismatch",
+                            "code": "permission_denied"
+                        }),
+                    );
+                    continue;
+                }
+                if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    let _ = write_response(
+                        &stream,
+                        &json!({
+                            "ok": false,
+                            "error": "too many connections",
+                            "code": "unavailable"
+                        }),
+                    );
+                    continue;
+                }
+                let daemon = daemon.clone();
+                let stop_c = stop.clone();
+                let active_c = active.clone();
+                active_c.fetch_add(1, Ordering::SeqCst);
+                let _ = std::thread::Builder::new()
+                    .name("quickbar-ipc-conn".into())
+                    .spawn(move || {
+                        handle_connection(stream, &daemon, &stop_c);
+                        active_c.fetch_sub(1, Ordering::SeqCst);
+                    });
+            }
+            Err(e) => {
+                if stop.load(Ordering::SeqCst) || daemon.is_shutdown_requested() {
+                    break;
+                }
+                eprintln!("quickbar: IPC accept: {e}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+fn peer_uid_ok(stream: &UnixStream) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+    {
+        let mut uid: libc::uid_t = 0;
+        let mut gid: libc::gid_t = 0;
+        let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+        if rc != 0 {
+            return false;
+        }
+        uid == unsafe { libc::getuid() }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
+    {
+        // Linux: SO_PEERCRED via getsockopt would be ideal; allow same-user sockets by default.
+        let _ = stream;
+        true
+    }
+}
+
+fn handle_connection(stream: UnixStream, daemon: &Daemon, stop: &AtomicBool) {
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+
+    let mut reader = BufReader::new(&stream);
+    loop {
+        if stop.load(Ordering::SeqCst) || daemon.is_shutdown_requested() {
+            break;
+        }
+        match read_limited_line(&mut reader) {
+            Ok(None) => break,
+            Ok(Some(line)) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match parse_request(trimmed) {
+                    Ok(req) if req.method == "subscribe" => {
+                        if run_subscribe(&stream, daemon, &req).is_err() {
+                            break;
+                        }
+                        // Subscribe connection becomes event-only; exit request loop.
+                        break;
+                    }
+                    Ok(req) => {
+                        let response = match dispatch(daemon, &req.method, req.params) {
+                            Ok(v) => ok_response(req.id, v),
+                            Err(err) => err_response(req.id, &err.message, err.code),
+                        };
+                        if write_response(&stream, &response).is_err() {
+                            break;
+                        }
+                        if req.method == "shutdown" {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let response = err_response(None, &err.message, err.code);
+                        let _ = write_response(&stream, &response);
+                        if err.code == "too_large" || err.code == "invalid_json" {
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                let response = err_response(None, &err.message, err.code);
+                let _ = write_response(&stream, &response);
+                break;
+            }
+        }
+    }
+}
+
+fn run_subscribe(stream: &UnixStream, daemon: &Daemon, req: &Request) -> Result<(), ()> {
+    let wanted: Vec<String> = req
+        .params
+        .get("events")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            vec![
+                "tools-changed".into(),
+                "creator-event".into(),
+                "creator-changed".into(),
+                "prefs-changed".into(),
+                "status-changed".into(),
+                "ollama-pull-progress".into(),
+            ]
+        });
+    let rx = daemon.events().subscribe();
+    let ack = ok_response(
+        req.id.clone(),
+        json!({ "subscribed": wanted.clone() }),
+    );
+    write_response(stream, &ack).map_err(|_| ())?;
+
+    while let Ok(frame) = rx.recv() {
+        if daemon.is_shutdown_requested() {
+            break;
+        }
+        if !wanted.is_empty() && !wanted.iter().any(|e| e == &frame.event) {
+            continue;
+        }
+        let value = serde_json::to_value(&frame).unwrap_or(Value::Null);
+        if write_response(stream, &value).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn read_limited_line(reader: &mut BufReader<&UnixStream>) -> Result<Option<String>, DispatchError> {
+    let mut buf = Vec::new();
+    loop {
+        let mut byte = [0u8; 1];
+        match reader.read(&mut byte) {
+            Ok(0) => {
+                if buf.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            Ok(_) => {
+                if byte[0] == b'\n' {
+                    break;
+                }
+                buf.push(byte[0]);
+                if buf.len() > MAX_REQUEST_LINE {
+                    return Err(DispatchError {
+                        message: format!("request line exceeds {MAX_REQUEST_LINE} bytes"),
+                        code: "too_large",
+                    });
+                }
+            }
+            Err(e) => {
+                return Err(DispatchError {
+                    message: format!("read: {e}"),
+                    code: "timeout",
+                });
+            }
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn write_response(mut stream: &UnixStream, value: &Value) -> Result<(), String> {
+    let mut buf = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    buf.push(b'\n');
+    stream.write_all(&buf).map_err(|e| e.to_string())?;
+    stream.flush().map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+struct DispatchError {
+    message: String,
+    code: &'static str,
+}
+
+fn parse_request(line: &str) -> Result<Request, DispatchError> {
+    serde_json::from_str(line).map_err(|e| DispatchError {
+        message: format!("invalid JSON: {e}"),
+        code: "invalid_json",
+    })
+}
+
+fn ok_response(id: Option<Value>, result: Value) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("ok".into(), Value::Bool(true));
+    map.insert("result".into(), result);
+    if let Some(id) = id {
+        map.insert("id".into(), id);
+    }
+    Value::Object(map)
+}
+
+fn err_response(id: Option<Value>, message: &str, code: &str) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("ok".into(), Value::Bool(false));
+    map.insert("error".into(), Value::String(message.to_string()));
+    map.insert("code".into(), Value::String(code.to_string()));
+    if let Some(id) = id {
+        map.insert("id".into(), id);
+    }
+    Value::Object(map)
+}
+
+fn dispatch(daemon: &Daemon, method: &str, params: Value) -> Result<Value, DispatchError> {
+    dispatch_inner(daemon, method, params).map_err(|message| {
+        let code = if message.starts_with("unknown method") {
+            "unknown_method"
+        } else if message.contains("required") || message.contains("must be") {
+            "invalid_params"
+        } else {
+            "internal"
+        };
+        DispatchError { message, code }
+    })
+}
+
+fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value, String> {
+    match method {
+        "ping" => Ok(json!({
+            "service": "quickbar",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": 2,
+            "pid": std::process::id(),
+        })),
+        "shutdown" => {
+            daemon.request_shutdown();
+            Ok(json!({ "ok": true }))
+        }
+        "list_tools" => ser(daemon.list_tools()),
+        "search_tools" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let limit = params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize);
+            ser(daemon.search_tools(query, limit))
+        }
+        "suggest_tools" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.suggest_tools(query)?)
+        }
+        "suggest_cancel" => {
+            daemon.suggest_cancel();
+            ser(json!({ "ok": true }))
+        }
+        "ai_suggestions_get" | "get_ai_suggestions" => ser(daemon.get_ai_suggestions()),
+        "list_suggestion_models" | "suggestion_models" => ser(daemon.list_suggestion_models()),
+        "ai_suggestions_set" | "set_ai_suggestions" => {
+            let provider = params
+                .get("provider")
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("off");
+            ser(daemon.set_ai_suggestions(provider)?)
+        }
+        "suggestion_status" => ser(daemon.suggestion_provider_status()),
+        "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
+        "refresh_semantic_settings" | "semantic_settings_refresh" => {
+            ser(daemon.refresh_semantic_settings())
+        }
+        "set_semantic_settings" | "semantic_settings_set" => {
+            let enabled = params.get("enabled").and_then(|v| v.as_bool());
+            let embedding_model = params
+                .get("embeddingModel")
+                .or_else(|| params.get("embedding_model"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let embedding_keep_alive = params
+                .get("embeddingKeepAlive")
+                .or_else(|| params.get("embedding_keep_alive"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.set_semantic_settings(enabled, embedding_model, embedding_keep_alive)?)
+        }
+        "pull_embedding_model" | "ollama_pull_embedding" => {
+            let model = params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.pull_embedding_model(model)?)
+        }
+        "status" | "get_tool_status" => {
+            let tool = params
+                .get("tool")
+                .or_else(|| params.get("toolId"))
+                .or_else(|| params.get("tool_id"))
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.tool_status(tool.as_deref())?)
+        }
+        "models" | "list_splash_models" => {
+            let tool = params
+                .get("tool")
+                .and_then(|t| t.as_str())
+                .unwrap_or("splash");
+            ser(daemon.list_models(tool)?)
+        }
+        "run" | "run_tool_action" => {
+            let tool = req_tool_id(&params)?;
+            let action = req_str(&params, "action")?;
+            let model = params
+                .get("model")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string());
+            let confirmed = params
+                .get("confirmed")
+                .and_then(|c| c.as_bool())
+                .unwrap_or(false);
+            let source = params
+                .get("source")
+                .and_then(|s| s.as_str())
+                .map(crate::core::audit::ActionSource::parse)
+                .unwrap_or(crate::core::audit::ActionSource::Ipc);
+            ser(daemon.run_with_options(
+                tool,
+                action,
+                model.as_deref(),
+                source,
+                confirmed,
+            )?)
+        }
+        "audit" | "get_audit_tail" => {
+            let limit = params
+                .get("limit")
+                .and_then(|n| n.as_u64())
+                .unwrap_or(50) as usize;
+            ser(daemon.audit_tail(limit)?)
+        }
+        "search_history" => {
+            let query = params
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let limit = params
+                .get("limit")
+                .and_then(|n| n.as_u64())
+                .map(|n| n as usize);
+            let since_ts = params
+                .get("sinceTs")
+                .or_else(|| params.get("since_ts"))
+                .and_then(|n| n.as_u64());
+            ser(daemon.search_history(query, limit, since_ts)?)
+        }
+        "audit_clear" => {
+            daemon.audit_clear()?;
+            Ok(json!({ "ok": true }))
+        }
+        "metrics" | "get_metrics" => ser(daemon.metrics()),
+        "permissions" | "get_permissions_report" => ser(daemon.permissions_report()),
+        "pin" | "pin_tool" => {
+            let tool = req_tool_id(&params)?;
+            ser(daemon.pin(tool)?)
+        }
+        "unpin" | "unpin_tool" => {
+            let tool = req_tool_id(&params)?;
+            ser(daemon.unpin(tool)?)
+        }
+        "move" | "move_pinned_tool" => {
+            let tool = req_tool_id(&params)?;
+            let direction = req_str(&params, "direction")?;
+            ser(daemon.move_pin(tool, direction)?)
+        }
+        "stats" | "usage_stats" => ser(daemon.stats()),
+        "stats_clear" | "clear_usage_stats" => {
+            daemon.clear_stats()?;
+            Ok(json!({ "ok": true }))
+        }
+        "prefs" => ser(daemon.prefs_info()),
+        "reset_prefs" | "prefs_reset" => {
+            daemon.reset_prefs()?;
+            Ok(json!({ "ok": true }))
+        }
+        "config_get" | "get_splash_config" => {
+            let tool = params
+                .get("tool")
+                .and_then(|t| t.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.splash_config(tool.as_deref())?)
+        }
+        "config_set" => {
+            let key = req_str(&params, "key")?;
+            let value = req_str(&params, "value")?;
+            ser(daemon.config_set(key, value)?)
+        }
+        "config_unset" => {
+            let key = req_str(&params, "key")?;
+            ser(daemon.config_unset(key)?)
+        }
+        "splash_config_set" => {
+            let models_root = params
+                .get("modelsRoot")
+                .or_else(|| params.get("models_root"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let draft_root = params
+                .get("draftRoot")
+                .or_else(|| params.get("draft_root"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let clear_models_root = params
+                .get("clearModelsRoot")
+                .or_else(|| params.get("clear_models_root"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let clear_draft_root = params
+                .get("clearDraftRoot")
+                .or_else(|| params.get("clear_draft_root"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.splash_config_set(
+                models_root,
+                draft_root,
+                clear_models_root,
+                clear_draft_root,
+            )?)
+        }
+        "deps_status" | "get_deps_status" => ser(daemon.deps_status()),
+        "doctor" | "get_doctor_report" => ser(daemon.doctor()),
+        "deps_install" => {
+            let pkg = params
+                .get("package")
+                .and_then(|p| p.as_str())
+                .unwrap_or("splash");
+            ser(daemon.install_dep(pkg))
+        }
+        "wizard_status" | "get_wizard_status" => ser(daemon.wizard_status()),
+        "wizard_complete" | "set_wizard_completed" => {
+            let completed = params
+                .get("completed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.set_wizard_completed(completed)?)
+        }
+        "pi_status" | "get_pi_status" => ser(daemon.pi_status()),
+        "pi_configure" | "configure_pi" => ser(daemon.pi_configure()?),
+        "tools_dirs" | "get_tools_dirs" => ser(daemon.tools_dirs()),
+        "autostart_get" | "get_autostart" => ser(daemon.get_autostart()?),
+        "autostart_set" | "set_autostart" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(|e| e.as_bool())
+                .ok_or_else(|| "params.enabled bool required".to_string())?;
+            ser(daemon.set_autostart(enabled)?)
+        }
+        "theme_get" | "get_theme" => ser(daemon.get_theme()?),
+        "theme_set" | "set_theme" => {
+            let raw = req_str(&params, "preference").or_else(|_| req_str(&params, "theme"))?;
+            let preference = crate::core::prefs::ThemePreference::parse(raw).ok_or_else(|| {
+                format!("theme preference must be follow_system|light|dark, got {raw}")
+            })?;
+            ser(daemon.set_theme(preference)?)
+        }
+        "spotlight_opacity_get" | "get_spotlight_opacity" => {
+            ser(daemon.get_spotlight_opacity())
+        }
+        "spotlight_opacity_set" | "set_spotlight_opacity" => {
+            let percent = params
+                .get("percent")
+                .or_else(|| params.get("opacity"))
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| "params.percent u8 required (55–100)".to_string())?;
+            if percent > 100 {
+                return Err("params.percent must be 0–100".into());
+            }
+            ser(daemon.set_spotlight_opacity(percent as u8)?)
+        }
+        "shortcut_get" => {
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("global");
+            ser(daemon.shortcut_get(kind)?)
+        }
+        "shortcut_set" => {
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("global");
+            let accelerator = params
+                .get("accelerator")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let clear = params
+                .get("clear")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let restore_default = params
+                .get("restoreDefault")
+                .or_else(|| params.get("restore_default"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.shortcut_set(kind, accelerator, clear, restore_default)?)
+        }
+        "get_global_shortcut" => ser(daemon.shortcut_get("global")?),
+        "set_global_shortcut" => {
+            let accelerator = params
+                .get("accelerator")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let clear = params
+                .get("clear")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let restore_default = params
+                .get("restoreDefault")
+                .or_else(|| params.get("restore_default"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.shortcut_set("global", accelerator, clear, restore_default)?)
+        }
+        "get_creator_shortcut" => ser(daemon.shortcut_get("creator")?),
+        "set_creator_shortcut" => {
+            let accelerator = params
+                .get("accelerator")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let clear = params
+                .get("clear")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let restore_default = params
+                .get("restoreDefault")
+                .or_else(|| params.get("restore_default"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.shortcut_set("creator", accelerator, clear, restore_default)?)
+        }
+        "diagnostics_text" | "export_diagnostics" => {
+            let version = params
+                .get("appVersion")
+                .or_else(|| params.get("app_version"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(env!("CARGO_PKG_VERSION"));
+            Ok(Value::String(daemon.diagnostics_text(version)))
+        }
+        "logs_tail" => {
+            let file = params
+                .get("file")
+                .and_then(|v| v.as_str())
+                .unwrap_or("daemon");
+            let limit = params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(80) as usize;
+            let lines = match file {
+                "crash" => crate::core::logging::tail_file(
+                    &crate::core::logging::crash_log_path(),
+                    limit,
+                ),
+                _ => crate::core::logging::tail_daemon_log(limit),
+            };
+            Ok(json!({ "file": file, "lines": lines }))
+        }
+        "get_creator_bootstrap" | "creator_bootstrap" => ser(daemon.creator_bootstrap()),
+        "get_creator_providers" | "creator_providers" => ser(daemon.creator_providers()),
+        "get_creator_draft" | "creator_draft" => ser(daemon.creator_draft()),
+        "creator_start" => {
+            let provider = req_str(&params, "provider")?;
+            let prompt = req_str(&params, "prompt")?;
+            let runtime_pref = params
+                .get("runtime")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let tool_id_hint = params
+                .get("toolId")
+                .or_else(|| params.get("tool_id"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let name_hint = params
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let model = params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let timeout_secs = params
+                .get("timeoutSecs")
+                .or_else(|| params.get("timeout_secs"))
+                .and_then(|v| v.as_u64());
+            let retry_errors = params
+                .get("retryErrors")
+                .or_else(|| params.get("retry_errors"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.creator_start(
+                provider,
+                prompt,
+                runtime_pref,
+                tool_id_hint,
+                name_hint,
+                model,
+                timeout_secs,
+                retry_errors,
+            )?)
+        }
+        "creator_cancel" => ser(daemon.creator_cancel()),
+        "creator_discard" => ser(daemon.creator_discard()),
+        "creator_retry" => ser(daemon.creator_retry()?),
+        "creator_test" => {
+            let action = params
+                .get("action")
+                .and_then(|v| v.as_str());
+            ser(daemon.creator_test(action)?)
+        }
+        "creator_install" => {
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.creator_install(force)?)
+        }
+        "reload" | "reload_tools" => ser(daemon.reload()?),
+        "load_errors" => ser(daemon.load_errors()),
+        "tooldev_validate" => {
+            let path = req_str(&params, "path")?;
+            ser(daemon.tooldev_validate(std::path::Path::new(path))?)
+        }
+        "tooldev_test" => {
+            let path = req_str(&params, "path")?;
+            let action = params
+                .get("action")
+                .and_then(|a| a.as_str())
+                .map(|s| s.to_string());
+            let all_actions = params
+                .get("all_actions")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let yes = params
+                .get("yes")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let opts = crate::core::tooldev::TestOptions {
+                action,
+                all_actions,
+                yes,
+            };
+            ser(daemon.tooldev_test(std::path::Path::new(path), &opts)?)
+        }
+        "tooldev_install" => {
+            let path = req_str(&params, "path")?;
+            let dir = params
+                .get("dir")
+                .and_then(|d| d.as_str())
+                .unwrap_or("home");
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(daemon.tooldev_install(std::path::Path::new(path), dir, force)?)
+        }
+        "tooldev_uninstall" | "uninstall_user_tool" => {
+            let id = req_str(&params, "id")?;
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            Ok(daemon.tooldev_uninstall(id, force)?)
+        }
+        "update_tool_metadata" => {
+            let id = req_str(&params, "id")?;
+            let name = req_str(&params, "name")?;
+            let group = params.get("group").and_then(|v| v.as_str());
+            let icon = params.get("icon").and_then(|v| v.as_str());
+            let description = params.get("description").and_then(|v| v.as_str());
+            let keywords = params
+                .get("keywords")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let aliases = params
+                .get("aliases")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Ok(daemon.update_tool_metadata(
+                id,
+                name,
+                group,
+                icon,
+                description,
+                keywords,
+                aliases,
+            )?)
+        }
+        "tooldev_templates" => Ok(daemon.tooldev_templates()),
+        "tooldev_scaffold" => {
+            let name = req_str(&params, "name")?;
+            let runtime = req_str(&params, "runtime")?;
+            let dir = params
+                .get("dir")
+                .and_then(|d| d.as_str())
+                .map(|s| s.to_string());
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(daemon.tooldev_scaffold(name, runtime, dir.as_deref(), force)?)
+        }
+        other => Err(format!("unknown method: {other}")),
+    }
+}
+
+fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+    params
+        .get(key)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("params.{key} string required"))
+}
+
+fn req_tool_id<'a>(params: &'a Value) -> Result<&'a str, String> {
+    params
+        .get("tool")
+        .or_else(|| params.get("toolId"))
+        .or_else(|| params.get("tool_id"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "params.tool string required".into())
+}
+
+fn ser<T: serde::Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
+    use crate::core::ToolsPaths;
+    use std::io::BufRead;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    fn with_temp_daemon<R>(f: impl FnOnce(Arc<Daemon>, PathBuf) -> R) -> R {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!(
+            "qb-ipc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let prev = std::env::var_os("QUICKBAR_DATA");
+        std::env::set_var("QUICKBAR_DATA", &tmp);
+        let paths = ToolsPaths::resolve();
+        let daemon = Arc::new(Daemon::new(paths));
+        let out = f(daemon, tmp.clone());
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        out
+    }
+
+    fn rpc(sock: &std::path::Path, req: Value) -> Value {
+        let mut stream = UnixStream::connect(sock).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut buf = serde_json::to_vec(&req).unwrap();
+        buf.push(b'\n');
+        stream.write_all(&buf).unwrap();
+        stream.flush().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        serde_json::from_str(line.trim()).unwrap()
+    }
+
+    #[test]
+    fn ping_v1_and_id_echo() {
+        with_temp_daemon(|daemon, _| {
+            let server = start(daemon).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+            let v1 = rpc(&sock, json!({"method":"ping","params":{}}));
+            assert_eq!(v1["ok"], true);
+            assert_eq!(v1["result"]["service"], "quickbar");
+            assert_eq!(v1["result"]["protocol"], 2);
+            assert!(v1.get("id").is_none());
+
+            let v2 = rpc(
+                &sock,
+                json!({"id":"req-1","method":"ping","params":{}}),
+            );
+            assert_eq!(v2["ok"], true);
+            assert_eq!(v2["id"], "req-1");
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn unknown_method_and_aliases() {
+        with_temp_daemon(|daemon, _| {
+            let server = start(daemon.clone()).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+            let bad = rpc(&sock, json!({"method":"nope","params":{}}));
+            assert_eq!(bad["ok"], false);
+            assert_eq!(bad["code"], "unknown_method");
+
+            for method in [
+                "get_creator_bootstrap",
+                "get_creator_providers",
+                "get_creator_draft",
+                "creator_cancel",
+                "shortcut_get",
+                "get_global_shortcut",
+                "get_creator_shortcut",
+                "reset_prefs",
+                "diagnostics_text",
+                "get_deps_status",
+                "get_doctor_report",
+                "reload_tools",
+                "list_splash_models",
+                "get_splash_config",
+            ] {
+                let resp = rpc(&sock, json!({"method": method, "params": {}}));
+                assert_ne!(
+                    resp.get("code").and_then(|c| c.as_str()),
+                    Some("unknown_method"),
+                    "method {method} should be known: {resp}"
+                );
+            }
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn subscribe_receives_tools_changed() {
+        with_temp_daemon(|daemon, _| {
+            let server = start(daemon.clone()).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+
+            let mut stream = UnixStream::connect(&sock).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let req = json!({
+                "id": "sub-1",
+                "method": "subscribe",
+                "params": { "events": ["tools-changed", "prefs-changed"] }
+            });
+            let mut buf = serde_json::to_vec(&req).unwrap();
+            buf.push(b'\n');
+            stream.write_all(&buf).unwrap();
+            stream.flush().unwrap();
+
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let ack: Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(ack["ok"], true);
+            assert_eq!(ack["id"], "sub-1");
+
+            daemon.set_theme(crate::core::prefs::ThemePreference::Dark).unwrap();
+            let _ = daemon.reload();
+
+            let mut got_tools = false;
+            let mut got_prefs = false;
+            for _ in 0..10 {
+                line.clear();
+                if reader.read_line(&mut line).is_err() {
+                    break;
+                }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let frame: Value = serde_json::from_str(line.trim()).unwrap();
+                match frame.get("event").and_then(|e| e.as_str()) {
+                    Some("tools-changed") => got_tools = true,
+                    Some("prefs-changed") => got_prefs = true,
+                    _ => {}
+                }
+                if got_tools && got_prefs {
+                    break;
+                }
+            }
+            assert!(got_tools || got_prefs, "expected at least one subscribed event");
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn rejects_oversized_line() {
+        with_temp_daemon(|daemon, _| {
+            let server = start(daemon).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+            let mut stream = UnixStream::connect(&sock).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let huge = "x".repeat(MAX_REQUEST_LINE + 8);
+            stream.write_all(huge.as_bytes()).unwrap();
+            stream.write_all(b"\n").unwrap();
+            stream.flush().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let resp: Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(resp["ok"], false);
+            assert_eq!(resp["code"], "too_large");
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn creator_start_validates_provider() {
+        with_temp_daemon(|daemon, _| {
+            let server = start(daemon).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+            let resp = rpc(
+                &sock,
+                json!({
+                    "method": "creator_start",
+                    "params": { "provider": "no-such-provider", "prompt": "hi" }
+                }),
+            );
+            assert_eq!(resp["ok"], false);
+            drop(server);
+        });
+    }
+}

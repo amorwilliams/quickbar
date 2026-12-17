@@ -52,7 +52,12 @@ pub fn resolve_prompts_dir() -> Result<PathBuf, String> {
     }
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["../prompts", "../../prompts", "prompts"] {
+    for rel in [
+        "../prompts",
+        "../../prompts",
+        "../../../prompts",
+        "prompts",
+    ] {
         let c = manifest.join(rel);
         if c.is_dir() {
             return c.canonicalize().or(Ok(c));
@@ -187,6 +192,7 @@ pub fn resolve_skill_path() -> Option<PathBuf> {
     let candidates = [
         manifest.join("../skills/quickbar-tool-maker/SKILL.md"),
         manifest.join("../../skills/quickbar-tool-maker/SKILL.md"),
+        manifest.join("../../../skills/quickbar-tool-maker/SKILL.md"),
         manifest.join("skills/quickbar-tool-maker/SKILL.md"),
     ];
     for c in candidates {

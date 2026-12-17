@@ -501,28 +501,29 @@ pub fn pull_model(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    // Read stderr in a thread so pipes don't deadlock.
-    let err_handle = stderr.map(|err| {
-        thread::spawn(move || drain_pull_stream(err, true))
+    // Live line callbacks via channel so stderr/stdout both stream promptly.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let out_handle = stdout.map(|out| {
+        let tx = tx.clone();
+        thread::spawn(move || drain_pull_stream(out, false, Some(tx)))
     });
-    if let Some(out) = stdout {
-        let chunk = drain_pull_stream(out, false);
-        for line in chunk.lines() {
-            if let Some(cb) = on_line.as_mut() {
-                cb(line);
-            }
+    let err_handle = stderr.map(|err| {
+        let tx = tx.clone();
+        thread::spawn(move || drain_pull_stream(err, true, Some(tx)))
+    });
+    drop(tx);
+    while let Ok(row) = rx.recv() {
+        if let Some(cb) = on_line.as_mut() {
+            cb(&row);
         }
-        log.push_str(&chunk);
+        log.push_str(&row);
+        log.push('\n');
+    }
+    if let Some(h) = out_handle {
+        let _ = h.join();
     }
     if let Some(h) = err_handle {
-        if let Ok(err_log) = h.join() {
-            for line in err_log.lines() {
-                if let Some(cb) = on_line.as_mut() {
-                    cb(line);
-                }
-            }
-            log.push_str(&err_log);
-        }
+        let _ = h.join();
     }
 
     let status = child.wait().map_err(|e| format!("wait ollama pull: {e}"))?;
@@ -546,13 +547,20 @@ pub fn pull_model(
     }
 }
 
-fn drain_pull_stream(stream: impl Read, is_err: bool) -> String {
+fn drain_pull_stream(
+    stream: impl Read,
+    is_err: bool,
+    line_tx: Option<std::sync::mpsc::Sender<String>>,
+) -> String {
     let mut log = String::new();
     let reader = BufReader::new(stream);
     for line in reader.lines().flatten() {
         let prefix = if is_err { "[err] " } else { "" };
         let row = format!("{prefix}{line}");
         append_ollama_log(&row);
+        if let Some(ref tx) = line_tx {
+            let _ = tx.send(row.clone());
+        }
         log.push_str(&row);
         log.push('\n');
     }

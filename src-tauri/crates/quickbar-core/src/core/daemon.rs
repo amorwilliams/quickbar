@@ -8,10 +8,14 @@ use crate::core::autostart::{
     disable as autostart_disable, enable as autostart_enable, status_report as autostart_status,
     AutostartStatus,
 };
+use crate::core::events::EventBus;
 use crate::core::icons::resolve_tool_icon;
 use crate::core::logging;
 use crate::core::plugin::{self, ActionView, ModelListing};
-use crate::core::prefs::{record_usage, sort_tools, Prefs, ToolScore};
+use crate::core::prefs::{
+    record_usage, resolved_creator_shortcut, resolved_global_shortcut, sort_tools, Prefs,
+    ToolScore, DEFAULT_CREATOR_SHORTCUT, DEFAULT_GLOBAL_SHORTCUT,
+};
 use crate::core::paths::{resolve_data_dir, ToolsPaths};
 use crate::core::registry::{load_tools_merged, Tool, ToolRegistry, ToolType};
 use crate::core::creator::{
@@ -32,11 +36,33 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 pub type NotifyFn = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    pub accelerator: Option<String>,
+    pub display: String,
+    pub default: String,
+    pub enabled: bool,
+}
+
+fn shortcut_display(accel: Option<&str>) -> String {
+    match accel {
+        None => "已禁用".into(),
+        Some(a) => a
+            .replace("CommandOrControl", "Cmd/Ctrl")
+            .replace("Command", "⌘")
+            .replace("Control", "Ctrl")
+            .replace("Shift", "⇧")
+            .replace("Alt", "⌥")
+            .replace('+', ""),
+    }
+}
 
 pub struct Daemon {
     pub registry: RwLock<ToolRegistry>,
@@ -46,6 +72,8 @@ pub struct Daemon {
     /// Legacy alias: builtin or QUICKBAR_TOOLS override directory.
     pub tools_dir: PathBuf,
     pub creator: Arc<CreatorService>,
+    events: Arc<EventBus>,
+    shutdown: Arc<AtomicBool>,
     notify: RwLock<Option<NotifyFn>>,
     started_at: Instant,
     started_unix: u64,
@@ -178,13 +206,26 @@ impl Daemon {
         );
         let mut search_index = SearchIndex::new();
         Self::fill_search_index(&mut search_index, &registry.tools);
+        let events = Arc::new(EventBus::new());
+        let creator = Arc::new(CreatorService::new());
+        {
+            let bus = events.clone();
+            creator.set_event_hook(Some(Arc::new(move |ev| {
+                bus.broadcast(
+                    "creator-event",
+                    serde_json::to_value(&ev).unwrap_or(serde_json::Value::Null),
+                );
+            })));
+        }
         Self {
             registry: RwLock::new(registry),
             search_index: RwLock::new(search_index),
             runner: ActionRunner::new(),
             tools_paths,
             tools_dir,
-            creator: Arc::new(CreatorService::new()),
+            creator,
+            events,
+            shutdown: Arc::new(AtomicBool::new(false)),
             notify: RwLock::new(None),
             started_at: Instant::now(),
             started_unix: audit::now_secs(),
@@ -197,6 +238,42 @@ impl Daemon {
             history_index: RwLock::new(HistoryIndex::new()),
             related_index: RwLock::new(RelatedToolIndex::new()),
         }
+    }
+
+    pub fn events(&self) -> Arc<EventBus> {
+        self.events.clone()
+    }
+
+    pub fn shutdown_flag(&self) -> Arc<AtomicBool> {
+        self.shutdown.clone()
+    }
+
+    pub fn request_shutdown(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_shutdown_requested(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
+    }
+
+    fn emit_prefs_changed(&self, keys: &[&str]) {
+        self.events.broadcast(
+            "prefs-changed",
+            json!({ "keys": keys }),
+        );
+    }
+
+    fn emit_creator_changed(&self) {
+        let draft = self.creator.current_draft();
+        self.events.broadcast(
+            "creator-changed",
+            json!({ "draft": draft }),
+        );
+    }
+
+    /// Reload notification for FS watcher / IPC (tools-changed + legacy notify).
+    pub fn emit_tools_changed(&self) {
+        self.bump();
     }
 
     fn fill_search_index(index: &mut SearchIndex, tools: &[Tool]) {
@@ -376,6 +453,11 @@ impl Daemon {
         let mut prefs = Prefs::load();
         prefs.ai_suggestions = Some(stored.clone());
         prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["aiSuggestions"]);
+        self.events.broadcast(
+            "ai-suggestions-changed",
+            json!({ "provider": stored }),
+        );
         Ok(stored)
     }
 
@@ -428,6 +510,7 @@ impl Daemon {
         self.semantic_index.write().invalidate();
         self.history_index.write().invalidate();
         self.related_index.write().invalidate();
+        self.emit_prefs_changed(&["semanticRerank", "embeddingModel", "embeddingKeepAlive"]);
         Ok(self.refresh_semantic_settings())
     }
 
@@ -435,7 +518,26 @@ impl Daemon {
         &self,
         model: &str,
     ) -> Result<crate::core::suggest::OllamaPullResult, String> {
-        let result = crate::core::suggest::pull_model(model, None)?;
+        let model_owned = model.to_string();
+        self.events.broadcast(
+            "ollama-pull-progress",
+            json!({ "phase": "start", "model": model_owned }),
+        );
+        let events = self.events.clone();
+        let model_cb = model_owned.clone();
+        let result = {
+            let mut on_line = |line: &str| {
+                events.broadcast(
+                    "ollama-pull-progress",
+                    json!({
+                        "phase": "progress",
+                        "model": model_cb,
+                        "line": line,
+                    }),
+                );
+            };
+            crate::core::suggest::pull_model(model, Some(&mut on_line))?
+        };
         if result.ok {
             let mut prefs = Prefs::load();
             if prefs.embedding_model.as_deref().unwrap_or("").is_empty() {
@@ -445,6 +547,19 @@ impl Daemon {
             self.semantic_index.write().invalidate();
             self.history_index.write().invalidate();
             self.related_index.write().invalidate();
+            self.events.broadcast(
+                "ollama-pull-progress",
+                json!({ "phase": "done", "model": result.model, "ok": true }),
+            );
+        } else {
+            self.events.broadcast(
+                "ollama-pull-progress",
+                json!({
+                    "phase": "error",
+                    "model": result.model,
+                    "error": result.error,
+                }),
+            );
         }
         Ok(result)
     }
@@ -550,7 +665,7 @@ impl Daemon {
                 crate::core::suggest::RELATED_MIN_SCORE,
             )
         };
-        self.creator.start_generate(
+        let view = self.creator.start_generate(
             provider,
             prompt,
             runtime_pref,
@@ -561,30 +676,42 @@ impl Daemon {
             retry_errors,
             related_tools,
             &ctx,
-        )
+        )?;
+        self.emit_creator_changed();
+        Ok(view)
     }
 
     pub fn creator_cancel(&self) -> Option<CreatorDraftView> {
-        self.creator.cancel()
+        let view = self.creator.cancel();
+        self.emit_creator_changed();
+        view
     }
 
     pub fn creator_discard(&self) -> Option<CreatorDraftView> {
-        self.creator.discard()
+        let view = self.creator.discard();
+        self.emit_creator_changed();
+        view
     }
 
     pub fn creator_retry(&self) -> Result<CreatorDraftView, String> {
-        self.creator
-            .retry_with_errors(&self.creator_provider_context())
+        let view = self
+            .creator
+            .retry_with_errors(&self.creator_provider_context())?;
+        self.emit_creator_changed();
+        Ok(view)
     }
 
     pub fn creator_test(&self, action: Option<&str>) -> Result<CreatorDraftView, String> {
-        self.creator.test_draft(action)
+        let view = self.creator.test_draft(action)?;
+        self.emit_creator_changed();
+        Ok(view)
     }
 
     pub fn creator_install(&self, force: bool) -> Result<CreatorDraftView, String> {
         let view = self.creator.install_draft(&self.tools_paths, force)?;
         let _ = self.reload_registry();
         self.bump();
+        self.emit_creator_changed();
         Ok(view)
     }
 
@@ -593,9 +720,100 @@ impl Daemon {
     }
 
     pub fn bump(&self) {
+        self.events.broadcast(
+            "tools-changed",
+            json!({ "reason": "bump" }),
+        );
         if let Some(f) = self.notify.read().as_ref() {
             f();
         }
+    }
+
+    pub fn shortcut_get(&self, kind: &str) -> Result<ShortcutStatus, String> {
+        let prefs = Prefs::load();
+        match kind {
+            "global" => {
+                let accelerator = resolved_global_shortcut(&prefs);
+                Ok(ShortcutStatus {
+                    display: shortcut_display(accelerator.as_deref()),
+                    default: DEFAULT_GLOBAL_SHORTCUT.to_string(),
+                    enabled: accelerator.is_some(),
+                    accelerator,
+                })
+            }
+            "creator" => {
+                let accelerator = resolved_creator_shortcut(&prefs);
+                Ok(ShortcutStatus {
+                    display: shortcut_display(accelerator.as_deref()),
+                    default: DEFAULT_CREATOR_SHORTCUT.to_string(),
+                    enabled: accelerator.is_some(),
+                    accelerator,
+                })
+            }
+            other => Err(format!("unknown shortcut kind `{other}` (expected global|creator)")),
+        }
+    }
+
+    /// Persist shortcut prefs. `accelerator` None + clear=false + restore_default=false keeps;
+    /// clear disables; restore_default clears override; Some sets custom.
+    pub fn shortcut_set(
+        &self,
+        kind: &str,
+        accelerator: Option<String>,
+        clear: bool,
+        restore_default: bool,
+    ) -> Result<ShortcutStatus, String> {
+        let mut prefs = Prefs::load();
+        let field = match kind {
+            "global" => &mut prefs.global_shortcut,
+            "creator" => &mut prefs.creator_shortcut,
+            other => {
+                return Err(format!(
+                    "unknown shortcut kind `{other}` (expected global|creator)"
+                ))
+            }
+        };
+        if clear {
+            *field = Some(String::new());
+        } else if restore_default {
+            *field = None;
+        } else if let Some(raw) = accelerator {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                *field = Some(String::new());
+            } else {
+                *field = Some(trimmed);
+            }
+        } else {
+            return Err("params.accelerator string, or clear/restoreDefault required".into());
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&[if kind == "creator" {
+            "creatorShortcut"
+        } else {
+            "globalShortcut"
+        }]);
+        self.shortcut_get(kind)
+    }
+
+    pub fn splash_config_set(
+        &self,
+        models_root: Option<String>,
+        draft_root: Option<String>,
+        clear_models_root: bool,
+        clear_draft_root: bool,
+    ) -> Result<SplashConfigView, String> {
+        if clear_models_root {
+            let _ = self.config_unset("models_root")?;
+        } else if let Some(path) = models_root {
+            let _ = self.config_set("models_root", &path)?;
+        }
+        if clear_draft_root {
+            let _ = self.config_unset("draft_root")?;
+        } else if let Some(path) = draft_root {
+            let _ = self.config_set("draft_root", &path)?;
+        }
+        self.splash_config(None)
     }
 
     pub fn reload_registry(&self) -> Result<(), String> {
@@ -974,6 +1192,10 @@ impl Daemon {
                     }),
                 );
                 self.bump();
+                self.events.broadcast(
+                    "status-changed",
+                    json!({ "toolId": tool_id }),
+                );
                 Ok(res)
             }
             Err(e) => {
@@ -1008,6 +1230,10 @@ impl Daemon {
                         "error": err_s,
                         "duration_ms": duration_ms,
                     }),
+                );
+                self.events.broadcast(
+                    "status-changed",
+                    json!({ "toolId": tool_id }),
                 );
                 Err(e.to_string())
             }
@@ -1185,6 +1411,16 @@ impl Daemon {
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
         self.bump();
+        self.emit_prefs_changed(&[
+            "pinned",
+            "usage",
+            "theme",
+            "globalShortcut",
+            "creatorShortcut",
+            "spotlightOpacity",
+            "aiSuggestions",
+            "semanticRerank",
+        ]);
         Ok(())
     }
 
@@ -1310,7 +1546,9 @@ impl Daemon {
         } else {
             autostart_disable().map_err(|e| e.to_string())?;
         }
-        autostart_status().map_err(|e| e.to_string())
+        let status = autostart_status().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["autostart"]);
+        Ok(status)
     }
 
     pub fn get_theme(&self) -> Result<crate::core::prefs::ThemeStatus, String> {
@@ -1324,7 +1562,13 @@ impl Daemon {
         let mut prefs = Prefs::load();
         prefs.theme = Some(preference);
         prefs.save().map_err(|e| e.to_string())?;
-        Ok(prefs.theme_status())
+        let status = prefs.theme_status();
+        self.emit_prefs_changed(&["theme"]);
+        self.events.broadcast(
+            "theme-changed",
+            serde_json::to_value(&status).unwrap_or(serde_json::Value::Null),
+        );
+        Ok(status)
     }
 
     pub fn get_spotlight_opacity(&self) -> u8 {
@@ -1336,6 +1580,11 @@ impl Daemon {
         let mut prefs = Prefs::load();
         prefs.spotlight_opacity = Some(clamped);
         prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["spotlightOpacity"]);
+        self.events.broadcast(
+            "spotlight-opacity-changed",
+            json!({ "percent": clamped }),
+        );
         Ok(clamped)
     }
 

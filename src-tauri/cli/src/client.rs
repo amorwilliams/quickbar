@@ -183,9 +183,10 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
 
     let exe = std::env::current_exe().map_err(|e| ApiError::Message(e.to_string()))?;
     if let Some(dir) = exe.parent() {
-        for name in ["quickbar-app", "Quickbar"] {
+        // Prefer Swift app / headless daemon / legacy tray binary.
+        for name in ["Quickbar", "Quickbar.app", "quickbar-daemon", "quickbar-app"] {
             let cand = dir.join(name);
-            if cand.is_file() {
+            if cand.exists() {
                 return Ok(cand);
             }
         }
@@ -197,6 +198,8 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
             }
         }
         for rel in [
+            "../release/quickbar-daemon",
+            "../debug/quickbar-daemon",
             "../release/quickbar-app",
             "../debug/quickbar-app",
             "bundle/macos/Quickbar.app",
@@ -215,7 +218,7 @@ fn resolve_app_binary() -> Result<PathBuf, ApiError> {
     }
 
     Err(ApiError::Message(
-        "could not locate quickbar-app / Quickbar.app (set QUICKBAR_APP)".into(),
+        "could not locate Quickbar.app / quickbar-daemon / quickbar-app (set QUICKBAR_APP)".into(),
     ))
 }
 
@@ -228,7 +231,7 @@ fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
     // the daemon (or its Splash children) with it.
     let exe = if app.extension().and_then(|e| e.to_str()) == Some("app") {
         let macos = app.join("Contents/MacOS");
-        ["quickbar-app", "Quickbar"]
+        ["Quickbar", "quickbar-daemon", "quickbar-app"]
             .iter()
             .map(|n| macos.join(n))
             .find(|p| p.is_file())

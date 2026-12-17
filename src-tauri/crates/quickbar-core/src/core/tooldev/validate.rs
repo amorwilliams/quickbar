@@ -303,10 +303,14 @@ mod tests {
 
     #[test]
     fn accepts_hello_bash_example() {
-        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tools/examples/hello-bash");
-        if !repo.join("tool.yaml").is_file() {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let repo = ["../tools", "../../tools", "../../../tools"]
+            .iter()
+            .map(|rel| manifest.join(rel).join("examples/hello-bash"))
+            .find(|p| p.join("tool.yaml").is_file());
+        let Some(repo) = repo else {
             return;
-        }
+        };
         let r = validate_path(&repo).unwrap();
         assert!(r.ok, "{:?}", r.errors);
     }

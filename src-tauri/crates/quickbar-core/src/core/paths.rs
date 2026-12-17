@@ -94,10 +94,13 @@ pub fn resolve_builtin_tools_dir() -> PathBuf {
         }
     }
 
-    // Dev: Cargo.toml lives in src-tauri/
-    let manifest_tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools");
-    if manifest_tools.is_dir() {
-        return manifest_tools.canonicalize().unwrap_or(manifest_tools);
+    // Dev: Cargo.toml may live in src-tauri/ or crates/quickbar-core/
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in ["../tools", "../../tools", "../../../tools"] {
+        let candidate = manifest.join(rel);
+        if candidate.is_dir() {
+            return candidate.canonicalize().unwrap_or(candidate);
+        }
     }
 
     PathBuf::from("tools")

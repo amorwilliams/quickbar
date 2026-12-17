@@ -147,6 +147,9 @@ mod tests {
 
     #[test]
     fn roundtrip_file() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "qb-winstate-{}",
             std::time::SystemTime::now()

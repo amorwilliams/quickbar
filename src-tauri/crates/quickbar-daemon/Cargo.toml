@@ -1,0 +1,14 @@
+[package]
+name = "quickbar-daemon"
+version = "0.5.0"
+edition = "2021"
+description = "Headless Quickbar daemon (Unix socket IPC)"
+
+[[bin]]
+name = "quickbar-daemon"
+path = "src/main.rs"
+
+[dependencies]
+quickbar-core = { path = "../quickbar-core" }
+serde_json = "1"
+libc = "0.2"

@@ -1,5 +1,5 @@
-pub mod core;
-pub mod plugins;
+pub use quickbar_core::core;
+pub use quickbar_core::plugins;
 pub mod commands;
 
 use core::{
@@ -10,7 +10,7 @@ use core::{
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use serde::Serialize;
 use tauri::{
     image::Image,
@@ -352,62 +352,9 @@ pub(crate) fn toggle_panel(app: &AppHandle) {
     toggle_spotlight(app);
 }
 
-fn start_tools_watcher(app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Daemon>) {
-    std::thread::spawn(move || {
-        use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut watcher = match RecommendedWatcher::new(
-            move |res| {
-                let _ = tx.send(res);
-            },
-            notify::Config::default(),
-        ) {
-            Ok(w) => w,
-            Err(e) => {
-                eprintln!("quickbar: file watcher init failed: {e}");
-                return;
-            }
-        };
-
-        let mut watched = 0usize;
-        for dir in &watch_dirs {
-            if !dir.is_dir() {
-                eprintln!("quickbar: skip watch (missing): {}", dir.display());
-                continue;
-            }
-            // Recursive so `~/.quickbar/tools/<name>/tool.yaml` changes are picked up.
-            if let Err(e) = watcher.watch(dir, RecursiveMode::Recursive) {
-                eprintln!("quickbar: watch {} failed: {e}", dir.display());
-                continue;
-            }
-            watched += 1;
-        }
-        if watched == 0 {
-            eprintln!("quickbar: no tools directories to watch");
-            return;
-        }
-
-        let mut last = Instant::now() - Duration::from_secs(10);
-        while let Ok(event) = rx.recv() {
-            match event {
-                Ok(_) => {
-                    if last.elapsed() < Duration::from_millis(300) {
-                        continue;
-                    }
-                    last = Instant::now();
-                    std::thread::sleep(Duration::from_millis(150));
-                    while rx.try_recv().is_ok() {}
-                    if let Err(e) = daemon.reload_registry() {
-                        eprintln!("quickbar: reload after watch failed: {e}");
-                        continue;
-                    }
-                    let _ = app.emit("tools-changed", ());
-                }
-                Err(e) => eprintln!("quickbar: watch error: {e}"),
-            }
-        }
-    });
+fn start_tools_watcher(_app: AppHandle, watch_dirs: Vec<PathBuf>, daemon: Arc<Daemon>) {
+    // Core watcher reloads + EventBus; Tauri UI still receives tools-changed via set_notify/bump.
+    let _ = core::watcher::spawn_tools_watcher(daemon, watch_dirs);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -588,12 +535,17 @@ pub fn run() {
             );
             app.manage(api);
 
-            // Creator event bridge → frontend
+            // Creator event bridge → frontend (keep EventBus + Tauri emit).
             {
                 let handle = app.handle().clone();
+                let bus = daemon_for_setup.events();
                 daemon_for_setup.creator.set_event_hook(Some(std::sync::Arc::new(
                     move |ev| {
-                        let _ = handle.emit("creator-event", ev);
+                        bus.broadcast(
+                            "creator-event",
+                            serde_json::to_value(&ev).unwrap_or(serde_json::Value::Null),
+                        );
+                        let _ = handle.emit("creator-event", &ev);
                     },
                 )));
             }

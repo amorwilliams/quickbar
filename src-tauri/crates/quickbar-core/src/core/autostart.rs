@@ -3,11 +3,12 @@
 //! Uses the `auto-launch` crate (same stack as tauri-plugin-autostart).
 //! Default stays **disabled**; callers must explicitly enable.
 //!
-//! App path resolution (CLI):
+//! App path resolution (CLI / daemon):
 //! 1. `QUICKBAR_APP` env (path to `.app` bundle or binary)
-//! 2. Sibling `quickbar-app` next to this executable
-//! 3. `/Applications/Quickbar.app` (macOS)
-//! 4. Current executable (when running as the tray app)
+//! 2. If exe is inside `Quickbar.app/Contents/MacOS/`, return the `.app` bundle
+//! 3. Sibling `Quickbar` / `Quickbar.app` / `quickbar-daemon` / `quickbar-app`
+//! 4. `/Applications/Quickbar.app` (macOS)
+//! 5. Current executable (when running as the tray app)
 
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 use std::env;
@@ -39,6 +40,21 @@ fn builder_for(app_path: &Path) -> Result<AutoLaunch, AutostartError> {
         .map_err(|e| AutostartError::Message(format!("autostart build: {e}")))
 }
 
+fn bundle_from_macos_dir(dir: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        if dir.ends_with("Contents/MacOS") {
+            if let Some(bundle) = dir.parent().and_then(|p| p.parent()) {
+                if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
+                    return Some(bundle.to_path_buf());
+                }
+            }
+        }
+    }
+    let _ = dir;
+    None
+}
+
 /// Resolve which binary/bundle should be registered for login start.
 pub fn resolve_app_path() -> Result<PathBuf, AutostartError> {
     if let Ok(p) = env::var("QUICKBAR_APP") {
@@ -55,21 +71,16 @@ pub fn resolve_app_path() -> Result<PathBuf, AutostartError> {
     let exe = env::current_exe()
         .map_err(|e| AutostartError::Message(format!("current_exe: {e}")))?;
 
-    // Prefer the tray app when the CLI is invoking.
     if let Some(dir) = exe.parent() {
-        let sibling = dir.join("quickbar-app");
-        if sibling.is_file() {
-            return Ok(sibling);
+        if let Some(bundle) = bundle_from_macos_dir(dir) {
+            return Ok(bundle);
         }
-        #[cfg(target_os = "macos")]
-        {
-            // Inside Quickbar.app/Contents/MacOS/
-            if dir.ends_with("Contents/MacOS") {
-                if let Some(bundle) = dir.parent().and_then(|p| p.parent()) {
-                    if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
-                        return Ok(bundle.to_path_buf());
-                    }
-                }
+
+        // Prefer the Swift app / daemon / legacy tray when the CLI is invoking.
+        for name in ["Quickbar", "Quickbar.app", "quickbar-daemon", "quickbar-app"] {
+            let sibling = dir.join(name);
+            if sibling.exists() {
+                return Ok(sibling);
             }
         }
     }

@@ -671,11 +671,15 @@ mod tests {
 
     #[test]
     fn nested_example_hello_bash_runs() {
-        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tools/examples/hello-bash");
-        if !repo.join("tool.yaml").is_file() {
-            eprintln!("skip: example missing at {}", repo.display());
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let repo = ["../tools", "../../tools", "../../../tools"]
+            .iter()
+            .map(|rel| manifest.join(rel).join("examples/hello-bash"))
+            .find(|p| p.join("tool.yaml").is_file());
+        let Some(repo) = repo else {
+            eprintln!("skip: example hello-bash missing");
             return;
-        }
+        };
         let (tools, _) =
             crate::core::registry::load_tools_from_dir_ex(repo.parent().unwrap(), true).unwrap();
         let tool = tools
