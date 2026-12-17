@@ -118,7 +118,7 @@ final class CreateTabView: NSView {
         promptScroll.drawsBackground = false
         promptScroll.translatesAutoresizingMaskIntoConstraints = false
         promptField.minSize = NSSize(width: 0, height: 0)
-        promptField.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        promptField.maxSize = NSSize(width: 10_000, height: 10_000)
         promptField.isVerticallyResizable = true
         promptField.isHorizontallyResizable = false
         promptField.autoresizingMask = [.width]

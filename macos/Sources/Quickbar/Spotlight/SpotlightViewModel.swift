@@ -469,7 +469,8 @@ final class SpotlightViewModel {
             let modeKey: String
             switch mode {
             case .collapsed: modeKey = "collapsed"
-            case .searchResults, .allTools: modeKey = "expanded"
+            case .searchResults: modeKey = "results"
+            case .allTools: modeKey = "full"
             }
             return SpotlightHeight.toolsHeight(mode: modeKey, rowCount: countable, visibleHeight: visibleHeight)
         case .create:

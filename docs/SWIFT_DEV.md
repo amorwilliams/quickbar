@@ -20,6 +20,8 @@ export QUICKBAR_DAEMON_PATH="$PWD/rust/target/debug/quickbar-daemon"
 swift run --package-path macos Quickbar
 ```
 
+联调时可设 `QUICKBAR_AUTO_SHOW=1`，启动后自动弹出 Spotlight 收起态（便于截图，不必等热键）。
+
 - `DaemonController` 会读 `QUICKBAR_DAEMON_PATH`，否则尝试 bundle / `rust/target/debug/quickbar-daemon` / `rust/target/release/quickbar-daemon`。
 - 默认热键：`CommandOrControl+Shift+Space`（面板）、`CommandOrControl+Shift+K`（创建占位）；若 prefs 有 shortcut 则用 daemon 值。
 - 退出菜单会尝试 `shutdown` 本进程拉起的 daemon。
@@ -35,6 +37,15 @@ swift run --package-path macos Quickbar
 - 工具：分组折叠、工具卡片展开、本地+索引合并搜索、ghost（Tab）、AI suggest（≥350ms debounce）、确认弹窗与 toast
 - 创建：`quickbar.creatorPromptDraft` 持久化、IME 友好 Enter/Shift+Enter、creator 全生命周期与流式 chat
 - 历史：audit tail + 250ms 防抖 `search_history`、选中行 ↵、⌘R 刷新、高度贴合（≤屏高 70%）
+
+### Spotlight 视觉壳
+
+- 窗口本身透明无外框；圆角毛玻璃只画在**搜索胶囊**与**内容 body 卡片**上（`SpotlightSurfaceView`），外圈留约 8px 透明边距
+- 收起态（高约 72）：仅居中搜索胶囊（左侧 magnifyingglass、17pt 输入、muted placeholder）；**不显示**工具/创建/历史 tabs
+- 搜索结果态：顶部胶囊 + 下方 body 卡片（圆角 ~16、间距 8）；仍无 tabs
+- 完整态（↓ / ⌘1–3）：缩小胶囊 + 自定义 tab 胶囊（非 `NSSegmentedControl`）+ body；布局常量在 `QuickbarKit/SpotlightLayout`
+- `SpotlightPanel`：`rootView` + 透明 `overlayView` 放控件；动画只做 panel alpha + `rootView.layer` scale（不要把 layer.position 写成屏幕坐标）
+- 高度仍由 `SpotlightViewModel` / `SpotlightHeight` 决定；`results` / `create` / `history` 用手动 `layoutPanes`，勿用会撑高窗口的隐藏 Auto Layout
 
 ### Phase 4 设置 / 向导
 

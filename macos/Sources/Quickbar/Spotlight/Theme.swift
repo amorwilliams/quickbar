@@ -21,3 +21,103 @@ enum SpotlightChrome {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
+
+/// Flat dark/light tokens aligned with legacy `tokens.css`.
+enum SpotlightTokens {
+    static var isDark: Bool {
+        let appearance = NSApp.effectiveAppearance
+        let matched = appearance.bestMatch(from: [.darkAqua, .aqua])
+        return matched == .darkAqua
+    }
+
+    static func surfaceFill(opacityPercent: UInt8) -> NSColor {
+        let p = CGFloat(max(55, min(100, Int(opacityPercent)))) / 100.0
+        if isDark {
+            return NSColor(srgbRed: 30 / 255, green: 33 / 255, blue: 40 / 255, alpha: p)
+        }
+        return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: p)
+    }
+
+    static func surfaceElevated(opacityPercent: UInt8) -> NSColor {
+        let p = CGFloat(max(55, min(100, Int(opacityPercent)))) / 100.0
+        if isDark {
+            return NSColor(srgbRed: 40 / 255, green: 44 / 255, blue: 53 / 255, alpha: min(1, p + 0.02))
+        }
+        return NSColor(srgbRed: 238 / 255, green: 241 / 255, blue: 245 / 255, alpha: p)
+    }
+
+    static var line: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.07)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.08)
+    }
+
+    static var lineStrong: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.12)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.14)
+    }
+
+    static var text: NSColor {
+        isDark
+            ? NSColor(srgbRed: 232 / 255, green: 234 / 255, blue: 239 / 255, alpha: 1)
+            : NSColor(srgbRed: 21 / 255, green: 25 / 255, blue: 34 / 255, alpha: 1)
+    }
+
+    static var muted: NSColor {
+        isDark
+            ? NSColor(srgbRed: 154 / 255, green: 163 / 255, blue: 181 / 255, alpha: 1)
+            : NSColor(srgbRed: 91 / 255, green: 101 / 255, blue: 120 / 255, alpha: 1)
+    }
+
+    static var placeholder: NSColor {
+        muted.withAlphaComponent(0.55)
+    }
+
+    static var accent: NSColor {
+        isDark
+            ? NSColor(srgbRed: 124 / 255, green: 140 / 255, blue: 255 / 255, alpha: 1)
+            : NSColor(srgbRed: 79 / 255, green: 95 / 255, blue: 214 / 255, alpha: 1)
+    }
+
+    static var accentSoft: NSColor {
+        accent.withAlphaComponent(isDark ? 0.16 : 0.14)
+    }
+
+    static var accentBorder: NSColor {
+        accent.withAlphaComponent(isDark ? 0.42 : 0.45)
+    }
+
+    static var rowSelected: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.035)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.05)
+    }
+
+    static var rowHover: NSColor {
+        isDark
+            ? NSColor.white.withAlphaComponent(0.03)
+            : NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.04)
+    }
+
+    static func badgeColor(_ badge: ResultBadge) -> NSColor {
+        switch badge {
+        case .local:
+            return text
+        case .localSemantic:
+            return NSColor(srgbRed: 56 / 255, green: 189 / 255, blue: 248 / 255, alpha: 1)
+        case .aiSuggest:
+            return NSColor(srgbRed: 93 / 255, green: 206 / 255, blue: 160 / 255, alpha: 1)
+        case .aiCreate:
+            return NSColor(srgbRed: 196 / 255, green: 160 / 255, blue: 255 / 255, alpha: 1)
+        case .model:
+            return NSColor(srgbRed: 232 / 255, green: 184 / 255, blue: 109 / 255, alpha: 1)
+        case .history:
+            return NSColor(srgbRed: 148 / 255, green: 163 / 255, blue: 184 / 255, alpha: 1)
+        }
+    }
+
+    static func badgeSoft(_ badge: ResultBadge) -> NSColor {
+        badgeColor(badge).withAlphaComponent(0.16)
+    }
+}

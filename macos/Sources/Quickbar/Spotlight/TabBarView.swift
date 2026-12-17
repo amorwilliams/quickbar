@@ -1,0 +1,105 @@
+import AppKit
+import QuickbarKit
+
+@MainActor
+protocol TabBarViewDelegate: AnyObject {
+    func tabBarDidSelect(_ index: Int)
+}
+
+/// Custom pill tabs (工具 / 创建 / 历史) — not NSSegmentedControl.
+final class TabBarView: NSView {
+    weak var delegate: TabBarViewDelegate?
+
+    private let titles = ["工具", "创建", "历史"]
+    private let shortcuts = ["⌘1", "⌘2", "⌘3"]
+    private var buttons: [NSButton] = []
+    private var selectedIndex = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        for (i, _) in titles.enumerated() {
+            let btn = NSButton(title: "", target: self, action: #selector(tap(_:)))
+            btn.tag = i
+            btn.isBordered = false
+            btn.bezelStyle = .inline
+            btn.wantsLayer = true
+            btn.layer?.cornerRadius = 999
+            btn.focusRingType = .none
+            buttons.append(btn)
+            addSubview(btn)
+        }
+        refreshStyle()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        let count = CGFloat(buttons.count)
+        let spacing: CGFloat = 4
+        let totalSpacing = spacing * (count - 1)
+        let width = max(72, (bounds.width - totalSpacing) / count)
+        let height = min(28, bounds.height)
+        let y = (bounds.height - height) / 2
+        var x = (bounds.width - (width * count + totalSpacing)) / 2
+        for btn in buttons {
+            btn.frame = NSRect(x: x, y: y, width: width, height: height)
+            x += width + spacing
+        }
+    }
+
+    func select(_ index: Int) {
+        selectedIndex = max(0, min(index, buttons.count - 1))
+        refreshStyle()
+    }
+
+    func refreshStyle() {
+        for (i, btn) in buttons.enumerated() {
+            let active = i == selectedIndex
+            let title = NSMutableAttributedString()
+            let main = NSAttributedString(
+                string: titles[i],
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: SpotlightLayout.tabFontSize, weight: .medium),
+                    .foregroundColor: active ? SpotlightTokens.text : SpotlightTokens.muted,
+                ]
+            )
+            title.append(main)
+            title.append(NSAttributedString(string: "  "))
+            title.append(NSAttributedString(
+                string: shortcuts[i],
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                    .foregroundColor: SpotlightTokens.muted.withAlphaComponent(0.45),
+                ]
+            ))
+            btn.attributedTitle = title
+            if active {
+                btn.layer?.backgroundColor = SpotlightTokens.accentSoft.cgColor
+                btn.layer?.borderWidth = 1
+                btn.layer?.borderColor = SpotlightTokens.accentBorder.withAlphaComponent(0.35).cgColor
+            } else {
+                btn.layer?.backgroundColor = SpotlightTokens.rowHover.cgColor
+                btn.layer?.borderWidth = 0
+                btn.layer?.borderColor = nil
+            }
+        }
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        refreshStyle()
+    }
+
+    @objc private func tap(_ sender: NSButton) {
+        select(sender.tag)
+        delegate?.tabBarDidSelect(sender.tag)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        // Hover handled per-button via tracking if needed; keep subtle.
+    }
+}

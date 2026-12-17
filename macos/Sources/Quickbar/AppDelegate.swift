@@ -77,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await viewModel.bootstrap()
                 await applyPreferences()
                 await maybeOpenWizard()
+                if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
+                    spotlight.show(tab: .tools)
+                }
             } catch {
                 statusItem.setTooltip("Daemon: \(error.localizedDescription)")
             }

@@ -1,0 +1,115 @@
+import XCTest
+@testable import QuickbarKit
+
+final class SpotlightLayoutTests: XCTestCase {
+    func testCollapsedHidesTabsAndBody() {
+        let chrome = SpotlightLayout.chromeMode(tabIsTools: true, toolsMode: "collapsed")
+        XCTAssertEqual(chrome, .collapsed)
+        XCTAssertFalse(SpotlightLayout.showsTabs(chrome))
+        XCTAssertFalse(SpotlightLayout.showsBody(chrome))
+        XCTAssertEqual(
+            SpotlightLayout.topChromeHeight(for: chrome),
+            SpotlightGeometry.collapsedHeight,
+            accuracy: 0.5
+        )
+    }
+
+    func testResultsShowsBodyWithoutTabs() {
+        let chrome = SpotlightLayout.chromeMode(tabIsTools: true, toolsMode: "results")
+        XCTAssertEqual(chrome, .results)
+        XCTAssertFalse(SpotlightLayout.showsTabs(chrome))
+        XCTAssertTrue(SpotlightLayout.showsBody(chrome))
+    }
+
+    func testFullModeShowsTabs() {
+        let toolsFull = SpotlightLayout.chromeMode(tabIsTools: true, toolsMode: "full")
+        XCTAssertEqual(toolsFull, .full)
+        XCTAssertTrue(SpotlightLayout.showsTabs(toolsFull))
+
+        let create = SpotlightLayout.chromeMode(tabIsTools: false, toolsMode: "collapsed")
+        XCTAssertEqual(create, .full)
+        XCTAssertTrue(SpotlightLayout.showsTabs(create))
+    }
+
+    func testContentFramesCollapsedCapsuleInset() {
+        let bounds = CGRect(x: 0, y: 0, width: 680, height: 72)
+        let frames = SpotlightLayout.contentFrames(in: bounds, chrome: .collapsed)
+        XCTAssertEqual(frames.capsule.minX, SpotlightLayout.windowInset, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.width, 680 - SpotlightLayout.windowInset * 2, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.height, SpotlightLayout.capsuleHeight, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.maxY, bounds.maxY - SpotlightLayout.windowInset, accuracy: 0.1)
+        XCTAssertEqual(frames.body.height, 0, accuracy: 0.1)
+        XCTAssertEqual(frames.tabs.height, 0, accuracy: 0.1)
+    }
+
+    func testContentFramesResultsBodyPaddingGap() {
+        let bounds = CGRect(x: 0, y: 0, width: 680, height: 320)
+        let frames = SpotlightLayout.contentFrames(in: bounds, chrome: .results)
+        XCTAssertGreaterThan(frames.body.height, 0)
+        XCTAssertEqual(frames.tabs.height, 0, accuracy: 0.1)
+        XCTAssertEqual(
+            frames.capsule.minY - frames.body.maxY,
+            SpotlightLayout.bodyGap,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(frames.body.minY, SpotlightLayout.windowInset, accuracy: 0.1)
+    }
+
+    func testContentFramesFullIncludesTabBarInsideBody() {
+        let bounds = CGRect(x: 0, y: 0, width: 680, height: 420)
+        let frames = SpotlightLayout.contentFrames(in: bounds, chrome: .full)
+        XCTAssertEqual(frames.tabs.height, SpotlightLayout.tabBarHeight, accuracy: 0.1)
+        XCTAssertEqual(frames.capsule.height, SpotlightLayout.capsuleHeightCompact, accuracy: 0.1)
+        XCTAssertGreaterThan(frames.body.height, 0)
+        // Tabs are body-local: top of body content area.
+        XCTAssertEqual(
+            frames.tabs.maxY,
+            frames.body.height - SpotlightLayout.bodyPadding,
+            accuracy: 0.5
+        )
+        let content = SpotlightLayout.bodyContentFrame(bodyBounds: CGRect(origin: .zero, size: frames.body.size), chrome: .full)
+        XCTAssertGreaterThan(content.height, 0)
+        XCTAssertEqual(content.maxY, frames.tabs.minY - SpotlightLayout.tabBarGap, accuracy: 0.5)
+    }
+
+    func testSearchFieldFramesHaveHorizontalPadding() {
+        let capsule = CGRect(x: 8, y: 10, width: 664, height: 52)
+        let frames = SpotlightLayout.searchFieldFrames(in: capsule)
+        XCTAssertEqual(frames.icon.minX, capsule.minX + SpotlightLayout.capsuleHorizontalPadding, accuracy: 0.1)
+        XCTAssertEqual(
+            frames.field.maxX,
+            capsule.maxX - SpotlightLayout.capsuleHorizontalPadding,
+            accuracy: 0.1
+        )
+        XCTAssertEqual(frames.field.midY, capsule.midY, accuracy: 0.1)
+    }
+
+    func testToolsHeightCollapsedAndExpanded() {
+        XCTAssertEqual(
+            SpotlightHeight.toolsHeight(mode: "collapsed", rowCount: 0, visibleHeight: 900),
+            SpotlightGeometry.collapsedHeight
+        )
+        let results = SpotlightHeight.toolsHeight(mode: "results", rowCount: 3, visibleHeight: 900)
+        XCTAssertGreaterThan(results, SpotlightGeometry.collapsedHeight)
+        let full = SpotlightHeight.toolsHeight(mode: "full", rowCount: 3, visibleHeight: 900)
+        XCTAssertGreaterThan(full, results - 1)
+    }
+
+    func testBadgeLabelTokens() {
+        XCTAssertEqual(ResultBadge.local.label, "本地")
+        XCTAssertEqual(ResultBadge.localSemantic.label, "本地语义")
+        XCTAssertEqual(ResultBadge.aiSuggest.label, "AI 建议")
+        XCTAssertEqual(ResultBadge.aiCreate.label, "AI 新建")
+        XCTAssertEqual(ResultBadge.model.label, "模型")
+        XCTAssertEqual(ResultBadge.history.label, "历史")
+    }
+
+    func testLayoutTokenRanges() {
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.capsuleCornerRadius, 18)
+        XCTAssertLessThanOrEqual(SpotlightLayout.capsuleCornerRadius, 24)
+        XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyCornerRadius, 16)
+        XCTAssertLessThanOrEqual(SpotlightLayout.bodyCornerRadius, 18)
+        XCTAssertEqual(SpotlightLayout.windowInset, 8, accuracy: 0.1)
+        XCTAssertEqual(SpotlightLayout.tabFontSize, 13, accuracy: 0.1)
+    }
+}

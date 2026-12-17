@@ -39,8 +39,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         table.headerView = nil
         table.backgroundColor = .clear
-        table.selectionHighlightStyle = .regular
-        table.rowHeight = 50
+        table.selectionHighlightStyle = .none
+        table.rowHeight = SpotlightHeight.rowHeight
         table.intercellSpacing = NSSize(width: 0, height: 2)
         table.style = .plain
         table.delegate = self
@@ -76,14 +76,19 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         switch rows[row].kind {
-        case .group: return 28
-        case .tool: return 52
-        case .action, .empty: return 50
+        case .group: return SpotlightHeight.groupHeaderHeight
+        case .tool: return SpotlightHeight.toolHeaderHeight
+        case .action: return SpotlightHeight.rowHeight
+        case .empty: return 64
         }
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         rows[row].isSelectable
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SpotlightTableRowView()
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -106,6 +111,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
         if let idx = selectable.firstIndex(of: row) {
             onSelectionChange?(idx)
+        }
+        table.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
         }
     }
 
@@ -143,7 +151,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let wrap = NSView()
         let label = NSTextField(labelWithString: "\(collapsed ? "▸" : "▾")  \(name)  (\(count))")
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
+        label.textColor = SpotlightTokens.muted
         label.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
@@ -158,11 +166,12 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let icon = makeIconView(for: tool)
         icon.translatesAutoresizingMaskIntoConstraints = false
         let title = NSTextField(labelWithString: "\(expanded ? "▾" : "▸")  \(tool.name)")
-        title.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = SpotlightTokens.text
         title.translatesAutoresizingMaskIntoConstraints = false
         let status = NSTextField(labelWithString: ActionSearch.shortStatus(of: tool))
         status.font = NSFont.systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
+        status.textColor = SpotlightTokens.muted
         status.translatesAutoresizingMaskIntoConstraints = false
         let dot = NSView()
         dot.wantsLayer = true
@@ -195,18 +204,19 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let wrap = NSView()
         let badge = ResultBadge.from(source: match.source, kind: match.kind)
         let title = NSTextField(labelWithString: match.label)
-        title.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = SpotlightTokens.text
         title.lineBreakMode = .byTruncatingTail
         title.translatesAutoresizingMaskIntoConstraints = false
-        let subParts = [match.toolName, badge.label, match.reason].compactMap { $0 }.filter { !$0.isEmpty }
+        let subParts = [match.toolName, match.reason].compactMap { $0 }.filter { !$0.isEmpty }
         let sub = NSTextField(labelWithString: subParts.joined(separator: " · "))
         sub.font = NSFont.systemFont(ofSize: 11)
-        sub.textColor = badgeColor(badge)
+        sub.textColor = SpotlightTokens.muted
         sub.lineBreakMode = .byTruncatingTail
         sub.translatesAutoresizingMaskIntoConstraints = false
         let badgeLabel = NSTextField(labelWithString: badge.label)
         badgeLabel.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        badgeLabel.textColor = badgeColor(badge)
+        badgeLabel.textColor = SpotlightTokens.badgeColor(badge)
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         wrap.addSubview(title)
         wrap.addSubview(sub)
@@ -226,16 +236,29 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func emptyCell(message: String, showCreate: Bool) -> NSView {
         let wrap = NSView()
-        let text = showCreate ? "\(message)  ·  用 AI 创建" : message
-        let label = NSTextField(labelWithString: text)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(labelWithString: message.isEmpty ? "无匹配动作" : message)
         label.font = NSFont.systemFont(ofSize: 13)
-        label.textColor = .secondaryLabelColor
+        label.textColor = SpotlightTokens.muted
         label.alignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(label)
+        stack.addArrangedSubview(label)
+        if showCreate {
+            let cta = NSTextField(labelWithString: "✦ 用 AI 创建")
+            cta.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            cta.textColor = SpotlightTokens.accent
+            cta.alignment = .center
+            stack.addArrangedSubview(cta)
+        }
+        wrap.addSubview(stack)
         NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -12),
         ])
         return wrap
     }
@@ -271,7 +294,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let box = NSView()
             box.wantsLayer = true
             box.layer?.cornerRadius = 4
-            box.layer?.backgroundColor = NSColor.tertiaryLabelColor.withAlphaComponent(0.25).cgColor
+            box.layer?.backgroundColor = SpotlightTokens.muted.withAlphaComponent(0.25).cgColor
             return box
         }
     }
@@ -288,19 +311,33 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         switch kind {
         case "running": return .systemGreen
         case "dormant": return .systemOrange
-        case "stopped": return .secondaryLabelColor
-        default: return .tertiaryLabelColor
+        case "stopped": return SpotlightTokens.muted
+        default: return SpotlightTokens.muted.withAlphaComponent(0.5)
+        }
+    }
+}
+
+private final class SpotlightTableRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        drawSelectedChrome()
+    }
+
+    override var isSelected: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        if isSelected {
+            drawSelectedChrome()
         }
     }
 
-    private func badgeColor(_ badge: ResultBadge) -> NSColor {
-        switch badge {
-        case .local: return .secondaryLabelColor
-        case .localSemantic: return .systemTeal
-        case .aiSuggest: return .systemPurple
-        case .aiCreate: return .systemBlue
-        case .model: return .systemIndigo
-        case .history: return .systemBrown
-        }
+    private func drawSelectedChrome() {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 10, yRadius: 10)
+        SpotlightTokens.rowSelected.setFill()
+        path.fill()
+        SpotlightTokens.accentBorder.setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }

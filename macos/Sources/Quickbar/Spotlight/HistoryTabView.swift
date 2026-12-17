@@ -10,6 +10,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private let table = NSTableView()
     private var items: [HistoryListItem] = []
     private var selectedIndex = 0
+    private var suppressSelectionNotify = false
 
     var onQueryChange: ((String) -> Void)?
     var onRefresh: (() -> Void)?
@@ -42,8 +43,10 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         table.reloadData()
         if !items.isEmpty {
             let idx = min(max(0, selected), items.count - 1)
+            suppressSelectionNotify = true
             table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
             table.scrollRowToVisible(idx)
+            suppressSelectionNotify = false
         }
         var meta: [String] = []
         if loading { meta.append("加载中…") }
@@ -189,6 +192,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !suppressSelectionNotify else { return }
         onSelectionChange?(table.selectedRow)
     }
 

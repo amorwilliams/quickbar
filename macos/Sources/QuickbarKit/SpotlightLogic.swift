@@ -14,7 +14,7 @@ public enum ResultBadge: String, Equatable, Sendable {
         case .local: return "本地"
         case .localSemantic: return "本地语义"
         case .aiSuggest: return "AI 建议"
-        case .aiCreate: return "AI 创建"
+        case .aiCreate: return "AI 新建"
         case .model: return "模型"
         case .history: return "历史"
         }
@@ -54,52 +54,68 @@ public struct SpotlightKeyboard {
 }
 
 public enum SpotlightHeight {
-    public static let searchChrome: CGFloat = 72
-    public static let tabChrome: CGFloat = 36
+    public static let searchChrome: CGFloat = SpotlightGeometry.collapsedHeight
+    public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
     public static let createInputChrome: CGFloat = 160
     public static let historyChrome: CGFloat = 110
-    public static let rowHeight: CGFloat = 50
-    public static let groupHeaderHeight: CGFloat = 28
-    public static let toolHeaderHeight: CGFloat = 52
+    public static let rowHeight: CGFloat = 44
+    public static let groupHeaderHeight: CGFloat = 26
+    public static let toolHeaderHeight: CGFloat = 48
 
     public static func toolsHeight(
         mode: String,
         rowCount: Int,
         visibleHeight: CGFloat
     ) -> CGFloat {
-        switch mode {
-        case "collapsed":
+        let chrome = SpotlightLayout.chromeMode(tabIsTools: true, toolsMode: mode)
+        switch chrome {
+        case .collapsed:
             return SpotlightGeometry.collapsedHeight
-        default:
+        case .results, .full:
+            let top = SpotlightLayout.topChromeHeight(for: chrome)
+            let bottom = SpotlightLayout.bottomChromeHeight(for: chrome)
+            let pad = SpotlightLayout.bodyPadding * 2
+            let tabChrome = SpotlightLayout.bodyTabChrome(for: chrome)
             if rowCount == 0 {
-                return searchChrome + 64
+                return SpotlightGeometry.clampHeight(
+                    top + pad + tabChrome + 72 + bottom,
+                    visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
+                )
             }
-            let list = CGFloat(rowCount) * rowHeight + 16
-            return SpotlightGeometry.clampHeight(searchChrome + min(list, 520), visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight))
+            let list = CGFloat(rowCount) * rowHeight + 12
+            return SpotlightGeometry.clampHeight(
+                top + pad + tabChrome + min(list, 520) + bottom,
+                visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
+            )
         }
     }
 
     public static func historyHeight(rowCount: Int, visibleHeight: CGFloat) -> CGFloat {
-        ContentFitHeight.listHeight(
+        let top = SpotlightLayout.topChromeHeight(for: .full)
+        let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
+        return ContentFitHeight.listHeight(
             rowCount: rowCount,
             rowHeight: 44,
-            chrome: historyChrome,
+            chrome: top + bottom + historyChrome - SpotlightLayout.windowInset,
             visibleHeight: visibleHeight,
             emptyChrome: 72
         )
     }
 
     public static func createHeight(chatLines: Int, phase: CreatorUIPhase, visibleHeight: CGFloat) -> CGFloat {
+        let top = SpotlightLayout.topChromeHeight(for: .full)
+        let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
+        let chrome = top + bottom
         let base: CGFloat
         switch phase {
         case .input:
-            base = createInputChrome + 40
+            base = chrome + createInputChrome
         case .running:
             let body = max(CGFloat(chatLines) * 22, 48)
-            base = 88 + min(body, 280)
+            base = chrome + 48 + min(body, 280)
         case .result, .done:
             let body = max(CGFloat(chatLines) * 22 + 120, 160)
-            base = 88 + min(body, 360)
+            base = chrome + 48 + min(body, 360)
         }
         return SpotlightGeometry.clampHeight(base, visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight))
     }

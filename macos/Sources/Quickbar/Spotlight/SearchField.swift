@@ -12,12 +12,17 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldReload()
 }
 
+/// Spotlight-style search capsule: icon + vertically centered field.
 final class SearchField: NSView, NSTextFieldDelegate {
     weak var searchDelegate: SearchFieldDelegate?
 
+    private let surface = SpotlightSurfaceView()
+    private let iconView = NSImageView()
     private let field = NSTextField()
     private let ghostLabel = NSTextField(labelWithString: "")
-    private let tabControl = NSSegmentedControl(labels: ["工具", "创建", "历史"], trackingMode: .selectOne, target: nil, action: nil)
+    private var opacityPercent: UInt8 = 93
+    private var solidFallback = false
+    private var compact = false
 
     var stringValue: String {
         get { field.stringValue }
@@ -29,51 +34,65 @@ final class SearchField: NSView, NSTextFieldDelegate {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+
+        surface.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(surface)
+
+        let symbol = NSImage(
+            systemSymbolName: "magnifyingglass",
+            accessibilityDescription: "Search"
+        )
+        iconView.image = symbol
+        iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
+        iconView.imageScaling = .scaleProportionallyDown
+        addSubview(iconView)
+
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: 18, weight: .medium)
-        field.placeholderString = "搜索工具与动作…"
+        field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .medium)
+        field.textColor = SpotlightTokens.text
+        field.placeholderString = "搜索工具 / 动作… 输入需求可创建工具"
         field.delegate = self
-        field.translatesAutoresizingMaskIntoConstraints = false
+        if let cell = field.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: "搜索工具 / 动作… 输入需求可创建工具",
+                attributes: [
+                    .foregroundColor: SpotlightTokens.placeholder,
+                    .font: field.font as Any,
+                ]
+            )
+        }
+        addSubview(field)
 
         ghostLabel.font = field.font
-        ghostLabel.textColor = NSColor.tertiaryLabelColor
+        ghostLabel.textColor = SpotlightTokens.muted.withAlphaComponent(0.78)
         ghostLabel.isEditable = false
         ghostLabel.isBordered = false
         ghostLabel.drawsBackground = false
-        ghostLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        tabControl.segmentStyle = .texturedRounded
-        tabControl.target = self
-        tabControl.action = #selector(tabChanged)
-        tabControl.translatesAutoresizingMaskIntoConstraints = false
-        tabControl.selectedSegment = 0
-
         addSubview(ghostLabel)
-        addSubview(field)
-        addSubview(tabControl)
 
-        NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor),
-            field.topAnchor.constraint(equalTo: topAnchor),
-            field.heightAnchor.constraint(equalToConstant: 28),
-
-            ghostLabel.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            ghostLabel.centerYAnchor.constraint(equalTo: field.centerYAnchor),
-
-            tabControl.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tabControl.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            tabControl.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 8),
-            tabControl.bottomAnchor.constraint(equalTo: bottomAnchor),
-            tabControl.heightAnchor.constraint(equalToConstant: 24),
-        ])
+        surface.configure(
+            cornerRadius: SpotlightLayout.capsuleCornerRadius,
+            opacityPercent: opacityPercent,
+            solid: solidFallback
+        )
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        surface.frame = bounds
+        let frames = SpotlightLayout.searchFieldFrames(in: bounds)
+        iconView.frame = frames.icon
+        field.frame = frames.field
+        ghostLabel.frame = frames.field
+        layoutGhost()
     }
 
     var hasMarkedText: Bool {
@@ -91,8 +110,34 @@ final class SearchField: NSView, NSTextFieldDelegate {
         layoutGhost()
     }
 
-    func selectTab(_ index: Int) {
-        tabControl.selectedSegment = index
+    func applyChrome(opacityPercent: UInt8, solid: Bool, compact: Bool) {
+        self.opacityPercent = opacityPercent
+        self.solidFallback = solid
+        self.compact = compact
+        let radius = compact ? 16 : SpotlightLayout.capsuleCornerRadius
+        surface.configure(cornerRadius: radius, opacityPercent: opacityPercent, solid: solid)
+        field.font = NSFont.systemFont(
+            ofSize: compact ? 15 : SpotlightLayout.searchFontSize,
+            weight: .medium
+        )
+        ghostLabel.font = field.font
+        refreshColors()
+        needsLayout = true
+    }
+
+    func refreshColors() {
+        field.textColor = SpotlightTokens.text
+        iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
+        if let cell = field.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: "搜索工具 / 动作… 输入需求可创建工具",
+                attributes: [
+                    .foregroundColor: SpotlightTokens.placeholder,
+                    .font: field.font as Any,
+                ]
+            )
+        }
+        surface.applyAppearance()
     }
 
     func focus() {
@@ -100,12 +145,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
     }
 
     private func layoutGhost() {
-        // Ghost sits behind the text field visually; alpha keeps typed text readable.
         ghostLabel.alphaValue = field.stringValue.isEmpty ? 0 : 0.55
-    }
-
-    @objc private func tabChanged() {
-        searchDelegate?.searchFieldSelectTab(tabControl.selectedSegment)
     }
 
     func controlTextDidChange(_ obj: Notification) {

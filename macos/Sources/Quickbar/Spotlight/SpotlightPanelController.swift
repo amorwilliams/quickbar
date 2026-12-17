@@ -3,9 +3,11 @@ import QuartzCore
 import QuickbarKit
 
 @MainActor
-final class SpotlightPanelController: NSObject, SearchFieldDelegate {
+final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewDelegate {
     private let panel = SpotlightPanel()
     private let searchField = SearchField()
+    private let tabBar = TabBarView()
+    private let bodySurface = SpotlightSurfaceView()
     private let results = ResultsTableView()
     private let createTab = CreateTabView()
     private let historyTab = HistoryTabView()
@@ -18,6 +20,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
     private var previousApp: NSRunningApplication?
     private var resignWorkItem: DispatchWorkItem?
     private var opacityPercent: UInt8 = 93
+    private var solidFallback = false
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -55,7 +58,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         panel.setFrame(frame, display: false)
         panel.alphaValue = 0
         panel.setSurfaceOpacity(opacityPercent)
-        panel.setSolidFallback(SpotlightChrome.reduceTransparency())
+        solidFallback = SpotlightChrome.reduceTransparency()
+        panel.setSolidFallback(solidFallback)
         render()
         panel.layoutIfNeeded()
         panel.displayIfNeeded()
@@ -73,7 +77,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         generation &+= 1
         heightAnimGen &+= 1
         resignWorkItem?.cancel()
-        // Persist create draft on hide.
         PromptDraftStore.save(viewModel.creatorPrompt, into: UserDefaults.standard)
         let reduce = SpotlightChrome.reduceMotion()
         let finish = { [weak self] in
@@ -100,11 +103,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
 
     func applyTheme(_ theme: ThemeStatus) {
         panel.appearance = SpotlightChrome.appearance(for: theme)
+        searchField.refreshColors()
+        tabBar.refreshStyle()
+        bodySurface.applyAppearance()
+        render()
     }
 
     func applyOpacity(percent: UInt8) {
         opacityPercent = percent
         panel.setSurfaceOpacity(percent)
+        render()
     }
 
     // MARK: - SearchFieldDelegate
@@ -147,6 +155,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
 
     func searchFieldSelectTab(_ index: Int) {
         viewModel.selectTab(index)
+        if viewModel.tab == .tools, viewModel.mode != .allTools {
+            viewModel.expandAllTools()
+        }
         render()
         focusActiveTab()
     }
@@ -159,6 +170,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
                 try? await viewModel.reloadTools()
             }
         }
+    }
+
+    // MARK: - TabBarViewDelegate
+
+    func tabBarDidSelect(_ index: Int) {
+        searchFieldSelectTab(index)
     }
 
     // MARK: - Window
@@ -180,10 +197,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
     private func setupUI() {
         let root = panel.overlayView
         searchField.searchDelegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = true
+        tabBar.translatesAutoresizingMaskIntoConstraints = true
+        bodySurface.translatesAutoresizingMaskIntoConstraints = true
         results.translatesAutoresizingMaskIntoConstraints = true
         createTab.translatesAutoresizingMaskIntoConstraints = true
         historyTab.translatesAutoresizingMaskIntoConstraints = true
+        searchField.autoresizingMask = []
+        tabBar.autoresizingMask = []
+        bodySurface.autoresizingMask = []
         results.autoresizingMask = []
         createTab.autoresizingMask = []
         historyTab.autoresizingMask = []
@@ -194,23 +217,20 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
 
         root.addSubview(searchField)
-        root.addSubview(results)
-        root.addSubview(createTab)
-        root.addSubview(historyTab)
+        root.addSubview(bodySurface)
+        bodySurface.addSubview(tabBar)
+        bodySurface.addSubview(results)
+        bodySurface.addSubview(createTab)
+        bodySurface.addSubview(historyTab)
         root.addSubview(toast)
         root.addSubview(loadingIndicator)
 
         NSLayoutConstraint.activate([
-            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
-            searchField.heightAnchor.constraint(equalToConstant: 58),
-
             toast.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             toast.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
             toast.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
 
-            loadingIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
+            loadingIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -26),
             loadingIndicator.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
         ])
     }
@@ -233,6 +253,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         }
         results.onCreateEmpty = { [weak self] in
             self?.viewModel.selectTab(.create)
+            self?.viewModel.expandAllTools()
             self?.focusActiveTab()
         }
 
@@ -279,17 +300,43 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         }
     }
 
+    private func currentChrome() -> SpotlightLayout.ChromeMode {
+        let toolsMode: String
+        switch viewModel.mode {
+        case .collapsed: toolsMode = "collapsed"
+        case .searchResults: toolsMode = "results"
+        case .allTools: toolsMode = "full"
+        }
+        return SpotlightLayout.chromeMode(tabIsTools: viewModel.tab == .tools, toolsMode: toolsMode)
+    }
+
     private func render() {
-        searchField.selectTab(viewModel.tab.rawValue)
+        let chrome = currentChrome()
+        tabBar.select(viewModel.tab.rawValue)
+        tabBar.isHidden = !SpotlightLayout.showsTabs(chrome)
         searchField.setGhost(viewModel.tab == .tools ? viewModel.ghost : nil)
         if viewModel.tab == .tools, searchField.stringValue != viewModel.query {
             searchField.stringValue = viewModel.query
         }
 
-        results.isHidden = viewModel.tab != .tools || viewModel.mode == .collapsed
-        createTab.isHidden = viewModel.tab != .create
-        historyTab.isHidden = viewModel.tab != .history
+        let showBody = SpotlightLayout.showsBody(chrome)
+        bodySurface.isHidden = !showBody
+        results.isHidden = !showBody || viewModel.tab != .tools
+        createTab.isHidden = !showBody || viewModel.tab != .create
+        historyTab.isHidden = !showBody || viewModel.tab != .history
         searchField.isHidden = false
+
+        searchField.applyChrome(
+            opacityPercent: opacityPercent,
+            solid: solidFallback,
+            compact: chrome == .full
+        )
+        bodySurface.configure(
+            cornerRadius: SpotlightLayout.bodyCornerRadius,
+            opacityPercent: opacityPercent,
+            solid: solidFallback
+        )
+        tabBar.refreshStyle()
 
         if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading {
             loadingIndicator.startAnimation(nil)
@@ -347,16 +394,18 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
     }
 
     private func layoutPanes() {
-        let w = panel.rootView.bounds.width
-        let h = panel.rootView.bounds.height
-        let field = searchField.frame
-        let contentBottom: CGFloat = 8
-        let contentTop = max(contentBottom, field.minY - 4)
-        let paneHeight = max(0, contentTop - contentBottom)
-        results.frame = NSRect(x: 8, y: 8, width: max(0, w - 16), height: max(0, field.minY - 8 - 8))
-        createTab.frame = NSRect(x: 0, y: contentBottom, width: w, height: paneHeight)
-        historyTab.frame = NSRect(x: 0, y: contentBottom, width: w, height: paneHeight)
-        _ = h
+        let bounds = panel.rootView.bounds
+        let chrome = currentChrome()
+        let frames = SpotlightLayout.contentFrames(in: bounds, chrome: chrome)
+        searchField.frame = frames.capsule
+        bodySurface.frame = frames.body
+        // `frames.tabs` is already in body-local coordinates.
+        tabBar.frame = frames.tabs
+
+        let inner = SpotlightLayout.bodyContentFrame(bodyBounds: bodySurface.bounds, chrome: chrome)
+        results.frame = inner
+        createTab.frame = inner
+        historyTab.frame = inner
     }
 
     private func focusActiveTab() {
@@ -382,7 +431,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
         let reduce = SpotlightChrome.reduceMotion()
         if reduce || !panel.isVisible {
             panel.setFrame(newFrame, display: true)
-            panel.updateCornerMask(height: newFrame.height, corner: newFrame.height <= 80 ? 28 : 18)
             panel.layoutIfNeeded()
             layoutPanes()
         } else {
@@ -393,7 +441,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate {
                 panel.animator().setFrame(newFrame, display: true)
             } completionHandler: { [weak self] in
                 guard let self, gen == self.heightAnimGen else { return }
-                self.panel.updateCornerMask(height: newFrame.height, corner: newFrame.height <= 80 ? 28 : 18)
                 self.panel.layoutIfNeeded()
                 self.layoutPanes()
             }
