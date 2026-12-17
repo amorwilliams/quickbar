@@ -1,0 +1,171 @@
+import Foundation
+
+public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
+    case general
+    case splash
+    case tools
+    case deps
+    case pi
+    case maintain
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .general: return "通用"
+        case .splash: return "Splash"
+        case .tools: return "工具与目录"
+        case .deps: return "依赖"
+        case .pi: return "Pi"
+        case .maintain: return "维护"
+        }
+    }
+}
+
+public enum WizardStepId: String, CaseIterable, Identifiable, Sendable {
+    case detect
+    case brew
+    case splash
+    case runtimes
+    case models
+    case pi
+    case done
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .detect: return "环境检测"
+        case .brew: return "Homebrew"
+        case .splash: return "Splash"
+        case .runtimes: return "运行时"
+        case .models: return "模型目录"
+        case .pi: return "Pi"
+        case .done: return "完成"
+        }
+    }
+
+    public var optional: Bool {
+        self == .runtimes || self == .pi
+    }
+
+    public static let ordered: [WizardStepId] = Array(WizardStepId.allCases)
+}
+
+public enum SettingsLogic {
+    public static let opacityMin: UInt8 = 55
+    public static let opacityMax: UInt8 = 100
+    public static let opacityDefault: UInt8 = 93
+
+    public static func clampOpacity(_ value: Int) -> UInt8 {
+        UInt8(max(Int(opacityMin), min(Int(opacityMax), value)))
+    }
+
+    public static func sourceLabel(_ source: String?) -> String {
+        switch source {
+        case "env": return "来源：环境变量"
+        case "prefs": return "来源：用户设置"
+        case "yaml": return "来源：tools/splash.yaml"
+        default: return "来源：未设置"
+        }
+    }
+
+    public static func formatProbe(_ probe: BinaryProbe?, missing: String) -> (text: String, ok: Bool) {
+        guard let probe, probe.found else { return (missing, false) }
+        var bits: [String] = []
+        if let path = probe.path, !path.isEmpty { bits.append(path) }
+        if let version = probe.version, !version.isEmpty { bits.append(version) }
+        return (bits.isEmpty ? "已安装" : bits.joined(separator: " · "), true)
+    }
+
+    public static func toolEditable(source: String, editableFlag: Bool) -> Bool {
+        editableFlag || source == "home" || source == "data"
+    }
+
+    public static func splitCSV(_ raw: String) -> [String] {
+        raw
+            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    public static func updateToolMetadataParams(
+        id: String,
+        name: String,
+        group: String,
+        icon: String,
+        description: String,
+        keywordsCSV: String,
+        aliasesCSV: String
+    ) -> [String: Any] {
+        var params: [String: Any] = [
+            "id": id,
+            "name": name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "keywords": splitCSV(keywordsCSV),
+            "aliases": splitCSV(aliasesCSV),
+        ]
+        let g = group.trimmingCharacters(in: .whitespacesAndNewlines)
+        let i = icon.trimmingCharacters(in: .whitespacesAndNewlines)
+        let d = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !g.isEmpty { params["group"] = g }
+        if !i.isEmpty { params["icon"] = i }
+        if !d.isEmpty { params["description"] = d }
+        return params
+    }
+
+    public static func uninstallParams(id: String, force: Bool = true) -> [String: Any] {
+        ["id": id, "force": force]
+    }
+
+    public static func wizardStepIndex(for id: WizardStepId) -> Int {
+        WizardStepId.ordered.firstIndex(of: id) ?? 0
+    }
+
+    public static func clampWizardStep(_ index: Int) -> Int {
+        max(0, min(WizardStepId.ordered.count - 1, index))
+    }
+
+    public static func shouldAutoOpenWizard(_ status: WizardStatus) -> Bool {
+        status.shouldAutoOpen
+    }
+
+    public enum PullPhase: String, Equatable {
+        case start, progress, done, error, unknown
+    }
+
+    public static func parsePullProgress(_ payload: AnyCodable?) -> (phase: PullPhase, model: String, line: String, ok: Bool?) {
+        guard let dict = payload?.value as? [String: Any] else {
+            return (.unknown, "", "", nil)
+        }
+        let phaseRaw = (dict["phase"] as? String) ?? ""
+        let phase = PullPhase(rawValue: phaseRaw) ?? .unknown
+        let model = (dict["model"] as? String) ?? ""
+        let line = (dict["line"] as? String) ?? ""
+        let ok = dict["ok"] as? Bool
+        return (phase, model, line, ok)
+    }
+
+    public static func themePreference(from raw: String) -> ThemePreference {
+        ThemePreference(rawValue: raw) ?? .followSystem
+    }
+
+    public static func metricsSummary(_ m: MetricsReport) -> String {
+        """
+        pid=\(m.pid) uptime=\(m.uptimeSecs)s tools=\(m.toolCount)
+        actions ok/fail/denied=\(m.actionsOk)/\(m.actionsFail)/\(m.actionsDenied)
+        audit=\(m.auditPath) (\(m.auditBytes) B)
+        daemon_log=\(m.daemonLogPath) (\(m.daemonLogBytes) B)
+        data_dir=\(m.dataDir)
+        """
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func permissionsSummary(_ rows: [PermissionRow]) -> String {
+        if rows.isEmpty { return "无权限条目" }
+        return rows.map { row in
+            let danger = row.dangerous ? " [dangerous]" : ""
+            let perms = row.permissions.isEmpty ? "—" : row.permissions.joined(separator: ", ")
+            return "\(row.name) (\(row.toolId))\(danger): \(perms)"
+        }.joined(separator: "\n")
+    }
+}

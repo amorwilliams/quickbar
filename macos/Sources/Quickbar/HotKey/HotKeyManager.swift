@@ -11,6 +11,8 @@ final class HotKeyManager {
     private var handlerRef: EventHandlerRef?
     private var panelID = EventHotKeyID(signature: OSType(0x5142_504E), id: 1) // 'QBPN'
     private var creatorID = EventHotKeyID(signature: OSType(0x5142_4352), id: 2) // 'QBCR'
+    private var panelAccelerator: String?
+    private var creatorAccelerator: String?
 
     init() {
         installHandler()
@@ -23,8 +25,13 @@ final class HotKeyManager {
         }
     }
 
+    func currentPanelAccelerator() -> String? { panelAccelerator }
+    func currentCreatorAccelerator() -> String? { creatorAccelerator }
+
     func apply(panel: String?, creator: String?) {
         unregisterAll()
+        panelAccelerator = panel
+        creatorAccelerator = creator
         if let panel, let accel = try? Accelerator.parse(panel) {
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(

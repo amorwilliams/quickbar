@@ -127,7 +127,7 @@ final class SpotlightViewModel {
             if let payload = frame.payload {
                 appendCreatorEventPayload(payload)
             }
-        case "prefs-changed":
+        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed":
             Task {
                 theme = try? await client.themeGet()
                 opacityPercent = (try? await client.spotlightOpacityGet()) ?? opacityPercent

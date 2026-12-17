@@ -341,11 +341,11 @@ public struct DepsStatus: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case splash, brew, node, deno, platform
-        case brewInstallUrl = "brew_install_url"
-        case brewInstallCmd = "brew_install_cmd"
-        case splashInstallCmd = "splash_install_cmd"
-        case nodeInstallCmd = "node_install_cmd"
-        case denoInstallCmd = "deno_install_cmd"
+        case brewInstallUrl
+        case brewInstallCmd
+        case splashInstallCmd
+        case nodeInstallCmd
+        case denoInstallCmd
     }
 }
 
@@ -844,4 +844,268 @@ public enum QuickbarPaths {
     public static func runtimePath(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         dataDir(env: env).appendingPathComponent("runtime.json")
     }
+
+    public static func windowStatePath(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        dataDir(env: env).appendingPathComponent("window_state.json")
+    }
 }
+
+// MARK: - Settings / wizard DTOs
+
+public struct SuggestionModelOption: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let kind: String
+    public let available: Bool
+    public let detail: String?
+    public let locality: String?
+    public let group: String?
+}
+
+public struct RecommendedEmbeddingModel: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let sizeHint: String
+}
+
+public struct SemanticSettingsView: Decodable, Equatable {
+    public let enabled: Bool
+    public let embeddingModel: String
+    public let resolvedModel: String
+    public let provider: String
+    public let availableModels: [String]
+    public let recommendedModels: [RecommendedEmbeddingModel]
+    public let keepAlive: String
+    public let ollamaRunning: Bool
+    public let ollamaBinaryFound: Bool
+    public let ollamaAutoStarted: Bool
+    public let ollamaDetail: String?
+    public let detail: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        embeddingModel = try c.decodeIfPresent(String.self, forKey: .embeddingModel) ?? ""
+        resolvedModel = try c.decodeIfPresent(String.self, forKey: .resolvedModel) ?? ""
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? "lexical"
+        availableModels = try c.decodeIfPresent([String].self, forKey: .availableModels) ?? []
+        recommendedModels = try c.decodeIfPresent([RecommendedEmbeddingModel].self, forKey: .recommendedModels) ?? []
+        keepAlive = try c.decodeIfPresent(String.self, forKey: .keepAlive) ?? "30m"
+        ollamaRunning = try c.decodeIfPresent(Bool.self, forKey: .ollamaRunning) ?? false
+        ollamaBinaryFound = try c.decodeIfPresent(Bool.self, forKey: .ollamaBinaryFound) ?? false
+        ollamaAutoStarted = try c.decodeIfPresent(Bool.self, forKey: .ollamaAutoStarted) ?? false
+        ollamaDetail = try c.decodeIfPresent(String.self, forKey: .ollamaDetail)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, embeddingModel, resolvedModel, provider, availableModels
+        case recommendedModels, keepAlive, ollamaRunning, ollamaBinaryFound
+        case ollamaAutoStarted, ollamaDetail, detail
+    }
+}
+
+public struct OllamaPullResult: Decodable, Equatable {
+    public let ok: Bool
+    public let model: String
+    public let log: String
+    public let error: String?
+}
+
+public struct AutostartStatus: Decodable, Equatable {
+    public let enabled: Bool
+    public let appPath: String
+    public let appName: String
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case appPath = "app_path"
+        case appName = "app_name"
+    }
+}
+
+public struct PiStatus: Decodable, Equatable {
+    public let pi: BinaryProbe
+    public let configDir: String
+    public let configDirSource: String
+    public let modelsPath: String
+    public let modelsExists: Bool
+    public let splashConfigured: Bool
+    public let splashModelCount: Int
+    public let splashModelIds: [String]
+    public let error: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pi = try c.decodeIfPresent(BinaryProbe.self, forKey: .pi) ?? BinaryProbe(found: false, path: nil, version: nil)
+        configDir = try c.decodeIfPresent(String.self, forKey: .configDir) ?? ""
+        configDirSource = try c.decodeIfPresent(String.self, forKey: .configDirSource) ?? ""
+        modelsPath = try c.decodeIfPresent(String.self, forKey: .modelsPath) ?? ""
+        modelsExists = try c.decodeIfPresent(Bool.self, forKey: .modelsExists) ?? false
+        splashConfigured = try c.decodeIfPresent(Bool.self, forKey: .splashConfigured) ?? false
+        splashModelCount = try c.decodeIfPresent(Int.self, forKey: .splashModelCount) ?? 0
+        splashModelIds = try c.decodeIfPresent([String].self, forKey: .splashModelIds) ?? []
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case pi, configDir, configDirSource, modelsPath, modelsExists
+        case splashConfigured, splashModelCount, splashModelIds, error
+    }
+}
+
+public struct PiConfigureResult: Decodable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let modelsPath: String
+    public let created: Bool
+    public let backedUp: Bool
+    public let backupPath: String?
+    public let modelIds: [String]
+    public let changed: Bool
+    public let status: PiStatus
+}
+
+public struct DepsInstallResult: Decodable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let outputTail: String
+    public let deps: DepsStatus
+}
+
+public struct WizardStatus: Decodable, Equatable {
+    public let wizardCompleted: Bool
+    public let shouldAutoOpen: Bool
+    public let deps: DepsStatus
+    public let modelsRoot: String?
+    public let modelsRootSource: String?
+    public let modelsCount: Int
+    public let modelNames: [String]
+    public let modelsError: String?
+    public let draftRoot: String?
+    public let pi: PiStatus
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wizardCompleted = try c.decodeIfPresent(Bool.self, forKey: .wizardCompleted) ?? false
+        shouldAutoOpen = try c.decodeIfPresent(Bool.self, forKey: .shouldAutoOpen) ?? false
+        deps = try c.decode(DepsStatus.self, forKey: .deps)
+        modelsRoot = try c.decodeIfPresent(String.self, forKey: .modelsRoot)
+        modelsRootSource = try c.decodeIfPresent(String.self, forKey: .modelsRootSource)
+        modelsCount = try c.decodeIfPresent(Int.self, forKey: .modelsCount) ?? 0
+        modelNames = try c.decodeIfPresent([String].self, forKey: .modelNames) ?? []
+        modelsError = try c.decodeIfPresent(String.self, forKey: .modelsError)
+        draftRoot = try c.decodeIfPresent(String.self, forKey: .draftRoot)
+        pi = try c.decode(PiStatus.self, forKey: .pi)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case wizardCompleted, shouldAutoOpen, deps, modelsRoot, modelsRootSource
+        case modelsCount, modelNames, modelsError, draftRoot, pi
+    }
+}
+
+public struct MetricsReport: Decodable, Equatable {
+    public let pid: UInt32
+    public let uptimeSecs: UInt64
+    public let startedAt: UInt64
+    public let socket: String
+    public let dataDir: String
+    public let toolCount: Int
+    public let actionsOk: UInt64
+    public let actionsFail: UInt64
+    public let actionsDenied: UInt64
+    public let lastActionAt: UInt64?
+    public let auditPath: String
+    public let auditBytes: UInt64
+    public let daemonLogPath: String
+    public let daemonLogBytes: UInt64
+    public let crashLogPath: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pid = try c.decodeIfPresent(UInt32.self, forKey: .pid) ?? 0
+        uptimeSecs = try c.decodeIfPresent(UInt64.self, forKey: .uptimeSecs) ?? 0
+        startedAt = try c.decodeIfPresent(UInt64.self, forKey: .startedAt) ?? 0
+        socket = try c.decodeIfPresent(String.self, forKey: .socket) ?? ""
+        dataDir = try c.decodeIfPresent(String.self, forKey: .dataDir) ?? ""
+        toolCount = try c.decodeIfPresent(Int.self, forKey: .toolCount) ?? 0
+        actionsOk = try c.decodeIfPresent(UInt64.self, forKey: .actionsOk) ?? 0
+        actionsFail = try c.decodeIfPresent(UInt64.self, forKey: .actionsFail) ?? 0
+        actionsDenied = try c.decodeIfPresent(UInt64.self, forKey: .actionsDenied) ?? 0
+        lastActionAt = try c.decodeIfPresent(UInt64.self, forKey: .lastActionAt)
+        auditPath = try c.decodeIfPresent(String.self, forKey: .auditPath) ?? ""
+        auditBytes = try c.decodeIfPresent(UInt64.self, forKey: .auditBytes) ?? 0
+        daemonLogPath = try c.decodeIfPresent(String.self, forKey: .daemonLogPath) ?? ""
+        daemonLogBytes = try c.decodeIfPresent(UInt64.self, forKey: .daemonLogBytes) ?? 0
+        crashLogPath = try c.decodeIfPresent(String.self, forKey: .crashLogPath) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case pid, socket
+        case uptimeSecs = "uptime_secs"
+        case startedAt = "started_at"
+        case dataDir = "data_dir"
+        case toolCount = "tool_count"
+        case actionsOk = "actions_ok"
+        case actionsFail = "actions_fail"
+        case actionsDenied = "actions_denied"
+        case lastActionAt = "last_action_at"
+        case auditPath = "audit_path"
+        case auditBytes = "audit_bytes"
+        case daemonLogPath = "daemon_log_path"
+        case daemonLogBytes = "daemon_log_bytes"
+        case crashLogPath = "crash_log_path"
+    }
+}
+
+public struct UsageStats: Decodable, Equatable {
+    public let pinned: [String]?
+    // Flexible bag; daemon returns usage map under various shapes.
+}
+
+public struct UninstallResult: Decodable, Equatable {
+    public let ok: Bool
+    public let id: String
+    public let removed: String?
+    public let backup: String?
+    public let source: String
+    public let message: String?
+}
+
+public struct PermissionRow: Decodable, Equatable, Identifiable {
+    public let toolId: String
+    public let name: String
+    public let toolType: String
+    public let runtime: String?
+    public let permissions: [String]
+    public let dangerous: Bool
+    public let acked: Bool
+    public let confirmActions: [String]
+
+    public var id: String { toolId }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        toolId = try c.decodeIfPresent(String.self, forKey: .toolId)
+            ?? c.decodeIfPresent(String.self, forKey: .tool_id)
+            ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? toolId
+        toolType = try c.decodeIfPresent(String.self, forKey: .toolType)
+            ?? c.decodeIfPresent(String.self, forKey: .tool_type)
+            ?? ""
+        runtime = try c.decodeIfPresent(String.self, forKey: .runtime)
+        permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
+        dangerous = try c.decodeIfPresent(Bool.self, forKey: .dangerous) ?? false
+        acked = try c.decodeIfPresent(Bool.self, forKey: .acked) ?? false
+        confirmActions = try c.decodeIfPresent([String].self, forKey: .confirmActions)
+            ?? c.decodeIfPresent([String].self, forKey: .confirm_actions)
+            ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case toolId, name, toolType, runtime, permissions, dangerous, acked, confirmActions
+        case tool_id, tool_type, confirm_actions
+    }
+}
+

@@ -1,0 +1,149 @@
+import XCTest
+@testable import QuickbarKit
+
+final class Phase4LogicTests: XCTestCase {
+    func testOpacityClamp() {
+        XCTAssertEqual(SettingsLogic.clampOpacity(10), 55)
+        XCTAssertEqual(SettingsLogic.clampOpacity(200), 100)
+        XCTAssertEqual(SettingsLogic.clampOpacity(80), 80)
+    }
+
+    func testWindowGeometryClamp() {
+        let g = WindowGeometryStore.clamp(
+            WindowGeometry(x: -100, y: 5000, width: 2000, height: 50),
+            monX: 0,
+            monY: 0,
+            monW: 1440,
+            monH: 900
+        )
+        XCTAssertGreaterThanOrEqual(g.x, 0)
+        XCTAssertGreaterThanOrEqual(g.y, 0)
+        XCTAssertLessThanOrEqual(g.width, 1440)
+        XCTAssertGreaterThanOrEqual(g.height, WindowGeometryStore.minHeight)
+        XCTAssertLessThanOrEqual(g.x + g.width, 1440.01)
+    }
+
+    func testWindowStateRoundtrip() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qb-win-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("window_state.json")
+        let geo = WindowGeometry(x: 12, y: 34, width: 900, height: 700)
+        try WindowGeometryStore.saveSettings(geo, to: url)
+        let loaded = WindowGeometryStore.load(from: url).settings
+        XCTAssertEqual(loaded, geo)
+    }
+
+    func testToolMetadataParams() {
+        let params = SettingsLogic.updateToolMetadataParams(
+            id: "weather",
+            name: "天气",
+            group: "工具",
+            icon: "☀️",
+            description: "查天气",
+            keywordsCSV: "weather, 天气",
+            aliasesCSV: "tq"
+        )
+        XCTAssertEqual(params["id"] as? String, "weather")
+        XCTAssertEqual(params["name"] as? String, "天气")
+        XCTAssertEqual(params["group"] as? String, "工具")
+        XCTAssertEqual(params["keywords"] as? [String], ["weather", "天气"])
+        XCTAssertEqual(params["aliases"] as? [String], ["tq"])
+        XCTAssertEqual(SettingsLogic.uninstallParams(id: "weather")["force"] as? Bool, true)
+        XCTAssertTrue(SettingsLogic.toolEditable(source: "home", editableFlag: false))
+        XCTAssertFalse(SettingsLogic.toolEditable(source: "builtin", editableFlag: false))
+    }
+
+    func testWizardStepMapping() {
+        XCTAssertEqual(WizardStepId.ordered.count, 7)
+        XCTAssertEqual(SettingsLogic.wizardStepIndex(for: .models), 4)
+        XCTAssertEqual(SettingsLogic.clampWizardStep(-1), 0)
+        XCTAssertEqual(SettingsLogic.clampWizardStep(99), 6)
+        XCTAssertTrue(WizardStepId.pi.optional)
+        XCTAssertFalse(WizardStepId.detect.optional)
+    }
+
+    func testPullProgressParse() {
+        let payload = AnyCodable([
+            "phase": "progress",
+            "model": "bge-m3",
+            "line": "pulling manifest",
+            "ok": NSNull(),
+        ] as [String: Any])
+        let parsed = SettingsLogic.parsePullProgress(payload)
+        XCTAssertEqual(parsed.phase, .progress)
+        XCTAssertEqual(parsed.model, "bge-m3")
+        XCTAssertEqual(parsed.line, "pulling manifest")
+    }
+
+    func testThemeAndSourceLabels() {
+        XCTAssertEqual(SettingsLogic.themePreference(from: "dark"), .dark)
+        XCTAssertEqual(SettingsLogic.themePreference(from: "nope"), .followSystem)
+        XCTAssertEqual(SettingsLogic.sourceLabel("prefs"), "来源：用户设置")
+        let probe = SettingsLogic.formatProbe(
+            BinaryProbe(found: true, path: "/opt/homebrew/bin/splash", version: "1.0"),
+            missing: "未安装"
+        )
+        XCTAssertTrue(probe.ok)
+        XCTAssertTrue(probe.text.contains("splash"))
+    }
+
+    func testSemanticAndWizardDecoding() throws {
+        let semanticJSON = """
+        {
+          "enabled": true,
+          "embeddingModel": "bge-m3",
+          "resolvedModel": "bge-m3",
+          "provider": "ollama",
+          "availableModels": ["bge-m3"],
+          "recommendedModels": [{"id":"bge-m3","label":"BGE","sizeHint":"1.2GB"}],
+          "keepAlive": "30m",
+          "ollamaRunning": true,
+          "ollamaBinaryFound": true,
+          "ollamaAutoStarted": false
+        }
+        """.data(using: .utf8)!
+        let sem = try JSONDecoder().decode(SemanticSettingsView.self, from: semanticJSON)
+        XCTAssertEqual(sem.provider, "ollama")
+        XCTAssertEqual(sem.recommendedModels.first?.id, "bge-m3")
+
+        let wizardJSON = """
+        {
+          "wizardCompleted": false,
+          "shouldAutoOpen": true,
+          "deps": {
+            "splash": {"found": false},
+            "brew": {"found": true, "path": "/opt/homebrew/bin/brew"},
+            "node": {"found": false},
+            "deno": {"found": false},
+            "brewInstallUrl": "https://brew.sh",
+            "brewInstallCmd": "brew",
+            "splashInstallCmd": "brew install splash",
+            "nodeInstallCmd": "brew install node",
+            "denoInstallCmd": "brew install deno",
+            "platform": {
+              "os": "macos",
+              "arch": "aarch64",
+              "splashBrewSupported": true
+            }
+          },
+          "modelsCount": 0,
+          "modelNames": [],
+          "pi": {
+            "pi": {"found": false},
+            "configDir": "/tmp",
+            "configDirSource": "default",
+            "modelsPath": "/tmp/models.json",
+            "modelsExists": false,
+            "splashConfigured": false,
+            "splashModelCount": 0,
+            "splashModelIds": []
+          }
+        }
+        """.data(using: .utf8)!
+        let wiz = try JSONDecoder().decode(WizardStatus.self, from: wizardJSON)
+        XCTAssertTrue(SettingsLogic.shouldAutoOpenWizard(wiz))
+        XCTAssertFalse(wiz.deps.splash.found)
+    }
+}

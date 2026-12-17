@@ -1,0 +1,629 @@
+import AppKit
+import Foundation
+import QuickbarKit
+import SwiftUI
+
+@MainActor
+final class SettingsViewModel: ObservableObject {
+    let client: IPCClient
+
+    @Published var tab: SettingsTabId = .general
+    @Published var status = ""
+    @Published var statusError = false
+    @Published var version = "0.5.0"
+
+    @Published var themePreference: ThemePreference = .followSystem
+    @Published var spotlightOpacity: Double = Double(SettingsLogic.opacityDefault)
+    @Published var autostart = false
+    @Published var aiSuggestions = "off"
+    @Published var aiModels: [SuggestionModelOption] = []
+
+    @Published var globalShortcut = ""
+    @Published var globalShortcutDisplay = Accelerator.defaultPanel
+    @Published var creatorShortcut = ""
+    @Published var creatorShortcutDisplay = Accelerator.defaultCreator
+    @Published var recordingKind: ShortcutKind?
+
+    @Published var semantic = SemanticSettingsSnapshot()
+    @Published var pullBusy = false
+    @Published var pullLog = ""
+    @Published var pullError = ""
+
+    @Published var splashConfig: SplashConfigView?
+    @Published var splashModels: [ModelListing] = []
+    @Published var splashStatus: ToolRuntimeStatus?
+    @Published var splashBusy = false
+
+    @Published var tools: [ToolView] = []
+    @Published var toolsDirs: ToolsDirsView?
+    @Published var editingTool: ToolView?
+    @Published var editName = ""
+    @Published var editGroup = ""
+    @Published var editIcon = ""
+    @Published var editDescription = ""
+    @Published var editKeywords = ""
+    @Published var editAliases = ""
+    @Published var editError = ""
+    @Published var deletingTool: ToolView?
+
+    @Published var deps: DepsStatus?
+    @Published var depsBusy = false
+    @Published var depsOutput = ""
+
+    @Published var pi: PiStatus?
+    @Published var piBusy = false
+    @Published var piMessage = ""
+
+    @Published var metricsText = ""
+    @Published var permissionsText = ""
+    @Published var auditText = ""
+
+    var onOpenWizard: (() -> Void)?
+    var onPrefsApplied: ((ThemeStatus?, UInt8?, ShortcutStatus?, ShortcutStatus?) -> Void)?
+
+    enum ShortcutKind { case global, creator }
+
+    init(client: IPCClient) {
+        self.client = client
+    }
+
+    func setStatus(_ text: String, error: Bool = false) {
+        status = text
+        statusError = error
+    }
+
+    func boot() async {
+        if let ping = try? await client.ping() {
+            version = ping.version ?? version
+        }
+        await refreshAll()
+    }
+
+    func refreshAll() async {
+        async let theme = client.themeGet()
+        async let opacity = client.spotlightOpacityGet()
+        async let auto = client.getAutostart()
+        async let ai = client.getAiSuggestions()
+        async let models = client.listSuggestionModels()
+        async let global = client.getGlobalShortcut()
+        async let creator = client.getCreatorShortcut()
+        async let sem = client.getSemanticSettings()
+        async let cfg = client.splashConfigGet()
+        async let splashModelsTask = client.models(tool: "splash")
+        async let splashStatusTask = client.status(tool: "splash")
+        async let toolsTask = client.listTools()
+        async let dirs = client.getToolsDirs()
+        async let depsTask = client.getDepsStatus()
+        async let piTask = client.getPiStatus()
+        async let metrics = client.getMetrics()
+        async let perms = client.getPermissionsReport()
+        async let audit = client.getAuditTail(limit: 40)
+
+        if let t = try? await theme {
+            themePreference = t.preference
+        }
+        if let o = try? await opacity {
+            spotlightOpacity = Double(o)
+        }
+        if let a = try? await auto {
+            autostart = a.enabled
+        }
+        if let v = try? await ai {
+            aiSuggestions = v
+        }
+        if let m = try? await models {
+            aiModels = m
+        }
+        if let g = try? await global {
+            globalShortcut = g.accelerator ?? ""
+            globalShortcutDisplay = g.display.isEmpty ? g.default : g.display
+        }
+        if let c = try? await creator {
+            creatorShortcut = c.accelerator ?? ""
+            creatorShortcutDisplay = c.display.isEmpty ? c.default : c.display
+        }
+        if let s = try? await sem {
+            var snap = semantic
+            snap.apply(s)
+            semantic = snap
+        }
+        splashConfig = try? await cfg
+        splashModels = (try? await splashModelsTask) ?? []
+        splashStatus = try? await splashStatusTask
+        tools = (try? await toolsTask) ?? []
+        toolsDirs = try? await dirs
+        deps = try? await depsTask
+        pi = try? await piTask
+        if let m = try? await metrics {
+            metricsText = SettingsLogic.metricsSummary(m)
+        }
+        if let p = try? await perms {
+            permissionsText = SettingsLogic.permissionsSummary(p)
+        }
+        if let a = try? await audit {
+            auditText = a.prefix(20).map { row in
+                let mark = row.ok ? "ok" : "fail"
+                return "\(row.toolId)/\(row.actionId) \(mark) \(row.message ?? row.error ?? "")"
+            }.joined(separator: "\n")
+        }
+    }
+
+    func handleEvent(_ frame: EventFrame) {
+        switch frame.event {
+        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed":
+            Task { await refreshPrefsSlice() }
+        case "tools-changed", "status-changed":
+            Task {
+                tools = (try? await client.listTools()) ?? tools
+                splashStatus = try? await client.status(tool: "splash")
+                splashModels = (try? await client.models(tool: "splash")) ?? splashModels
+                splashConfig = try? await client.splashConfigGet()
+            }
+        case "ollama-pull-progress":
+            let parsed = SettingsLogic.parsePullProgress(frame.payload)
+            if !parsed.line.isEmpty {
+                pullLog += (pullLog.isEmpty ? "" : "\n") + parsed.line
+            }
+            if parsed.phase == .error {
+                pullError = parsed.line.isEmpty ? "下载失败" : parsed.line
+                pullBusy = false
+            } else if parsed.phase == .done {
+                pullBusy = false
+                Task {
+                    if let s = try? await client.refreshSemanticSettings() {
+                        var snap = semantic
+                        snap.apply(s)
+                        semantic = snap
+                    }
+                }
+            } else if parsed.phase == .start {
+                pullBusy = true
+                pullError = ""
+            }
+        default:
+            break
+        }
+    }
+
+    private func refreshPrefsSlice() async {
+        if let t = try? await client.themeGet() {
+            themePreference = t.preference
+            onPrefsApplied?(t, nil, nil, nil)
+        }
+        if let o = try? await client.spotlightOpacityGet() {
+            spotlightOpacity = Double(o)
+            onPrefsApplied?(nil, o, nil, nil)
+        }
+        if let g = try? await client.getGlobalShortcut(), let c = try? await client.getCreatorShortcut() {
+            globalShortcut = g.accelerator ?? ""
+            creatorShortcut = c.accelerator ?? ""
+            onPrefsApplied?(nil, nil, g, c)
+        }
+        if let a = try? await client.getAiSuggestions() {
+            aiSuggestions = a
+        }
+        if let s = try? await client.getSemanticSettings() {
+            var snap = semantic
+            snap.apply(s)
+            semantic = snap
+        }
+    }
+
+    // MARK: - General
+
+    func setTheme(_ pref: ThemePreference) async {
+        do {
+            let t = try await client.themeSet(preference: pref)
+            themePreference = t.preference
+            onPrefsApplied?(t, nil, nil, nil)
+            setStatus("已更新主题")
+        } catch {
+            setStatus("主题失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func setOpacity(_ value: Double) async {
+        let clamped = SettingsLogic.clampOpacity(Int(value.rounded()))
+        spotlightOpacity = Double(clamped)
+        do {
+            let o = try await client.spotlightOpacitySet(percent: clamped)
+            onPrefsApplied?(nil, o, nil, nil)
+        } catch {
+            setStatus("透明度失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func setAutostart(_ enabled: Bool) async {
+        do {
+            let st = try await client.setAutostart(enabled: enabled)
+            autostart = st.enabled
+            setStatus(enabled ? "已开启自启动" : "已关闭自启动")
+        } catch {
+            setStatus("自启动失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func setAi(_ id: String) async {
+        do {
+            aiSuggestions = try await client.setAiSuggestions(id)
+            setStatus("已更新 AI 建议模型")
+        } catch {
+            setStatus("AI 建议失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func applyRecordedShortcut(_ accelerator: String, kind: ShortcutKind) async {
+        recordingKind = nil
+        do {
+            switch kind {
+            case .global:
+                let st = try await client.setGlobalShortcut(accelerator: accelerator)
+                globalShortcut = st.accelerator ?? ""
+                globalShortcutDisplay = st.display
+                onPrefsApplied?(nil, nil, st, nil)
+            case .creator:
+                let st = try await client.setCreatorShortcut(accelerator: accelerator)
+                creatorShortcut = st.accelerator ?? ""
+                creatorShortcutDisplay = st.display
+                onPrefsApplied?(nil, nil, nil, st)
+            }
+            setStatus("快捷键已保存")
+        } catch {
+            setStatus("快捷键失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func resetShortcut(kind: ShortcutKind) async {
+        do {
+            switch kind {
+            case .global:
+                let st = try await client.setGlobalShortcut(accelerator: nil, restoreDefault: true)
+                globalShortcut = st.accelerator ?? ""
+                onPrefsApplied?(nil, nil, st, nil)
+            case .creator:
+                let st = try await client.setCreatorShortcut(accelerator: nil, restoreDefault: true)
+                creatorShortcut = st.accelerator ?? ""
+                onPrefsApplied?(nil, nil, nil, st)
+            }
+            setStatus("已重置快捷键")
+        } catch {
+            setStatus("重置失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func clearShortcut(kind: ShortcutKind) async {
+        do {
+            switch kind {
+            case .global:
+                let st = try await client.setGlobalShortcut(accelerator: nil, clear: true)
+                globalShortcut = st.accelerator ?? ""
+                onPrefsApplied?(nil, nil, st, nil)
+            case .creator:
+                let st = try await client.setCreatorShortcut(accelerator: nil, clear: true)
+                creatorShortcut = st.accelerator ?? ""
+                onPrefsApplied?(nil, nil, nil, st)
+            }
+            setStatus("已清除快捷键")
+        } catch {
+            setStatus("清除失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    // MARK: - Semantic
+
+    func setSemanticEnabled(_ enabled: Bool) async {
+        do {
+            let s = try await client.setSemanticSettings(enabled: enabled)
+            var snap = semantic
+            snap.apply(s)
+            semantic = snap
+        } catch {
+            setStatus("语义设置失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func setEmbeddingModel(_ model: String) async {
+        do {
+            let s = try await client.setSemanticSettings(embeddingModel: model)
+            var snap = semantic
+            snap.apply(s)
+            semantic = snap
+            setStatus(model.isEmpty ? "已改为自动选择 embedding" : "已选择 \(model)")
+        } catch {
+            setStatus("embedding 失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func refreshSemantic() async {
+        var busySnap = semantic
+        busySnap.detectBusy = true
+        semantic = busySnap
+        defer {
+            var done = semantic
+            done.detectBusy = false
+            semantic = done
+        }
+        do {
+            let s = try await client.refreshSemanticSettings()
+            var snap = semantic
+            snap.apply(s)
+            semantic = snap
+            setStatus("已重新检测 Ollama / embedding")
+        } catch {
+            setStatus("检测失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func pullModel(_ model: String) async {
+        guard !pullBusy else { return }
+        pullBusy = true
+        pullLog = ""
+        pullError = ""
+        setStatus("正在下载 \(model)…")
+        do {
+            let result = try await client.pullEmbeddingModel(model)
+            pullLog = result.log
+            pullBusy = false
+            if result.ok {
+                let s = try await client.refreshSemanticSettings()
+                var snap = semantic
+                snap.apply(s)
+                semantic = snap
+                _ = try? await client.setSemanticSettings(embeddingModel: model)
+                if let again = try? await client.getSemanticSettings() {
+                    var againSnap = semantic
+                    againSnap.apply(again)
+                    semantic = againSnap
+                }
+                setStatus("已下载并选中 \(model)")
+            } else {
+                pullError = result.error ?? "下载失败"
+                setStatus(pullError, error: true)
+            }
+        } catch {
+            pullBusy = false
+            pullError = error.localizedDescription
+            setStatus(pullError, error: true)
+        }
+    }
+
+    // MARK: - Splash
+
+    func pickModelsDir() async {
+        guard let url = await pickDirectory(title: "选择 Splash 模型目录") else { return }
+        do {
+            splashConfig = try await client.splashConfigSet(modelsRoot: url.path)
+            splashModels = (try? await client.models(tool: "splash")) ?? []
+            setStatus("已保存模型目录，扫描到 \(splashModels.count) 个模型")
+        } catch {
+            setStatus("保存失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func pickDraftDir() async {
+        guard let url = await pickDirectory(title: "选择 Splash draft 目录") else { return }
+        do {
+            splashConfig = try await client.splashConfigSet(draftRoot: url.path)
+            setStatus("已保存 draft 目录")
+        } catch {
+            setStatus("保存失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func clearModelsDir() async {
+        do {
+            splashConfig = try await client.splashConfigSet(clearModelsRoot: true)
+            splashModels = (try? await client.models(tool: "splash")) ?? []
+            setStatus("已清除模型目录偏好")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func clearDraftDir() async {
+        do {
+            splashConfig = try await client.splashConfigSet(clearDraftRoot: true)
+            setStatus("已清除 draft 目录偏好")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func runSplash(action: String, model: String? = nil) async {
+        splashBusy = true
+        defer { splashBusy = false }
+        do {
+            _ = try await client.run(tool: "splash", action: action, model: model, confirmed: true, source: "settings")
+            splashStatus = try? await client.status(tool: "splash")
+            splashModels = (try? await client.models(tool: "splash")) ?? []
+            setStatus("已执行 \(action)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func openSplashLog() {
+        guard let path = splashStatus.flatMap({ _ in tools.first(where: { $0.id == "splash" })?.logPath })
+            ?? tools.first(where: { $0.id == "splash" })?.logPath,
+            !path.isEmpty
+        else {
+            setStatus("暂无 Splash 日志", error: true)
+            return
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    // MARK: - Tools
+
+    func beginEdit(_ tool: ToolView) {
+        guard SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable) else { return }
+        editingTool = tool
+        editName = tool.name
+        editGroup = tool.group ?? ""
+        editIcon = tool.icon ?? ""
+        editDescription = tool.description ?? ""
+        editKeywords = tool.keywords.joined(separator: ", ")
+        editAliases = tool.aliases.joined(separator: ", ")
+        editError = ""
+    }
+
+    func cancelEdit() { editingTool = nil }
+
+    func saveEdit() async {
+        guard let tool = editingTool else { return }
+        let name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            editError = "名称不能为空"
+            return
+        }
+        do {
+            try await client.updateToolMetadata(
+                id: tool.id,
+                name: name,
+                group: editGroup.isEmpty ? nil : editGroup,
+                icon: editIcon.isEmpty ? nil : editIcon,
+                description: editDescription.isEmpty ? nil : editDescription,
+                keywords: SettingsLogic.splitCSV(editKeywords),
+                aliases: SettingsLogic.splitCSV(editAliases)
+            )
+            editingTool = nil
+            tools = try await client.listTools()
+            setStatus("已更新工具元数据")
+        } catch {
+            editError = error.localizedDescription
+        }
+    }
+
+    func confirmDelete(_ tool: ToolView) {
+        guard SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable) else { return }
+        deletingTool = tool
+    }
+
+    func cancelDelete() { deletingTool = nil }
+
+    func performDelete() async {
+        guard let tool = deletingTool else { return }
+        do {
+            let result = try await client.uninstallUserTool(id: tool.id)
+            deletingTool = nil
+            tools = try await client.listTools()
+            if let backup = result.backup {
+                setStatus("已删除 \(tool.id)，备份：\(backup)")
+            } else {
+                setStatus(result.message ?? "已删除 \(tool.id)")
+            }
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func openPath(_ path: String) {
+        guard !path.isEmpty else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    // MARK: - Deps / Pi / Maintain
+
+    func installDep(_ package: String) async {
+        depsBusy = true
+        defer { depsBusy = false }
+        do {
+            let result = try await client.depsInstall(package: package)
+            deps = result.deps
+            depsOutput = result.outputTail
+            setStatus(result.message, error: !result.ok)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func configurePi() async {
+        piBusy = true
+        defer { piBusy = false }
+        do {
+            let result = try await client.configurePi()
+            pi = result.status
+            piMessage = result.message
+            setStatus(result.message, error: !result.ok)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func exportDiagnostics() async {
+        do {
+            let text = try await client.diagnosticsText(appVersion: version)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "quickbar-diagnostics.txt"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            setStatus("已导出诊断到 \(url.path)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func clearStats() async {
+        do {
+            try await client.clearUsageStats()
+            setStatus("已清零 usage stats")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func resetPrefsConfirm() async {
+        let alert = NSAlert()
+        alert.messageText = "重置偏好？"
+        alert.informativeText = "将恢复主题、透明度、快捷键、AI/语义等默认值（工具文件不受影响）。"
+        alert.addButton(withTitle: "重置")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try await client.resetPrefs()
+            await refreshAll()
+            setStatus("已重置偏好")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    private func pickDirectory(title: String) async -> URL? {
+        await withCheckedContinuation { cont in
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.message = title
+            panel.prompt = "选择"
+            cont.resume(returning: panel.runModal() == .OK ? panel.url : nil)
+        }
+    }
+}
+
+struct SemanticSettingsSnapshot {
+    var enabled = true
+    var embeddingModel = ""
+    var resolvedModel = ""
+    var provider = "lexical"
+    var availableModels: [String] = []
+    var recommended: [RecommendedEmbeddingModel] = []
+    var keepAlive = "30m"
+    var ollamaRunning = false
+    var ollamaBinaryFound = false
+    var detail = ""
+    var detectBusy = false
+
+    mutating func apply(_ s: SemanticSettingsView) {
+        enabled = s.enabled
+        embeddingModel = s.embeddingModel
+        resolvedModel = s.resolvedModel
+        provider = s.provider
+        availableModels = s.availableModels
+        recommended = s.recommendedModels
+        keepAlive = s.keepAlive
+        ollamaRunning = s.ollamaRunning
+        ollamaBinaryFound = s.ollamaBinaryFound
+        detail = s.detail ?? s.ollamaDetail ?? ""
+    }
+}

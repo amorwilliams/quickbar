@@ -293,6 +293,31 @@ public final class IPCClient: @unchecked Sendable {
         try await call("get_creator_shortcut")
     }
 
+    public func setCreatorShortcut(accelerator: String?, clear: Bool = false, restoreDefault: Bool = false) async throws -> ShortcutStatus {
+        var params: [String: Any] = [:]
+        if let accelerator { params["accelerator"] = accelerator }
+        if clear { params["clear"] = true }
+        if restoreDefault { params["restoreDefault"] = true }
+        return try await call("set_creator_shortcut", params: params)
+    }
+
+    public func shortcutGet(kind: String) async throws -> ShortcutStatus {
+        try await call("shortcut_get", params: ["kind": kind])
+    }
+
+    public func shortcutSet(
+        kind: String,
+        accelerator: String? = nil,
+        clear: Bool = false,
+        restoreDefault: Bool = false
+    ) async throws -> ShortcutStatus {
+        var params: [String: Any] = ["kind": kind]
+        if let accelerator { params["accelerator"] = accelerator }
+        if clear { params["clear"] = true }
+        if restoreDefault { params["restoreDefault"] = true }
+        return try await call("shortcut_set", params: params)
+    }
+
     public func getToolsDirs() async throws -> ToolsDirsView {
         try await call("tools_dirs")
     }
@@ -301,16 +326,141 @@ public final class IPCClient: @unchecked Sendable {
         try await call("deps_status")
     }
 
+    public func depsInstall(package: String) async throws -> DepsInstallResult {
+        try await call("deps_install", params: ["package": package])
+    }
+
     public func splashConfigGet(tool: String? = "splash") async throws -> SplashConfigView {
         var params: [String: Any] = [:]
         if let tool { params["tool"] = tool }
         return try await call("get_splash_config", params: params)
     }
 
+    public func splashConfigSet(
+        modelsRoot: String? = nil,
+        draftRoot: String? = nil,
+        clearModelsRoot: Bool = false,
+        clearDraftRoot: Bool = false
+    ) async throws -> SplashConfigView {
+        var params: [String: Any] = [:]
+        if let modelsRoot { params["modelsRoot"] = modelsRoot }
+        if let draftRoot { params["draftRoot"] = draftRoot }
+        if clearModelsRoot { params["clearModelsRoot"] = true }
+        if clearDraftRoot { params["clearDraftRoot"] = true }
+        return try await call("splash_config_set", params: params)
+    }
+
     public func models(tool: String? = nil) async throws -> [ModelListing] {
         var params: [String: Any] = [:]
         if let tool { params["tool"] = tool }
         return try await call("models", params: params)
+    }
+
+    public func getAiSuggestions() async throws -> String {
+        try await call("get_ai_suggestions")
+    }
+
+    public func setAiSuggestions(_ provider: String) async throws -> String {
+        try await call("set_ai_suggestions", params: ["provider": provider])
+    }
+
+    public func listSuggestionModels() async throws -> [SuggestionModelOption] {
+        try await call("list_suggestion_models")
+    }
+
+    public func getSemanticSettings() async throws -> SemanticSettingsView {
+        try await call("get_semantic_settings")
+    }
+
+    public func refreshSemanticSettings() async throws -> SemanticSettingsView {
+        try await call("refresh_semantic_settings")
+    }
+
+    public func setSemanticSettings(
+        enabled: Bool? = nil,
+        embeddingModel: String? = nil,
+        embeddingKeepAlive: String? = nil
+    ) async throws -> SemanticSettingsView {
+        var params: [String: Any] = [:]
+        if let enabled { params["enabled"] = enabled }
+        if let embeddingModel { params["embeddingModel"] = embeddingModel }
+        if let embeddingKeepAlive { params["embeddingKeepAlive"] = embeddingKeepAlive }
+        return try await call("set_semantic_settings", params: params)
+    }
+
+    public func pullEmbeddingModel(_ model: String) async throws -> OllamaPullResult {
+        try await call("pull_embedding_model", params: ["model": model])
+    }
+
+    public func getAutostart() async throws -> AutostartStatus {
+        try await call("get_autostart")
+    }
+
+    public func setAutostart(enabled: Bool) async throws -> AutostartStatus {
+        try await call("set_autostart", params: ["enabled": enabled])
+    }
+
+    public func getWizardStatus() async throws -> WizardStatus {
+        try await call("get_wizard_status")
+    }
+
+    public func setWizardCompleted(_ completed: Bool) async throws -> WizardStatus {
+        try await call("set_wizard_completed", params: ["completed": completed])
+    }
+
+    public func getPiStatus() async throws -> PiStatus {
+        try await call("get_pi_status")
+    }
+
+    public func configurePi() async throws -> PiConfigureResult {
+        try await call("configure_pi")
+    }
+
+    public func getMetrics() async throws -> MetricsReport {
+        try await call("get_metrics")
+    }
+
+    public func getPermissionsReport() async throws -> [PermissionRow] {
+        try await call("get_permissions_report")
+    }
+
+    public func clearUsageStats() async throws {
+        let _: EmptyResult = try await call("clear_usage_stats")
+    }
+
+    public func resetPrefs() async throws {
+        let _: EmptyResult = try await call("reset_prefs")
+    }
+
+    public func diagnosticsText(appVersion: String? = nil) async throws -> String {
+        var params: [String: Any] = [:]
+        if let appVersion { params["appVersion"] = appVersion }
+        return try await call("diagnostics_text", params: params)
+    }
+
+    public func updateToolMetadata(
+        id: String,
+        name: String,
+        group: String? = nil,
+        icon: String? = nil,
+        description: String? = nil,
+        keywords: [String] = [],
+        aliases: [String] = []
+    ) async throws {
+        var params: [String: Any] = [
+            "id": id,
+            "name": name,
+            "keywords": keywords,
+            "aliases": aliases,
+        ]
+        if let group { params["group"] = group }
+        if let icon { params["icon"] = icon }
+        if let description { params["description"] = description }
+        let _: EmptyResult = try await call("update_tool_metadata", params: params)
+    }
+
+    public func uninstallUserTool(id: String, force: Bool = true) async throws -> UninstallResult {
+        try await call("uninstall_user_tool", params: ["id": id, "force": force])
     }
 
     public func getCreatorBootstrap() async throws -> CreatorBootstrap {

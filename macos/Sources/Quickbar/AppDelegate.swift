@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var events: EventStream!
     private var spotlight: SpotlightPanelController!
     private var viewModel: SpotlightViewModel!
+    private var settings: SettingsWindowController!
+    private var wizard: WizardWindowController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
@@ -16,8 +18,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         daemon = DaemonController(configuration: .init(dataDir: dataDir))
         viewModel = SpotlightViewModel(client: daemon.client)
         spotlight = SpotlightPanelController(viewModel: viewModel)
+        settings = SettingsWindowController(client: daemon.client)
+        wizard = WizardWindowController(client: daemon.client)
+
+        settings.viewModel.onOpenWizard = { [weak self] in self?.openWizard() }
+        settings.viewModel.onPrefsApplied = { [weak self] theme, opacity, global, creator in
+            guard let self else { return }
+            if let theme { self.spotlight.applyTheme(theme) }
+            if let opacity { self.spotlight.applyOpacity(percent: opacity) }
+            if global != nil || creator != nil {
+                let panelAccel: String?
+                let creatorAccel: String?
+                if let global {
+                    panelAccel = global.enabled ? global.accelerator : nil
+                } else {
+                    panelAccel = self.hotKeys.currentPanelAccelerator()
+                }
+                if let creator {
+                    creatorAccel = creator.enabled ? creator.accelerator : nil
+                } else {
+                    creatorAccel = self.hotKeys.currentCreatorAccelerator()
+                }
+                self.hotKeys.apply(panel: panelAccel, creator: creatorAccel)
+            }
+        }
+
         statusItem = StatusItemController(
             onToggle: { [weak self] in self?.spotlight.toggle() },
+            onSettings: { [weak self] in self?.openSettings() },
+            onWizard: { [weak self] in self?.openWizard() },
             onReload: { [weak self] in Task { try? await self?.viewModel.reloadTools() } },
             onQuit: { [weak self] in self?.quit() }
         )
@@ -29,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         events.onEvent { [weak self] frame in
             DispatchQueue.main.async {
                 self?.viewModel.handleEvent(frame)
+                self?.settings.handleEvent(frame)
             }
         }
         events.onReconnect { [weak self] in
@@ -37,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        NSApp.mainMenu = buildMainMenu()
+
         Task { @MainActor in
             do {
                 try await daemon.startIfNeeded()
@@ -44,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 events.start()
                 await viewModel.bootstrap()
                 await applyPreferences()
+                await maybeOpenWizard()
             } catch {
                 statusItem.setTooltip("Daemon: \(error.localizedDescription)")
             }
@@ -55,6 +88,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeys?.unregisterAll()
         Task {
             await daemon?.stop()
+        }
+    }
+
+    @objc func openSettingsMenu(_ sender: Any?) {
+        openSettings()
+    }
+
+    private func openSettings() {
+        settings.showSettings()
+    }
+
+    private func openWizard() {
+        wizard.showWizard()
+    }
+
+    private func maybeOpenWizard() async {
+        do {
+            let st = try await daemon.client.getWizardStatus()
+            if SettingsLogic.shouldAutoOpenWizard(st) {
+                await MainActor.run { openWizard() }
+            }
+        } catch {
+            // ignore
         }
     }
 
@@ -87,6 +143,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+    }
+
+    private func buildMainMenu() -> NSMenu {
+        let menu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        menu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        appMenu.addItem(withTitle: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: "退出 Quickbar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
     }
 
     private func quit() {

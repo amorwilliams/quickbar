@@ -3,11 +3,21 @@ import AppKit
 final class StatusItemController {
     private let item: NSStatusItem
     private let onToggle: () -> Void
+    private let onSettings: () -> Void
+    private let onWizard: () -> Void
     private let onReload: () -> Void
     private let onQuit: () -> Void
 
-    init(onToggle: @escaping () -> Void, onReload: @escaping () -> Void, onQuit: @escaping () -> Void) {
+    init(
+        onToggle: @escaping () -> Void,
+        onSettings: @escaping () -> Void,
+        onWizard: @escaping () -> Void,
+        onReload: @escaping () -> Void,
+        onQuit: @escaping () -> Void
+    ) {
         self.onToggle = onToggle
+        self.onSettings = onSettings
+        self.onWizard = onWizard
         self.onReload = onReload
         self.onQuit = onQuit
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,6 +54,10 @@ final class StatusItemController {
     private func showMenu() {
         let menu = NSMenu()
         menu.addItem(withTitle: "打开 Quickbar", action: #selector(toggleAction), keyEquivalent: "")
+        let settings = NSMenuItem(title: "设置…", action: #selector(settingsAction), keyEquivalent: ",")
+        settings.keyEquivalentModifierMask = [.command]
+        menu.addItem(settings)
+        menu.addItem(withTitle: "安装向导", action: #selector(wizardAction), keyEquivalent: "")
         menu.addItem(withTitle: "重新加载工具", action: #selector(reloadAction), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 Quickbar", action: #selector(quitAction), keyEquivalent: "q")
@@ -52,13 +66,14 @@ final class StatusItemController {
         }
         self.item.menu = menu
         item.button?.performClick(nil)
-        // Detach so left-click toggles again.
         DispatchQueue.main.async { [weak self] in
             self?.item.menu = nil
         }
     }
 
     @objc private func toggleAction() { onToggle() }
+    @objc private func settingsAction() { onSettings() }
+    @objc private func wizardAction() { onWizard() }
     @objc private func reloadAction() { onReload() }
     @objc private func quitAction() { onQuit() }
 
