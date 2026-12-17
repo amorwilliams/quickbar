@@ -253,10 +253,8 @@ final class SpotlightViewModel {
         }
         switch ghost.kind {
         case .aiCreate:
+            transferQueryToCreator()
             selectTab(.create)
-            if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                setCreatorPrompt(query)
-            }
         case .match, .history:
             query += ghost.suffix
             self.ghost = nil
@@ -519,10 +517,8 @@ final class SpotlightViewModel {
 
     func run(match: ActionMatch, confirmHandler: @escaping (String) -> Bool) async {
         if match.kind == .aiCreate {
+            transferQueryToCreator()
             selectTab(.create)
-            if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                setCreatorPrompt(query)
-            }
             return
         }
         var confirmed: Bool? = nil
@@ -625,7 +621,9 @@ final class SpotlightViewModel {
         creatorChatLines = CreatorChat.eventsToChatLines(draft.events)
         creatorBusy = draft.phase == .running || draft.phase == .validating
         creatorError = draft.error
-        if !draft.prompt.isEmpty, creatorPrompt != draft.prompt, draft.phase != .idle {
+        if !draft.prompt.isEmpty,
+           creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           draft.phase != .idle {
             creatorPrompt = draft.prompt
             PromptDraftStore.save(creatorPrompt, into: kvStore)
         }
@@ -738,6 +736,23 @@ final class SpotlightViewModel {
             creatorBusy = false
             toast(error.localizedDescription)
             notify()
+        }
+    }
+
+    /// Move the tools search query into the creator prompt (when non-empty)
+    /// and clear the search field so the create view starts clean.
+    private func transferQueryToCreator() {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            setCreatorPrompt(query)
+            query = ""
+            mergedHits = []
+            ghost = nil
+            mode = .collapsed
+            selectedIndex = 0
+            PromptDraftStore.save(creatorPrompt, into: kvStore)
+        } else if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            setCreatorPrompt(query)
         }
     }
 

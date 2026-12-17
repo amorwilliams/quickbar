@@ -172,8 +172,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     func searchFieldDidSubmit() {
-        Task {
+        Task { @MainActor in
             await viewModel.runSelected(confirmHandler: confirm)
+            if viewModel.tab == .create, panel.isVisible {
+                render()
+                focusActiveTab()
+            }
         }
     }
 
@@ -316,7 +320,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         results.onActivate = { [weak self] row in
             guard let self else { return }
             if case .action(let match) = row.kind {
-                Task { await self.viewModel.run(match: match, confirmHandler: self.confirm) }
+                Task { @MainActor in
+                    await self.viewModel.run(match: match, confirmHandler: self.confirm)
+                    if self.viewModel.tab == .create, self.panel.isVisible {
+                        self.render()
+                        self.focusActiveTab()
+                    }
+                }
             }
         }
         results.onToggleGroup = { [weak self] name in
@@ -398,7 +408,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         tabBar.select(viewModel.tab.rawValue)
         tabBar.isHidden = !SpotlightLayout.showsTabs(chrome)
         searchField.setGhost(viewModel.tab == .tools ? viewModel.ghost : nil)
-        if viewModel.tab == .tools, searchField.stringValue != viewModel.query {
+        if viewModel.tab == .tools || viewModel.tab == .create,
+           searchField.stringValue != viewModel.query {
             searchField.stringValue = viewModel.query
         }
 
