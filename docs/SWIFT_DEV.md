@@ -1,6 +1,6 @@
 # Swift 原生 UI 开发
 
-版本 **0.6.0**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
+版本 **0.6.1**。SwiftPM 工程在 `macos/`（tools 5.9，macOS 13+）。Rust 工作区在 `rust/`。
 
 ## 命令
 

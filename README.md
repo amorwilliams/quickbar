@@ -2,7 +2,7 @@
 
 个人工具托盘（**macOS 优先**）：**Swift 原生 App** + **Rust daemon/CLI**。托盘 / Spotlight 走 Swift；`quickbar-daemon` 经 Unix domain socket 持有全部状态；`quickbar` CLI 是薄壳客户端。
 
-> 版本：**0.6.0**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
+> 版本：**0.6.1**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
 
 ## 架构
 
@@ -225,7 +225,7 @@ swift run --package-path macos Quickbar
 # 用完后 kill daemon；清理 $QUICKBAR_DATA
 ```
 
-详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本 **0.6.0**。Spotlight / 设置 / 向导已落地；Phase 5 自研更新器 + universal 打包 / CI Release 已接入。
+详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本 **0.6.1**。Spotlight / 设置 / 向导已落地；Phase 5 自研更新器 + universal 打包 / CI Release 已接入。
 
 ### CI
 
