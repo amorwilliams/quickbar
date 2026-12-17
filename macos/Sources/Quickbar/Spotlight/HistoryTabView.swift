@@ -133,8 +133,19 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         searchField.placeholderString = "搜索历史…"
         searchField.font = NSFont.systemFont(ofSize: 13, weight: .regular)
         searchField.isBordered = false
+        searchField.isBezeled = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
+        searchField.installCenteredCell()
+        if let cell = searchField.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: searchField.placeholderString ?? "",
+                attributes: [
+                    .foregroundColor: NSColor.tertiaryLabelColor,
+                    .font: searchField.font as Any,
+                ]
+            )
+        }
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
 

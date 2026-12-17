@@ -110,9 +110,22 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         inputCard.addSubview(stopButton)
         inputField.placeholderString = "问点什么… Enter 发送 · Shift+Enter 换行"
         inputField.isBordered = false
+        inputField.isBezeled = false
         inputField.focusRingType = .none
+        inputField.drawsBackground = false
         inputField.font = .systemFont(ofSize: 14)
+        inputField.textColor = SpotlightTokens.text
         inputField.backgroundColor = .clear
+        inputField.installCenteredCell()
+        if let cell = inputField.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: inputField.placeholderString ?? "",
+                attributes: [
+                    .foregroundColor: SpotlightTokens.placeholder,
+                    .font: inputField.font as Any,
+                ]
+            )
+        }
         inputField.delegate = self
         inputField.target = self
         inputField.action = #selector(send)
@@ -140,10 +153,22 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         newButton.frame = NSRect(x: sessionsButton.frame.minX - 56, y: 0, width: 52, height: 24)
 
         let inputH: CGFloat = 40
+        let fieldH: CGFloat = 24
+        let buttonH: CGFloat = 28
         inputCard.frame = NSRect(x: pad, y: pad + 16, width: bounds.width - pad * 2, height: inputH)
-        sendButton.frame = NSRect(x: inputCard.bounds.width - 52, y: 6, width: 44, height: 28)
+        sendButton.frame = NSRect(
+            x: inputCard.bounds.width - 52,
+            y: (inputH - buttonH) / 2,
+            width: 44,
+            height: buttonH
+        )
         stopButton.frame = sendButton.frame
-        inputField.frame = NSRect(x: 10, y: 6, width: sendButton.frame.minX - 16, height: 28)
+        inputField.frame = NSRect(
+            x: 12,
+            y: (inputH - fieldH) / 2,
+            width: sendButton.frame.minX - 20,
+            height: fieldH
+        )
 
         statusLabel.frame = NSRect(x: pad, y: pad, width: bounds.width - pad * 2, height: 14)
         let top = header.frame.minY - 6

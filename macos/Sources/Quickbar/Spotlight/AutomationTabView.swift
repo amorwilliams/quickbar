@@ -80,9 +80,22 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         draftField.placeholderString = "例如：工作日早上 9 点检查 Splash 并通知我"
         draftField.isBordered = false
+        draftField.isBezeled = false
         draftField.focusRingType = .none
+        draftField.drawsBackground = false
         draftField.backgroundColor = .clear
         draftField.font = .systemFont(ofSize: 13)
+        draftField.textColor = SpotlightTokens.text
+        draftField.installCenteredCell()
+        if let cell = draftField.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: draftField.placeholderString ?? "",
+                attributes: [
+                    .foregroundColor: SpotlightTokens.placeholder,
+                    .font: draftField.font as Any,
+                ]
+            )
+        }
         draftField.delegate = self
         draftField.target = self
         draftField.action = #selector(makeDraft)
@@ -132,9 +145,22 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
     override func layout() {
         super.layout()
         let pad: CGFloat = 8
-        draftCard.frame = NSRect(x: pad, y: bounds.height - 44, width: bounds.width - pad * 2, height: 36)
-        draftButton.frame = NSRect(x: draftCard.bounds.width - 72, y: 4, width: 64, height: 28)
-        draftField.frame = NSRect(x: 10, y: 6, width: draftButton.frame.minX - 16, height: 24)
+        let cardH: CGFloat = 36
+        let fieldH: CGFloat = 22
+        let buttonH: CGFloat = 28
+        draftCard.frame = NSRect(x: pad, y: bounds.height - 44, width: bounds.width - pad * 2, height: cardH)
+        draftButton.frame = NSRect(
+            x: draftCard.bounds.width - 72,
+            y: (cardH - buttonH) / 2,
+            width: 64,
+            height: buttonH
+        )
+        draftField.frame = NSRect(
+            x: 12,
+            y: (cardH - fieldH) / 2,
+            width: draftButton.frame.minX - 20,
+            height: fieldH
+        )
         refreshButton.frame = NSRect(x: bounds.width - pad - 40, y: draftCard.frame.minY - 22, width: 40, height: 18)
         metaLabel.frame = NSRect(x: pad, y: draftCard.frame.minY - 22, width: bounds.width - 60, height: 16)
         let top = metaLabel.frame.minY - 4
@@ -163,7 +189,7 @@ final class AutomationTabView: NSView, NSTableViewDataSource, NSTableViewDelegat
         }()
         guard row >= 0, row < items.count else { return cell }
         let a = items[row]
-        let next = a.trigger?.nextRunAt.map { "next \($0)" } ?? "手动"
+        let next = a.trigger?.nextRunAt.map { TimeDisplay.formatNextRunAt($0) } ?? "手动"
         let flag = a.enabled ? "●" : "○"
         cell.textField?.attributedStringValue = NSAttributedString(
             string: "\(flag) \(a.name)\n\(a.id) · \(next)",

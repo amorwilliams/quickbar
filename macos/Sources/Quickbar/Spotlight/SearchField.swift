@@ -52,6 +52,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
         field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .regular)
         field.textColor = SpotlightTokens.text
         field.placeholderString = placeholder
+        field.installCenteredCell()
         field.delegate = self
         addSubview(field)
 
