@@ -226,6 +226,26 @@ npm run cli -- list
 cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
 ```
 
+### Swift 原生 UI（Phase 2 原型，`macos/`）
+
+SwiftPM + AppKit Spotlight 原型（菜单栏 / 全局热键 / NSPanel），通过 Unix socket 连接 `quickbar-daemon`。不引入第三方 Swift 包；旧 Tauri/`web/` 仍保留。
+
+```bash
+# 构建 / 测试
+swift build --package-path macos
+swift test --package-path macos
+
+# 先起 daemon（临时数据目录），再跑 Swift app
+cargo build --manifest-path src-tauri/crates/quickbar-daemon/Cargo.toml
+export QUICKBAR_DATA=$(mktemp -d)
+export QUICKBAR_DAEMON_PATH="$PWD/src-tauri/target/debug/quickbar-daemon"
+"$QUICKBAR_DAEMON_PATH" &
+swift run --package-path macos Quickbar
+# 用完后 kill daemon；不要长期占用全局热键
+```
+
+详见 [`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md) §2.2–§2.5 / §5 Phase 2。
+
 ## 打包
 
 当前版本：**0.5.0**（Spotlight 主窗口：工具 / 创建 / 历史）。

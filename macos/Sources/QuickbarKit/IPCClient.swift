@@ -1,0 +1,336 @@
+import Foundation
+
+public enum IPCError: Error, Equatable, LocalizedError {
+    case notRunning
+    case timeout
+    case transport(String)
+    case remote(String, code: String?)
+    case decoding(String)
+    case cancelled
+
+    public var errorDescription: String? {
+        switch self {
+        case .notRunning: return "daemon not running"
+        case .timeout: return "IPC timeout"
+        case .transport(let m): return m
+        case .remote(let m, let code):
+            if let code { return "\(m) (\(code))" }
+            return m
+        case .decoding(let m): return "decode: \(m)"
+        case .cancelled: return "cancelled"
+        }
+    }
+}
+
+public struct IPCClientConfiguration: Sendable {
+    public var socketPath: String
+    public var connectTimeout: TimeInterval
+    public var writeTimeout: TimeInterval
+    public var defaultReadTimeout: TimeInterval
+    public var methodTimeouts: [String: TimeInterval]
+
+    public init(
+        socketPath: String = QuickbarPaths.socketPath(),
+        connectTimeout: TimeInterval = 0.4,
+        writeTimeout: TimeInterval = 5,
+        defaultReadTimeout: TimeInterval = 5,
+        methodTimeouts: [String: TimeInterval] = [
+            "ping": 0.5,
+            "list_tools": 5,
+            "search_tools": 5,
+            "status": 5,
+            "suggest_tools": 120,
+            "run": 300,
+            "deps_install": 300,
+            "pull_embedding_model": 300,
+        ]
+    ) {
+        self.socketPath = socketPath
+        self.connectTimeout = connectTimeout
+        self.writeTimeout = writeTimeout
+        self.defaultReadTimeout = defaultReadTimeout
+        self.methodTimeouts = methodTimeouts
+    }
+
+    public func timeout(for method: String) -> TimeInterval {
+        methodTimeouts[method] ?? defaultReadTimeout
+    }
+}
+
+public final class IPCClient: @unchecked Sendable {
+    public var configuration: IPCClientConfiguration
+
+    public init(configuration: IPCClientConfiguration = IPCClientConfiguration()) {
+        self.configuration = configuration
+    }
+
+    public func call<T: Decodable>(
+        _ method: String,
+        params: [String: Any] = [:],
+        timeout: TimeInterval? = nil,
+        as type: T.Type = T.self
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let value: T = try self.callSync(method, params: params, timeout: timeout, as: type)
+                    cont.resume(returning: value)
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func callSync<T: Decodable>(
+        _ method: String,
+        params: [String: Any] = [:],
+        timeout: TimeInterval? = nil,
+        as type: T.Type = T.self
+    ) throws -> T {
+        let id = UUID().uuidString
+        let readTimeout = timeout ?? configuration.timeout(for: method)
+        let request: [String: Any] = [
+            "id": id,
+            "method": method,
+            "params": params,
+        ]
+        guard JSONSerialization.isValidJSONObject(request) else {
+            throw IPCError.decoding("params not JSON-serializable")
+        }
+        let body = try JSONSerialization.data(withJSONObject: request, options: [])
+        guard let line = String(data: body, encoding: .utf8) else {
+            throw IPCError.decoding("request UTF-8")
+        }
+
+        let sock = UnixSocket()
+        defer { sock.close() }
+        do {
+            try sock.connect(path: configuration.socketPath, timeout: configuration.connectTimeout)
+        } catch let e as UnixSocket.Error {
+            throw mapSocket(e, connecting: true)
+        }
+
+        do {
+            try sock.writeLine(line, timeout: configuration.writeTimeout)
+        } catch let e as UnixSocket.Error {
+            throw mapSocket(e, connecting: false)
+        }
+
+        let responseLine: String
+        do {
+            responseLine = try sock.readLine(timeout: readTimeout)
+        } catch let e as UnixSocket.Error {
+            throw mapSocket(e, connecting: false)
+        }
+
+        return try decodeResponse(responseLine, expectedId: id, as: type)
+    }
+
+    public func decodeResponse<T: Decodable>(
+        _ line: String,
+        expectedId: String?,
+        as type: T.Type
+    ) throws -> T {
+        guard let data = line.data(using: .utf8) else {
+            throw IPCError.decoding("response UTF-8")
+        }
+        let obj: [String: Any]
+        do {
+            guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw IPCError.decoding("response not object")
+            }
+            obj = parsed
+        } catch let e as IPCError {
+            throw e
+        } catch {
+            throw IPCError.decoding(error.localizedDescription)
+        }
+
+        if let expectedId, let rid = obj["id"] as? String, rid != expectedId {
+            throw IPCError.decoding("response id mismatch")
+        }
+
+        let ok = obj["ok"] as? Bool ?? false
+        if !ok {
+            let err = (obj["error"] as? String) ?? "remote error"
+            let code = obj["code"] as? String
+            throw IPCError.remote(err, code: code)
+        }
+
+        guard obj["result"] != nil else {
+            // Allow null/missing for Void-like Empty
+            if T.self == EmptyResult.self {
+                return EmptyResult() as! T
+            }
+            throw IPCError.decoding("missing result")
+        }
+
+        let resultData: Data
+        do {
+            resultData = try JSONSerialization.data(withJSONObject: obj["result"] as Any, options: [])
+        } catch {
+            // result may be a JSON primitive
+            if let n = obj["result"] as? NSNumber {
+                resultData = try JSONSerialization.data(withJSONObject: n, options: [])
+            } else if let s = obj["result"] as? String {
+                resultData = try JSONSerialization.data(withJSONObject: s, options: [])
+            } else if obj["result"] is NSNull {
+                if T.self == EmptyResult.self {
+                    return EmptyResult() as! T
+                }
+                throw IPCError.decoding("null result")
+            } else {
+                throw IPCError.decoding("result serialize: \(error.localizedDescription)")
+            }
+        }
+
+        do {
+            return try JSONDecoder().decode(T.self, from: resultData)
+        } catch {
+            throw IPCError.decoding(String(describing: error))
+        }
+    }
+
+    private func mapSocket(_ e: UnixSocket.Error, connecting: Bool) -> IPCError {
+        switch e {
+        case .connectTimeout, .readTimeout, .writeTimeout:
+            return .timeout
+        case .connectFailed:
+            return .notRunning
+        case .closed:
+            return connecting ? .notRunning : .transport(e.localizedDescription)
+        case .lineTooLarge:
+            return .transport(e.localizedDescription)
+        default:
+            return .transport(e.localizedDescription)
+        }
+    }
+
+    // MARK: - Method wrappers
+
+    public func ping(timeout: TimeInterval = 0.5) async throws -> PingResult {
+        try await call("ping", timeout: timeout)
+    }
+
+    public func listTools() async throws -> [ToolView] {
+        try await call("list_tools")
+    }
+
+    public func searchTools(query: String, limit: Int? = nil) async throws -> [SearchHit] {
+        var params: [String: Any] = ["query": query]
+        if let limit { params["limit"] = limit }
+        return try await call("search_tools", params: params)
+    }
+
+    public func suggestTools(query: String) async throws -> [SuggestionCandidate] {
+        try await call("suggest_tools", params: ["query": query])
+    }
+
+    public func suggestCancel() async throws {
+        let _: EmptyResult = try await call("suggest_cancel")
+    }
+
+    public func run(
+        tool: String,
+        action: String,
+        model: String? = nil,
+        confirmed: Bool? = nil,
+        source: String? = "panel"
+    ) async throws -> ActionResult {
+        var params: [String: Any] = ["tool": tool, "action": action]
+        if let model { params["model"] = model }
+        if let confirmed { params["confirmed"] = confirmed }
+        if let source { params["source"] = source }
+        return try await call("run", params: params)
+    }
+
+    public func status(tool: String? = nil) async throws -> ToolRuntimeStatus {
+        var params: [String: Any] = [:]
+        if let tool { params["tool"] = tool }
+        return try await call("status", params: params)
+    }
+
+    public func reload() async throws -> [ToolView] {
+        try await call("reload")
+    }
+
+    public func themeGet() async throws -> ThemeStatus {
+        try await call("theme_get")
+    }
+
+    public func themeSet(preference: ThemePreference) async throws -> ThemeStatus {
+        try await call("theme_set", params: ["preference": preference.rawValue])
+    }
+
+    public func spotlightOpacityGet() async throws -> UInt8 {
+        try await call("spotlight_opacity_get")
+    }
+
+    public func spotlightOpacitySet(percent: UInt8) async throws -> UInt8 {
+        try await call("spotlight_opacity_set", params: ["percent": percent])
+    }
+
+    public func getGlobalShortcut() async throws -> ShortcutStatus {
+        try await call("get_global_shortcut")
+    }
+
+    public func setGlobalShortcut(accelerator: String?, clear: Bool = false, restoreDefault: Bool = false) async throws -> ShortcutStatus {
+        var params: [String: Any] = [:]
+        if let accelerator { params["accelerator"] = accelerator }
+        if clear { params["clear"] = true }
+        if restoreDefault { params["restoreDefault"] = true }
+        return try await call("set_global_shortcut", params: params)
+    }
+
+    public func getCreatorShortcut() async throws -> ShortcutStatus {
+        try await call("get_creator_shortcut")
+    }
+
+    public func getToolsDirs() async throws -> ToolsDirsView {
+        try await call("tools_dirs")
+    }
+
+    public func getDepsStatus() async throws -> DepsStatus {
+        try await call("deps_status")
+    }
+
+    public func splashConfigGet(tool: String? = "splash") async throws -> SplashConfigView {
+        var params: [String: Any] = [:]
+        if let tool { params["tool"] = tool }
+        return try await call("get_splash_config", params: params)
+    }
+
+    public func models(tool: String? = nil) async throws -> [ModelListing] {
+        var params: [String: Any] = [:]
+        if let tool { params["tool"] = tool }
+        return try await call("models", params: params)
+    }
+
+    public func getCreatorBootstrap() async throws -> CreatorBootstrap {
+        try await call("get_creator_bootstrap")
+    }
+
+    public func getCreatorDraft() async throws -> CreatorDraftView? {
+        // Daemon may return null.
+        do {
+            let draft: CreatorDraftView = try await call("get_creator_draft")
+            return draft
+        } catch IPCError.decoding {
+            return nil
+        }
+    }
+
+    public func shutdown() async throws {
+        let _: EmptyResult = try await call("shutdown", timeout: 2)
+    }
+}
+
+public struct EmptyResult: Decodable, Equatable {
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        // Accept null, empty object, or any ignored value.
+        _ = try? decoder.singleValueContainer()
+    }
+}

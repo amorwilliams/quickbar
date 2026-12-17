@@ -1,0 +1,6 @@
+{
+  "accelerator": "CommandOrControl+Shift+Space",
+  "display": "Cmd/Ctrl⇧Space",
+  "default": "CommandOrControl+Shift+Space",
+  "enabled": true
+}

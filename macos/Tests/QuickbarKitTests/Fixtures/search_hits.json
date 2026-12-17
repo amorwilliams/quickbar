@@ -1,0 +1,19 @@
+[
+  {
+    "toolId": "splash",
+    "toolName": "Splash 本地 AI",
+    "actionId": "stop",
+    "label": "停止",
+    "score": 85.8,
+    "matchKind": "exact"
+  },
+  {
+    "toolId": "splash",
+    "toolName": "Splash 本地 AI",
+    "actionId": "start",
+    "modelId": "demo",
+    "label": "启动 Demo",
+    "score": 55.7,
+    "matchKind": "prefix"
+  }
+]

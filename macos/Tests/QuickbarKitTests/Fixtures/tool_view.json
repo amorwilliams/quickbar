@@ -1,0 +1,38 @@
+{
+  "id": "splash",
+  "name": "Splash 本地 AI",
+  "group": "AI",
+  "icon": "splash.svg",
+  "icon_url": "data:image/svg+xml;charset=utf-8,test",
+  "type": "splash",
+  "actions": [
+    { "id": "start", "label": "启动/切换模型" },
+    { "id": "stop", "label": "停止", "confirm": true, "requires_confirm": true }
+  ],
+  "models": [
+    {
+      "id": "demo",
+      "model": "local/demo",
+      "label": "Demo",
+      "model_dir": "/tmp/demo",
+      "available": true,
+      "has_mmproj": false,
+      "has_draft": false,
+      "active": false
+    }
+  ],
+  "status": {
+    "tool_id": "splash",
+    "kind": "stopped",
+    "label": "已停止"
+  },
+  "busy": false,
+  "pinned": false,
+  "usage_score": 1.5,
+  "runtime": "splash",
+  "permissions": [],
+  "source": "builtin",
+  "keywords": ["llm"],
+  "aliases": ["splash-ai"],
+  "editable": false
+}
