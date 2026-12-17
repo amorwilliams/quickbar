@@ -6,6 +6,17 @@ use serde_json::json;
 use std::process::ExitCode;
 
 pub fn run_ai_guide(cli: &Cli) -> ExitCode {
+    // Prefer daemon unified capability guide when available.
+    if let Some(client) = try_daemon() {
+        if let Ok(v) = client.call("ai_guide", json!({})) {
+            if cli.json {
+                println!("{}", crate::output::pretty(&v));
+            } else {
+                println!("{}", crate::output::pretty(&v));
+            }
+            return ExitCode::SUCCESS;
+        }
+    }
     let (tools, load_errors) = match try_daemon() {
         Some(client) => {
             let tools = client.call("list_tools", json!({})).ok();

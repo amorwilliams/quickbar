@@ -412,6 +412,16 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("off");
             ser(daemon.set_ai_suggestions(provider)?)
         }
+        "list_llm_models" | "llm_models" => ser(daemon.list_llm_models()),
+        "get_default_llm_model" | "default_llm_model_get" => ser(daemon.get_default_llm_model()),
+        "set_default_llm_model" | "default_llm_model_set" => {
+            let model = params
+                .get("model")
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.set_default_llm_model(model)?)
+        }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
         "refresh_semantic_settings" | "semantic_settings_refresh" => {
@@ -864,6 +874,216 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or(false);
             Ok(daemon.tooldev_scaffold(name, runtime, dir.as_deref(), force)?)
         }
+
+        // --- v0.7 capabilities / automation / chat / intent ---
+        "capabilities_list" | "list_capabilities" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str());
+            ser(daemon.capabilities_list(query))
+        }
+        "capabilities_show" | "show_capability" | "capability_show" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.capabilities_show(id)?)
+        }
+        "ai_guide" => ser(daemon.capability_ai_guide()),
+        "capability_invoke" | "invoke_capability" => {
+            let id = req_str(&params, "id")
+                .or_else(|_| req_str(&params, "capability"))?;
+            let args = params
+                .get("args")
+                .cloned()
+                .unwrap_or(json!({}));
+            let confirmed = params
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let unattended = params
+                .get("unattended")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let allowed = params
+                .get("allowedCapabilities")
+                .or_else(|| params.get("allowed_capabilities"))
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                });
+            ser(daemon.capability_invoke(
+                id,
+                args,
+                allowed.as_deref(),
+                unattended,
+                confirmed,
+            ))
+        }
+        "automation_list" | "list_automations" => ser(daemon.automation_list()?),
+        "automation_show" | "show_automation" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.automation_show(id)?)
+        }
+        "automation_create" | "create_automation" => {
+            let name = req_str(&params, "name")?;
+            let prompt = req_str(&params, "prompt")?;
+            let id = params
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let enabled = params.get("enabled").and_then(|v| v.as_bool());
+            let trigger = params
+                .get("trigger")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let agent = params
+                .get("agent")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let results_to = params
+                .get("resultsTo")
+                .or_else(|| params.get("results_to"))
+                .and_then(|v| v.as_str())
+                .and_then(crate::core::automation::ResultsTo::parse);
+            let precheck = params
+                .get("precheck")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let missed = params
+                .get("missedRunPolicy")
+                .or_else(|| params.get("missed_run_policy"))
+                .and_then(|v| v.as_str())
+                .and_then(crate::core::automation::MissedRunPolicy::parse);
+            let grace = params
+                .get("missedRunGraceMinutes")
+                .or_else(|| params.get("missed_run_grace_minutes"))
+                .and_then(|v| v.as_u64());
+            let timeout = params
+                .get("timeoutSecs")
+                .or_else(|| params.get("timeout_secs"))
+                .and_then(|v| v.as_u64());
+            let overwrite = params
+                .get("overwrite")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.automation_create(crate::core::automation::CreateAutomationInput {
+                id,
+                name: name.to_string(),
+                prompt: prompt.to_string(),
+                enabled,
+                trigger,
+                agent,
+                results_to,
+                precheck,
+                missed_run_policy: missed,
+                missed_run_grace_minutes: grace,
+                timeout_secs: timeout,
+                overwrite,
+            })?)
+        }
+        "automation_update" | "update_automation" => {
+            let id = req_str(&params, "id")?;
+            let mut patch = params.clone();
+            if let Some(obj) = patch.as_object_mut() {
+                obj.remove("id");
+            }
+            ser(daemon.automation_update(id, patch)?)
+        }
+        "automation_delete" | "delete_automation" => {
+            let id = req_str(&params, "id")?;
+            ser(json!({ "ok": daemon.automation_delete(id)? }))
+        }
+        "automation_enable" | "enable_automation" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.automation_set_enabled(id, true)?)
+        }
+        "automation_disable" | "disable_automation" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.automation_set_enabled(id, false)?)
+        }
+        "automation_run" | "run_automation" => {
+            let id = req_str(&params, "id")?;
+            let manual = params
+                .get("manual")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.automation_run(id, manual)?)
+        }
+        "automation_cancel" | "cancel_automation_run" => {
+            let run_id = req_str(&params, "runId").or_else(|_| req_str(&params, "run_id"))?;
+            ser(daemon.automation_cancel_run(run_id)?)
+        }
+        "automation_runs" | "list_automation_runs" => {
+            let id = params
+                .get("id")
+                .or_else(|| params.get("automationId"))
+                .or_else(|| params.get("automation_id"))
+                .and_then(|v| v.as_str());
+            let limit = params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(30) as usize;
+            ser(daemon.automation_runs(id, limit)?)
+        }
+        "automation_draft" | "draft_automation" => {
+            let query = req_str(&params, "query").or_else(|_| req_str(&params, "prompt"))?;
+            Ok(daemon.automation_draft(query))
+        }
+        "route_intent" | "intent_route" => {
+            let query = req_str(&params, "query").or_else(|_| req_str(&params, "q"))?;
+            ser(daemon.route_intent(query))
+        }
+        "chat_list" | "list_chats" => {
+            let query = params.get("query").and_then(|v| v.as_str());
+            ser(daemon.chat_list(query)?)
+        }
+        "chat_show" | "show_chat" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.chat_show(id)?)
+        }
+        "chat_new" | "new_chat" => {
+            let model = params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.chat_new(model)?)
+        }
+        "chat_delete" | "delete_chat" => {
+            let id = req_str(&params, "id")?;
+            ser(json!({ "ok": daemon.chat_delete(id)? }))
+        }
+        "chat_rename" | "rename_chat" => {
+            let id = req_str(&params, "id")?;
+            let title = req_str(&params, "title")?;
+            ser(daemon.chat_rename(id, title)?)
+        }
+        "chat_clear" | "clear_chat" => {
+            let id = req_str(&params, "id")?;
+            ser(daemon.chat_clear(id)?)
+        }
+        "chat_set_model" => {
+            let id = req_str(&params, "id")?;
+            let model = req_str(&params, "model")?;
+            ser(daemon.chat_set_model(id, model)?)
+        }
+        "chat_append" => {
+            let id = req_str(&params, "id")?;
+            let role = params
+                .get("role")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user");
+            let content = req_str(&params, "content")?;
+            ser(daemon.chat_append(id, role, content)?)
+        }
+        "chat_complete" => {
+            let id = req_str(&params, "id")?;
+            let message = req_str(&params, "message")
+                .or_else(|_| req_str(&params, "content"))?;
+            let model = params.get("model").and_then(|v| v.as_str());
+            ser(daemon.chat_complete(id, message, model)?)
+        }
+
         other => Err(format!("unknown method: {other}")),
     }
 }

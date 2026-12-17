@@ -11,6 +11,8 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldAcceptGhostOrExpand()
     func searchFieldSelectTab(_ index: Int)
     func searchFieldReload()
+    /// ⌘↩ — used by Automation tab for “run now”.
+    func searchFieldCommandReturn()
 }
 
 /// Spotlight search row content (icon + field + ghost). The glass surface is
@@ -22,7 +24,11 @@ final class SearchField: NSView, NSTextFieldDelegate {
     private let iconView = NSImageView()
     private let field = NSTextField()
     private let ghostLabel = NSTextField(labelWithString: "")
-    private let placeholder = "搜索工具 / 动作… 输入需求可创建工具"
+    private var placeholder = "搜索工具 / 动作… 输入需求可创建工具"
+
+    static let toolsPlaceholder = "搜索工具 / 动作… 输入需求可创建工具"
+    static let chatPlaceholder = "问点什么… Enter 发送"
+    static let automationPlaceholder = "描述自动化，Enter 生成草稿…"
 
     var stringValue: String {
         get { field.stringValue }
@@ -52,6 +58,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
         field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .regular)
         field.textColor = SpotlightTokens.text
         field.placeholderString = placeholder
+        field.installCenteredCell()
         field.delegate = self
         addSubview(field)
 
@@ -91,6 +98,12 @@ final class SearchField: NSView, NSTextFieldDelegate {
             ghostLabel.isHidden = true
         }
         layoutGhost()
+    }
+
+    func setPlaceholder(_ text: String) {
+        placeholder = text
+        field.placeholderString = text
+        refreshColors()
     }
 
     func refreshColors() {
@@ -158,14 +171,21 @@ final class SearchField: NSView, NSTextFieldDelegate {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if hasMarkedText { return super.performKeyEquivalent(with: event) }
-        if event.modifierFlags.contains(.command),
-           let chars = event.charactersIgnoringModifiers {
-            switch chars {
-            case "1": searchDelegate?.searchFieldSelectTab(0); return true
-            case "2": searchDelegate?.searchFieldSelectTab(1); return true
-            case "3": searchDelegate?.searchFieldSelectTab(2); return true
-            case "r", "R": searchDelegate?.searchFieldReload(); return true
-            default: break
+        if event.modifierFlags.contains(.command) {
+            if event.keyCode == 36 || event.keyCode == 76 {
+                searchDelegate?.searchFieldCommandReturn()
+                return true
+            }
+            if let chars = event.charactersIgnoringModifiers {
+                switch chars {
+                case "1": searchDelegate?.searchFieldSelectTab(0); return true
+                case "2": searchDelegate?.searchFieldSelectTab(1); return true
+                case "3": searchDelegate?.searchFieldSelectTab(2); return true
+                case "4": searchDelegate?.searchFieldSelectTab(3); return true
+                case "5": searchDelegate?.searchFieldSelectTab(4); return true
+                case "r", "R": searchDelegate?.searchFieldReload(); return true
+                default: break
+                }
             }
         }
         return super.performKeyEquivalent(with: event)

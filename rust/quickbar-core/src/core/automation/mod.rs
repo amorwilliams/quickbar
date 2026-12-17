@@ -1,0 +1,20 @@
+//! Quickbar AI-native Automation (trigger + prompt + agent + capabilities).
+
+pub mod executor;
+pub mod model;
+pub mod schedule;
+pub mod store;
+
+pub use executor::{
+    build_run_context, invoke_capability, request_cancel_run, run_automation, scheduler_tick,
+    spawn_scheduler, InvokeResult,
+};
+pub use model::{
+    now_ms, sanitize_id, Automation, AutomationAgent, AutomationRun, AutomationTrigger,
+    CapabilityCallRecord, MissedRunPolicy, ResultsTo, RunStatus, ScheduleKind, TriggerType,
+};
+pub use schedule::{describe_schedule, refresh_trigger, should_catch_up, CronExpr};
+pub use store::{
+    create_automation, delete_automation, latest_run, list_automations, list_runs, load_automation,
+    load_run, save_automation, set_enabled, update_automation, CreateAutomationInput,
+};

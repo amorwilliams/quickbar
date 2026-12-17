@@ -49,6 +49,9 @@ public struct IPCClientConfiguration: Sendable {
             "creator_install": 60,
             "deps_install": 300,
             "pull_embedding_model": 300,
+            "automation_run": 360,
+            "chat_complete": 180,
+            "capability_invoke": 120,
         ]
     ) {
         self.socketPath = socketPath
@@ -366,6 +369,18 @@ public final class IPCClient: @unchecked Sendable {
 
     public func listSuggestionModels() async throws -> [SuggestionModelOption] {
         try await call("list_suggestion_models")
+    }
+
+    public func listLlmModels() async throws -> [LlmModelOption] {
+        try await call("list_llm_models")
+    }
+
+    public func getDefaultLlmModel() async throws -> DefaultLlmModelView {
+        try await call("get_default_llm_model")
+    }
+
+    public func setDefaultLlmModel(_ model: String) async throws -> DefaultLlmModelView {
+        try await call("set_default_llm_model", params: ["model": model])
     }
 
     public func getSemanticSettings() async throws -> SemanticSettingsView {

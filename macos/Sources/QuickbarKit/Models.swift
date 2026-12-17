@@ -862,6 +862,21 @@ public struct SuggestionModelOption: Decodable, Equatable, Identifiable {
     public let group: String?
 }
 
+/// Chat / AI draft / automation default model option from daemon discovery.
+public struct LlmModelOption: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let kind: String
+    public let available: Bool
+    public let detail: String?
+}
+
+public struct DefaultLlmModelView: Decodable, Equatable {
+    public let configured: String
+    public let effective: String?
+    public let models: [LlmModelOption]
+}
+
 public struct RecommendedEmbeddingModel: Decodable, Equatable, Identifiable {
     public let id: String
     public let label: String
@@ -1109,3 +1124,246 @@ public struct PermissionRow: Decodable, Equatable, Identifiable {
     }
 }
 
+
+// MARK: - v0.7 Automation / Chat / Intent
+
+public struct IntentRoute: Decodable, Equatable {
+    public let kind: String
+    public let confidence: Double
+    public let reason: String
+    public let title: String?
+    public let scheduleHint: String?
+    public let promptDraft: String?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, confidence, reason, title
+        case scheduleHint, promptDraft
+        case schedule_hint, prompt_draft
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "unknown"
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 0
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        scheduleHint = try c.decodeIfPresent(String.self, forKey: .scheduleHint)
+            ?? c.decodeIfPresent(String.self, forKey: .schedule_hint)
+        promptDraft = try c.decodeIfPresent(String.self, forKey: .promptDraft)
+            ?? c.decodeIfPresent(String.self, forKey: .prompt_draft)
+    }
+}
+
+public struct AutomationTriggerView: Decodable, Equatable {
+    public let type: String
+    public let kind: String?
+    public let rrule: String?
+    public let everyMinutes: UInt64?
+    public let at: UInt64?
+    public let timezone: String?
+    public let dtstart: UInt64?
+    public let nextRunAt: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case type, kind, rrule, timezone, dtstart, at
+        case everyMinutes, nextRunAt
+        case every_minutes, next_run_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "manual"
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        rrule = try c.decodeIfPresent(String.self, forKey: .rrule)
+        everyMinutes = try c.decodeIfPresent(UInt64.self, forKey: .everyMinutes)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .every_minutes)
+        at = try c.decodeIfPresent(UInt64.self, forKey: .at)
+        timezone = try c.decodeIfPresent(String.self, forKey: .timezone)
+        dtstart = try c.decodeIfPresent(UInt64.self, forKey: .dtstart)
+        nextRunAt = try c.decodeIfPresent(UInt64.self, forKey: .nextRunAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .next_run_at)
+    }
+}
+
+public struct AutomationAgentView: Decodable, Equatable {
+    public let provider: String
+    public let model: String?
+    public let allowedCapabilities: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case provider, model, allowedCapabilities, allowed_capabilities
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? "pi"
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        allowedCapabilities = try c.decodeIfPresent([String].self, forKey: .allowedCapabilities)
+            ?? c.decodeIfPresent([String].self, forKey: .allowed_capabilities)
+            ?? []
+    }
+}
+
+public struct AutomationView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let enabled: Bool
+    public let prompt: String
+    public let trigger: AutomationTriggerView?
+    public let agent: AutomationAgentView?
+    public let resultsTo: String?
+    public let updatedAt: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, enabled, prompt, trigger, agent
+        case resultsTo, results_to, updatedAt, updated_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        trigger = try c.decodeIfPresent(AutomationTriggerView.self, forKey: .trigger)
+        agent = try c.decodeIfPresent(AutomationAgentView.self, forKey: .agent)
+        resultsTo = try c.decodeIfPresent(String.self, forKey: .resultsTo)
+            ?? c.decodeIfPresent(String.self, forKey: .results_to)
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .updated_at)
+    }
+}
+
+public struct AutomationRunView: Decodable, Equatable, Identifiable {
+    public let runId: String
+    public let automationId: String
+    public let status: String
+    public let prompt: String?
+    public let outputSummary: String?
+    public let error: String?
+    public let triggeredAt: UInt64?
+
+    public var id: String { runId }
+
+    enum CodingKeys: String, CodingKey {
+        case runId, automationId, status, prompt, error
+        case outputSummary, triggeredAt
+        case run_id, automation_id, output_summary, triggered_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runId = try c.decodeIfPresent(String.self, forKey: .runId)
+            ?? c.decodeIfPresent(String.self, forKey: .run_id)
+            ?? ""
+        automationId = try c.decodeIfPresent(String.self, forKey: .automationId)
+            ?? c.decodeIfPresent(String.self, forKey: .automation_id)
+            ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        outputSummary = try c.decodeIfPresent(String.self, forKey: .outputSummary)
+            ?? c.decodeIfPresent(String.self, forKey: .output_summary)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        triggeredAt = try c.decodeIfPresent(UInt64.self, forKey: .triggeredAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .triggered_at)
+    }
+}
+
+public struct ChatMessageView: Decodable, Equatable, Identifiable {
+    public let role: String
+    public let content: String
+    public let createdAt: UInt64
+    public let messageId: String?
+
+    public var id: String { messageId ?? "\(createdAt)-\(role)-\(content.hashValue)" }
+
+    enum CodingKeys: String, CodingKey {
+        case role, content, id
+        case createdAt, created_at
+    }
+
+    public init(role: String, content: String, createdAt: UInt64, id: String? = nil) {
+        self.role = role
+        self.content = content
+        self.createdAt = createdAt
+        self.messageId = id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? "user"
+        content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .created_at)
+            ?? 0
+        messageId = try c.decodeIfPresent(String.self, forKey: .id)
+    }
+}
+
+public struct ChatSessionView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let createdAt: UInt64
+    public let updatedAt: UInt64
+    public let model: String?
+    public let messages: [ChatMessageView]
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, model, messages
+        case createdAt, updatedAt, created_at, updated_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新聊天"
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .created_at)
+            ?? 0
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .updated_at)
+            ?? createdAt
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        messages = try c.decodeIfPresent([ChatMessageView].self, forKey: .messages) ?? []
+    }
+}
+
+public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public let createdAt: UInt64
+    public let updatedAt: UInt64
+    public let model: String?
+    public let messageCount: Int
+    public let preview: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, model, preview
+        case createdAt, updatedAt, messageCount
+        case created_at, updated_at, message_count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新聊天"
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .created_at)
+            ?? 0
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .updated_at)
+            ?? createdAt
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount)
+            ?? c.decodeIfPresent(Int.self, forKey: .message_count)
+            ?? 0
+        preview = try c.decodeIfPresent(String.self, forKey: .preview)
+    }
+}
+
+public struct ChatCompleteResult: Decodable, Equatable {
+    public let session: ChatSessionView?
+    public let assistant: ChatMessageView?
+    public let model: String?
+    public let locality: String?
+}

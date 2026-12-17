@@ -2,7 +2,7 @@
 
 个人工具托盘（**macOS 优先**）：**Swift 原生 App** + **Rust daemon/CLI**。托盘 / Spotlight 走 Swift；`quickbar-daemon` 经 Unix domain socket 持有全部状态；`quickbar` CLI 是薄壳客户端。
 
-> 版本：**0.6.2**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
+> 版本：**0.7.0**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
 
 ## 架构
 
@@ -225,7 +225,7 @@ swift run --package-path macos Quickbar
 # 用完后 kill daemon；清理 $QUICKBAR_DATA
 ```
 
-详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本 **0.6.2**。Spotlight / 设置 / 向导已落地；Phase 5 自研更新器 + universal 打包 / CI Release 已接入。
+详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本 **0.7.0**：Spotlight 五 Tab（工具 / 聊天 / 自动化 / 创建 / 历史）、AI-native Automation、能力目录与 Quick Chat；设置 / 向导与 Phase 5 更新器 / universal 打包 / CI Release 已接入。规划见 [`docs/V0.7_PLAN.md`](docs/V0.7_PLAN.md)。
 
 ### CI
 
@@ -257,7 +257,11 @@ swift run --package-path macos Quickbar
 | `logs splash` / `logs splash --open` | 列出/打开 `/tmp/splash-*.log`（不需 daemon） |
 | `new <name> --runtime bash\|node\|deno` | 脚手架：在 `~/.quickbar/tools/<name>/` 生成脚本插件（不需 daemon） |
 | `new --list-templates` | 列出脚本模板 |
-| `ai-guide` / `schema` | AI/agent 工具开发上下文与 JSON Schema（不需 daemon） |
+| `ai-guide` / `schema` | AI/agent 能力与工具开发上下文、JSON Schema（优先 daemon 统一能力目录） |
+| `capabilities list\|show` / `capability invoke` | 统一能力目录（工具/核心/上下文）与调用 |
+| `automation …` | AI-native 自动化 CRUD / run / runs / draft / enable|disable |
+| `chat …` | Quick Chat session（`chats/<id>.jsonl`）list/show/new/send/… |
+| `intent <query>` | 自然语言意图路由（工具/聊天/提醒/自动化/创建工具） |
 | `validate <path>` | 校验 tool.yaml / 工具目录（有 error 时 exit ≠ 0） |
 | `test <path> [action]` | 不安装、直接按目录跑脚本（`--all-actions` / `--yes`） |
 | `install <path> [--dir home\|data\|<path>]` | 先 validate，再安装到扩展目录并 reload |

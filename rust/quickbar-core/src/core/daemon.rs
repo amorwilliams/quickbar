@@ -1415,6 +1415,7 @@ impl Daemon {
             theme: None,
             creator_shortcut: None,
             ai_suggestions: None,
+            default_llm_model: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1431,6 +1432,7 @@ impl Daemon {
             "creatorShortcut",
             "spotlightOpacity",
             "aiSuggestions",
+            "defaultLlmModel",
             "semanticRerank",
         ]);
         Ok(())
@@ -1742,6 +1744,322 @@ impl Daemon {
             "reloaded": reloaded,
             "reload_error": reload_error,
             "run": format!("quickbar run {} {} --yes", result.tool_id, result.action_id),
+        }))
+    }
+
+    // --- v0.7: capabilities / automation / chat / intent -----------------
+
+    pub fn capabilities_list(&self, query: Option<&str>) -> crate::core::capabilities::CapabilityList {
+        let tools = self.registry.read().tools.clone();
+        crate::core::capabilities::list_capabilities(&tools, query)
+    }
+
+    pub fn capabilities_show(
+        &self,
+        id: &str,
+    ) -> Result<crate::core::capabilities::Capability, String> {
+        let tools = self.registry.read().tools.clone();
+        crate::core::capabilities::show_capability(&tools, id)
+            .ok_or_else(|| format!("capability not found: {id}"))
+    }
+
+    pub fn capability_ai_guide(&self) -> crate::core::capabilities::AiGuideReport {
+        let tools = self.registry.read().tools.clone();
+        crate::core::capabilities::build_ai_guide(&tools)
+    }
+
+    pub fn capability_invoke(
+        &self,
+        id: &str,
+        args: serde_json::Value,
+        allowed: Option<&[String]>,
+        unattended: bool,
+        confirmed: bool,
+    ) -> crate::core::automation::InvokeResult {
+        crate::core::automation::invoke_capability(
+            self, id, args, allowed, unattended, confirmed,
+        )
+    }
+
+    pub fn automation_list(&self) -> Result<Vec<crate::core::automation::Automation>, String> {
+        crate::core::automation::list_automations()
+    }
+
+    pub fn automation_show(
+        &self,
+        id: &str,
+    ) -> Result<crate::core::automation::Automation, String> {
+        crate::core::automation::load_automation(id)
+    }
+
+    pub fn automation_create(
+        &self,
+        input: crate::core::automation::CreateAutomationInput,
+    ) -> Result<crate::core::automation::Automation, String> {
+        let a = crate::core::automation::create_automation(input)?;
+        self.events.broadcast(
+            "automations-changed",
+            json!({ "op": "create", "id": a.id }),
+        );
+        Ok(a)
+    }
+
+    pub fn automation_update(
+        &self,
+        id: &str,
+        patch: serde_json::Value,
+    ) -> Result<crate::core::automation::Automation, String> {
+        let a = crate::core::automation::update_automation(id, patch)?;
+        self.events.broadcast(
+            "automations-changed",
+            json!({ "op": "update", "id": a.id }),
+        );
+        Ok(a)
+    }
+
+    pub fn automation_delete(&self, id: &str) -> Result<bool, String> {
+        let ok = crate::core::automation::delete_automation(id)?;
+        if ok {
+            self.events.broadcast(
+                "automations-changed",
+                json!({ "op": "delete", "id": id }),
+            );
+        }
+        Ok(ok)
+    }
+
+    pub fn automation_set_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<crate::core::automation::Automation, String> {
+        let a = crate::core::automation::set_enabled(id, enabled)?;
+        self.events.broadcast(
+            "automations-changed",
+            json!({ "op": if enabled { "enable" } else { "disable" }, "id": a.id }),
+        );
+        Ok(a)
+    }
+
+    pub fn automation_run(
+        &self,
+        id: &str,
+        manual: bool,
+    ) -> Result<crate::core::automation::AutomationRun, String> {
+        crate::core::automation::run_automation(self, id, manual, None)
+    }
+
+    pub fn automation_cancel_run(&self, run_id: &str) -> Result<serde_json::Value, String> {
+        let ok = crate::core::automation::request_cancel_run(run_id);
+        Ok(json!({ "ok": ok, "runId": run_id }))
+    }
+
+    pub fn automation_runs(
+        &self,
+        automation_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::core::automation::AutomationRun>, String> {
+        crate::core::automation::list_runs(automation_id, limit)
+    }
+
+    pub fn list_llm_models(&self) -> Vec<crate::core::intent::LlmModelOption> {
+        crate::core::intent::list_llm_model_options()
+    }
+
+    pub fn get_default_llm_model(&self) -> serde_json::Value {
+        let prefs = Prefs::load();
+        let configured = prefs
+            .default_llm_model
+            .clone()
+            .unwrap_or_default();
+        let effective = crate::core::intent::effective_model_label(
+            prefs.default_llm_model.as_deref(),
+        );
+        json!({
+            "configured": configured,
+            "effective": effective,
+            "models": self.list_llm_models(),
+        })
+    }
+
+    pub fn set_default_llm_model(&self, model: &str) -> Result<serde_json::Value, String> {
+        let trimmed = model.trim();
+        // Empty or local/default → auto.
+        let stored = if trimmed.is_empty()
+            || crate::core::intent::is_placeholder_model(trimmed)
+        {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        let mut prefs = Prefs::load();
+        prefs.default_llm_model = stored;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["defaultLlmModel"]);
+        self.events.broadcast(
+            "default-llm-model-changed",
+            json!({ "configured": prefs.default_llm_model.clone().unwrap_or_default() }),
+        );
+        Ok(self.get_default_llm_model())
+    }
+
+    pub fn automation_draft(&self, query: &str) -> serde_json::Value {
+        let prefs = Prefs::load();
+        let drafted = crate::core::intent::draft_automation_with_ai(
+            query,
+            prefs.default_llm_model.as_deref(),
+            prefs.ai_suggestions.as_deref(),
+        );
+        let mut draft = drafted.value;
+        if let Some(trigger) = draft.get("trigger").cloned() {
+            if let Ok(mut t) =
+                serde_json::from_value::<crate::core::automation::AutomationTrigger>(trigger)
+            {
+                crate::core::automation::refresh_trigger(&mut t, None);
+                let (summary, next) = crate::core::automation::describe_schedule(&t, 3);
+                if let Some(obj) = draft.as_object_mut() {
+                    obj.insert("scheduleSummary".into(), json!(summary));
+                    obj.insert("nextRunsPreview".into(), json!(next));
+                    obj.insert("source".into(), json!(drafted.source));
+                    if let Some(w) = drafted.warning {
+                        obj.insert("warning".into(), json!(w));
+                    }
+                }
+            }
+        } else if let Some(obj) = draft.as_object_mut() {
+            obj.insert("source".into(), json!(drafted.source));
+            if let Some(w) = drafted.warning {
+                obj.insert("warning".into(), json!(w));
+            }
+        }
+        draft
+    }
+
+    pub fn route_intent(&self, query: &str) -> crate::core::intent::IntentRoute {
+        let prefs = Prefs::load();
+        crate::core::intent::route_intent_with_ai(
+            query,
+            prefs.default_llm_model.as_deref(),
+            prefs.ai_suggestions.as_deref(),
+        )
+    }
+
+    pub fn chat_list(
+        &self,
+        query: Option<&str>,
+    ) -> Result<Vec<crate::core::chat::ChatSessionSummary>, String> {
+        crate::core::chat::list_sessions(query)
+    }
+
+    pub fn chat_show(&self, id: &str) -> Result<crate::core::chat::ChatSession, String> {
+        crate::core::chat::load_session(id)
+    }
+
+    pub fn chat_new(
+        &self,
+        model: Option<String>,
+    ) -> Result<crate::core::chat::ChatSession, String> {
+        let s = crate::core::chat::create_session(model)?;
+        self.events
+            .broadcast("chats-changed", json!({ "op": "create", "id": s.id }));
+        Ok(s)
+    }
+
+    pub fn chat_delete(&self, id: &str) -> Result<bool, String> {
+        let ok = crate::core::chat::delete_session(id)?;
+        if ok {
+            self.events
+                .broadcast("chats-changed", json!({ "op": "delete", "id": id }));
+        }
+        Ok(ok)
+    }
+
+    pub fn chat_rename(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<crate::core::chat::ChatSession, String> {
+        let s = crate::core::chat::rename_session(id, title)?;
+        self.events
+            .broadcast("chats-changed", json!({ "op": "rename", "id": s.id }));
+        Ok(s)
+    }
+
+    pub fn chat_clear(&self, id: &str) -> Result<crate::core::chat::ChatSession, String> {
+        crate::core::chat::clear_session(id)
+    }
+
+    pub fn chat_set_model(
+        &self,
+        id: &str,
+        model: &str,
+    ) -> Result<crate::core::chat::ChatSession, String> {
+        crate::core::chat::set_session_model(id, model)
+    }
+
+    pub fn chat_append(
+        &self,
+        id: &str,
+        role: &str,
+        content: &str,
+    ) -> Result<crate::core::chat::ChatMessage, String> {
+        let role = match role {
+            "assistant" => crate::core::chat::ChatRole::Assistant,
+            "system" => crate::core::chat::ChatRole::System,
+            _ => crate::core::chat::ChatRole::User,
+        };
+        crate::core::chat::append_message(id, role, content.to_string(), None)
+    }
+
+    pub fn chat_complete(
+        &self,
+        session_id: &str,
+        user_message: &str,
+        model: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let mut session = crate::core::chat::load_session(session_id)?;
+        let prefs = Prefs::load();
+        let model_name = model
+            .map(|s| s.to_string())
+            .or(session.model.clone())
+            .filter(|m| !crate::core::intent::is_placeholder_model(m))
+            .or_else(|| {
+                crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
+            })
+            .ok_or_else(|| "no local chat model discovered".to_string())?;
+        if crate::core::intent::is_placeholder_model(&model_name) {
+            return Err(format!(
+                "chat model `{model_name}` is a placeholder; pick a discovered Splash/Ollama model"
+            ));
+        }
+        crate::core::chat::append_message(
+            session_id,
+            crate::core::chat::ChatRole::User,
+            user_message.to_string(),
+            None,
+        )?;
+        session = crate::core::chat::load_session(session_id)?;
+        let (base, model_id, locality) =
+            crate::core::chat::resolve_provider_base(&model_name);
+        if crate::core::intent::is_placeholder_model(&model_id) {
+            return Err(format!(
+                "resolved chat model `{model_id}` is still a placeholder"
+            ));
+        }
+        let reply = crate::core::chat::complete_chat(base, &model_id, &session.messages, 120)
+            .map_err(|e| format!("chat complete failed ({locality}): {e}"))?;
+        let assistant = crate::core::chat::append_message(
+            session_id,
+            crate::core::chat::ChatRole::Assistant,
+            reply.clone(),
+            None,
+        )?;
+        let session = crate::core::chat::load_session(session_id)?;
+        Ok(json!({
+            "session": session,
+            "assistant": assistant,
+            "model": model_name,
+            "locality": locality,
         }))
     }
 }

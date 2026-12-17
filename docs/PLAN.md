@@ -4,8 +4,9 @@
 > 日期：2026-12-16
 >
 > 实现侧目标架构 / **插件 vs 运行时·适配器** / 扩展路线：**[`ARCHITECTURE.md`](./ARCHITECTURE.md)**（Splash = 内置 Rust 插件；bash/node/deno = 脚本运行时，不是插件）。  
-> **已定长期决策与重构批次**：**[`DECISIONS.md`](./DECISIONS.md)**（CLI 薄壳、Spotlight 三 tab、主题/CI、不做调度器等）。  
-> **0.4.0**：Spotlight 取代旧托盘贴边面板（工具 / 创建 / 历史）。
+> **已定长期决策与重构批次**：**[`DECISIONS.md`](./DECISIONS.md)**（CLI 薄壳、Spotlight 五 tab、主题/CI、AI-native Automation 等）。  
+> **0.4.0**：Spotlight 取代旧托盘贴边面板（工具 / 创建 / 历史）。  
+> **v0.7**：**[`V0.7_PLAN.md`](./V0.7_PLAN.md)**（快速聊天 + AI-native Automation + 能力目录 + AI 命令入口；Tab：工具 / 聊天 / 自动化 / 创建 / 历史）。
 
 ## 1. 产品定位
 

@@ -237,7 +237,7 @@ struct SettingsRootView: View {
             }
 
             SettingsSection(title: "AI 与语义") {
-                SettingsRow(icon: "sparkles", style: .purple, title: "AI 模型", showDivider: true) {
+                SettingsRow(icon: "sparkles", style: .purple, title: "AI 建议", showDivider: true) {
                     Picker("", selection: Binding(
                         get: { model.aiSuggestions },
                         set: { id in Task { await model.setAi(id) } }
@@ -252,6 +252,29 @@ struct SettingsRootView: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 220)
+                }
+
+                SettingsRow(icon: "cpu", style: .purple, title: "默认本地模型", showDivider: true) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Picker("", selection: Binding(
+                            get: { model.defaultLlmModel },
+                            set: { id in Task { await model.setDefaultLlm(id) } }
+                        )) {
+                            if model.llmModels.isEmpty {
+                                Text("自动（发现）").tag("")
+                            }
+                            ForEach(model.llmModels) { m in
+                                Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        if let effective = model.defaultLlmEffective, !effective.isEmpty {
+                            Text("当前：\(effective)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                    }
                 }
 
                 SettingsToggleRow(
@@ -504,12 +527,12 @@ struct SettingsRootView: View {
     private let fixedShortcutRows: [ShortcutRowSpec] = [
         ShortcutRowSpec(
             id: "fixed-tabs",
-            title: "切换 工具 / 创建 / 历史",
-            display: "⌘1  ⌘2  ⌘3",
+            title: "切换 工具 / 聊天 / 自动化 / 创建 / 历史",
+            display: "⌘1–⌘5",
             hasValue: true,
             kind: nil,
             compactDisplay: false,
-            keywords: "标签 tab 切换 工具 创建 历史"
+            keywords: "标签 tab 切换 工具 聊天 自动化 创建 历史"
         ),
         ShortcutRowSpec(
             id: "fixed-refresh",
@@ -528,6 +551,24 @@ struct SettingsRootView: View {
             kind: nil,
             compactDisplay: false,
             keywords: "生成 草稿 创建 提交 enter return"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-automation-run",
+            title: "立即运行选中自动化",
+            display: "⌘↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "自动化 automation 立即运行 run now enter return"
+        ),
+        ShortcutRowSpec(
+            id: "fixed-chat-send",
+            title: "自然语言提交（聊天 / 自动化草稿）",
+            display: "↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "聊天 chat 自动化 automation 草稿 发送 enter return 搜索 意图"
         ),
         ShortcutRowSpec(
             id: "fixed-move",

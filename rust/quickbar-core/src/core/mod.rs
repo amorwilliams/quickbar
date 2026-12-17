@@ -1,6 +1,9 @@
 pub mod actions;
 pub mod audit;
+pub mod automation;
 pub mod autostart;
+pub mod capabilities;
+pub mod chat;
 pub mod creator;
 pub mod daemon;
 pub mod deps;
@@ -9,6 +12,7 @@ pub mod embed;
 pub mod events;
 pub mod history;
 pub mod icons;
+pub mod intent;
 pub mod ipc;
 pub mod logging;
 pub mod paths;

@@ -6,12 +6,12 @@ protocol TabBarViewDelegate: AnyObject {
     func tabBarDidSelect(_ index: Int)
 }
 
-/// Custom pill tabs (工具 / 创建 / 历史) — not NSSegmentedControl.
+/// Custom pill tabs (工具 / 聊天 / 自动化 / 创建 / 历史) — not NSSegmentedControl.
 final class TabBarView: NSView {
     weak var delegate: TabBarViewDelegate?
 
-    private let titles = ["工具", "创建", "历史"]
-    private let shortcuts = ["⌘1", "⌘2", "⌘3"]
+    private let titles = ["工具", "聊天", "自动化", "创建", "历史"]
+    private let shortcuts = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5"]
     private var buttons: [NSButton] = []
     private var selectedIndex = 0
 
@@ -43,7 +43,7 @@ final class TabBarView: NSView {
         let count = CGFloat(buttons.count)
         let spacing: CGFloat = 4
         let totalSpacing = spacing * (count - 1)
-        let width = max(72, (bounds.width - totalSpacing) / count)
+        let width = max(56, (bounds.width - totalSpacing) / count)
         let height = min(28, bounds.height)
         let y = (bounds.height - height) / 2
         var x = (bounds.width - (width * count + totalSpacing)) / 2

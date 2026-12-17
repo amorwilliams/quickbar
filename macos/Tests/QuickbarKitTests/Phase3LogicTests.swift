@@ -84,6 +84,64 @@ final class Phase3LogicTests: XCTestCase {
         ))
     }
 
+    func testAutomationHeightGrowsWithRowsWithoutNestedCap() {
+        let one = SpotlightHeight.automationHeight(rowCount: 1, visibleHeight: 2000)
+        let three = SpotlightHeight.automationHeight(rowCount: 3, visibleHeight: 2000)
+        let delta = three - one
+        XCTAssertEqual(
+            delta,
+            SpotlightHeight.automationRowHeight * 2,
+            accuracy: 0.5
+        )
+        // No hard 420pt list cap: more rows keep increasing height (until screen clamp).
+        let many = SpotlightHeight.automationHeight(rowCount: 8, visibleHeight: 2000)
+        XCTAssertGreaterThan(many, three + SpotlightHeight.automationRowHeight * 4 - 1)
+        let withConfirm = SpotlightHeight.automationHeight(
+            rowCount: 1,
+            hasDraftConfirm: true,
+            visibleHeight: 2000
+        )
+        XCTAssertGreaterThan(
+            withConfirm,
+            one + SpotlightHeight.automationConfirmHeight - 1
+        )
+    }
+
+    func testSubmitRoutesToChatWhenNoToolMatch() {
+        XCTAssertTrue(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: false,
+                toolsMode: "full",
+                searchHitCount: 0,
+                selectedIndex: 0
+            )
+        )
+        XCTAssertTrue(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "results",
+                searchHitCount: 0,
+                selectedIndex: 0
+            )
+        )
+        XCTAssertFalse(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "results",
+                searchHitCount: 3,
+                selectedIndex: 1
+            )
+        )
+        XCTAssertFalse(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "full",
+                searchHitCount: 5,
+                selectedIndex: 0
+            )
+        )
+    }
+
     func testCreatorChatMapping() throws {
         let events: [CreatorEvent] = [
             .status(message: "启动 pi provider=splash prompt=hi"),

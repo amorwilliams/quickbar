@@ -21,6 +21,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var autostart = false
     @Published var aiSuggestions = "off"
     @Published var aiModels: [SuggestionModelOption] = []
+    /// Empty id = auto discover. Persisted as prefs.default_llm_model.
+    @Published var defaultLlmModel = ""
+    @Published var defaultLlmEffective: String?
+    @Published var llmModels: [LlmModelOption] = []
 
     @Published var globalShortcut = ""
     @Published var globalShortcutDisplay = Accelerator.defaultPanel
@@ -106,6 +110,7 @@ final class SettingsViewModel: ObservableObject {
         async let auto = client.getAutostart()
         async let ai = client.getAiSuggestions()
         async let models = client.listSuggestionModels()
+        async let defaultLlm = client.getDefaultLlmModel()
         async let global = client.getGlobalShortcut()
         async let creator = client.getCreatorShortcut()
         async let sem = client.getSemanticSettings()
@@ -134,6 +139,9 @@ final class SettingsViewModel: ObservableObject {
         }
         if let m = try? await models {
             aiModels = m
+        }
+        if let d = try? await defaultLlm {
+            applyDefaultLlm(d)
         }
         if let g = try? await global {
             globalShortcut = g.accelerator ?? ""
@@ -171,7 +179,8 @@ final class SettingsViewModel: ObservableObject {
 
     func handleEvent(_ frame: EventFrame) {
         switch frame.event {
-        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed":
+        case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed",
+             "default-llm-model-changed":
             Task { await refreshPrefsSlice() }
         case "tools-changed", "status-changed":
             Task {
@@ -223,11 +232,20 @@ final class SettingsViewModel: ObservableObject {
         if let a = try? await client.getAiSuggestions() {
             aiSuggestions = a
         }
+        if let d = try? await client.getDefaultLlmModel() {
+            applyDefaultLlm(d)
+        }
         if let s = try? await client.getSemanticSettings() {
             var snap = semantic
             snap.apply(s)
             semantic = snap
         }
+    }
+
+    private func applyDefaultLlm(_ view: DefaultLlmModelView) {
+        defaultLlmModel = view.configured
+        defaultLlmEffective = view.effective
+        llmModels = view.models
     }
 
     // MARK: - General
@@ -270,6 +288,17 @@ final class SettingsViewModel: ObservableObject {
             setStatus("已更新 AI 建议模型")
         } catch {
             setStatus("AI 建议失败：\(error.localizedDescription)", error: true)
+        }
+    }
+
+    func setDefaultLlm(_ id: String) async {
+        do {
+            let view = try await client.setDefaultLlmModel(id)
+            applyDefaultLlm(view)
+            let shown = view.effective ?? (id.isEmpty ? "自动" : id)
+            setStatus("已更新默认本地模型：\(shown)")
+        } catch {
+            setStatus("默认模型失败：\(error.localizedDescription)", error: true)
         }
     }
 

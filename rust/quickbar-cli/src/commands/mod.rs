@@ -1,10 +1,14 @@
 //! CLI command handlers (domain-oriented).
 pub mod audit;
+pub mod automation;
 pub mod autostart;
+pub mod capabilities;
+pub mod chat;
 pub mod config;
 pub mod daemon;
 pub mod deps;
 pub mod guide;
+pub mod intent;
 pub mod logs;
 pub mod new;
 pub mod pi;
@@ -41,6 +45,11 @@ pub fn run_cmd(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
             action,
         } => audit::handle(cli, client, *limit, query.as_deref(), *since, action),
         Commands::Metrics => audit::metrics(cli, client),
+        Commands::Capabilities { action } => capabilities::capabilities(cli, client, action),
+        Commands::Capability { action } => capabilities::capability(cli, client, action),
+        Commands::Automation { action } => automation::automation(cli, client, action),
+        Commands::Chat { action } => chat::chat(cli, client, action),
+        Commands::Intent { query } => intent::intent(cli, client, query),
         Commands::Prefs
         | Commands::Logs { .. }
         | Commands::New { .. }
