@@ -355,7 +355,7 @@ final class CreateTabView: NSView {
         promptCard.addSubview(placeholderLabel)
         promptCard.addSubview(promptScroll)
         NSLayoutConstraint.activate([
-            promptCard.heightAnchor.constraint(equalToConstant: 84),
+            promptCard.heightAnchor.constraint(equalToConstant: 96),
             placeholderLabel.leadingAnchor.constraint(equalTo: promptCard.leadingAnchor, constant: 14),
             placeholderLabel.topAnchor.constraint(equalTo: promptCard.topAnchor, constant: 11),
             placeholderLabel.trailingAnchor.constraint(equalTo: promptCard.trailingAnchor, constant: -14),
@@ -399,17 +399,15 @@ final class CreateTabView: NSView {
         guideStack.alignment = .centerY
         guideStack.spacing = 8
         guideStack.translatesAutoresizingMaskIntoConstraints = false
-        guideStack.addArrangedSubview(guideColumn(symbol: "doc.text", colors: (.systemBlue, .systemIndigo), title: "生成草稿", subtitle: "YAML 工具定义"))
-        guideStack.addArrangedSubview(guideColumn(symbol: "checkmark.shield", colors: (.systemGreen, .systemTeal), title: "自动校验", subtitle: "schema 与权限"))
-        guideStack.addArrangedSubview(guideColumn(symbol: "play.circle", colors: (.systemOrange, .systemRed), title: "测试后安装", subtitle: "确认才写入"))
+        guideStack.addArrangedSubview(guideColumn(symbol: "doc.text", tint: .systemBlue, title: "生成草稿", subtitle: "YAML 工具定义"))
+        guideStack.addArrangedSubview(guideColumn(symbol: "checkmark.shield", tint: .systemGreen, title: "自动校验", subtitle: "schema 与权限"))
+        guideStack.addArrangedSubview(guideColumn(symbol: "play.circle", tint: .systemOrange, title: "测试后安装", subtitle: "确认才写入"))
         guideCard.addSubview(guideStack)
         NSLayoutConstraint.activate([
-            guideCard.heightAnchor.constraint(equalToConstant: 76),
-            guideStack.leadingAnchor.constraint(equalTo: guideCard.leadingAnchor, constant: 10),
-            guideStack.trailingAnchor.constraint(equalTo: guideCard.trailingAnchor, constant: -10),
+            guideCard.heightAnchor.constraint(equalToConstant: 46),
+            guideStack.leadingAnchor.constraint(equalTo: guideCard.leadingAnchor, constant: 14),
+            guideStack.trailingAnchor.constraint(equalTo: guideCard.trailingAnchor, constant: -14),
             guideStack.centerYAnchor.constraint(equalTo: guideCard.centerYAnchor),
-            guideStack.topAnchor.constraint(greaterThanOrEqualTo: guideCard.topAnchor, constant: 6),
-            guideStack.bottomAnchor.constraint(lessThanOrEqualTo: guideCard.bottomAnchor, constant: -6),
         ])
 
         // Collapsed progress card (default while generating)
@@ -656,22 +654,36 @@ final class CreateTabView: NSView {
         bottom.isActive = true
     }
 
-    private func guideColumn(symbol: String, colors: (NSColor, NSColor), title: String, subtitle: String) -> NSView {
-        let tile = GradientIconTile(symbol: symbol, size: 24, start: colors.0, end: colors.1, symbolSize: 11)
+    private func guideColumn(symbol: String, tint: NSColor, title: String, subtitle: String) -> NSView {
+        let icon = NSImageView()
+        icon.image = (NSImage(systemSymbolName: symbol, accessibilityDescription: nil))?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .medium))
+        icon.contentTintColor = tint
+        icon.imageScaling = .scaleProportionallyDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+
         let t = NSTextField(labelWithString: title)
         t.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         t.textColor = .labelColor
-        t.alignment = .center
+        t.lineBreakMode = .byTruncatingTail
         let s = NSTextField(labelWithString: subtitle)
         s.font = NSFont.systemFont(ofSize: 10, weight: .regular)
         s.textColor = .secondaryLabelColor
-        s.alignment = .center
-        let stack = NSStackView(views: [tile, t, s])
-        stack.orientation = .vertical
-        stack.alignment = .centerX
-        stack.spacing = 3
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        return stack
+        s.lineBreakMode = .byTruncatingTail
+        let textStack = NSStackView(views: [t, s])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 1
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let row = NSStackView(views: [icon, textStack])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 7
+        row.translatesAutoresizingMaskIntoConstraints = false
+        return row
     }
 
     private func styleButton(_ button: NSButton, primary: Bool) {

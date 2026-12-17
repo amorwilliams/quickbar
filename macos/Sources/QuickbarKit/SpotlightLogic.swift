@@ -56,7 +56,7 @@ public struct SpotlightKeyboard {
 public enum SpotlightHeight {
     public static let searchChrome: CGFloat = SpotlightGeometry.collapsedHeight
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
-    public static let createInputChrome: CGFloat = 288
+    public static let createInputChrome: CGFloat = 268
     public static let historyChrome: CGFloat = 110
     /// Action result row (title + subtitle), macOS Spotlight proportions.
     public static let rowHeight: CGFloat = 60
