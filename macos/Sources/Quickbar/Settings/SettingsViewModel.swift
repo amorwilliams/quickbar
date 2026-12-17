@@ -58,6 +58,9 @@ final class SettingsViewModel: ObservableObject {
     @Published var piBusy = false
     @Published var piMessage = ""
 
+    @Published var cliStatus = CLIInstaller.status()
+    @Published var cliBusy = false
+
     @Published var metricsText = ""
     @Published var permissionsText = ""
     @Published var auditText = ""
@@ -87,7 +90,17 @@ final class SettingsViewModel: ObservableObject {
         onCheckUpdates?()
     }
 
+    func installCLI() async {
+        guard !cliBusy else { return }
+        cliBusy = true
+        defer { cliBusy = false }
+        let result = CLIInstaller.install()
+        cliStatus = result.status
+        setStatus(result.message, error: !result.ok)
+    }
+
     func refreshAll() async {
+        cliStatus = CLIInstaller.status()
         async let theme = client.themeGet()
         async let opacity = client.spotlightOpacityGet()
         async let auto = client.getAutostart()

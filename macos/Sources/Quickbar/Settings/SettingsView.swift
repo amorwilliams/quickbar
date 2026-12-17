@@ -349,6 +349,28 @@ struct SettingsRootView: View {
                 }
             }
 
+            SettingsSection(title: "命令行工具") {
+                SettingsRow(
+                    icon: "terminal.fill",
+                    style: .blueGray,
+                    title: "命令行工具",
+                    subtitle: model.cliStatus.summary,
+                    showDivider: false
+                ) {
+                    HStack(spacing: 8) {
+                        if model.cliBusy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button(model.cliStatus.installed ? "重新安装" : "安装命令行工具") {
+                            Task { await model.installCLI() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(model.cliBusy)
+                    }
+                }
+            }
+
             SettingsSection(title: "启动与更新") {
                 SettingsToggleRow(
                     icon: "power",

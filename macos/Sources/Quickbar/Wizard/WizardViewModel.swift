@@ -14,6 +14,8 @@ final class WizardViewModel: ObservableObject {
     @Published var note = ""
     @Published var noteError = false
     @Published var installOutput = ""
+    @Published var cliStatus = CLIInstaller.status()
+    @Published var cliBusy = false
 
     var onFinished: (() -> Void)?
 
@@ -35,6 +37,7 @@ final class WizardViewModel: ObservableObject {
     }
 
     func refresh() async {
+        cliStatus = CLIInstaller.status()
         do {
             status = try await client.getWizardStatus()
             setNote("已刷新检测结果")
@@ -72,6 +75,16 @@ final class WizardViewModel: ObservableObject {
         } catch {
             setNote("安装失败：\(error.localizedDescription)", error: true)
         }
+    }
+
+    func installCLI() async {
+        guard !cliBusy else { return }
+        cliBusy = true
+        defer { cliBusy = false }
+        setNote("正在安装命令行工具…")
+        let result = CLIInstaller.install()
+        cliStatus = result.status
+        setNote(result.message, error: !result.ok)
     }
 
     func pickModels() async {

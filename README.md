@@ -240,6 +240,8 @@ swift run --package-path macos Quickbar
 
 ## CLI
 
+安装 App 后可在「设置 → 通用 → 命令行工具」或首次安装向导的环境检测中一键安装 `quickbar` 命令（链接到 `~/.local/bin/quickbar` → app 内置 `quickbar-cli`）；也可手动 `ln -sf /Applications/Quickbar.app/Contents/MacOS/quickbar-cli ~/.local/bin/quickbar`。
+
 | 命令 | 作用 |
 |---|---|
 | `list` / `search` / `suggest` / `status` / `models` / `run` | 查询、SearchIndex 检索、AI 建议与执行 |

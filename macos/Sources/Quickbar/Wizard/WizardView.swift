@@ -153,6 +153,30 @@ struct WizardRootView: View {
                     probeRow("Node", icon: "chevron.left.forwardslash.chevron.right", style: .green, probe: deps.node, divider: true)
                     probeRow("Deno", icon: "hare.fill", style: .cyan, probe: deps.deno, divider: false)
                 }
+                SettingsSection(title: "命令行工具") {
+                    SettingsRow(
+                        icon: "terminal.fill",
+                        style: .blueGray,
+                        title: "快捷命令 quickbar",
+                        subtitle: model.cliStatus.summary,
+                        showDivider: false
+                    ) {
+                        if model.cliBusy {
+                            ProgressView().controlSize(.small)
+                        } else if model.cliStatus.installed {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.green)
+                                .font(.system(size: 16))
+                        } else {
+                            Button("安装") {
+                                Task { await model.installCLI() }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.cliBusy)
+                        }
+                    }
+                }
                 HStack {
                     Button {
                         Task { await model.refresh() }
@@ -381,6 +405,10 @@ struct WizardRootView: View {
                     SettingsRow(icon: "folder.fill", style: .blue,
                                 title: "模型目录",
                                 subtitle: status.modelsRoot ?? "（未设置） · \(status.modelsCount) 个模型",
+                                showDivider: true) { EmptyView() }
+                    SettingsRow(icon: "terminal.fill", style: .blueGray,
+                                title: "命令行工具",
+                                subtitle: model.cliStatus.summary,
                                 showDivider: false) { EmptyView() }
                 }
             }

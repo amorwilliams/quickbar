@@ -101,6 +101,13 @@ final class Phase3LogicTests: XCTestCase {
         XCTAssertEqual(CreatorChat.uiPhase(for: nil), .input)
     }
 
+    func testCLIInstallerTargetsUserLocalBin() {
+        let target = CLIInstaller.targetURL()
+        XCTAssertEqual(target.lastPathComponent, "quickbar")
+        XCTAssertEqual(target.deletingLastPathComponent().lastPathComponent, "bin")
+        XCTAssertEqual(target.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent, ".local")
+    }
+
     func testIconDisplayBansRawFilenames() {
         let banned = IconDisplay.presentation(iconUrl: "icon.svg", iconGlyph: nil, fallbackIcon: "splash.svg")
         XCTAssertEqual(banned, .placeholder)
