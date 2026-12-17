@@ -37,11 +37,13 @@ struct WizardRootView: View {
                     .foregroundStyle(SettingsTheme.secondaryLabel)
             }
             Spacer(minLength: 12)
-            Button("跳过并完成") {
-                Task { await model.finish(markCompleted: true) }
+            if model.step != .done {
+                Button("跳过并完成") {
+                    Task { await model.finish(markCompleted: true) }
+                }
+                .buttonStyle(SettingsSecondaryButtonStyle())
+                .disabled(model.busy)
             }
-            .buttonStyle(SettingsSecondaryButtonStyle())
-            .disabled(model.busy)
         }
         .padding(.horizontal, 26)
         .padding(.top, 14)
@@ -411,17 +413,6 @@ struct WizardRootView: View {
                                 subtitle: model.cliStatus.summary,
                                 showDivider: false) { EmptyView() }
                 }
-            }
-            HStack {
-                Spacer()
-                Button {
-                    Task { await model.finish(markCompleted: true) }
-                } label: {
-                    Text("完成")
-                        .frame(minWidth: 52)
-                }
-                .buttonStyle(SettingsPrimaryButtonStyle())
-                .disabled(model.busy)
             }
         }
     }
