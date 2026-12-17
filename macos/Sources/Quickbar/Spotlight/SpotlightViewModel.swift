@@ -56,7 +56,7 @@ final class SpotlightViewModel {
     private(set) var historySelectedIndex: Int = 0
 
     func setSelectedIndex(_ index: Int) {
-        selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(currentActionRows().count, 1))
+        selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(toolSelectionCount(), 1))
     }
 
     func setHistorySelectedIndex(_ index: Int) {
@@ -269,7 +269,7 @@ final class SpotlightViewModel {
     func moveSelection(delta: Int) {
         switch tab {
         case .tools:
-            let count = selectableToolRows().count
+            let count = toolSelectionCount()
             selectedIndex = SpotlightKeyboard.moveSelection(current: selectedIndex, delta: delta, count: count)
         case .history:
             let count = historyDisplayRows().count
@@ -338,12 +338,22 @@ final class SpotlightViewModel {
 
     func toggleGroup(_ name: String) {
         groupCollapse.toggle(name)
+        clampToolSelectionIfNeeded()
         notify()
     }
 
     func toggleToolExpand(_ toolId: String) {
         toolExpand.toggle(toolId)
+        clampToolSelectionIfNeeded()
         notify()
+    }
+
+    private func clampToolSelectionIfNeeded() {
+        guard tab == .tools, mode == .allTools else { return }
+        selectedIndex = SpotlightKeyboard.clampSelection(
+            selectedIndex,
+            count: max(navigableToolDisplayRows().count, 1)
+        )
     }
 
     func isGroupCollapsed(_ name: String) -> Bool { groupCollapse.isCollapsed(name) }
@@ -408,6 +418,26 @@ final class SpotlightViewModel {
                 rows.append(.empty(message: "暂无工具", showCreate: true))
             }
             return rows
+        }
+    }
+
+    /// Rows that arrow keys can land on in the full tool list: tool headers
+    /// (so selection can cross group boundaries) plus their action rows.
+    /// Group headers stay click-only and are skipped by keyboard navigation.
+    func navigableToolDisplayRows() -> [SpotlightRowKind] {
+        toolDisplayRows().filter { row in
+            switch row {
+            case .toolHeader, .action, .empty: return true
+            case .groupHeader, .history, .historyHit: return false
+            }
+        }
+    }
+
+    func toolSelectionCount() -> Int {
+        switch mode {
+        case .collapsed: return 0
+        case .searchResults: return mergedHits.count
+        case .allTools: return navigableToolDisplayRows().count
         }
     }
 
@@ -512,9 +542,25 @@ final class SpotlightViewModel {
     func runSelected(confirmHandler: @escaping (String) -> Bool) async {
         switch tab {
         case .tools:
-            let rows = currentActionRows()
-            guard selectedIndex >= 0, selectedIndex < rows.count else { return }
-            await run(match: rows[selectedIndex], confirmHandler: confirmHandler)
+            switch mode {
+            case .collapsed:
+                return
+            case .searchResults:
+                let rows = mergedHits
+                guard selectedIndex >= 0, selectedIndex < rows.count else { return }
+                await run(match: rows[selectedIndex], confirmHandler: confirmHandler)
+            case .allTools:
+                let rows = navigableToolDisplayRows()
+                guard selectedIndex >= 0, selectedIndex < rows.count else { return }
+                switch rows[selectedIndex] {
+                case .action(let match):
+                    await run(match: match, confirmHandler: confirmHandler)
+                case .toolHeader(let tool, _):
+                    toggleToolExpand(tool.id)
+                default:
+                    break
+                }
+            }
         case .history:
             await rerunSelectedHistory(confirmHandler: confirmHandler)
         case .create:
@@ -777,9 +823,12 @@ final class SpotlightViewModel {
         mode = .allTools
         if let idx = tools.firstIndex(where: { $0.id == toolId }) {
             toolExpand.setExpanded(tools[idx].id, true)
-            // Select first action of tool when possible.
-            let rows = selectableToolRows()
-            if let i = rows.firstIndex(where: { $0.toolId == toolId }) {
+            // Select first action of the tool in the keyboard-navigable rows.
+            let rows = navigableToolDisplayRows()
+            if let i = rows.firstIndex(where: { row in
+                if case .action(let m) = row { return m.toolId == toolId }
+                return false
+            }) {
                 selectedIndex = i
             }
         }

@@ -26,8 +26,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         var isSelectable: Bool {
             switch kind {
-            case .action, .empty: return true
-            default: return false
+            case .action, .tool, .empty: return true
+            case .group: return false
             }
         }
     }
