@@ -1861,7 +1861,12 @@ impl Daemon {
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
-        let mut draft = crate::core::intent::draft_automation(query);
+        let prefs = Prefs::load();
+        let drafted = crate::core::intent::draft_automation_with_ai(
+            query,
+            prefs.ai_suggestions.as_deref(),
+        );
+        let mut draft = drafted.value;
         if let Some(trigger) = draft.get("trigger").cloned() {
             if let Ok(mut t) =
                 serde_json::from_value::<crate::core::automation::AutomationTrigger>(trigger)
@@ -1871,14 +1876,24 @@ impl Daemon {
                 if let Some(obj) = draft.as_object_mut() {
                     obj.insert("scheduleSummary".into(), json!(summary));
                     obj.insert("nextRunsPreview".into(), json!(next));
+                    obj.insert("source".into(), json!(drafted.source));
+                    if let Some(w) = drafted.warning {
+                        obj.insert("warning".into(), json!(w));
+                    }
                 }
+            }
+        } else if let Some(obj) = draft.as_object_mut() {
+            obj.insert("source".into(), json!(drafted.source));
+            if let Some(w) = drafted.warning {
+                obj.insert("warning".into(), json!(w));
             }
         }
         draft
     }
 
     pub fn route_intent(&self, query: &str) -> crate::core::intent::IntentRoute {
-        crate::core::intent::route_intent(query)
+        let prefs = Prefs::load();
+        crate::core::intent::route_intent_with_ai(query, prefs.ai_suggestions.as_deref())
     }
 
     pub fn chat_list(

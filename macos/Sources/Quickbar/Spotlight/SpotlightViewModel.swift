@@ -1324,31 +1324,45 @@ final class SpotlightViewModel {
                     automationDraftJSON = text
                 }
                 let name = automationDraftSummary?.name ?? "草稿"
-                automationStatus = "草稿已生成：\(name)"
+                let source = dict["source"] as? String ?? ""
+                if let warning = dict["warning"] as? String, !warning.isEmpty {
+                    automationStatus = "草稿：\(name)（\(warning)）"
+                    toast(warning)
+                } else if source == "ai" {
+                    automationStatus = "AI 草稿：\(name)"
+                } else {
+                    automationStatus = "规则草稿：\(name)"
+                }
             }
         } catch {
             toast(error.localizedDescription)
         }
     }
 
-    func confirmAutomationDraft(editedPrompt: String? = nil) async {
+    func confirmAutomationDraft(editedName: String? = nil, editedPrompt: String? = nil) async {
         guard var draft = automationDraftPayload else {
             toast("没有可确认的草稿")
             return
         }
         guard !automationBusy else { return }
+        if let editedName {
+            let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                draft["name"] = trimmed
+            }
+        }
         if let editedPrompt {
             let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 draft["prompt"] = trimmed
-                automationDraftPayload = draft
             }
         }
+        automationDraftPayload = draft
         automationBusy = true
         notify()
         defer { automationBusy = false; notify() }
         do {
-            let createParams: [String: Any] = [
+            var createParams: [String: Any] = [
                 "name": draft["name"] as? String ?? "自动化",
                 "prompt": draft["prompt"] as? String ?? "",
                 "trigger": draft["trigger"] as Any,
@@ -1357,6 +1371,9 @@ final class SpotlightViewModel {
                 "enabled": true,
                 "overwrite": true,
             ]
+            if let id = draft["id"] as? String, !id.isEmpty {
+                createParams["id"] = id
+            }
             let created: AutomationView = try await client.call(
                 "automation_create",
                 params: createParams,

@@ -282,6 +282,8 @@ pub fn now_secs() -> u64 {
 }
 
 /// Sanitize an automation id into a filesystem-safe slug.
+/// CJK / other non-ASCII letters are dropped; if too little ASCII remains,
+/// fall back to a stable `auto-<hash>` so ids are not `9-splash`-style junk.
 pub fn sanitize_id(raw: &str) -> String {
     let mut out = String::new();
     for c in raw.trim().chars() {
@@ -294,8 +296,19 @@ pub fn sanitize_id(raw: &str) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
-    if out.is_empty() {
-        format!("auto-{}", now_ms())
+    let alnum = out.chars().filter(|c| c.is_ascii_alphanumeric()).count();
+    let starts_digit = out
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false);
+    // Digits-first scraps from CJK sentences (e.g. "9-splash") are unstable ids.
+    if out.is_empty() || alnum < 3 || starts_digit {
+        let mut hash: u64 = 5381;
+        for b in raw.trim().bytes() {
+            hash = hash.wrapping_mul(33).wrapping_add(u64::from(b));
+        }
+        format!("auto-{:x}", hash & 0xffff_ffff)
     } else {
         out.chars().take(64).collect()
     }
@@ -309,6 +322,10 @@ mod tests {
     fn sanitize_basic() {
         assert_eq!(sanitize_id("Morning Check!"), "morning-check");
         assert!(!sanitize_id("  ").is_empty());
+        // Mostly-CJK names must not collapse to digit scraps like "9-splash".
+        let cjk = sanitize_id("帮我每天 9 点检查 Splash 并通知我");
+        assert!(cjk.starts_with("auto-"));
+        assert_ne!(cjk, "9-splash");
     }
 
     #[test]

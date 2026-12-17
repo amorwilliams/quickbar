@@ -505,8 +505,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onSelect = { [weak self] idx in
             self?.viewModel.setAutomationSelectedIndex(idx)
         }
-        automationTab.onConfirmDraft = { [weak self] prompt in
-            Task { await self?.viewModel.confirmAutomationDraft(editedPrompt: prompt) }
+        automationTab.onConfirmDraft = { [weak self] name, prompt in
+            Task {
+                await self?.viewModel.confirmAutomationDraft(
+                    editedName: name,
+                    editedPrompt: prompt
+                )
+            }
         }
         automationTab.onCancelDraft = { [weak self] in
             self?.viewModel.discardAutomationDraft()

@@ -172,7 +172,7 @@ public enum SpotlightHeight {
     public static let automationChrome: CGFloat = 28
     public static let automationRowHeight: CGFloat = 56
     public static let automationEmptyHeight: CGFloat = 72
-    public static let automationConfirmHeight: CGFloat = 188
+    public static let automationConfirmHeight: CGFloat = 210
 
     /// Panel height that grows with every automation row so the panel — not a
     /// nested scroll view — owns vertical space.

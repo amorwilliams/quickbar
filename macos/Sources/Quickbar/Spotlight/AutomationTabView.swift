@@ -6,7 +6,7 @@ import QuickbarKit
 final class AutomationTabView: NSView {
     static let rowHeight: CGFloat = 56
     static let chromeHeight: CGFloat = 28
-    static let confirmHeight: CGFloat = 188
+    static let confirmHeight: CGFloat = 210
 
     private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
@@ -14,7 +14,8 @@ final class AutomationTabView: NSView {
 
     private let confirmCard = CardView(cornerRadius: 10, fillAlpha: 0.06, borderAlpha: 0.12)
     private let confirmTitle = NSTextField(labelWithString: "确认创建自动化")
-    private let nameLabel = NSTextField(labelWithString: "")
+    private let nameCaption = NSTextField(labelWithString: "名称")
+    private let nameField = NSTextField()
     private let scheduleLabel = NSTextField(labelWithString: "")
     private let capsLabel = NSTextField(labelWithString: "")
     private let promptScroll = NSScrollView()
@@ -33,7 +34,7 @@ final class AutomationTabView: NSView {
     var onToggle: ((String, Bool) -> Void)?
     var onDelete: ((String) -> Void)?
     var onSelect: ((Int) -> Void)?
-    var onConfirmDraft: ((String) -> Void)?
+    var onConfirmDraft: ((_ name: String, _ prompt: String) -> Void)?
     var onCancelDraft: (() -> Void)?
     var onEscape: (() -> Void)?
 
@@ -79,13 +80,15 @@ final class AutomationTabView: NSView {
         }
 
         if let draft {
-            nameLabel.stringValue = "名称：\(draft.name)"
+            if nameField.stringValue != draft.name, nameField.currentEditor() == nil {
+                nameField.stringValue = draft.name
+            }
             scheduleLabel.stringValue = "调度：\(draft.scheduleDescription)"
             let caps = draft.allowedCapabilities.isEmpty
                 ? "能力：默认"
                 : "能力：\(draft.allowedCapabilities.prefix(6).joined(separator: ", "))"
             capsLabel.stringValue = caps
-            if promptView.string != draft.prompt {
+            if promptView.string != draft.prompt, window?.firstResponder !== promptView {
                 promptView.string = draft.prompt
             }
             confirmButton.isEnabled = !busy
@@ -108,7 +111,8 @@ final class AutomationTabView: NSView {
         addSubview(confirmCard)
 
         confirmCard.addSubview(confirmTitle)
-        confirmCard.addSubview(nameLabel)
+        confirmCard.addSubview(nameCaption)
+        confirmCard.addSubview(nameField)
         confirmCard.addSubview(scheduleLabel)
         confirmCard.addSubview(capsLabel)
         confirmCard.addSubview(promptScroll)
@@ -118,7 +122,17 @@ final class AutomationTabView: NSView {
 
         confirmTitle.font = .systemFont(ofSize: 12, weight: .semibold)
         confirmTitle.textColor = SpotlightTokens.text
-        for label in [nameLabel, scheduleLabel, capsLabel] {
+        nameCaption.font = .systemFont(ofSize: 10)
+        nameCaption.textColor = SpotlightTokens.muted
+        nameField.isBordered = false
+        nameField.isBezeled = false
+        nameField.drawsBackground = false
+        nameField.focusRingType = .none
+        nameField.font = .systemFont(ofSize: 12, weight: .medium)
+        nameField.textColor = SpotlightTokens.text
+        nameField.placeholderString = "自动化名称"
+        nameField.installCenteredCell()
+        for label in [scheduleLabel, capsLabel] {
             label.font = .systemFont(ofSize: 11)
             label.textColor = SpotlightTokens.muted
             label.lineBreakMode = .byTruncatingTail
@@ -267,11 +281,12 @@ final class AutomationTabView: NSView {
     private func layoutConfirmCard() {
         let w = confirmCard.bounds.width
         let h = confirmCard.bounds.height
-        confirmTitle.frame = NSRect(x: 12, y: h - 24, width: w - 24, height: 16)
-        nameLabel.frame = NSRect(x: 12, y: h - 42, width: w - 24, height: 14)
+        confirmTitle.frame = NSRect(x: 12, y: h - 22, width: w - 24, height: 16)
+        nameCaption.frame = NSRect(x: 12, y: h - 40, width: 36, height: 14)
+        nameField.frame = NSRect(x: 48, y: h - 42, width: w - 60, height: 18)
         scheduleLabel.frame = NSRect(x: 12, y: h - 58, width: w - 24, height: 14)
         capsLabel.frame = NSRect(x: 12, y: h - 74, width: w - 24, height: 14)
-        let promptH: CGFloat = 70
+        let promptH: CGFloat = 78
         promptScroll.frame = NSRect(x: 10, y: 36, width: w - 20, height: promptH)
         promptView.frame = NSRect(origin: .zero, size: promptScroll.contentSize)
         cancelButton.frame = NSRect(x: w - 120, y: 6, width: 48, height: 24)
@@ -293,7 +308,7 @@ final class AutomationTabView: NSView {
     }
 
     @objc private func confirmDraft() {
-        onConfirmDraft?(promptView.string)
+        onConfirmDraft?(nameField.stringValue, promptView.string)
     }
 
     @objc private func cancelDraft() {
