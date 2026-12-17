@@ -1132,9 +1132,47 @@ final class SpotlightViewModel {
         notify()
     }
 
+    /// Clear the Spotlight query without changing tab (after sending chat).
+    func clearSpotlightQuery() {
+        query = ""
+        mergedHits = []
+        ghost = nil
+        selectedIndex = 0
+        if tab == .tools {
+            mode = .collapsed
+        }
+        notify()
+    }
+
+    /// Tools tab with a matched/selected row keeps Enter → run tool; otherwise chat.
+    func submitRoutesToChat() -> Bool {
+        let toolsMode: String
+        switch mode {
+        case .collapsed: toolsMode = "collapsed"
+        case .searchResults: toolsMode = "results"
+        case .allTools: toolsMode = "full"
+        }
+        let count: Int
+        switch (tab, mode) {
+        case (.tools, .searchResults):
+            count = mergedHits.count
+        case (.tools, .allTools):
+            count = navigableToolDisplayRows().count
+        default:
+            count = 0
+        }
+        return SpotlightHeight.submitRoutesToChat(
+            tabIsTools: tab == .tools,
+            toolsMode: toolsMode,
+            searchHitCount: count,
+            selectedIndex: selectedIndex
+        )
+    }
+
     func sendChat(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard !chatStreaming else { return }
         if chatSessionId == nil {
             await ensureChatSession()
         }

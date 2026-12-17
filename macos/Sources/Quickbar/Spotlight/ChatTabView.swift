@@ -1,25 +1,24 @@
 import AppKit
 import QuickbarKit
 
+/// Chat transcript + controls. Input is the Spotlight search field (Enter to send).
 @MainActor
-final class ChatTabView: NSView, NSTextFieldDelegate {
+final class ChatTabView: NSView {
     private let header = NSView()
     private let modelButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let localityLabel = NSTextField(labelWithString: "")
     private let newButton = NSButton(title: "新聊天", target: nil, action: nil)
     private let sessionsButton = NSButton(title: "会话", target: nil, action: nil)
+    private let stopButton = NSButton(title: "停止", target: nil, action: nil)
+    private let retryButton = NSButton(title: "重试", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let doc = NSTextView()
-    private let inputCard = CardView(cornerRadius: 10, fillAlpha: 0.05, borderAlpha: 0.1)
-    private let inputField = NSTextField()
-    private let sendButton = NSButton(title: "发送", target: nil, action: nil)
-    private let stopButton = NSButton(title: "停止", target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "")
+    private let emptyLabel = NSTextField(labelWithString: "在上方输入，按 Enter 发送")
 
     private var messages: [ChatMessageView] = []
     private var streaming = false
 
-    var onSend: ((String) -> Void)?
     var onStop: (() -> Void)?
     var onNewChat: (() -> Void)?
     var onShowSessions: (() -> Void)?
@@ -37,10 +36,6 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func focusInput() {
-        window?.makeFirstResponder(inputField)
-    }
-
     func render(
         title: String,
         model: String,
@@ -55,8 +50,8 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         localityLabel.stringValue = locality
         statusLabel.stringValue = status ?? title
         stopButton.isHidden = !streaming
-        sendButton.isEnabled = !streaming
-        inputField.isEditable = !streaming
+        retryButton.isHidden = streaming || messages.last(where: { $0.role == "user" }) == nil
+        emptyLabel.isHidden = !messages.isEmpty
 
         modelButton.removeAllItems()
         for m in models {
@@ -70,16 +65,19 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         }
 
         rebuildTranscript()
+        needsLayout = true
     }
 
     private func setup() {
-        for v in [header, scroll, inputCard, statusLabel] {
+        for v in [header, scroll, statusLabel, emptyLabel] {
             addSubview(v)
         }
         header.addSubview(modelButton)
         header.addSubview(localityLabel)
         header.addSubview(newButton)
         header.addSubview(sessionsButton)
+        header.addSubview(stopButton)
+        header.addSubview(retryButton)
 
         modelButton.target = self
         modelButton.action = #selector(modelChanged)
@@ -90,9 +88,10 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
 
         styleButton(newButton, action: #selector(newChat))
         styleButton(sessionsButton, action: #selector(showSessions))
-        styleButton(sendButton, action: #selector(send))
         styleButton(stopButton, action: #selector(stop))
+        styleButton(retryButton, action: #selector(retry))
         stopButton.isHidden = true
+        retryButton.isHidden = true
 
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -105,30 +104,9 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         doc.textContainerInset = NSSize(width: 8, height: 8)
         doc.font = .systemFont(ofSize: 13)
 
-        inputCard.addSubview(inputField)
-        inputCard.addSubview(sendButton)
-        inputCard.addSubview(stopButton)
-        inputField.placeholderString = "问点什么… Enter 发送 · Shift+Enter 换行"
-        inputField.isBordered = false
-        inputField.isBezeled = false
-        inputField.focusRingType = .none
-        inputField.drawsBackground = false
-        inputField.font = .systemFont(ofSize: 14)
-        inputField.textColor = SpotlightTokens.text
-        inputField.backgroundColor = .clear
-        inputField.installCenteredCell()
-        if let cell = inputField.cell as? NSTextFieldCell {
-            cell.placeholderAttributedString = NSAttributedString(
-                string: inputField.placeholderString ?? "",
-                attributes: [
-                    .foregroundColor: SpotlightTokens.placeholder,
-                    .font: inputField.font as Any,
-                ]
-            )
-        }
-        inputField.delegate = self
-        inputField.target = self
-        inputField.action = #selector(send)
+        emptyLabel.font = .systemFont(ofSize: 12)
+        emptyLabel.textColor = SpotlightTokens.muted
+        emptyLabel.alignment = .center
 
         statusLabel.font = .systemFont(ofSize: 10)
         statusLabel.textColor = SpotlightTokens.muted
@@ -149,32 +127,21 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         modelButton.frame = NSRect(x: 0, y: 0, width: min(180, header.bounds.width * 0.4), height: 24)
         localityLabel.sizeToFit()
         localityLabel.frame.origin = CGPoint(x: modelButton.frame.maxX + 8, y: 4)
-        sessionsButton.frame = NSRect(x: header.bounds.width - 52, y: 0, width: 48, height: 24)
-        newButton.frame = NSRect(x: sessionsButton.frame.minX - 56, y: 0, width: 52, height: 24)
 
-        let inputH: CGFloat = 40
-        let fieldH: CGFloat = 24
-        let buttonH: CGFloat = 28
-        inputCard.frame = NSRect(x: pad, y: pad + 16, width: bounds.width - pad * 2, height: inputH)
-        sendButton.frame = NSRect(
-            x: inputCard.bounds.width - 52,
-            y: (inputH - buttonH) / 2,
-            width: 44,
-            height: buttonH
-        )
-        stopButton.frame = sendButton.frame
-        inputField.frame = NSRect(
-            x: 12,
-            y: (inputH - fieldH) / 2,
-            width: sendButton.frame.minX - 20,
-            height: fieldH
-        )
+        var trailingX = header.bounds.width
+        sessionsButton.frame = NSRect(x: trailingX - 48, y: 0, width: 48, height: 24)
+        trailingX = sessionsButton.frame.minX
+        newButton.frame = NSRect(x: trailingX - 56, y: 0, width: 52, height: 24)
+        trailingX = newButton.frame.minX
+        stopButton.frame = NSRect(x: trailingX - 48, y: 0, width: 44, height: 24)
+        retryButton.frame = NSRect(x: trailingX - 48, y: 0, width: 44, height: 24)
 
         statusLabel.frame = NSRect(x: pad, y: pad, width: bounds.width - pad * 2, height: 14)
         let top = header.frame.minY - 6
-        let bottom = inputCard.frame.maxY + 6
+        let bottom = statusLabel.frame.maxY + 4
         scroll.frame = NSRect(x: pad, y: bottom, width: bounds.width - pad * 2, height: max(40, top - bottom))
         doc.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        emptyLabel.frame = scroll.frame.insetBy(dx: 24, dy: 40)
     }
 
     private func rebuildTranscript() {
@@ -205,36 +172,13 @@ final class ChatTabView: NSView, NSTextFieldDelegate {
         doc.scrollToEndOfDocument(nil)
     }
 
-    @objc private func send() {
-        let text = inputField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        inputField.stringValue = ""
-        onSend?(text)
-    }
-
     @objc private func stop() { onStop?() }
+    @objc private func retry() { onRetry?() }
     @objc private func newChat() { onNewChat?() }
     @objc private func showSessions() { onShowSessions?() }
     @objc private func modelChanged() {
         if let title = modelButton.titleOfSelectedItem {
             onModelChange?(title)
         }
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            let flags = NSApp.currentEvent?.modifierFlags ?? []
-            if flags.contains(.shift) {
-                textView.insertNewlineIgnoringFieldEditor(nil)
-                return true
-            }
-            send()
-            return true
-        }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            onEscape?()
-            return true
-        }
-        return false
     }
 }

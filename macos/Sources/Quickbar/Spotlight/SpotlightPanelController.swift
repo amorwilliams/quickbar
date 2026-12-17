@@ -182,14 +182,23 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     func searchFieldDidSubmit() {
         Task { @MainActor in
-            if viewModel.tab == .tools,
-               viewModel.mode == .searchResults,
-               viewModel.mergedHits.isEmpty,
-               !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                await viewModel.routeQueryIntent()
-            } else {
-                await viewModel.runSelected(confirmHandler: confirm)
+            let text = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            if viewModel.chatStreaming { return }
+
+            if viewModel.submitRoutesToChat() {
+                if viewModel.tab != .chat {
+                    viewModel.selectTab(.chat)
+                }
+                await viewModel.sendChat(text)
+                viewModel.clearSpotlightQuery()
+                searchField.stringValue = ""
+                render()
+                searchField.focus()
+                return
             }
+
+            await viewModel.runSelected(confirmHandler: confirm)
             if viewModel.tab == .create || viewModel.tab == .chat || viewModel.tab == .automation,
                panel.isVisible {
                 render()
@@ -444,11 +453,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.searchFieldDidCancel()
         }
 
-        chatTab.onSend = { [weak self] text in
-            Task { await self?.viewModel.sendChat(text) }
-        }
         chatTab.onStop = { [weak self] in
             self?.viewModel.stopChat()
+        }
+        chatTab.onRetry = { [weak self] in
+            Task { await self?.viewModel.retryLastChat() }
         }
         chatTab.onNewChat = { [weak self] in
             Task { await self?.viewModel.newChat() }
@@ -523,8 +532,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         tabBar.select(viewModel.tab.rawValue)
         tabBar.isHidden = !SpotlightLayout.showsTabs(chrome)
         searchField.setGhost(viewModel.tab == .tools ? viewModel.ghost : nil)
-        if viewModel.tab == .tools || viewModel.tab == .create,
-           searchField.stringValue != viewModel.query {
+        searchField.setPlaceholder(
+            viewModel.tab == .chat ? SearchField.chatPlaceholder : SearchField.toolsPlaceholder
+        )
+        if searchField.stringValue != viewModel.query {
             searchField.stringValue = viewModel.query
         }
 
@@ -747,7 +758,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .tools:
             searchField.focus()
         case .chat:
-            chatTab.focusInput()
+            searchField.focus()
         case .automation:
             automationTab.focusDraft()
         case .create:

@@ -24,7 +24,10 @@ final class SearchField: NSView, NSTextFieldDelegate {
     private let iconView = NSImageView()
     private let field = NSTextField()
     private let ghostLabel = NSTextField(labelWithString: "")
-    private let placeholder = "搜索工具 / 动作… 输入需求可创建工具"
+    private var placeholder = "搜索工具 / 动作… 输入需求可创建工具"
+
+    static let toolsPlaceholder = "搜索工具 / 动作… 输入需求可创建工具"
+    static let chatPlaceholder = "问点什么… Enter 发送"
 
     var stringValue: String {
         get { field.stringValue }
@@ -94,6 +97,12 @@ final class SearchField: NSView, NSTextFieldDelegate {
             ghostLabel.isHidden = true
         }
         layoutGhost()
+    }
+
+    func setPlaceholder(_ text: String) {
+        placeholder = text
+        field.placeholderString = text
+        refreshColors()
     }
 
     func refreshColors() {

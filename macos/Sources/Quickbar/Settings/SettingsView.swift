@@ -539,6 +539,15 @@ struct SettingsRootView: View {
             keywords: "自动化 automation 立即运行 run now enter return"
         ),
         ShortcutRowSpec(
+            id: "fixed-chat-send",
+            title: "发送到聊天（无工具选中时）",
+            display: "↩",
+            hasValue: true,
+            kind: nil,
+            compactDisplay: false,
+            keywords: "聊天 chat 发送 enter return 搜索"
+        ),
+        ShortcutRowSpec(
             id: "fixed-move",
             title: "选择上 / 下",
             display: "↑  ↓",

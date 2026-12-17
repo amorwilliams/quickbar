@@ -130,14 +130,42 @@ public enum SpotlightHeight {
         return max(min(raw, cap), min(raw, 220))
     }
 
+    /// Chat input lives in the Spotlight search field; body is header + transcript.
+    public static let chatChrome: CGFloat = 56
+
     public static func chatHeight(messageCount: Int, visibleHeight: CGFloat) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
-        let body = 120 + min(CGFloat(messageCount) * 36, 360)
+        let tabChrome = SpotlightLayout.bodyTabChrome(for: .full)
+        let pad = SpotlightLayout.bodyPadding * 2
+        let transcript = max(80, min(CGFloat(max(messageCount, 1)) * 36, 360))
+        let body = chatChrome + transcript
         return SpotlightGeometry.clampHeight(
-            top + bottom + body,
+            top + bottom + tabChrome + pad + body,
             visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
         )
+    }
+
+    /// Whether Enter on the Spotlight search field should send to chat instead of
+    /// running a tool. Tools tab with a selectable hit keeps tool execution.
+    public static func submitRoutesToChat(
+        tabIsTools: Bool,
+        toolsMode: String,
+        searchHitCount: Int,
+        selectedIndex: Int
+    ) -> Bool {
+        guard tabIsTools else { return true }
+        switch toolsMode {
+        case "collapsed":
+            return true
+        case "searchResults", "results":
+            return searchHitCount == 0
+                || selectedIndex < 0
+                || selectedIndex >= searchHitCount
+        default:
+            // allTools / full: keep Enter on the selected row (run / expand).
+            return searchHitCount == 0
+        }
     }
 
     /// Draft field + meta row above the automation list (no nested scroll).

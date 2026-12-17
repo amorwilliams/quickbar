@@ -98,6 +98,41 @@ final class Phase3LogicTests: XCTestCase {
         XCTAssertGreaterThan(many, three + SpotlightHeight.automationRowHeight * 4 - 1)
     }
 
+    func testSubmitRoutesToChatWhenNoToolMatch() {
+        XCTAssertTrue(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: false,
+                toolsMode: "full",
+                searchHitCount: 0,
+                selectedIndex: 0
+            )
+        )
+        XCTAssertTrue(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "results",
+                searchHitCount: 0,
+                selectedIndex: 0
+            )
+        )
+        XCTAssertFalse(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "results",
+                searchHitCount: 3,
+                selectedIndex: 1
+            )
+        )
+        XCTAssertFalse(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "full",
+                searchHitCount: 5,
+                selectedIndex: 0
+            )
+        )
+    }
+
     func testCreatorChatMapping() throws {
         let events: [CreatorEvent] = [
             .status(message: "启动 pi provider=splash prompt=hi"),
