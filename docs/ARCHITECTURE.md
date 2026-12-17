@@ -27,8 +27,8 @@ Splash 是第一个**内置 Rust 插件**；`type: script` 工具是**脚本插�
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│  Host (quickbar-app daemon)                                       │
-│  registry · panel · IPC · prefs · updater/tray                    │
+│  Host (quickbar-daemon + Swift UI)                                │
+│  registry · panel · IPC · prefs · tray                            │
 │                         │                                         │
 │                         ▼                                         │
 │              PluginRuntime（调度：匹配插件 → 委托）                 │
@@ -107,10 +107,10 @@ entry: ./run.mjs       # ← 插件实现（外部文件）
 
 | 概念 | 主要路径 |
 |---|---|
-| PluginRuntime（调度） | `src-tauri/src/core/plugin.rs` |
-| Splash 插件 + in-process 适配 | `src-tauri/src/plugins/splash/` |
+| PluginRuntime（调度） | `rust/quickbar-core/src/core/plugin.rs` |
+| Splash 插件 + in-process 适配 | `rust/quickbar-core/src/plugins/splash/` |
 | 脚本插件入口 + ScriptRuntime | `plugins/script.rs` → `core::script`（+ `core::platform` 探测） |
-| 声明式插件 + 适配器 | `src-tauri/src/plugins/declarative.rs` |
+| 声明式插件 + 适配器 | `rust/quickbar-core/src/plugins/declarative.rs` |
 | 动作/状态经调度委托 | `core/{actions,status,daemon}.rs` |
 
 ## 6. 当前边界与已完成
@@ -158,7 +158,7 @@ ToolPlugin（调度面；各后端实现）
 
 ## 9. 权限、确认、审计与可观测性（已落地）
 
-所有动作经 **daemon 统一入口**（面板 Tauri / CLI / IPC 一致）：`run_with_options(source, confirmed)`。
+所有动作经 **daemon 统一入口**（Swift 面板 / CLI / IPC 一致）：`run_with_options(source, confirmed)`。
 
 | 规则 | 行为 |
 |---|---|
@@ -187,7 +187,7 @@ ToolPlugin（调度面；各后端实现）
 | `start_generate` | 可 cancel 的 job；事件：`status` / `log` / `tool_call` / `file_written` / `validation` / `done` / `error` |
 | 草稿 | `CreatorService` 在 daemon；目录 `<data>/drafts/<id>/`；validate → test → install（备份 + reload） |
 
-首个实现：`PiProvider`（`pi --print --mode json --no-session --no-context-files --tools read,write,edit` + skill + Splash provider）。提示词模板在仓库 `prompts/`（打包为 `Resources/prompts/`）；Rust 只做加载/占位符拼装，写入草稿 `prompt.md`（0600）后 `--append-system-prompt <file>` 传给 pi，**无**用户可编辑覆盖。前端 `creator` 窗口只消费统一事件。后续可挂 splash-http / codex / claude / custom。
+首个实现：`PiProvider`（`pi --print --mode json --no-session --no-context-files --tools read,write,edit` + skill + Splash provider）。提示词模板在仓库 `prompts/`（打包为 `Resources/prompts/`）；Rust 只做加载/占位符拼装，写入草稿 `prompt.md`（0600）后 `--append-system-prompt <file>` 传给 pi，**无**用户可编辑覆盖。Swift 创建 UI 只消费统一事件。后续可挂 splash-http / codex / claude / custom。
 
 ## 11. 扩展路线图
 
@@ -197,7 +197,7 @@ ToolPlugin（调度面；各后端实现）
 4. **MCP / AI / 跨平台** — 工具目录暴露为 MCP tools；Windows named pipe；Linux 托盘。  
 5. **更多脚本运行时（可选）** — 仅扩展 ScriptRuntime（如 python）；现有脚本插件清单字段不变。  
 6. **更多 generation providers** — 在 creator 下拉中切换。  
-7. **UI 渲染（当前不变）** — 继续 **Tauri + Svelte**（展示层）；Rust daemon / CLI 不动。可选后续 **GPUI 对比 spike**（仅 Spotlight 窗口原型 vs 现实现：启动/内存/动画/IME/无障碍/半透明表面/体积）；**先数据后决定，不整体重写**。详见 [`DECISIONS.md`](./DECISIONS.md) §7。
+7. **UI 渲染** — **Swift / AppKit**（`macos/`）；Rust daemon / CLI 在 `rust/`。已弃用 Tauri / Svelte。详见 [`NATIVE_MACOS_PLAN.md`](./NATIVE_MACOS_PLAN.md)、[`DECISIONS.md`](./DECISIONS.md)。
 
 ## 12. 为什么 Splash 先做内部插件
 
@@ -216,16 +216,17 @@ ToolPlugin（调度面；各后端实现）
 | `plugins/script.rs` + `core/script.rs` | 脚本插件入口 + **ScriptRuntime** |
 | `plugins/declarative.rs` | 声明式插件 + 适配器 |
 | `core/platform.rs` | 运行时二进制探测（node/deno 等） |
-| `web/src/panel/` | 纯 Spotlight（折叠搜索 → 动作级结果 → 完整三 tab；无标题栏） |
+| `macos/Sources/Quickbar/` | Swift Spotlight / 菜单栏 / 热键（迁移中，Phase 3/4） |
+| `macos/Sources/QuickbarKit/` | Unix socket IPC 客户端、DTO、DaemonController |
+| `rust/quickbar-core/` | Daemon 内核（上表各 `core/` / `plugins/` 均在此 crate） |
+| `rust/quickbar-daemon/` | 无头守护进程二进制 |
+| `rust/quickbar-cli/` | 薄壳 CLI（bin: `quickbar`） |
 | `core/search/` | 内存 SearchIndex（YAML description/keywords/aliases；`pinyin` crate 全表首字母+无调全拼，rebuild 时预计算；pin/usage/status 查询时叠加） |
 | `core/embed/` | 公共 embedding：EmbeddingProvider（Ollama + lexical）、ollama ensure/list/pull/warmup、cosine/overlap_boost；供 suggest / history / related 共用 |
 | `core/suggest/` | 两段式建议：SearchIndex → `semantic/` → SuggestionProvider（Splash/pi LLM；仅低置信/新建意图）；阶段 3 前 `related` 注入相关工具上下文 |
 | `core/suggest/semantic/` | SemanticIndex + intent + 联想管线；embedding 实现改引用 `core/embed`（兼容 re-export）；prefs `semantic_rerank` / `embedding_model` / `embedding_keep_alive`；结果 `source: semantic` |
 | `core/suggest/related.rs` | 工具级 RelatedToolIndex（安全元数据 only，无 command/entry/url/args）；联想阶段 3 / 创建 prompt 共用；lexical fallback |
-| `core/history/` | 历史语义搜索：audit.jsonl 最近 400 条内存索引；`search_history` IPC/Tauri/CLI；HistoryTab 防抖查询 |
-| `web/src/panel/lib/actionSearch.ts` | 前端本地兜底评分 + AI 创建启发式；正式候选走 `search_tools` |
-| `web/src/panel/lib/searchHistory.ts` | 本地查询历史（ghost 补全源） |
-| `web/src/creator/` | 创建 tab / 调试用 `creator.html` |
+| `core/history/` | 历史语义搜索：audit.jsonl 最近 400 条内存索引；`search_history` IPC/CLI |
 | `tools/splash.yaml` | Splash 插件清单（内置） |
 | `~/.quickbar/tools/{system,links,test}/` | 用户脚本工具（已移出内置包） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |

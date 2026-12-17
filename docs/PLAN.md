@@ -20,10 +20,12 @@
 
 | 项 | 选择 | 理由 |
 |---|---|---|
-| 框架 | **Tauri 2** | 包小（~10MB）、内存低；托盘 + 弹出窗口是 Tauri 原生强项；三平台一套代码 |
-| 前端 | 待定（见讨论点 ①） | 面板 UI 很简单，倾向轻量方案 |
-| 后端逻辑 | Rust（Tauri command） | 进程管理、端口探测、文件系统 |
+| UI（macOS） | **Swift / AppKit**（`macos/`） | 原生菜单栏 / Spotlight；已弃用 Tauri / Svelte |
+| 后端逻辑 | **Rust**（`rust/quickbar-core` + daemon） | 进程管理、端口探测、文件系统、IPC |
+| CLI | **Rust** 薄壳（`rust/quickbar-cli`） | Unix socket 客户端 |
 | 数据 | 本地 JSON（应用数据目录） | 个人工具量级，不需要数据库 |
+
+> 历史选型曾为 Tauri 2 + Svelte；迁移规划见 [`NATIVE_MACOS_PLAN.md`](./NATIVE_MACOS_PLAN.md)。
 
 ## 3. 工具模型（Tool Registry）——自组织的基础
 
@@ -132,23 +134,23 @@ Splash 由 Quickbar **内置 Rust 模块**管理（`type: builtin` / `plugin: sp
 3. **状态可查询**：工具运行状态、面板配置都能被查询
    （`quickbar status` / `quickbar list`），AI 可据此回答「Splash 在跑吗」。
 4. **接口形态**：
-   - ① **CLI**：薄壳客户端（`src-tauri/cli`），只读 `runtime.json`，经 Unix socket 调托盘 daemon（零 HTTP 依赖）
+   - ① **CLI**：薄壳客户端（`rust/quickbar-cli`），只读 `runtime.json`，经 Unix socket 调托盘 daemon（零 HTTP 依赖）
    - ② **Unix socket IPC**：✅ 数据目录下 `quickbar.sock`（权限 0600）；换行 JSON `method`/`params`；`runtime.json` 含 pid/socket/started_at（0600）。Windows named pipe 以后再说
    - ③ **MCP server**：以后
 
-设计原则：**没有「只有 GUI 能做」的功能**——面板 invoke 与 socket IPC 共用 `Daemon` 状态机。
-CLI 未发现 daemon 时会尝试拉起 `quickbar-app` / `Quickbar.app`，超时则报错。
+设计原则：**没有「只有 GUI 能做」的功能**——Swift 面板与 socket IPC 共用 `Daemon` 状态机。
+CLI 未发现 daemon 时会尝试拉起 `Quickbar.app` / `quickbar-daemon`，超时则报错。
 
 ## 8. 已定决策（2026-12-16）
 
-- 前端：纯 HTML/CSS/JS，零构建
-- 平台：第一版只做 macOS，Windows/Linux 留到 M4
-- 开机自启：✅ M4（LaunchAgent / `auto-launch`；默认关；面板 ⏻ + `quickbar autostart`）
+- UI：Swift / AppKit（`macos/`）；Rust daemon/CLI（`rust/`）——已弃用 Tauri/Svelte
+- 平台：第一优先 macOS，Windows/Linux 留到后续
+- 开机自启：✅ LaunchAgent / `auto-launch`；默认关；`quickbar autostart`
 - 项目名：quickbar
 - 工具清单：YAML（`icon` 字段 → 面板 data URL / 首字母回退）
 - 复杂工具：分层插件方案，第一版只做声明式，协议留口子
 - AI 操控接口：✅ Unix socket IPC + 薄壳 CLI（不需要 curl/HTTP；MCP 以后）
-- 打包：`npm run build` → `Quickbar.app`；跨平台实测待办
+- 构建：`cargo build --manifest-path rust/Cargo.toml` + `swift build --package-path macos`；App 打包见 Phase 5
 - 架构：托盘常驻为 daemon；`runtime.json` 指向 Unix socket；重复启动若 socket 可达则退出
 
 ## 9. 待讨论的点（已全部定稿，保留存档）

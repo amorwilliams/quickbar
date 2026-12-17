@@ -1,37 +1,46 @@
 # Quickbar
 
-个人工具托盘（Tauri 2 + **Svelte 5 / Vite** 多页前端）。**托盘应用是 daemon**，通过 Unix domain socket IPC 持有全部状态；`quickbar` CLI 是薄壳客户端（类比 Orca：桌面 app 用本地 socket，CLI 是壳）。
+个人工具托盘（**macOS 优先**）：**Swift 原生 App** + **Rust daemon/CLI**。托盘 / Spotlight 走 Swift；`quickbar-daemon` 经 Unix domain socket 持有全部状态；`quickbar` CLI 是薄壳客户端。
 
-> 第一优先：**macOS**。Windows/Linux 封装已集中，实测待办。Windows 未来可用 named pipe，当前未实现。
+> 版本：**0.5.0**。Windows/Linux 封装已集中，实测待办。已弃用 Tauri / Svelte 前端（历史见 CHANGELOG）。
 
 ## 架构
 
-> 目标架构、**插件 vs 运行时/适配器**术语与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**（App = 可扩展底座）。  
-> 已定长期决策（CLI 薄壳、创建窗口、CI 等）见 **[`docs/DECISIONS.md`](docs/DECISIONS.md)**。
+> 目标架构、**插件 vs 运行时/适配器**术语与扩展路线见 **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**。  
+> 已定长期决策见 **[`docs/DECISIONS.md`](docs/DECISIONS.md)**。原生迁移规划见 **[`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)**。
 
 ```
-quickbar (CLI)  --Unix socket-->  quickbar.sock  <-- 面板 Tauri invoke / Swift (迁移中)
+quickbar (CLI)  --Unix socket-->  quickbar.sock  <--  Swift AppKit UI
                                       │
-                    quickbar-app (Tauri 过渡) 或 quickbar-daemon（无头）
-                    ← quickbar-core（Daemon + PluginRuntime + IPC v2）
+                               quickbar-daemon（无头）
+                    ← quickbar-core（Daemon + PluginRuntime + IPC）
 ```
 
-Phase 1 起 Rust 内核在 `src-tauri/crates/quickbar-core`，无头守护进程为 `quickbar-daemon`（`scripts/build-daemon.mjs`）。CLI 可拉起 `Quickbar.app` / `quickbar-daemon` / 旧 `quickbar-app`。详见 [`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)。
+目录布局：
+
+```
+macos/                 # SwiftPM 原生 App（Quickbar + QuickbarKit）
+rust/                  # Cargo workspace
+  Cargo.toml           # members: quickbar-core, quickbar-daemon, quickbar-cli
+  quickbar-core/       # Daemon 内核库
+  quickbar-daemon/     # 无头守护进程
+  quickbar-cli/        # 薄壳 CLI（bin: quickbar）
+tools/ prompts/ skills/
+docs/ scripts/ .github/
+```
 
 - **插件**（工具能力）：内置 Rust（Splash）、脚本插件（`tool.yaml` + 外部脚本）、声明式 command/app/url；**bash/node/deno 是 ScriptRuntime 的脚本运行时，不是插件**。
 - **适配器**（host 执行）：in-process / 声明式 / ScriptRuntime（探测、权限、spawn、超时与进程清理）；面板/CLI 经统一调度委托。
 - **权限 / 审计 / 日志**：动作一律经 daemon；`confirm: true` 与危险 Deno 权限（allow_all/write/run）需确认；`audit.jsonl` + `logs/daemon.log`（5MB×3）；详见 ARCHITECTURE §9。
-- 启动托盘时在数据目录绑定 `quickbar.sock`（权限 `0600`），并写入  
+- 启动时在数据目录绑定 `quickbar.sock`（权限 `0600`），并写入  
   `~/Library/Application Support/com.quickbar.app/runtime.json`  
-  （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限，不再使用 token/TCP 端口。
-- 退出时清理**本进程**写的 runtime 与 socket。
-- 已有可达 daemon 时再开托盘会直接退出（单实例）。
-- CLI 若发现 daemon 未运行：`setsid` 拉起 `.app` 内 `quickbar-app`（继承 `QUICKBAR_*` 与磁盘权限；失败再回退 `open -g --env`），避免随调用方 shell/会话一起被清掉；`--no-spawn` 可禁止拉起。
-- Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。闲置释放权重只是休眠，进程应继续存活。
-- 退出托盘（菜单退出）只清理本进程的 `runtime.json` / socket，**不会** stop Splash。
+  （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限。
+- 退出时清理**本进程**写的 runtime 与 socket；已有可达 daemon 时再开托盘会直接退出（单实例）。
+- CLI 若发现 daemon 未运行：`setsid` 拉起 `Quickbar.app` / `quickbar-daemon`（可用 `QUICKBAR_APP`）；`--no-spawn` 可禁止拉起。
+- Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。
 
 环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_USER_TOOLS`（家目录扩展工具，默认 `~/.quickbar/tools`）、  
-`QUICKBAR_TOOLS`（**整体覆盖**工具目录，仅从该目录加载，禁用合并；高级/测试用）、`QUICKBAR_APP`（自启/拉起目标）、  
+`QUICKBAR_TOOLS`（**整体覆盖**工具目录，仅从该目录加载，禁用合并；高级/测试用）、`QUICKBAR_APP` / `QUICKBAR_DAEMON_PATH`（自启/拉起目标）、  
 `QUICKBAR_SPLASH_MODELS_ROOT` / `QUICKBAR_SPLASH_DRAFT_ROOT`（覆盖 Splash 模型路径，优先于用户设置与 YAML）。
 
 ### 扩展工具（用户 YAML）
@@ -134,7 +143,7 @@ quickbar run hello-bash run --yes
 
 ### 首次使用 Splash
 
-1. 安装 **Quickbar**（DMG / `npm run build` 产物），打开托盘应用。
+1. 安装 **Quickbar**（Swift `.app` / 开发：`swift run --package-path macos Quickbar`），打开托盘应用。
 2. 优先走 **安装向导**；或打开设置 → **依赖**：检测 Splash / Homebrew；未装 Splash 时点「安装 Splash」（需已装 Homebrew，否则按提示先装 [brew.sh](https://brew.sh)）。也可 CLI：`quickbar deps install splash`（实际执行 `brew install incoai/tap/splash`，第三方 tap，非 homebrew-core）。另支持 `quickbar deps install brew|node|deno`。
 3. 在向导或设置窗口选择 **Splash 模型目录**（每个子目录放 `.gguf`；可选 Draft = HF hub 缓存）。
 4. （可选）向导或设置窗口 **Pi 集成** →「配置 Pi」，把当前扫到的 Splash 模型写入 `~/.pi/agent/models.json` 的 `providers.splash`（其它 provider 不动；写入前备份为 `models.json.quickbar.bak`）。也可用 `PI_CODING_AGENT_DIR` 指向测试目录。CLI：`quickbar pi status` / `quickbar pi configure`。
@@ -160,178 +169,44 @@ quickbar models
 
 优先级：**环境变量 > preferences.json 用户设置 > tools/splash.yaml 默认值**（支持 `~`）。设置写入数据目录的 `preferences.json`，运行中的 daemon 立即生效。
 
-## 前端（`web/`）
-
-面板、设置与安装向导是 **Svelte 5 + Vite** 多页面应用（无 CDN / 无重型 UI 库），构建产物写入 `web/dist/`，Tauri `frontendDist` 指向该目录；窗口 URL 为 `index.html` / `settings.html` / `wizard.html`。
-
-```
-web/
-  index.html              # 面板入口
-  settings.html           # 设置入口
-  src/
-    shared/               # tokens.css、tauri invoke 封装、类型
-    panel/                # Spotlight store + SearchBar/tabs/GroupSection/ToolCard/Footer/Toast
-    settings/             # 设置 store + 分页 tabs（通用/Splash/工具与目录/依赖/Pi/维护）
-```
-
-样式用 `web/src/shared/tokens.css` 统一 design tokens；组件用 scoped CSS。
+## 开发 / 构建
 
 ```bash
-npm run dev:web           # 仅 Vite（http://127.0.0.1:1420）
-npm run build:web         # 产出 web/dist/
-npm run check:web         # svelte-check
-npm run check:ui          # 全部 scripts/check-*.mjs（需 playwright + web/dist）
-```
+# Rust workspace（daemon + CLI）
+cargo test --manifest-path rust/Cargo.toml --workspace
+cargo build --manifest-path rust/Cargo.toml --bins          # debug
+./scripts/build-rust.sh release                             # release bins
+# → rust/target/debug|release/quickbar-daemon
+# → rust/target/debug|release/quickbar
 
-`npm run dev` / `npm run build` 会经 Tauri `beforeDevCommand` / `beforeBuildCommand` 自动跑 Vite。
-
-### 测试
-
-```bash
-# Rust 单元测试
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/cli/Cargo.toml
-
-# 前端静态 + Playwright headless（先装浏览器：npx playwright install chromium）
-npm ci
-npm run build:web
-npm run check:ui
-```
-
-CI（`.github/workflows/build.yml`）在 `ubuntu-latest` 上跑上述检查，再在 `macos-15-intel` 上打 universal 包；GitHub Actions 使用 Node 24 runtime 的 checkout/setup-node/upload-artifact/gh-release。
-
-## 开发运行
-
-```bash
-npm install
-
-# 推荐：debug 运行（不打包）。Vite 监听 127.0.0.1:1420（与 tauri.devUrl 一致）
-npm run dev:web
-# 另开终端：
-cargo build --manifest-path src-tauri/Cargo.toml --bin quickbar-app
-./src-tauri/target/debug/quickbar-app
-
-# 或一次性用已构建的 web/dist（改前端后需再 npm run build:web）：
-npm run build:web
-cargo build --manifest-path src-tauri/Cargo.toml --bin quickbar-app
-./src-tauri/target/debug/quickbar-app
-
-# 也可用 Tauri beforeDevCommand 一键（内部起 Vite + debug app，仍非打包）：
-npm run dev
-# 或
-cargo run --manifest-path src-tauri/Cargo.toml --bin quickbar-app
-
-# CLI（workspace 成员 src-tauri/cli）
-npm run cli -- list
-cargo run --manifest-path src-tauri/cli/Cargo.toml --bin quickbar -- list
-```
-
-### Swift 原生 UI（Phase 2 原型，`macos/`）
-
-SwiftPM + AppKit Spotlight 原型（菜单栏 / 全局热键 / NSPanel），通过 Unix socket 连接 `quickbar-daemon`。不引入第三方 Swift 包；旧 Tauri/`web/` 仍保留。
-
-```bash
-# 构建 / 测试
+# Swift 原生 UI
 swift build --package-path macos
 swift test --package-path macos
-
-# 先起 daemon（临时数据目录），再跑 Swift app
-cargo build --manifest-path src-tauri/crates/quickbar-daemon/Cargo.toml
-export QUICKBAR_DATA=$(mktemp -d)
-export QUICKBAR_DAEMON_PATH="$PWD/src-tauri/target/debug/quickbar-daemon"
-"$QUICKBAR_DAEMON_PATH" &
 swift run --package-path macos Quickbar
-# 用完后 kill daemon；不要长期占用全局热键
+
+# 联调：临时数据目录起 daemon，再跑 Swift / CLI
+cargo build --manifest-path rust/Cargo.toml --bins
+export QUICKBAR_DATA=$(mktemp -d)
+export QUICKBAR_DAEMON_PATH="$PWD/rust/target/debug/quickbar-daemon"
+"$QUICKBAR_DAEMON_PATH" &
+rust/target/debug/quickbar --version
+rust/target/debug/quickbar ping
+rust/target/debug/quickbar list
+swift run --package-path macos Quickbar
+# 用完后 kill daemon；清理 $QUICKBAR_DATA
 ```
 
-详见 [`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md) §2.2–§2.5 / §5 Phase 2。
+详见 [`docs/SWIFT_DEV.md`](docs/SWIFT_DEV.md)。版本保持 **0.5.0**；App 打包 / universal / 更新器见 Phase 5（[`docs/NATIVE_MACOS_PLAN.md`](docs/NATIVE_MACOS_PLAN.md)）。
 
-## 打包
+### CI
 
-当前版本：**0.5.0**（Spotlight 主窗口：工具 / 创建 / 历史）。
+`.github/workflows/build.yml`：
 
-```bash
-# 本机架构（通常 arm64）：Vite 前端 → CLI → 嵌入 → 打 .app → ad-hoc 重签 → DMG / updater
-npm run build
-# → web/dist/（面板 + 设置）
-# → src-tauri/target/release/bundle/macos/Quickbar.app
-# → src-tauri/target/release/bundle/dmg/*.dmg
+- 触发：`push`/`PR` 到 `main`、`workflow_dispatch`、`v*` tags
+- **Ubuntu**：`cargo test --manifest-path rust/Cargo.toml --workspace`
+- **macOS**：同上 + `swift build/test --package-path macos` + `cargo build --release --bins`（上传 artifact；完整发布打包 Phase 5）
+- 锁文件：`rust/Cargo.lock`（已提交）
 
-# Universal（arm64 + x86_64，需 rustup target add x86_64-apple-darwin）：
-npm run build:universal
-# → …/universal-apple-darwin/release/bundle/macos/Quickbar.app
-# → DMG 名含 universal（如 Quickbar_0.3.2_universal.dmg）
-
-# 仅重签/重打产物：npm run package:macos
-```
-
-CI（`macos-15-intel` x64 runner）默认打 **universal** 产物：`Quickbar-macos-universal.dmg` / `.app.zip` / `quickbar-cli-macos-universal`；`latest.json` 同时含 `darwin-aarch64` 与 `darwin-x86_64`（共用同一 updater tar.gz / 签名）。
-
-### 首次打开（Gatekeeper）
-
-从浏览器/网盘下载的 DMG 会带 quarantine。本发布为 **ad-hoc 签名**（非 Apple Developer ID），可能提示「无法验证开发者」，但不应再报「安装包已损坏」。
-
-- 推荐：在 Finder 中 **右键 → 打开** `Quickbar.app`（或拖到「应用程序」后再右键打开），确认一次即可。
-- 或清除隔离属性后双击打开：
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Quickbar.app
-```
-
-安装 DMG 后，可把 CLI 链到 PATH：
-
-```bash
-ln -sf /Applications/Quickbar.app/Contents/MacOS/quickbar-cli ~/.local/bin/quickbar
-```
-
-Bundle id：`com.quickbar.desktop`。偏好目录名仍为 `com.quickbar.app`。
-
-### 自动更新
-
-应用内置 `tauri-plugin-updater`，启动后静默检查；托盘「检查更新」与面板页脚可手动检查/安装。  
-更新清单：`https://github.com/amorwilliams/quickbar/releases/latest/download/latest.json`。
-
-本地签名构建（**私钥勿提交**）：
-
-```bash
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""   # 若密钥无密码
-npm run build
-# → 已重签的 .app + DMG + Quickbar.app.tar.gz + .sig
-```
-
-生成 `latest.json`：
-
-```bash
-npm run generate-latest-json -- \
-  --version 0.3.2 \
-  --notes "..." \
-  --platform darwin-aarch64 \
-  --url https://github.com/amorwilliams/quickbar/releases/download/v0.3.2/Quickbar.app.tar.gz \
-  --signature-file src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz.sig \
-  --out dist/latest.json
-```
-
-### CI（GitHub Actions）
-
-`.github/workflows/build.yml`：先在 **`ubuntu-latest`** 跑 `cargo test` + `npm run check:ui`（Playwright），再在 GitHub-hosted **`macos-15-intel`（x64）** 构建 **universal**（同时安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin`，`tauri build --target universal-apple-darwin`；避开 arm64 runner 容量排队失败）：
-
-- 触发：`push`/`PR` 到 `main`、`workflow_dispatch`；推送 `v*` tag 时附带创建 GitHub Release
-- Secrets：`TAURI_SIGNING_PRIVATE_KEY`（必填打 tag 发版）、可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-- 产物：`Quickbar-macos-universal.dmg` / `.app.zip`、`quickbar-cli-macos-universal`、`Quickbar.app.tar.gz` + `.sig`、`latest.json`（tag，双平台条目）
-- 非 tag 构建可在 Actions Artifacts 下载；Release 页可下发同样文件
-- 锁文件：workspace 共用 `src-tauri/Cargo.lock`（已提交）
-
-本地等价：
-
-```bash
-npm ci
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/quickbar/updater.key)"
-npm run build:universal   # 或仅本机：npm run build
-```
-
-下载：优先 `Quickbar-macos-universal.dmg`（Apple silicon 与 Intel Mac 通用）。
 
 ## CLI
 
@@ -380,7 +255,7 @@ quickbar run my-tool run --yes
 - Provider 可扩展（splash-http / codex / …）；第一版仅启用 `pi`
 - 生成提示词模板在仓库 [`prompts/`](prompts/)（随 app 打进 `Resources/prompts/`）；运行时拼装后写入草稿 `drafts/<id>/prompt.md`（0600），再以 `--append-system-prompt <file>` 传给 pi。**不**支持用户目录覆盖提示词（升级随版本更新）
 
-本地 debug：`npm run dev:web` + `cargo run --manifest-path src-tauri/Cargo.toml`（或 `target/debug/quickbar-app`）。
+本地 debug：`cargo build --manifest-path rust/Cargo.toml --bins` 后起 `rust/target/debug/quickbar-daemon`，再 `swift run --package-path macos Quickbar`（见上文「开发 / 构建」）。
 
 ### AI / agent 生成工具工作流
 

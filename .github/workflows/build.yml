@@ -11,284 +11,57 @@ permissions:
   contents: write
 
 jobs:
-  # Lightweight checks (Node 24 action runtime; Ubuntu is enough for Vite + Playwright).
-  ui-checks:
-    name: UI / Rust unit checks
+  rust-linux:
+    name: Rust tests (Ubuntu)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install npm dependencies
-        run: npm ci
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src-tauri -> target
-            src-tauri/cli -> target
+          workspaces: rust -> target
 
-      # Tauri v2 Linux prerequisites (glib/gtk/webkit) required to compile quickbar_lib on Ubuntu.
-      - name: Install Tauri Linux system dependencies
-        run: |
-          set -euo pipefail
-          # ubuntu-latest (26.04+) images include a stale microsoft-prod apt source that
-          # 403s (`packages.microsoft.com/.../resolute/InRelease`) and fails `apt-get update`.
-          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*edge* || true
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libsoup-3.0-dev \
-            libssl-dev \
-            libxdo-dev \
-            build-essential \
-            curl \
-            wget \
-            file
-
-      # Tauri build.rs requires externalBin (binaries/quickbar-cli-<host-triple>).
-      - name: Build CLI and prepare externalBin
-        run: |
-          npm run build:cli
-          npm run prepare-cli-bin
-
-      - name: Cargo test (app lib)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
-      - name: Cargo test (CLI)
-        run: cargo test --manifest-path src-tauri/cli/Cargo.toml
-
-      - name: Build web frontend
-        run: npm run build:web
-
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Run UI / static checks
-        run: npm run check:ui
+      - name: Cargo test (workspace)
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
 
   macos:
-    name: macOS universal (arm64+x86_64)
-    # GitHub-hosted Intel (x64) runner — avoids macos-15 arm64 capacity queue failures.
-    # Cross-compiles aarch64 + x86_64 then lipo via Tauri `--target universal-apple-darwin`.
-    # Label: actions/runner-images `macos-15-intel` (standard macOS 15 x64).
-    runs-on: macos-15-intel
-    needs: ui-checks
-    env:
-      # Required for createUpdaterArtifacts signing (never commit the private key).
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      QUICKBAR_UNIVERSAL: "1"
+    name: macOS Rust + Swift
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install npm dependencies
-        run: npm ci
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
-          # Restore only — universal target dirs are huge; post-job cache upload can hang 30m+.
-          save-if: "false"
+          workspaces: rust -> target
 
-      # Host-only CLI for cargo test (job env QUICKBAR_UNIVERSAL=1 would otherwise lipo).
-      # Full universal CLI is prepared again inside `npm run build:universal`.
-      - name: Build CLI and prepare externalBin (host)
-        env:
-          QUICKBAR_UNIVERSAL: ""
-        run: |
-          npm run build:cli
-          npm run prepare-cli-bin
+      - name: Cargo test (workspace)
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
 
-      # Fast unit gate on the build runner too (shared cache with universal compile).
-      - name: Cargo test (app lib)
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Cargo build release bins
+        run: cargo build --manifest-path rust/Cargo.toml --release --bins
 
-      - name: Cargo test (CLI)
-        run: cargo test --manifest-path src-tauri/cli/Cargo.toml
+      - name: Swift build
+        run: swift build --package-path macos
 
-      - name: Require updater signing key on tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "TAURI_SIGNING_PRIVATE_KEY secret is required for release builds"
-            exit 1
-          fi
+      - name: Swift test
+        run: swift test --package-path macos
 
-      - name: Disable updater artifacts when signing key missing
-        if: ${{ env.TAURI_SIGNING_PRIVATE_KEY == '' }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const p = "src-tauri/tauri.conf.json";
-            const j = JSON.parse(fs.readFileSync(p, "utf8"));
-            j.bundle.createUpdaterArtifacts = false;
-            fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
-            console.log("createUpdaterArtifacts=false (no signing key)");
-          '
-
-      # Tauri may leave a linker-signed .app and/or an unsigned DMG; the ensure
-      # script always ad-hoc re-signs the app, then rebuilds DMG + updater tarball.
-      - name: Build universal Quickbar.app (+ optional Tauri DMG / updater drafts)
-        id: tauri_build
-        continue-on-error: true
-        run: npm run build:universal
-
-      - name: Ad-hoc codesign app, rebuild DMG + updater archive
-        run: |
-          set -euo pipefail
-          APP_UNI="src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
-          APP_REL="src-tauri/target/release/bundle/macos/Quickbar.app"
-          if [ -d "$APP_UNI" ]; then
-            export QUICKBAR_APP_PATH="$APP_UNI"
-          elif [ -d "$APP_REL" ]; then
-            export QUICKBAR_APP_PATH="$APP_REL"
-          else
-            echo "Quickbar.app missing after build" >&2
-            exit 1
-          fi
-          export QUICKBAR_BUNDLE_ARCH=universal
-          chmod +x scripts/ensure-macos-artifacts.sh
-          ./scripts/ensure-macos-artifacts.sh
-
-      - name: Package artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          APP_UNI="src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app"
-          APP_REL="src-tauri/target/release/bundle/macos/Quickbar.app"
-          if [ -d "$APP_UNI" ]; then
-            APP="$APP_UNI"
-            MACOS_DIR="$(dirname "$APP")"
-          else
-            APP="$APP_REL"
-            MACOS_DIR="$(dirname "$APP")"
-          fi
-          DMG_DIR="src-tauri/target/release/bundle/dmg"
-          CLI_IN_APP="$APP/Contents/MacOS/quickbar-cli"
-          test -d "$APP"
-          test -f "$APP/Contents/MacOS/quickbar-app"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          test -f "$CLI_IN_APP"
-          file "$CLI_IN_APP" | tee /tmp/cli-file.txt
-          file "$APP/Contents/MacOS/quickbar-app" | tee /tmp/app-file.txt
-          # Require a true universal binary (Intel host alone must not pass as x86_64-only).
-          if grep -Eqi 'universal' /tmp/app-file.txt; then
-            :
-          elif grep -qi 'arm64' /tmp/app-file.txt && grep -qi 'x86_64' /tmp/app-file.txt; then
-            :
-          else
-            echo "expected universal (arm64+x86_64) binary, got:" >&2
-            cat /tmp/app-file.txt >&2
-            exit 1
-          fi
-
-          ditto -c -k --keepParent "$APP" dist/Quickbar-macos-universal.app.zip
-          cp "$CLI_IN_APP" dist/quickbar-cli-macos-universal
-          chmod +x dist/quickbar-cli-macos-universal
-          (cd dist && zip -q quickbar-cli-macos-universal.zip quickbar-cli-macos-universal)
-
-          # DMG rebuilt from signed app by ensure-macos-artifacts.sh
-          if ls "$DMG_DIR"/*universal*.dmg >/dev/null 2>&1; then
-            cp "$DMG_DIR"/*universal*.dmg dist/Quickbar-macos-universal.dmg
-          elif ls "$DMG_DIR"/*.dmg >/dev/null 2>&1; then
-            cp "$DMG_DIR"/*.dmg dist/Quickbar-macos-universal.dmg
-          else
-            echo "DMG missing after ensure step" >&2
-            exit 1
-          fi
-
-          UPD_TGZ=""
-          for cand in \
-            "$MACOS_DIR/Quickbar.app.tar.gz" \
-            "src-tauri/target/release/bundle/macos/Quickbar.app.tar.gz" \
-            "src-tauri/target/universal-apple-darwin/release/bundle/macos/Quickbar.app.tar.gz"; do
-            if [ -f "$cand" ]; then
-              UPD_TGZ="$cand"
-              break
-            fi
-          done
-          if [ -n "$UPD_TGZ" ]; then
-            cp "$UPD_TGZ" dist/Quickbar.app.tar.gz
-            if [ -f "${UPD_TGZ}.sig" ]; then
-              cp "${UPD_TGZ}.sig" dist/Quickbar.app.tar.gz.sig
-            fi
-          fi
-
-          ls -lh dist
-
-      - name: Generate latest.json
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          SIG="dist/Quickbar.app.tar.gz.sig"
-          test -f dist/Quickbar.app.tar.gz
-          test -f "$SIG"
-          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/Quickbar.app.tar.gz"
-          # Universal binary serves both Apple silicon and Intel Macs.
-          node scripts/generate-latest-json.mjs \
-            --version "$VERSION" \
-            --notes "Quickbar ${TAG} (macOS universal)" \
-            --platforms darwin-aarch64,darwin-x86_64 \
-            --url "$URL" \
-            --signature-file "$SIG" \
-            --out dist/latest.json
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v6
+      - name: Upload release bins
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
         with:
-          name: quickbar-macos-universal
+          name: quickbar-macos-bins
           path: |
-            dist/Quickbar-macos-universal.app.zip
-            dist/Quickbar-macos-universal.dmg
-            dist/quickbar-cli-macos-universal
-            dist/quickbar-cli-macos-universal.zip
-            dist/Quickbar.app.tar.gz
-            dist/Quickbar.app.tar.gz.sig
-            dist/latest.json
-          if-no-files-found: ignore
-
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            dist/Quickbar-macos-universal.app.zip
-            dist/Quickbar-macos-universal.dmg
-            dist/quickbar-cli-macos-universal
-            dist/quickbar-cli-macos-universal.zip
-            dist/Quickbar.app.tar.gz
-            dist/Quickbar.app.tar.gz.sig
-            dist/latest.json
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            rust/target/release/quickbar
+            rust/target/release/quickbar-daemon
+          if-no-files-found: error

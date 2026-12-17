@@ -1,7 +1,8 @@
 # Quickbar macOS 原生 UI 迁移规划
 
 > 只读检查基准：`~/Work/quickbar`，`main`，v0.5.0，提交 `eacc6cb`。以下仅为规划，未修改代码、未提交、未 push。  
-> 结论先行：**Rust `core/` + `plugins/` 对 Tauri 零依赖，可以整体保留并拆成独立 `quickbar-core` crate + `quickbar-daemon` 二进制；CLI 保持薄壳和旧 JSON-lines 协议；Swift 用纯 AppKit + SwiftUI 重写展示层，先补 daemon IPC/事件协议，再逐阶段替换 UI。**
+> 结论先行：**Rust `core/` + `plugins/` 对 Tauri 零依赖，可以整体保留并拆成独立 `quickbar-core` crate + `quickbar-daemon` 二进制；CLI 保持薄壳和旧 JSON-lines 协议；Swift 用纯 AppKit + SwiftUI 重写展示层，先补 daemon IPC/事件协议，再逐阶段替换 UI。**  
+> **Phase 6 结构清理已提前执行**：仓库布局为 `macos/` + `rust/{quickbar-core,quickbar-daemon,quickbar-cli}`；`src-tauri/` / `web/` / Node 前端已删除；路径与构建命令以新布局为准（见 README / SWIFT_DEV）。Swift 功能仍按 Phase 3/4 迁移。
 
 ---
 

@@ -121,9 +121,10 @@ public final class DaemonController: @unchecked Sendable {
         let exeDir = Bundle.main.executableURL?.deletingLastPathComponent()
         let candidates: [String] = [
             exeDir?.appendingPathComponent("quickbar-daemon").path,
-            "src-tauri/target/debug/quickbar-daemon",
-            "src-tauri/crates/quickbar-daemon/../../target/debug/quickbar-daemon",
-            "src-tauri/target/release/quickbar-daemon",
+            "rust/target/debug/quickbar-daemon",
+            "rust/target/release/quickbar-daemon",
+            "target/debug/quickbar-daemon",
+            "target/release/quickbar-daemon",
         ].compactMap { $0 }
 
         let cwd = FileManager.default.currentDirectoryPath
@@ -134,12 +135,14 @@ public final class DaemonController: @unchecked Sendable {
             }
         }
 
-        // Walk up from cwd looking for target/debug/quickbar-daemon
+        // Walk up from cwd looking for rust/target/debug/quickbar-daemon
         var dir = URL(fileURLWithPath: cwd)
         for _ in 0..<6 {
-            let candidate = dir.appendingPathComponent("src-tauri/target/debug/quickbar-daemon").path
-            if FileManager.default.isExecutableFile(atPath: candidate) {
-                return candidate
+            for rel in ["rust/target/debug/quickbar-daemon", "target/debug/quickbar-daemon"] {
+                let candidate = dir.appendingPathComponent(rel).path
+                if FileManager.default.isExecutableFile(atPath: candidate) {
+                    return candidate
+                }
             }
             let parent = dir.deletingLastPathComponent()
             if parent.path == dir.path { break }

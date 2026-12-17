@@ -87,8 +87,11 @@ def tray_pixel(x, y, w, h):
 
 
 if __name__ == "__main__":
-    icons = os.path.join(ROOT, "src-tauri", "icons")
-    write_png(os.path.join(icons, "icon-source.png"), 1024, 1024, app_pixel)
+    app_icons = os.path.join(ROOT, "macos", "Resources")
+    tray = os.path.join(ROOT, "macos", "Sources", "Quickbar", "Resources")
+    os.makedirs(app_icons, exist_ok=True)
+    os.makedirs(tray, exist_ok=True)
+    write_png(os.path.join(app_icons, "icon-source.png"), 1024, 1024, app_pixel)
     # macOS menu bar template: 18pt @1x / 36px @2x
-    write_png(os.path.join(icons, "tray-template.png"), 18, 18, tray_pixel)
-    write_png(os.path.join(icons, "tray-template@2x.png"), 36, 36, tray_pixel)
+    write_png(os.path.join(tray, "tray-template.png"), 18, 18, tray_pixel)
+    write_png(os.path.join(tray, "tray-template@2x.png"), 36, 36, tray_pixel)

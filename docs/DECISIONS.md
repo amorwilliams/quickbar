@@ -8,7 +8,7 @@
 
 - **托盘 App = daemon + 可扩展底座**：面板 / 设置 / 创建窗口 / Unix socket IPC 共用同一 `Daemon` 与 `core`。
 - **CLI 必须是纯薄壳**：只做参数解析、读 `QUICKBAR_DATA` / `runtime.json`、连 Unix socket、发 IPC、打印人类/JSON 结果。  
-  **禁止**在 `src-tauri/cli` 内做业务逻辑：校验、脚本执行、安装复制、脚手架写盘、YAML 解析等一律在 `core` + daemon IPC。
+  **禁止**在 `rust/quickbar-cli` 内做业务逻辑：校验、脚本执行、安装复制、脚手架写盘、YAML 解析等一律在 `core` + daemon IPC。
 - **当前 IPC 工具开发面**：`tooldev_validate` / `tooldev_test` / `tooldev_install` / `tooldev_uninstall` / `tooldev_scaffold` / `tooldev_templates`；设置侧另有 `uninstall_user_tool` / `update_tool_metadata`（ACL `allow-manage-user-tools`）。  
   `schema` / `ai-guide` 可保留离线静态输出（无 daemon 也能看协议）。
 - **设置 → 工具管理**：列出 builtin / data / home（同 id 生效层 home>data）；内置只读；用户工具可编辑元数据（name/group/icon/description/keywords/aliases，写回对应 `tool.yaml` 并保留 actions/entry 等）或删除（先备份到 `.quickbar-backup`）；改后 daemon reload + SearchIndex 重建 + `tools-changed`。
@@ -43,12 +43,10 @@
 - **下拉高度动画**：collapsed↔results↔full / 切 tab 用 tweened ~120–200ms cubicOut 逐帧 `resize_panel`（可打断重定向）；body 轻淡入+translateY；`prefers-reduced-motion` 直接跳目标；不替代 prepare/reveal 弹出。
 - **历史列表紧凑**：行高约 56–64px、小巧 ↵（约 24px 透明底），仅选中行显示；面板与行有内边距。
 - **设置工具编辑弹窗**：元数据编辑用 modal（非列表内联）；删除确认同样 modal；Esc/遮罩关闭。
-- 前端：**继续 Tauri + Svelte 5 + Vite MPA**（spotlight / settings / wizard；`creator.html` 可保留调试入口）。UI 只是展示层；**daemon / CLI 已是 Rust，保持不动**。
-- 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**。
-- 高度用 svelte/motion **逐帧同步窗口 resize**；深色原生 `backgroundColor` 防闪白。
-- 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**打开期间冻结排序**（关闭重开才按偏好重排）；细滚动条、紧凑布局。
+- UI：**Swift / AppKit**（`macos/`）；已弃用 Tauri / Svelte（结构清理提前执行，见 `NATIVE_MACOS_PLAN` Phase 6）。展示层与 `rust/quickbar-core` daemon 经 Unix socket IPC。
+- 视觉：扁平圆角 + 轻量 transition；主题 **跟随系统 / 浅色 / 深色**（Swift 侧迁移中）。
+- 设置：**分类 tab**；工具折叠/分组；「全部展开/收起」同时作用组与工具；**打开期间冻结排序**（关闭重开才按偏好重排）。
 - 快捷键：`CmdOrCtrl+Shift+Space` 切换 Spotlight；`CmdOrCtrl+Shift+K` 打开并定位「创建」；⌘1/2/3 切 tab；`Cmd+,` 开设置。
-- **不换渲染框架（当前）**；可选后续 **GPUI（Zed Rust GPU UI）对比 spike**（见 §7），**先数据后决定，不整体重写**。
 
 ## 4. 工具目录与 seed
 
@@ -64,23 +62,23 @@
 ## 6. CI / 发布
 
 - GitHub-hosted runner（**不用** self-hosted）。
-- macOS：`macos-15-intel` universal；`rust-cache` **`save-if: false`**。
-- Ubuntu：清理失效 apt 源；Actions 用 **Node 24**。
-- `v*` tag → 自动 Release：universal DMG / app / CLI / tar.gz+sig / `latest.json` 双平台；**ad-hoc 重签**避免「已损坏」。
+- Ubuntu：`cargo test --manifest-path rust/Cargo.toml --workspace`。
+- macOS：同上 + `swift build/test --package-path macos` + release bins（完整打包 / Release 资产见 Phase 5）。
+- 无 Node / Tauri / Playwright 依赖。
 
 ## 7. 重构路线图
 
 ### 第一批（已落地）
 
 - 共享 tooldev（validate / test / install / uninstall / scaffold）收到 `core` + daemon IPC；CLI 薄壳。
-- 拆 `src-tauri/src/lib.rs` → `src/commands/*`。
-- 拆 `src-tauri/cli/src/main.rs` → `args` / `output` / `commands/*`。
+- 拆旧 Tauri `lib.rs` → `commands/*`（已删除；逻辑在 `quickbar-core` + Swift）。
+- 拆 CLI `main.rs` → `args` / `output` / `commands/*`（现 `rust/quickbar-cli`）。
 
 ### 0.4.0 Spotlight（已落地）
 
 - 主窗口改为 Spotlight 三 tab；移除旧 panel 贴边与独立 creator 窗口。
 - 版本 **0.4.0**；本仓库推送 / tag 仍由主人执行。
-- **SearchIndex**：daemon 内存索引 + `search_tools` IPC/Tauri/CLI；Spotlight 动作候选走后端；中文首字母/无调全拼用 `pinyin` crate（仅 `plain` feature），在 rebuild 时写入字段，不硬编码字表。
+- **SearchIndex**：daemon 内存索引 + `search_tools` IPC/CLI；Spotlight 动作候选走后端；中文首字母/无调全拼用 `pinyin` crate（仅 `plain` feature），在 rebuild 时写入字段，不硬编码字表。
 - **检索建议**：ghost text + 本地历史；可选 `SuggestionProvider`（默认 off，本地 Splash）；模型只建议不执行。
 - **两段式建议管线（省钱又快）**：
   1. **SearchIndex** 完全/前缀/高分命中 → 直接本地结果，不调模型。
@@ -95,7 +93,7 @@
 
 ### 后续
 
-- 拆前端大组件：`settings/App`、`panel/store`、`wizard/App` 等。
+- Swift UI Phase 3/4（设置 / 向导 / 创建等）按 `NATIVE_MACOS_PLAN.md`。
 - daemon 子模块整理；版本 bump 脚本；清理临时/死代码。
 - docs 目录图；评估 `cargo fmt` / `clippy` 门禁。
 
@@ -103,8 +101,8 @@
 
 主人决定：**现在不换渲染框架**；把 GPUI 实验写入计划，以后再 spike。
 
-- **现状**：继续 **Tauri + Svelte**；Rust daemon / CLI / IPC 不变，UI 只是展示层。
-- **Spike 范围（若做）**：仅用 GPUI 重写 **Spotlight 窗口**（搜索胶囊 + 结果列表 + 高度动画），与现实现对照，**不是**整仓重写。
+- **现状**：Swift / AppKit UI；Rust daemon / CLI / IPC 不变，UI 只是展示层。
+- **Spike 范围（若做）**：仅用 GPUI 重写 **Spotlight 窗口**（搜索胶囊 + 结果列表 + 高度动画），与 Swift 实现对照，**不是**整仓重写。
 - **对比指标**：启动耗时、常驻内存、动画帧率/流畅度、中文 IME / 选区 / 粘贴、无障碍、半透明表面观感、跨平台打包体积。
 - **决策原则**：**先数据后决定**；即使 GPUI 胜出，也只考虑 Spotlight 展示层替换路径，**保留现有 Rust daemon / CLI**。
 

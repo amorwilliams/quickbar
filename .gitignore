@@ -1,17 +1,16 @@
-node_modules/
-dist/
-web/dist/
-.DS_Store
-*.pyc
-__pycache__/
-src-tauri/target/
-src-tauri/cli/target/
-src-tauri/gen/
+# Swift
 macos/.build/
 macos/.swiftpm/
 macos/Package.resolved
 .swiftpm/
-src-tauri/binaries/quickbar-cli-*
+
+# Rust
+rust/target/
+
+# System / local
+.DS_Store
+tmp/
+*.pyc
+__pycache__/
 .vscode/
 .idea/
-tmp/
