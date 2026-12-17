@@ -78,6 +78,7 @@ final class SpotlightViewModel {
     private(set) var automationSelectedIndex: Int = 0
     private(set) var automationDraftJSON: String?
     private(set) var automationDraftPayload: [String: Any]?
+    private(set) var automationDraftSummary: AutomationDraftSummary?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
     private(set) var lastIntent: IntentRoute?
@@ -332,6 +333,10 @@ final class SpotlightViewModel {
             return .collapse
         }
         if tab == .automation {
+            if automationDraftSummary != nil {
+                discardAutomationDraft()
+                return .clear
+            }
             selectTab(.tools)
             return .collapse
         }
@@ -611,7 +616,8 @@ final class SpotlightViewModel {
             )
         case .automation:
             return SpotlightHeight.automationHeight(
-                rowCount: max(automations.count, 1),
+                rowCount: automations.count,
+                hasDraftConfirm: automationDraftSummary != nil,
                 visibleHeight: visibleHeight
             )
         }
@@ -1289,42 +1295,59 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func discardAutomationDraft() {
+        automationDraftPayload = nil
+        automationDraftJSON = nil
+        automationDraftSummary = nil
+        automationStatus = "\(automations.count) 条自动化"
+        notify()
+    }
+
     func draftAutomation(from query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard !automationBusy else { return }
         automationBusy = true
         notify()
         defer { automationBusy = false; notify() }
         do {
             let raw: AnyCodable = try await client.call(
                 "automation_draft",
-                params: ["query": query],
+                params: ["query": trimmed],
                 as: AnyCodable.self
             )
             if let dict = raw.value as? [String: Any] {
                 automationDraftPayload = dict
+                automationDraftSummary = AutomationDraftSummary.from(payload: dict)
                 if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
                    let text = String(data: data, encoding: .utf8) {
                     automationDraftJSON = text
                 }
-                let name = dict["name"] as? String ?? "草稿"
-                automationStatus = "草稿已生成：\(name)（右键确认启用）"
+                let name = automationDraftSummary?.name ?? "草稿"
+                automationStatus = "草稿已生成：\(name)"
             }
         } catch {
             toast(error.localizedDescription)
         }
     }
 
-    func confirmAutomationDraft() async {
-        guard let draft = automationDraftPayload else {
+    func confirmAutomationDraft(editedPrompt: String? = nil) async {
+        guard var draft = automationDraftPayload else {
             toast("没有可确认的草稿")
             return
+        }
+        guard !automationBusy else { return }
+        if let editedPrompt {
+            let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                draft["prompt"] = trimmed
+                automationDraftPayload = draft
+            }
         }
         automationBusy = true
         notify()
         defer { automationBusy = false; notify() }
         do {
-            var params = draft
-            params["overwrite"] = true
-            // Flatten for IPC create
             let createParams: [String: Any] = [
                 "name": draft["name"] as? String ?? "自动化",
                 "prompt": draft["prompt"] as? String ?? "",
@@ -1334,17 +1357,61 @@ final class SpotlightViewModel {
                 "enabled": true,
                 "overwrite": true,
             ]
-            let _: AutomationView = try await client.call(
+            let created: AutomationView = try await client.call(
                 "automation_create",
                 params: createParams,
                 as: AutomationView.self
             )
-            automationDraftPayload = nil
-            automationDraftJSON = nil
+            discardAutomationDraft()
             toast("自动化已启用")
             await refreshAutomations()
+            if let idx = automations.firstIndex(where: { $0.id == created.id }) {
+                automationSelectedIndex = idx
+            } else if !automations.isEmpty {
+                automationSelectedIndex = 0
+            }
+            notify()
         } catch {
             toast(error.localizedDescription)
+        }
+    }
+
+    /// Natural-language Enter when no tool is selected: intent → chat / automation draft / create…
+    func handleSpotlightNaturalLanguage(_ text: String) async {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        guard !chatStreaming, !automationBusy else { return }
+        do {
+            let route: IntentRoute = try await client.call(
+                "route_intent",
+                params: ["query": q],
+                as: IntentRoute.self
+            )
+            lastIntent = route
+            switch route.kind {
+            case "automation_create":
+                selectTab(.automation)
+                await draftAutomation(from: q)
+            case "tool_create":
+                query = q
+                transferQueryToCreator()
+                selectTab(.create)
+            case "reminder":
+                toast("提醒：\(route.title ?? q)（需 EventKit 权限，确认卡后续完善）")
+            case "tool_run":
+                // No tool hit in the index — fall through to chat.
+                selectTab(.chat)
+                await sendChat(q)
+            case "chat":
+                selectTab(.chat)
+                await sendChat(q)
+            default:
+                selectTab(.chat)
+                await sendChat(q)
+            }
+        } catch {
+            selectTab(.chat)
+            await sendChat(q)
         }
     }
 
@@ -1387,36 +1454,6 @@ final class SpotlightViewModel {
             // Some envelopes return {ok:true}
             _ = try? await client.call("automation_delete", params: ["id": id], as: AnyCodable.self)
             await refreshAutomations()
-        }
-    }
-
-    func routeQueryIntent() async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        do {
-            let route: IntentRoute = try await client.call(
-                "route_intent",
-                params: ["query": q],
-                as: IntentRoute.self
-            )
-            lastIntent = route
-            switch route.kind {
-            case "chat":
-                selectTab(.chat)
-                await sendChat(q)
-            case "automation_create":
-                selectTab(.automation)
-                await draftAutomation(from: q)
-            case "tool_create":
-                transferQueryToCreator()
-                selectTab(.create)
-            case "reminder":
-                toast("提醒：\(route.title ?? q)（需 EventKit 权限，确认卡后续完善）")
-            default:
-                break
-            }
-        } catch {
-            // ignore routing failures
         }
     }
 

@@ -96,6 +96,15 @@ final class Phase3LogicTests: XCTestCase {
         // No hard 420pt list cap: more rows keep increasing height (until screen clamp).
         let many = SpotlightHeight.automationHeight(rowCount: 8, visibleHeight: 2000)
         XCTAssertGreaterThan(many, three + SpotlightHeight.automationRowHeight * 4 - 1)
+        let withConfirm = SpotlightHeight.automationHeight(
+            rowCount: 1,
+            hasDraftConfirm: true,
+            visibleHeight: 2000
+        )
+        XCTAssertGreaterThan(
+            withConfirm,
+            one + SpotlightHeight.automationConfirmHeight - 1
+        )
     }
 
     func testSubmitRoutesToChatWhenNoToolMatch() {

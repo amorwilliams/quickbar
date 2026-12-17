@@ -184,26 +184,25 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         Task { @MainActor in
             let text = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
-            if viewModel.chatStreaming { return }
+            if viewModel.chatStreaming || viewModel.automationBusy { return }
 
-            if viewModel.submitRoutesToChat() {
-                if viewModel.tab != .chat {
-                    viewModel.selectTab(.chat)
+            // Tool row selected → keep existing run/expand behavior.
+            if !viewModel.submitRoutesToChat() {
+                await viewModel.runSelected(confirmHandler: confirm)
+                if viewModel.tab == .create || viewModel.tab == .chat || viewModel.tab == .automation,
+                   panel.isVisible {
+                    render()
+                    focusActiveTab()
                 }
-                await viewModel.sendChat(text)
-                viewModel.clearSpotlightQuery()
-                searchField.stringValue = ""
-                render()
-                searchField.focus()
                 return
             }
 
-            await viewModel.runSelected(confirmHandler: confirm)
-            if viewModel.tab == .create || viewModel.tab == .chat || viewModel.tab == .automation,
-               panel.isVisible {
-                render()
-                focusActiveTab()
-            }
+            // No tool selection: intent → chat / automation draft / create…
+            await viewModel.handleSpotlightNaturalLanguage(text)
+            viewModel.clearSpotlightQuery()
+            searchField.stringValue = ""
+            render()
+            searchField.focus()
         }
     }
 
@@ -491,9 +490,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.searchFieldDidCancel()
         }
 
-        automationTab.onDraft = { [weak self] q in
-            Task { await self?.viewModel.draftAutomation(from: q) }
-        }
         automationTab.onRefresh = { [weak self] in
             Task { await self?.viewModel.refreshAutomations() }
         }
@@ -509,8 +505,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onSelect = { [weak self] idx in
             self?.viewModel.setAutomationSelectedIndex(idx)
         }
-        automationTab.onConfirmDraft = { [weak self] in
-            Task { await self?.viewModel.confirmAutomationDraft() }
+        automationTab.onConfirmDraft = { [weak self] prompt in
+            Task { await self?.viewModel.confirmAutomationDraft(editedPrompt: prompt) }
+        }
+        automationTab.onCancelDraft = { [weak self] in
+            self?.viewModel.discardAutomationDraft()
+            self?.render()
         }
         automationTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
@@ -532,9 +532,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         tabBar.select(viewModel.tab.rawValue)
         tabBar.isHidden = !SpotlightLayout.showsTabs(chrome)
         searchField.setGhost(viewModel.tab == .tools ? viewModel.ghost : nil)
-        searchField.setPlaceholder(
-            viewModel.tab == .chat ? SearchField.chatPlaceholder : SearchField.toolsPlaceholder
-        )
+        switch viewModel.tab {
+        case .chat:
+            searchField.setPlaceholder(SearchField.chatPlaceholder)
+        case .automation:
+            searchField.setPlaceholder(SearchField.automationPlaceholder)
+        default:
+            searchField.setPlaceholder(SearchField.toolsPlaceholder)
+        }
         if searchField.stringValue != viewModel.query {
             searchField.stringValue = viewModel.query
         }
@@ -628,7 +633,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             automationTab.render(
                 items: viewModel.automations,
                 selected: viewModel.automationSelectedIndex,
-                draftPreview: viewModel.automationDraftJSON,
+                draft: viewModel.automationDraftSummary,
                 status: viewModel.automationStatus,
                 busy: viewModel.automationBusy
             )
@@ -760,7 +765,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .chat:
             searchField.focus()
         case .automation:
-            automationTab.focusDraft()
+            searchField.focus()
         case .create:
             createTab.focusPrompt()
         case .history:

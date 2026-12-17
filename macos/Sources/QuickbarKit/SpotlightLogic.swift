@@ -168,23 +168,32 @@ public enum SpotlightHeight {
         }
     }
 
-    /// Draft field + meta row above the automation list (no nested scroll).
-    public static let automationChrome: CGFloat = 66
+    /// Meta row above the automation list (input is the Spotlight search field).
+    public static let automationChrome: CGFloat = 28
     public static let automationRowHeight: CGFloat = 56
     public static let automationEmptyHeight: CGFloat = 72
+    public static let automationConfirmHeight: CGFloat = 188
 
     /// Panel height that grows with every automation row so the panel — not a
     /// nested scroll view — owns vertical space.
-    public static func automationHeight(rowCount: Int, visibleHeight: CGFloat) -> CGFloat {
+    public static func automationHeight(
+        rowCount: Int,
+        hasDraftConfirm: Bool = false,
+        visibleHeight: CGFloat
+    ) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
         let tabChrome = SpotlightLayout.bodyTabChrome(for: .full)
         let pad = SpotlightLayout.bodyPadding * 2
         let rows = max(rowCount, 0)
-        let list: CGFloat = rows == 0
-            ? automationEmptyHeight
-            : CGFloat(rows) * automationRowHeight + listVerticalPadding * 2
-        let body = automationChrome + list
+        let list: CGFloat
+        if rows == 0 && !hasDraftConfirm {
+            list = automationEmptyHeight
+        } else {
+            list = CGFloat(rows) * automationRowHeight + listVerticalPadding * 2
+        }
+        let confirm = hasDraftConfirm ? automationConfirmHeight + 8 : 0
+        let body = automationChrome + confirm + list
         return SpotlightGeometry.clampHeight(
             top + bottom + tabChrome + pad + body,
             visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)

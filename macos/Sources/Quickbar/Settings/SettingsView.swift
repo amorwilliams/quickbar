@@ -540,12 +540,12 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-chat-send",
-            title: "发送到聊天（无工具选中时）",
+            title: "自然语言提交（聊天 / 自动化草稿）",
             display: "↩",
             hasValue: true,
             kind: nil,
             compactDisplay: false,
-            keywords: "聊天 chat 发送 enter return 搜索"
+            keywords: "聊天 chat 自动化 automation 草稿 发送 enter return 搜索 意图"
         ),
         ShortcutRowSpec(
             id: "fixed-move",
