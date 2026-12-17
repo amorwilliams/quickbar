@@ -124,8 +124,12 @@ final class SpotlightLayoutTests: XCTestCase {
     }
 
     func testLayoutTokenRanges() {
-        XCTAssertGreaterThanOrEqual(SpotlightLayout.capsuleCornerRadius, 18)
-        XCTAssertLessThanOrEqual(SpotlightLayout.capsuleCornerRadius, 24)
+        // Capsule is a full pill: corner radius equals half the capsule height.
+        XCTAssertEqual(
+            SpotlightLayout.capsuleCornerRadius,
+            SpotlightLayout.capsuleHeight / 2,
+            accuracy: 0.1
+        )
         XCTAssertGreaterThanOrEqual(SpotlightLayout.bodyCornerRadius, 16)
         XCTAssertLessThanOrEqual(SpotlightLayout.bodyCornerRadius, 18)
         XCTAssertEqual(SpotlightLayout.windowInset, 8, accuracy: 0.1)

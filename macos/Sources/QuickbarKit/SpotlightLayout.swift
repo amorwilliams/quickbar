@@ -9,7 +9,7 @@ public enum SpotlightLayout {
     public static let capsuleHeight: CGFloat = 56
     /// Kept for source compatibility; always equals `capsuleHeight`.
     public static let capsuleHeightCompact: CGFloat = capsuleHeight
-    public static let capsuleCornerRadius: CGFloat = 20
+    public static let capsuleCornerRadius: CGFloat = capsuleHeight / 2
     public static let capsuleHorizontalPadding: CGFloat = 22
     public static let capsuleIconSize: CGFloat = 16
     public static let capsuleIconGap: CGFloat = 10
@@ -118,9 +118,11 @@ public enum SpotlightLayout {
         return inner
     }
 
-    /// Line height for the text field inside the capsule (NSTextField does not
-    /// vertically center glyphs in a tall frame, so keep this near the font size).
-    public static let searchFieldLineHeight: CGFloat = 24
+    /// Frame height for the text field inside the capsule. NSTextField draws text
+    /// from the top of its frame, so match the 17pt system font line height
+    /// (~20.02pt) exactly; the centered frame then puts glyphs on the capsule's
+    /// vertical center.
+    public static let searchFieldLineHeight: CGFloat = 20
 
     public static func searchFieldFrames(in capsuleBounds: CGRect) -> (icon: CGRect, field: CGRect) {
         let pad = capsuleHorizontalPadding

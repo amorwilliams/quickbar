@@ -101,6 +101,17 @@ struct SettingsRootView: View {
             TextField("搜索", text: $sidebarQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+            if !sidebarQuery.isEmpty {
+                Button {
+                    sidebarQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                }
+                .buttonStyle(.plain)
+                .help("清除搜索")
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -611,11 +622,17 @@ struct SettingsRootView: View {
             SettingsSection(title: "环境依赖") {
                 if let deps = model.deps {
                     depRow("Splash", "drop.fill", .purple, deps.splash, showDivider: true) {
-                        Button(deps.splash.found ? "已安装" : "安装 Splash") {
-                            Task { await model.installDep("splash") }
+                        if deps.splash.found {
+                            Text("已安装")
+                                .font(.system(size: 12))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        } else {
+                            Button("安装 Splash") {
+                                Task { await model.installDep("splash") }
+                            }
+                            .buttonStyle(SettingsPrimaryButtonStyle())
+                            .disabled(model.depsBusy || !deps.brew.found || !deps.platform.splashBrewSupported)
                         }
-                        .buttonStyle(SettingsPrimaryButtonStyle())
-                        .disabled(model.depsBusy || deps.splash.found || !deps.brew.found || !deps.platform.splashBrewSupported)
                     }
                     depRow("Homebrew", "mug.fill", .orange, deps.brew, showDivider: true) {
                         if deps.brew.found {

@@ -114,8 +114,12 @@ final class SearchField: NSView, NSTextFieldDelegate {
         self.opacityPercent = opacityPercent
         self.solidFallback = solid
         self.compact = compact
-        let radius = compact ? 16 : SpotlightLayout.capsuleCornerRadius
-        surface.configure(cornerRadius: radius, opacityPercent: opacityPercent, solid: solid)
+        _ = compact
+        surface.configure(
+            cornerRadius: SpotlightLayout.capsuleCornerRadius,
+            opacityPercent: opacityPercent,
+            solid: solid
+        )
         field.font = NSFont.systemFont(
             ofSize: compact ? 15 : SpotlightLayout.searchFontSize,
             weight: .medium

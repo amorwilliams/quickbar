@@ -50,6 +50,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     func show(tab: SpotlightTab) {
         generation &+= 1
+        heightAnimGen &+= 1
+        heightAnimTimer?.invalidate()
+        heightAnimTimer = nil
+        animationTargetTop = nil
         let gen = generation
         viewModel.selectTab(tab)
         previousApp = NSWorkspace.shared.frontmostApplication
@@ -439,6 +443,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
         // Skip no-op resizes so typing that keeps the same height never animates.
         if SpotlightGeometry.heightsApproximatelyEqual(startFrame.height, newFrame.height) {
+            if heightAnimTimer != nil {
+                // A pending animation was heading to a different height; settle here.
+                heightAnimGen &+= 1
+                heightAnimTimer?.invalidate()
+                heightAnimTimer = nil
+                animationTargetTop = nil
+                panel.setFrame(newFrame, display: true)
+                panel.layoutIfNeeded()
+                layoutPanes()
+            }
             return
         }
 
