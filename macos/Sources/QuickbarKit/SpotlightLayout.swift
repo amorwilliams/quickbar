@@ -16,7 +16,7 @@ public enum SpotlightLayout {
     /// Expanded unified panel corner radius.
     public static let expandedCornerRadius: CGFloat = 24
     public static let capsuleHorizontalPadding: CGFloat = 22
-    public static let capsuleIconSize: CGFloat = 18
+    public static let capsuleIconSize: CGFloat = 26
     public static let capsuleIconGap: CGFloat = 10
     /// Kept for source compatibility; body shares the unified panel radius.
     public static let bodyCornerRadius: CGFloat = expandedCornerRadius

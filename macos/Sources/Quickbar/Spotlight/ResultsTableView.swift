@@ -4,7 +4,7 @@ import QuickbarKit
 
 final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private let scroll = NSScrollView()
-    private let table = NSTableView()
+    private let table = SpotlightTableView()
     private var rows: [DisplayRow] = []
     private var suppressSelectionNotify = false
     private var lastNotifiedIndex = -1
@@ -52,6 +52,20 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         table.delegate = self
         table.dataSource = self
         table.gridStyleMask = []
+        table.onRowClick = { [weak self] row, clicks in
+            guard let self, row >= 0, row < self.rows.count else { return }
+            let data = self.rows[row]
+            switch data.kind {
+            case .group(let name, _, _):
+                self.onToggleGroup?(name)
+            case .tool(let tool, _):
+                self.onToggleTool?(tool.id)
+            case .action:
+                if clicks >= 2 { self.onActivate?(data) }
+            case .empty(_, let showCreate):
+                if showCreate, clicks >= 1 { self.onCreateEmpty?() }
+            }
+        }
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
         col.width = 640
         table.addTableColumn(col)
@@ -149,39 +163,11 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         onSelectionChange?(idx)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let loc = table.convert(event.locationInWindow, from: nil)
-        let row = table.row(at: loc)
-        guard row >= 0 else {
-            super.mouseDown(with: event)
-            return
-        }
-        let data = rows[row]
-        switch data.kind {
-        case .group(let name, _, _):
-            onToggleGroup?(name)
-        case .tool(let tool, _):
-            onToggleTool?(tool.id)
-        case .action:
-            if event.clickCount >= 2 {
-                onActivate?(data)
-            } else {
-                super.mouseDown(with: event)
-            }
-        case .empty(_, let showCreate):
-            if showCreate, event.clickCount >= 1 {
-                onCreateEmpty?()
-            } else {
-                super.mouseDown(with: event)
-            }
-        }
-    }
-
     // MARK: - Cells
 
     private func groupCell(name: String, collapsed: Bool, count: Int) -> NSView {
         _ = count
-        let wrap = NSView()
+        let wrap = PassthroughView()
         let chevron = NSImageView()
         chevron.image = NSImage(
             systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
@@ -211,7 +197,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func toolCell(tool: ToolView, expanded: Bool) -> NSView {
-        let wrap = NSView()
+        let wrap = PassthroughView()
         let chevron = NSImageView()
         chevron.image = NSImage(
             systemSymbolName: expanded ? "chevron.down" : "chevron.right",
@@ -278,7 +264,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func actionCell(match: ActionMatch) -> NSView {
-        let wrap = NSView()
+        let wrap = PassthroughView()
         let badge = ResultBadge.from(source: match.source, kind: match.kind)
 
         let icon = makeIconTile(
@@ -338,7 +324,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func emptyCell(message: String, showCreate: Bool) -> NSView {
-        let wrap = NSView()
+        let wrap = PassthroughView()
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .centerX
@@ -562,4 +548,25 @@ private final class EmptyCreateButton: NSView {
     override func mouseDown(with event: NSEvent) {
         onClick?()
     }
+}
+
+
+/// Table view that reports row clicks before AppKit's selection handling so
+/// non-selectable group / tool rows can toggle and action rows can activate.
+private final class SpotlightTableView: NSTableView {
+    var onRowClick: ((Int, Int) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: loc)
+        if row >= 0 {
+            onRowClick?(row, event.clickCount)
+        }
+        super.mouseDown(with: event)
+    }
+}
+
+/// Cell container that never swallows mouse events; clicks reach the table.
+private final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
