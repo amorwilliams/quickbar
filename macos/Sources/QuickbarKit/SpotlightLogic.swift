@@ -172,10 +172,12 @@ public enum SpotlightHeight {
     public static let automationChrome: CGFloat = 28
     public static let automationRowHeight: CGFloat = 56
     public static let automationEmptyHeight: CGFloat = 72
+    /// Inline draft strip height at the top of the automation list (not a modal).
     public static let automationConfirmHeight: CGFloat = 210
 
     /// Panel height that grows with every automation row so the panel — not a
-    /// nested scroll view — owns vertical space.
+    /// nested scroll view — owns vertical space. `hasDraftConfirm` reserves
+    /// space for the inline draft editor above the rows.
     public static func automationHeight(
         rowCount: Int,
         hasDraftConfirm: Bool = false,

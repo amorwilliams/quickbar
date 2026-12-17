@@ -1,33 +1,37 @@
 import AppKit
 import QuickbarKit
 
-/// Automation list + draft confirm card. Input is the Spotlight search field.
+/// Automation list with an optional inline draft strip at the top of the list.
+/// Natural-language input stays in the Spotlight search field.
 @MainActor
 final class AutomationTabView: NSView {
     static let rowHeight: CGFloat = 56
     static let chromeHeight: CGFloat = 28
-    static let confirmHeight: CGFloat = 210
+    /// Matches SpotlightHeight.automationConfirmHeight — inline draft editor height.
+    static let draftHeight: CGFloat = 210
 
     private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
-    private let emptyLabel = NSTextField(labelWithString: "在上方用自然语言描述，Enter 生成草稿并确认后加入列表。")
+    private let emptyLabel = NSTextField(labelWithString: "在上方用自然语言描述，Enter 后在此确认草稿再加入列表。")
 
-    private let confirmCard = CardView(cornerRadius: 10, fillAlpha: 0.06, borderAlpha: 0.12)
-    private let confirmTitle = NSTextField(labelWithString: "确认创建自动化")
+    /// Inline draft editor pinned above the automation rows (not a modal/card overlay).
+    private let draftStrip = NSView()
+    private let draftDivider = NSView()
+    private let draftTitle = NSTextField(labelWithString: "新草稿")
     private let nameCaption = NSTextField(labelWithString: "名称")
     private let nameField = NSTextField()
     private let scheduleLabel = NSTextField(labelWithString: "")
     private let capsLabel = NSTextField(labelWithString: "")
     private let promptScroll = NSScrollView()
     private let promptView = NSTextView()
-    private let confirmButton = NSButton(title: "确认启用", target: nil, action: nil)
+    private let confirmButton = NSButton(title: "确认添加", target: nil, action: nil)
     private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
 
     private var items: [AutomationView] = []
     private var selected = 0
     private var rowViews: [AutomationRowView] = []
     private var busy = false
-    private var showingConfirm = false
+    private var showingDraft = false
 
     var onRefresh: (() -> Void)?
     var onRun: ((String) -> Void)?
@@ -49,9 +53,9 @@ final class AutomationTabView: NSView {
     }
 
     var preferredContentHeight: CGFloat {
-        let list: CGFloat = items.isEmpty && !showingConfirm ? 72 : CGFloat(items.count) * Self.rowHeight
-        let confirm: CGFloat = showingConfirm ? Self.confirmHeight + 8 : 0
-        return Self.chromeHeight + confirm + list
+        let list: CGFloat = items.isEmpty && !showingDraft ? 72 : CGFloat(items.count) * Self.rowHeight
+        let draft: CGFloat = showingDraft ? Self.draftHeight + 8 : 0
+        return Self.chromeHeight + draft + list
     }
 
     func render(
@@ -65,14 +69,15 @@ final class AutomationTabView: NSView {
         self.items = items
         self.selected = selected
         self.busy = busy
-        showingConfirm = draft != nil
-        confirmCard.isHidden = draft == nil
+        showingDraft = draft != nil
+        draftStrip.isHidden = draft == nil
+        draftDivider.isHidden = draft == nil
 
         let base = status ?? "\(items.count) 条自动化"
         if busy {
             metaLabel.stringValue = "\(base) · 处理中…"
         } else if draft != nil {
-            metaLabel.stringValue = "\(base) · 请确认草稿"
+            metaLabel.stringValue = "\(base) · 确认草稿后添加"
         } else if items.isEmpty {
             metaLabel.stringValue = base
         } else {
@@ -100,7 +105,7 @@ final class AutomationTabView: NSView {
         } else {
             refreshSelection()
         }
-        emptyLabel.isHidden = !items.isEmpty || showingConfirm
+        emptyLabel.isHidden = !items.isEmpty || showingDraft
         needsLayout = true
     }
 
@@ -108,20 +113,24 @@ final class AutomationTabView: NSView {
         addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(emptyLabel)
-        addSubview(confirmCard)
+        addSubview(draftStrip)
+        addSubview(draftDivider)
 
-        confirmCard.addSubview(confirmTitle)
-        confirmCard.addSubview(nameCaption)
-        confirmCard.addSubview(nameField)
-        confirmCard.addSubview(scheduleLabel)
-        confirmCard.addSubview(capsLabel)
-        confirmCard.addSubview(promptScroll)
-        confirmCard.addSubview(confirmButton)
-        confirmCard.addSubview(cancelButton)
-        confirmCard.isHidden = true
+        draftStrip.addSubview(draftTitle)
+        draftStrip.addSubview(nameCaption)
+        draftStrip.addSubview(nameField)
+        draftStrip.addSubview(scheduleLabel)
+        draftStrip.addSubview(capsLabel)
+        draftStrip.addSubview(promptScroll)
+        draftStrip.addSubview(confirmButton)
+        draftStrip.addSubview(cancelButton)
+        draftStrip.isHidden = true
+        draftDivider.isHidden = true
+        draftDivider.wantsLayer = true
+        draftDivider.layer?.backgroundColor = SpotlightTokens.muted.withAlphaComponent(0.22).cgColor
 
-        confirmTitle.font = .systemFont(ofSize: 12, weight: .semibold)
-        confirmTitle.textColor = SpotlightTokens.text
+        draftTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+        draftTitle.textColor = SpotlightTokens.text
         nameCaption.font = .systemFont(ofSize: 10)
         nameCaption.textColor = SpotlightTokens.muted
         nameField.isBordered = false
@@ -131,7 +140,7 @@ final class AutomationTabView: NSView {
         nameField.font = .systemFont(ofSize: 12, weight: .medium)
         nameField.textColor = SpotlightTokens.text
         nameField.placeholderString = "自动化名称"
-        nameField.installCenteredCell()
+        nameField.alignment = .left
         for label in [scheduleLabel, capsLabel] {
             label.font = .systemFont(ofSize: 11)
             label.textColor = SpotlightTokens.muted
@@ -187,7 +196,7 @@ final class AutomationTabView: NSView {
 
     @discardableResult
     func runSelectedNow() -> Bool {
-        guard !busy, !showingConfirm, !items.isEmpty, selected >= 0, selected < items.count else {
+        guard !busy, !showingDraft, !items.isEmpty, selected >= 0, selected < items.count else {
             return false
         }
         onRun?(items[selected].id)
@@ -201,7 +210,7 @@ final class AutomationTabView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if Self.isCommandReturn(event), runSelectedNow() { return }
-        if event.keyCode == 53, showingConfirm {
+        if event.keyCode == 53, showingDraft {
             cancelDraft()
             return
         }
@@ -249,18 +258,25 @@ final class AutomationTabView: NSView {
         metaLabel.frame = NSRect(x: pad, y: bounds.height - 24, width: bounds.width - 60, height: 16)
 
         var listTop = metaLabel.frame.minY - 4
-        if showingConfirm {
-            let cardH = Self.confirmHeight
-            confirmCard.frame = NSRect(
+        if showingDraft {
+            let draftH = Self.draftHeight
+            draftStrip.frame = NSRect(
                 x: pad,
-                y: listTop - cardH,
+                y: listTop - draftH,
                 width: bounds.width - pad * 2,
-                height: cardH
+                height: draftH
             )
-            layoutConfirmCard()
-            listTop = confirmCard.frame.minY - 8
+            layoutDraftStrip()
+            draftDivider.frame = NSRect(
+                x: pad,
+                y: draftStrip.frame.minY - 1,
+                width: bounds.width - pad * 2,
+                height: 1
+            )
+            listTop = draftDivider.frame.minY - 6
         } else {
-            confirmCard.frame = .zero
+            draftStrip.frame = .zero
+            draftDivider.frame = .zero
         }
 
         var y = listTop
@@ -278,19 +294,19 @@ final class AutomationTabView: NSView {
         )
     }
 
-    private func layoutConfirmCard() {
-        let w = confirmCard.bounds.width
-        let h = confirmCard.bounds.height
-        confirmTitle.frame = NSRect(x: 12, y: h - 22, width: w - 24, height: 16)
-        nameCaption.frame = NSRect(x: 12, y: h - 40, width: 36, height: 14)
-        nameField.frame = NSRect(x: 48, y: h - 42, width: w - 60, height: 18)
-        scheduleLabel.frame = NSRect(x: 12, y: h - 58, width: w - 24, height: 14)
-        capsLabel.frame = NSRect(x: 12, y: h - 74, width: w - 24, height: 14)
+    private func layoutDraftStrip() {
+        let w = draftStrip.bounds.width
+        let h = draftStrip.bounds.height
+        draftTitle.frame = NSRect(x: 4, y: h - 20, width: w - 8, height: 16)
+        nameCaption.frame = NSRect(x: 4, y: h - 38, width: 36, height: 14)
+        nameField.frame = NSRect(x: 40, y: h - 40, width: w - 44, height: 18)
+        scheduleLabel.frame = NSRect(x: 4, y: h - 56, width: w - 8, height: 14)
+        capsLabel.frame = NSRect(x: 4, y: h - 72, width: w - 8, height: 14)
         let promptH: CGFloat = 78
-        promptScroll.frame = NSRect(x: 10, y: 36, width: w - 20, height: promptH)
+        promptScroll.frame = NSRect(x: 0, y: 34, width: w, height: promptH)
         promptView.frame = NSRect(origin: .zero, size: promptScroll.contentSize)
-        cancelButton.frame = NSRect(x: w - 120, y: 6, width: 48, height: 24)
-        confirmButton.frame = NSRect(x: w - 68, y: 6, width: 56, height: 24)
+        cancelButton.frame = NSRect(x: w - 116, y: 4, width: 48, height: 24)
+        confirmButton.frame = NSRect(x: w - 64, y: 4, width: 60, height: 24)
     }
 
     @objc private func refresh() { onRefresh?() }

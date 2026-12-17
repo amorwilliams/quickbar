@@ -1380,7 +1380,7 @@ final class SpotlightViewModel {
                 as: AutomationView.self
             )
             discardAutomationDraft()
-            toast("自动化已启用")
+            toast("已添加到自动化列表")
             await refreshAutomations()
             if let idx = automations.firstIndex(where: { $0.id == created.id }) {
                 automationSelectedIndex = idx

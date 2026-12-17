@@ -9,7 +9,7 @@
 - **AI-native Automation**：automation 存 trigger + prompt + agent/model + allowedCapabilities + resultsTo + 运行策略（无写死 steps）；CLI/IPC CRUD/run/runs；daemon 调度 + 权限门（needs_confirmation）；能力目录 `capabilities list/show` / `ai-guide` / `capability invoke`。
 - **快速聊天**：Spotlight「聊天」Tab；session 存 `<data>/chats/<id>.jsonl`；流式输出/停止/重试/多 session/模型选择（Splash/Ollama）。
 - **AI 命令入口**：自然语言意图路由（工具/聊天/提醒/创建 automation/创建工具）；automation 草稿可确认启用。
-- **AI 自动化草稿**：`route_intent` / `automation_draft` 优先走本地 Splash/Ollama 判断并生成结构化草稿（短名称、cron、改写 prompt、能力）；模型关闭/不可用/解析失败回退规则草稿并提示；确认卡可编辑名称与 prompt，确认后才 create。
+- **AI 自动化草稿**：`route_intent` / `automation_draft` 优先走本地 Splash/Ollama 判断并生成结构化草稿（短名称、cron、改写 prompt、能力）；模型关闭/不可用/解析失败回退规则草稿并提示；命中后切到自动化 Tab，在列表顶部内联编辑名称/prompt 并「确认添加」，无独立确认卡弹层。
 - **Tab 顺序**：工具 / 聊天 / 自动化 / 创建 / 历史（⌘1–⌘5）。
 
 

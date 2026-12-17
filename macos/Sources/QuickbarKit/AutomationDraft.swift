@@ -1,6 +1,6 @@
 import Foundation
 
-/// Parsed automation draft for confirm UI and create IPC.
+/// Parsed automation draft for the Automation Tab inline editor and create IPC.
 public struct AutomationDraftSummary: Equatable, Sendable {
     public let name: String
     public let prompt: String
