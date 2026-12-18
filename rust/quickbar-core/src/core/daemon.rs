@@ -312,6 +312,12 @@ impl Daemon {
         index.rebuild(tools, &extra);
     }
 
+    /// After boot: probe Splash/Ollama once in the background and persist
+    /// `<data>/engine-cache.json` (never blocks startup / IPC).
+    pub fn schedule_engine_probe(&self) {
+        crate::core::engine::schedule_startup_scan();
+    }
+
     /// After boot: finish Splash model discovery in the background, then refresh
     /// the search index and notify listeners.
     pub fn schedule_model_discover(self: &Arc<Self>) {

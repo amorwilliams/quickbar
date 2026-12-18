@@ -1394,6 +1394,10 @@ public struct EnginesStatusView: Decodable, Equatable {
     public let embeddingModel: String
     public let semanticRerank: Bool
     public let refreshing: Bool
+    /// True when daemon cache is missing or older than the soft freshness window.
+    public let stale: Bool
+    /// Unix epoch ms of the durable engine-cache snapshot (nil if never probed).
+    public let updatedAt: UInt64?
     public let error: String?
     public let extensionPoint: String?
 
@@ -1406,6 +1410,8 @@ public struct EnginesStatusView: Decodable, Equatable {
         embeddingModel: String = "",
         semanticRerank: Bool = true,
         refreshing: Bool = false,
+        stale: Bool = false,
+        updatedAt: UInt64? = nil,
         error: String? = nil,
         extensionPoint: String? = nil
     ) {
@@ -1417,6 +1423,8 @@ public struct EnginesStatusView: Decodable, Equatable {
         self.embeddingModel = embeddingModel
         self.semanticRerank = semanticRerank
         self.refreshing = refreshing
+        self.stale = stale
+        self.updatedAt = updatedAt
         self.error = error
         self.extensionPoint = extensionPoint
     }
@@ -1431,13 +1439,15 @@ public struct EnginesStatusView: Decodable, Equatable {
         embeddingModel = try c.decodeIfPresent(String.self, forKey: .embeddingModel) ?? ""
         semanticRerank = try c.decodeIfPresent(Bool.self, forKey: .semanticRerank) ?? true
         refreshing = try c.decodeIfPresent(Bool.self, forKey: .refreshing) ?? false
+        stale = try c.decodeIfPresent(Bool.self, forKey: .stale) ?? false
+        updatedAt = try c.decodeIfPresent(UInt64.self, forKey: .updatedAt)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         extensionPoint = try c.decodeIfPresent(String.self, forKey: .extensionPoint)
     }
 
     private enum CodingKeys: String, CodingKey {
         case engines, detectedCount, catalog, providersConfig, models
-        case embeddingModel, semanticRerank, refreshing, error, extensionPoint
+        case embeddingModel, semanticRerank, refreshing, stale, updatedAt, error, extensionPoint
     }
 }
 

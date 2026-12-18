@@ -76,6 +76,7 @@ fn main() {
     let daemon = Arc::new(Daemon::new(tools_paths));
     daemon.schedule_semantic_warmup();
     daemon.schedule_model_discover();
+    daemon.schedule_engine_probe();
     let _watcher = watcher::spawn_tools_watcher(daemon.clone(), watch_dirs);
 
     let server = match ipc::start(daemon.clone()) {
