@@ -508,6 +508,12 @@ public enum SettingsLogic {
 
     public static let trailingPickerWidth: CGFloat = 280
     public static let trailingPickerNarrowWidth: CGFloat = 160
+    /// Fixed label column for Agent provider config forms (Orca-style grid).
+    public static let formLabelWidth: CGFloat = 80
+    public static let formTimeoutFieldWidth: CGFloat = 72
+    public static let formEnvEditorHeight: CGFloat = 48
+    public static let formCommandMaxWidth: CGFloat = 420
+    public static let scrollGutterWidth: CGFloat = 14
 
     public static func envMapToText(_ env: [String: String]) -> String {
         env.keys.sorted().map { key in
