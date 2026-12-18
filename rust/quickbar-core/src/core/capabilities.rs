@@ -421,6 +421,84 @@ pub fn build_ai_guide(tools: &[Tool]) -> AiGuideReport {
     }
 }
 
+/// Compact installed-tools + core-capabilities digest for intent / draft / chat prompts.
+/// Prefer calling existing tools (`tool:<id>:<action>`) over inventing new capabilities.
+pub fn compact_capabilities_summary(tools: &[Tool], max_chars: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    lines.push("## Installed tools (prefer these; use tool:<id>:<action> or tool:<id>:*)".into());
+    for tool in tools {
+        let mut acts: Vec<String> = tool
+            .actions
+            .iter()
+            .take(10)
+            .map(|a| {
+                let label = if a.label.trim().is_empty() {
+                    a.id.clone()
+                } else {
+                    a.label.clone()
+                };
+                format!("{}({})", a.id, truncate_chars(&label, 16))
+            })
+            .collect();
+        if acts.is_empty() {
+            acts.push("(no actions)".into());
+        }
+        let desc = tool
+            .description
+            .as_deref()
+            .map(|d| truncate_chars(d, 48))
+            .unwrap_or_default();
+        let mut keywords: Vec<&str> = tool.keywords.iter().map(|s| s.as_str()).collect();
+        keywords.extend(tool.aliases.iter().map(|s| s.as_str()));
+        keywords.truncate(6);
+        let kw = if keywords.is_empty() {
+            String::new()
+        } else {
+            format!(" kw={}", keywords.join(","))
+        };
+        let desc_part = if desc.is_empty() {
+            String::new()
+        } else {
+            format!(" — {desc}")
+        };
+        lines.push(format!(
+            "- {}「{}」: {}{}{}",
+            tool.id,
+            truncate_chars(&tool.name, 20),
+            acts.join(", "),
+            desc_part,
+            kw
+        ));
+    }
+    if tools.is_empty() {
+        lines.push("- (none installed)".into());
+    }
+    lines.push("## Core capabilities".into());
+    lines.push(
+        "- notify, reminder, calendar, model-status, model-start, context, history, audit.search, tool.install"
+            .into(),
+    );
+    lines.push(
+        "allowedCapabilities examples: tool:us-time-notify:notify-ny, tool:us-time-notify:*, tool:*, notify"
+            .into(),
+    );
+    let mut out = lines.join("\n");
+    if out.chars().count() > max_chars {
+        out = out.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+    }
+    out
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", chars.into_iter().take(max.saturating_sub(1)).collect::<String>())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,5 +579,14 @@ mod tests {
             &["tool:splash:*".into()]
         ));
         assert!(is_capability_allowed("anything", &["*".into()]));
+    }
+
+    #[test]
+    fn compact_summary_includes_tool_actions() {
+        let summary = compact_capabilities_summary(&[sample_tool()], 4000);
+        assert!(summary.contains("tool:splash") || summary.contains("splash"));
+        assert!(summary.contains("start"));
+        assert!(summary.contains("notify"));
+        assert!(summary.contains("Core capabilities"));
     }
 }

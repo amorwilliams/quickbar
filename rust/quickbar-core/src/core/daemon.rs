@@ -2397,23 +2397,39 @@ impl Daemon {
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
         let prefs = Prefs::load();
-        let drafted = crate::core::intent::draft_automation_with_ai(
+        let tools = self.registry.read().tools.clone();
+        let catalog =
+            crate::core::capabilities::compact_capabilities_summary(&tools, 3500);
+        let drafted = crate::core::intent::draft_automation_with_ai_and_tools(
             query,
             prefs.default_llm_model.as_deref(),
+            Some(&catalog),
         );
         let mut draft = drafted.value;
-        if let Some(trigger) = draft.get("trigger").cloned() {
-            if let Ok(mut t) =
-                serde_json::from_value::<crate::core::automation::AutomationTrigger>(trigger)
-            {
-                crate::core::automation::refresh_trigger(&mut t, None);
-                let (summary, next) = crate::core::automation::describe_schedule(&t, 3);
-                if let Some(obj) = draft.as_object_mut() {
-                    obj.insert("scheduleSummary".into(), json!(summary));
-                    obj.insert("nextRunsPreview".into(), json!(next));
-                    obj.insert("source".into(), json!(drafted.source));
-                    if let Some(w) = drafted.warning {
-                        obj.insert("warning".into(), json!(w));
+        if let Some(trigger_val) = draft.get("trigger").cloned() {
+            match serde_json::from_value::<crate::core::automation::AutomationTrigger>(
+                trigger_val.clone(),
+            ) {
+                Ok(mut t) => {
+                    crate::core::automation::refresh_trigger(&mut t, None);
+                    let (summary, next) = crate::core::automation::describe_schedule(&t, 3);
+                    if let Some(obj) = draft.as_object_mut() {
+                        let refreshed = serde_json::to_value(&t).unwrap_or(trigger_val);
+                        obj.insert("trigger".into(), refreshed);
+                        obj.insert("scheduleSummary".into(), json!(summary));
+                        obj.insert("nextRunsPreview".into(), json!(next));
+                        obj.insert("source".into(), json!(drafted.source));
+                        if let Some(w) = drafted.warning {
+                            obj.insert("warning".into(), json!(w));
+                        }
+                    }
+                }
+                Err(_) => {
+                    if let Some(obj) = draft.as_object_mut() {
+                        obj.insert("source".into(), json!(drafted.source));
+                        if let Some(w) = drafted.warning {
+                            obj.insert("warning".into(), json!(w));
+                        }
                     }
                 }
             }
@@ -2428,7 +2444,14 @@ impl Daemon {
 
     pub fn route_intent(&self, query: &str) -> crate::core::intent::IntentRoute {
         let prefs = Prefs::load();
-        crate::core::intent::route_intent_with_ai(query, prefs.default_llm_model.as_deref())
+        let tools = self.registry.read().tools.clone();
+        let catalog =
+            crate::core::capabilities::compact_capabilities_summary(&tools, 3500);
+        crate::core::intent::route_intent_with_ai_and_tools(
+            query,
+            prefs.default_llm_model.as_deref(),
+            Some(&catalog),
+        )
     }
 
     pub fn chat_list(
@@ -2545,12 +2568,18 @@ impl Daemon {
                         "resolved chat model `{model}` is still a placeholder"
                     ));
                 }
-                let system = session
+                let base_system = session
                     .messages
                     .iter()
                     .find(|m| matches!(m.role, crate::core::chat::ChatRole::System))
                     .map(|m| m.content.as_str())
-                    .unwrap_or("You are a helpful assistant.");
+                    .unwrap_or("You are a helpful Quickbar assistant.");
+                let tools = self.registry.read().tools.clone();
+                let catalog =
+                    crate::core::capabilities::compact_capabilities_summary(&tools, 2500);
+                let system = format!(
+                    "{base_system}\n\nQuickbar has these installed tools/capabilities — prefer them; never claim they are unknown:\n{catalog}"
+                );
                 let user = session
                     .messages
                     .iter()
@@ -2577,7 +2606,7 @@ impl Daemon {
                 } else {
                     transcript
                 };
-                crate::core::intent::pi_chat_completion(&provider, &model, system, &prompt)
+                crate::core::intent::pi_chat_completion(&provider, &model, &system, &prompt)
                     .map_err(|e| format!("chat complete failed ({locality}): {e}"))?
             }
         };

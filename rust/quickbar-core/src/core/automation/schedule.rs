@@ -529,22 +529,46 @@ fn extract_rrule_int(upper: &str, key: &str) -> Option<u64> {
 pub fn describe_schedule(trigger: &AutomationTrigger, count: usize) -> (String, Vec<u64>) {
     let mut t = trigger.clone();
     refresh_trigger(&mut t, None);
+    let offset = timezone_offset_minutes(&t.timezone);
     let summary = match t.kind.as_ref() {
-        Some(ScheduleKind::Once) => format!(
-            "一次性 · {}",
-            t.at.map(|ms| format_ms(ms)).unwrap_or_else(|| "未设置".into())
-        ),
-        Some(ScheduleKind::Every) => format!(
-            "每 {} 分钟",
-            t.every_minutes.unwrap_or(60)
-        ),
+        Some(ScheduleKind::Once) => {
+            let at = t.at.or(t.next_run_at);
+            let when = at
+                .map(|ms| format_ms_tz(ms, offset))
+                .unwrap_or_else(|| "未设置".into());
+            let relative = at
+                .map(|ms| {
+                    let now = now_ms();
+                    if ms > now {
+                        let secs = (ms - now) / 1000;
+                        if secs < 90 {
+                            format!("（{} 秒后）", secs.max(1))
+                        } else if secs < 3600 {
+                            format!("（{} 分钟后）", (secs + 30) / 60)
+                        } else {
+                            format!("（{} 小时后）", (secs + 1800) / 3600)
+                        }
+                    } else {
+                        String::new()
+                    }
+                })
+                .unwrap_or_default();
+            format!("一次性 · {when}{relative}")
+        }
+        Some(ScheduleKind::Every) => format!("每 {} 分钟", t.every_minutes.unwrap_or(60)),
         Some(ScheduleKind::Cron) => format!("Cron · {}", t.rrule.clone().unwrap_or_default()),
         Some(ScheduleKind::Rrule) => format!("RRULE · {}", t.rrule.clone().unwrap_or_default()),
         None => "手动".into(),
     };
     let mut times = Vec::new();
+    // Once schedules only ever have a single next fire — don't invent cron previews.
+    let max = if matches!(t.kind, Some(ScheduleKind::Once)) {
+        count.min(1)
+    } else {
+        count
+    };
     let mut cursor = now_ms();
-    for _ in 0..count {
+    for _ in 0..max {
         let mut probe = t.clone();
         refresh_trigger(&mut probe, Some(cursor));
         if let Some(n) = probe.next_run_at {
@@ -557,10 +581,10 @@ pub fn describe_schedule(trigger: &AutomationTrigger, count: usize) -> (String, 
     (summary, times)
 }
 
-fn format_ms(ms: u64) -> String {
-    let c = time_parts_utc(ms / 1000);
+fn format_ms_tz(ms: u64, offset_min: i32) -> String {
+    let c = local_civil(ms, offset_min);
     format!(
-        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+        "{:04}-{:02}-{:02} {:02}:{:02}",
         c.year, c.month, c.day, c.hour, c.minute
     )
 }
@@ -639,5 +663,26 @@ mod tests {
             &MissedRunPolicy::Skip,
             10
         ));
+    }
+
+    #[test]
+    fn once_trigger_next_then_clears() {
+        let now = now_ms();
+        let at = now + 60_000;
+        let mut t = AutomationTrigger {
+            trigger_type: TriggerType::Schedule,
+            kind: Some(ScheduleKind::Once),
+            at: Some(at),
+            timezone: "Asia/Shanghai".into(),
+            ..AutomationTrigger::default()
+        };
+        refresh_trigger(&mut t, Some(now));
+        assert_eq!(t.next_run_at, Some(at));
+        let (summary, next) = describe_schedule(&t, 3);
+        assert!(summary.contains("一次性"), "summary={summary}");
+        assert_eq!(next.len(), 1);
+        // After the fire time, next is None.
+        refresh_trigger(&mut t, Some(at + 1));
+        assert_eq!(t.next_run_at, None);
     }
 }

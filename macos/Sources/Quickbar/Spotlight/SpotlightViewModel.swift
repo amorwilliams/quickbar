@@ -93,6 +93,8 @@ final class SpotlightViewModel {
     /// Shown in-tab when Enter on automation was not classified as create.
     private(set) var automationChatHint: String?
     private(set) var lastIntent: IntentRoute?
+    /// Bumped on each natural-language automation submit to drop stale responses.
+    private var automationSubmitGeneration: UInt64 = 0
 
     func setSelectedIndex(_ index: Int) {
         selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(toolSelectionCount(), 1))
@@ -1737,20 +1739,36 @@ final class SpotlightViewModel {
         selectTab(.chat)
     }
 
-    func draftAutomation(from query: String) async {
+    func beginAutomationDraftThinking() {
+        automationChatHint = nil
+        automationDraftSummary = nil
+        automationDraftPayload = nil
+        automationDraftJSON = nil
+        automationBusy = true
+        automationStatus = AutomationDraftSummary.draftingBusyMessage
+        notify()
+    }
+
+    func draftAutomation(from query: String, generation: UInt64? = nil) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard !automationBusy else { return }
-        automationChatHint = nil
-        automationBusy = true
-        notify()
-        defer { automationBusy = false; notify() }
+        let gen = generation ?? automationSubmitGeneration
+        if !automationBusy {
+            beginAutomationDraftThinking()
+        }
+        defer {
+            if generation == nil || generation == automationSubmitGeneration {
+                automationBusy = false
+                notify()
+            }
+        }
         do {
             let raw: AnyCodable = try await client.call(
                 "automation_draft",
                 params: ["query": trimmed],
                 as: AnyCodable.self
             )
+            guard gen == automationSubmitGeneration else { return }
             if let dict = raw.value as? [String: Any] {
                 automationDraftPayload = dict
                 automationDraftSummary = AutomationDraftSummary.from(payload: dict)
@@ -1770,6 +1788,8 @@ final class SpotlightViewModel {
                 }
             }
         } catch {
+            guard gen == automationSubmitGeneration else { return }
+            automationStatus = error.localizedDescription
             toast(error.localizedDescription)
         }
     }
@@ -1850,18 +1870,34 @@ final class SpotlightViewModel {
             return
         }
         let stayOnAutomation = tab == .automation
+        // Instant feedback before any daemon / model await (query already cleared by panel).
+        let generation: UInt64
+        if stayOnAutomation {
+            automationSubmitGeneration += 1
+            generation = automationSubmitGeneration
+            beginAutomationDraftThinking()
+        } else if tab == .tools {
+            // Tools tab natural-language path: show chat thinking ASAP after route.
+            generation = 0
+        } else {
+            generation = 0
+        }
         do {
             let route: IntentRoute = try await client.call(
                 "route_intent",
                 params: ["query": q],
                 as: IntentRoute.self
             )
+            if stayOnAutomation, generation != automationSubmitGeneration {
+                return
+            }
             lastIntent = route
             if stayOnAutomation {
                 switch AutomationDraftSummary.automationTabSubmitAction(forIntentKind: route.kind) {
                 case .draftAutomation:
-                    await draftAutomation(from: q)
+                    await draftAutomation(from: q, generation: generation)
                 case .stayWithNotAutomationHint:
+                    automationBusy = false
                     showAutomationNotRecognizedHint()
                 }
                 return
@@ -1869,7 +1905,10 @@ final class SpotlightViewModel {
             switch route.kind {
             case "automation_create":
                 selectTab(.automation)
-                await draftAutomation(from: q)
+                automationSubmitGeneration += 1
+                let gen = automationSubmitGeneration
+                beginAutomationDraftThinking()
+                await draftAutomation(from: q, generation: gen)
             case "tool_create":
                 query = q
                 transferQueryToCreator()
@@ -1889,7 +1928,10 @@ final class SpotlightViewModel {
             }
         } catch {
             if stayOnAutomation {
-                showAutomationNotRecognizedHint()
+                if generation == automationSubmitGeneration {
+                    automationBusy = false
+                    showAutomationNotRecognizedHint()
+                }
                 return
             }
             selectTab(.chat)

@@ -47,12 +47,13 @@ public struct AutomationDraftSummary: Equatable, Sendable {
             ?? (payload["results_to"] as? String)
             ?? "notification"
         let trigger = payload["trigger"] as? [String: Any]
+        let kind = (trigger?["kind"] as? String)?.lowercased()
         let cron = trigger?["rrule"] as? String
         let timezone = trigger?["timezone"] as? String
-        let nextMs = (trigger?["nextRunAt"] as? UInt64)
-            ?? (trigger?["next_run_at"] as? UInt64)
-            ?? (trigger?["nextRunAt"] as? Int).map(UInt64.init)
-            ?? (trigger?["next_run_at"] as? Int).map(UInt64.init)
+        let atMs = Self.uint64(trigger?["at"])
+        let nextMs = Self.uint64(trigger?["nextRunAt"])
+            ?? Self.uint64(trigger?["next_run_at"])
+            ?? atMs
         let agent = payload["agent"] as? [String: Any]
         let caps = (agent?["allowedCapabilities"] as? [String])
             ?? (agent?["allowed_capabilities"] as? [String])
@@ -66,11 +67,23 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         } else if let arr = previewRaw as? [Any] {
             nextRuns = arr.compactMap { value -> String? in
                 if let s = value as? String { return s }
-                if let u = value as? UInt64 { return TimeDisplay.formatNextRunAt(u) }
-                if let i = value as? Int, i > 0 { return TimeDisplay.formatNextRunAt(UInt64(i)) }
+                if let u = value as? UInt64 {
+                    return kind == "once"
+                        ? TimeDisplay.formatOnceAt(u)
+                        : TimeDisplay.formatNextRunAt(u)
+                }
+                if let i = value as? Int, i > 0 {
+                    let u = UInt64(i)
+                    return kind == "once"
+                        ? TimeDisplay.formatOnceAt(u)
+                        : TimeDisplay.formatNextRunAt(u)
+                }
                 if let n = value as? NSNumber {
                     let v = n.uint64Value
-                    return v > 0 ? TimeDisplay.formatNextRunAt(v) : n.stringValue
+                    guard v > 0 else { return n.stringValue }
+                    return kind == "once"
+                        ? TimeDisplay.formatOnceAt(v)
+                        : TimeDisplay.formatNextRunAt(v)
                 }
                 return nil
             }
@@ -78,7 +91,13 @@ public struct AutomationDraftSummary: Equatable, Sendable {
             nextRuns = []
         }
         let described = scheduleSummary
-            ?? describeSchedule(cron: cron, timezone: timezone, nextRunAt: nextMs)
+            ?? describeSchedule(
+                kind: kind,
+                cron: cron,
+                timezone: timezone,
+                at: atMs,
+                nextRunAt: nextMs
+            )
         return AutomationDraftSummary(
             name: (name?.isEmpty == false) ? name! : "自动化",
             prompt: prompt,
@@ -94,7 +113,38 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         )
     }
 
+    private static func uint64(_ value: Any?) -> UInt64? {
+        if let u = value as? UInt64 { return u }
+        if let i = value as? Int, i > 0 { return UInt64(i) }
+        if let n = value as? NSNumber {
+            let v = n.uint64Value
+            return v > 0 ? v : nil
+        }
+        return nil
+    }
+
     public static func describeSchedule(cron: String?, timezone: String?, nextRunAt: UInt64?) -> String {
+        describeSchedule(kind: nil, cron: cron, timezone: timezone, at: nil, nextRunAt: nextRunAt)
+    }
+
+    public static func describeSchedule(
+        kind: String?,
+        cron: String?,
+        timezone: String?,
+        at: UInt64?,
+        nextRunAt: UInt64?
+    ) -> String {
+        if kind == "once" {
+            let stamp = at ?? nextRunAt
+            if let stamp, stamp > 0 {
+                var parts = [TimeDisplay.formatOnceAt(stamp)]
+                if let timezone, !timezone.isEmpty {
+                    parts.append(timezone)
+                }
+                return parts.joined(separator: " · ")
+            }
+            return "一次性"
+        }
         var parts: [String] = []
         if let cron, !cron.isEmpty {
             parts.append(humanizeCron(cron))
@@ -108,6 +158,9 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         if parts.isEmpty { return "手动触发" }
         return parts.joined(separator: " · ")
     }
+
+    /// Status shown immediately after Enter on the automation tab (before route/draft returns).
+    public static let draftingBusyMessage = "正在理解并生成草稿…"
 
     /// Lightweight cron → Chinese hint for common patterns.
     public static func humanizeCron(_ cron: String) -> String {
@@ -155,4 +208,31 @@ public struct AutomationDraftSummary: Equatable, Sendable {
 public enum AutomationTabSubmitAction: Equatable, Sendable {
     case draftAutomation
     case stayWithNotAutomationHint
+}
+
+/// Instant UI feedback ordering for automation-tab natural-language Enter.
+public enum AutomationSubmitFeedback {
+    public enum Step: String, Equatable, CaseIterable, Sendable {
+        case clearInput
+        case setBusyThinking
+        case notifyUI
+        case routeIntent
+        case draftOrHint
+    }
+
+    public static let uiFirstSequence: [Step] = [
+        .clearInput,
+        .setBusyThinking,
+        .notifyUI,
+    ]
+
+    public static let networkSequence: [Step] = [
+        .routeIntent,
+        .draftOrHint,
+    ]
+
+    public static let fullSequence: [Step] = uiFirstSequence + networkSequence
+
+    public static var clearsInputBeforeModel: Bool { true }
+    public static var busyMessage: String { AutomationDraftSummary.draftingBusyMessage }
 }

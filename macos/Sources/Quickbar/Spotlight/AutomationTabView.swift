@@ -116,7 +116,13 @@ final class AutomationTabView: NSView {
         hintStrip.isHidden = !showingHint
 
         let base = status ?? "\(items.count) 条自动化"
-        if busy {
+        if busy, draft == nil {
+            // Immediate Enter feedback: keep the drafting message prominent.
+            let thinking = status?.contains("正在") == true
+                ? (status ?? AutomationDraftSummary.draftingBusyMessage)
+                : AutomationDraftSummary.draftingBusyMessage
+            metaLabel.stringValue = "\(thinking) · 处理中…"
+        } else if busy {
             metaLabel.stringValue = "\(base) · 处理中…"
         } else if draft != nil {
             metaLabel.stringValue = "\(base) · 确认草稿后添加"
@@ -561,9 +567,11 @@ final class AutomationTabView: NSView {
         } else {
             previewParts.append(
                 AutomationDraftSummary.describeSchedule(
+                    kind: edit.scheduleKind.isEmpty ? nil : edit.scheduleKind,
                     cron: edit.cron.isEmpty ? nil : edit.cron,
                     timezone: edit.timezone.isEmpty ? nil : edit.timezone,
-                    nextRunAt: nil
+                    at: edit.atMs,
+                    nextRunAt: edit.atMs
                 )
             )
         }
@@ -715,7 +723,19 @@ private final class AutomationRowView: NSView {
         latest: AutomationLatestRunSummary?,
         busy: Bool
     ) {
-        let next = item.trigger?.nextRunAt.map { TimeDisplay.formatNextRunAt($0) } ?? "手动"
+        let next: String = {
+            let kind = (item.trigger?.kind ?? "").lowercased()
+            if kind == "once" {
+                if let at = item.trigger?.at ?? item.trigger?.nextRunAt, at > 0 {
+                    return TimeDisplay.formatOnceAt(at)
+                }
+                return item.enabled ? "一次性" : "一次性 · 已完成"
+            }
+            if let nextRunAt = item.trigger?.nextRunAt, nextRunAt > 0 {
+                return TimeDisplay.formatNextRunAt(nextRunAt)
+            }
+            return "手动"
+        }()
         flagLabel.stringValue = item.enabled ? "●" : "○"
         flagLabel.textColor = item.enabled ? SpotlightTokens.accent : SpotlightTokens.muted
         titleLabel.stringValue = item.name

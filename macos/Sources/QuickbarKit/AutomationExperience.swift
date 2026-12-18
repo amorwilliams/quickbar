@@ -144,11 +144,15 @@ public struct AutomationDraftEdit: Equatable, Sendable {
     public var scheduleSummary: String
     public var nextRunsPreview: [String]
     public var source: String
+    /// `cron` | `once` | `manual` (and passthrough kinds).
+    public var scheduleKind: String
+    /// Absolute once-run unix ms when `scheduleKind == once`.
+    public var atMs: UInt64?
 
     public static let commonCapabilities = [
         "notify", "model-status", "context", "history", "audit.search", "tool:*", "reminder",
     ]
-    public static let resultsToOptions = ["notification", "panel", "history", "none"]
+    public static let resultsToOptions = ["notification", "panel", "history", "none", "reminder"]
 
     public init(
         name: String = "",
@@ -160,7 +164,9 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         resultsTo: String = "notification",
         scheduleSummary: String = "",
         nextRunsPreview: [String] = [],
-        source: String = ""
+        source: String = "",
+        scheduleKind: String = "",
+        atMs: UInt64? = nil
     ) {
         self.name = name
         self.prompt = prompt
@@ -172,12 +178,25 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         self.scheduleSummary = scheduleSummary
         self.nextRunsPreview = nextRunsPreview
         self.source = source
+        self.scheduleKind = scheduleKind
+        self.atMs = atMs
     }
 
     public static func from(summary: AutomationDraftSummary, payload: [String: Any]?) -> AutomationDraftEdit {
         let source = (payload?["source"] as? String) ?? ""
         let scheduleSummary = (payload?["scheduleSummary"] as? String)
             ?? summary.scheduleDescription
+        let trigger = payload?["trigger"] as? [String: Any]
+        let kind = ((trigger?["kind"] as? String) ?? "").lowercased()
+        let atMs: UInt64? = {
+            if let u = trigger?["at"] as? UInt64 { return u }
+            if let i = trigger?["at"] as? Int, i > 0 { return UInt64(i) }
+            if let n = trigger?["at"] as? NSNumber {
+                let v = n.uint64Value
+                return v > 0 ? v : nil
+            }
+            return nil
+        }()
         let previewRaw = payload?["nextRunsPreview"]
         let preview: [String]
         if let arr = previewRaw as? [String] {
@@ -185,9 +204,18 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         } else if let arr = previewRaw as? [Any] {
             preview = arr.compactMap { value in
                 if let s = value as? String { return s }
-                if let n = value as? NSNumber { return n.stringValue }
-                if let u = value as? UInt64 { return TimeDisplay.formatNextRunAt(u) }
-                if let i = value as? Int, i > 0 { return TimeDisplay.formatNextRunAt(UInt64(i)) }
+                if let n = value as? NSNumber {
+                    let v = n.uint64Value
+                    guard v > 0 else { return n.stringValue }
+                    return kind == "once" ? TimeDisplay.formatOnceAt(v) : TimeDisplay.formatNextRunAt(v)
+                }
+                if let u = value as? UInt64 {
+                    return kind == "once" ? TimeDisplay.formatOnceAt(u) : TimeDisplay.formatNextRunAt(u)
+                }
+                if let i = value as? Int, i > 0 {
+                    let u = UInt64(i)
+                    return kind == "once" ? TimeDisplay.formatOnceAt(u) : TimeDisplay.formatNextRunAt(u)
+                }
                 return nil
             }
         } else {
@@ -205,12 +233,15 @@ public struct AutomationDraftEdit: Equatable, Sendable {
             resultsTo: summary.resultsTo,
             scheduleSummary: scheduleSummary,
             nextRunsPreview: preview,
-            source: source
+            source: source,
+            scheduleKind: kind,
+            atMs: atMs
         )
     }
 
     public static func from(automation: AutomationView) -> AutomationDraftEdit {
-        AutomationDraftEdit(
+        let kind = (automation.trigger?.kind ?? "").lowercased()
+        return AutomationDraftEdit(
             name: automation.name,
             prompt: automation.prompt,
             cron: automation.trigger?.rrule ?? "",
@@ -219,12 +250,16 @@ public struct AutomationDraftEdit: Equatable, Sendable {
             allowedCapabilities: automation.agent?.allowedCapabilities ?? [],
             resultsTo: automation.resultsTo ?? "notification",
             scheduleSummary: AutomationDraftSummary.describeSchedule(
+                kind: kind.isEmpty ? nil : kind,
                 cron: automation.trigger?.rrule,
                 timezone: automation.trigger?.timezone,
+                at: automation.trigger?.at,
                 nextRunAt: automation.trigger?.nextRunAt
             ),
             nextRunsPreview: [],
-            source: "edit"
+            source: "edit",
+            scheduleKind: kind,
+            atMs: automation.trigger?.at
         )
     }
 
@@ -273,14 +308,26 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         var trigger = (draft["trigger"] as? [String: Any]) ?? [:]
         let cronTrim = cron.trimmingCharacters(in: .whitespacesAndNewlines)
         let tz = timezone.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cronTrim.isEmpty {
+        let kind = scheduleKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Prefer explicit cron edits; otherwise keep one-shot `at`.
+        if cronTrim.isEmpty, kind == "once", let atMs, atMs > 0 {
+            trigger["type"] = "schedule"
+            trigger["kind"] = "once"
+            trigger["at"] = atMs
+            trigger["nextRunAt"] = atMs
+            trigger.removeValue(forKey: "rrule")
+            trigger.removeValue(forKey: "everyMinutes")
+        } else if cronTrim.isEmpty {
             trigger["type"] = "manual"
             trigger["kind"] = "manual"
             trigger.removeValue(forKey: "rrule")
+            trigger.removeValue(forKey: "at")
+            trigger.removeValue(forKey: "nextRunAt")
         } else {
             trigger["type"] = "schedule"
             trigger["kind"] = "cron"
             trigger["rrule"] = cronTrim
+            trigger.removeValue(forKey: "at")
         }
         if !tz.isEmpty {
             trigger["timezone"] = tz
