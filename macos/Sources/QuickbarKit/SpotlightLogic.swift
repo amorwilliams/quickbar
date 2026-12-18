@@ -132,16 +132,40 @@ public enum SpotlightHeight {
 
     /// Chat input lives in the Spotlight search field; body is header + transcript.
     public static let chatChrome: CGFloat = 56
+    /// Approximate vertical space claimed per message when sizing the panel.
+    public static let chatMessageEstimate: CGFloat = 52
+    /// Transcript floor when the session is empty (header/status still fit).
+    public static let chatTranscriptMinEmpty: CGFloat = 140
+    /// Transcript floor once at least one message exists.
+    public static let chatTranscriptMinWithMessages: CGFloat = 260
 
+    /// Panel height for the chat tab. Grows with messages up to ~70% of the
+    /// screen; long transcripts scroll inside the tab rather than clipping.
     public static func chatHeight(messageCount: Int, visibleHeight: CGFloat) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
         let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
         let tabChrome = SpotlightLayout.bodyTabChrome(for: .full)
         let pad = SpotlightLayout.bodyPadding * 2
-        let transcript = max(80, min(CGFloat(max(messageCount, 1)) * 36, 360))
-        let body = chatChrome + transcript
+        let fixed = top + bottom + tabChrome + pad + chatChrome
+        let maxPanel = min(visibleHeight * 0.70, SpotlightGeometry.maxHeightCap)
+        let maxTranscript = max(chatTranscriptMinEmpty, maxPanel - fixed)
+
+        let count = max(messageCount, 0)
+        let minTranscript = count == 0 ? chatTranscriptMinEmpty : chatTranscriptMinWithMessages
+        let estimated = CGFloat(max(count, 1)) * chatMessageEstimate
+        let preferred: CGFloat
+        if count >= 2 {
+            // Multi-turn: prefer most of the available transcript budget so
+            // conversations are readable; overflow scrolls in ChatTabView.
+            preferred = max(estimated, minTranscript, maxTranscript * 0.90)
+        } else if count == 1 {
+            preferred = max(estimated, minTranscript)
+        } else {
+            preferred = minTranscript
+        }
+        let transcript = min(max(preferred, minTranscript), maxTranscript)
         return SpotlightGeometry.clampHeight(
-            top + bottom + tabChrome + pad + body,
+            fixed + transcript,
             visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)
         )
     }
@@ -174,6 +198,8 @@ public enum SpotlightHeight {
     public static let automationEmptyHeight: CGFloat = 72
     /// Inline draft strip height at the top of the automation list (not a modal).
     public static let automationConfirmHeight: CGFloat = 210
+    /// Banner when Enter on automation tab did not produce a draft.
+    public static let automationHintHeight: CGFloat = 48
 
     /// Panel height that grows with every automation row so the panel — not a
     /// nested scroll view — owns vertical space. `hasDraftConfirm` reserves
@@ -181,6 +207,7 @@ public enum SpotlightHeight {
     public static func automationHeight(
         rowCount: Int,
         hasDraftConfirm: Bool = false,
+        hasChatHint: Bool = false,
         visibleHeight: CGFloat
     ) -> CGFloat {
         let top = SpotlightLayout.topChromeHeight(for: .full)
@@ -195,7 +222,8 @@ public enum SpotlightHeight {
             list = CGFloat(rows) * automationRowHeight + listVerticalPadding * 2
         }
         let confirm = hasDraftConfirm ? automationConfirmHeight + 8 : 0
-        let body = automationChrome + confirm + list
+        let hint = (hasChatHint && !hasDraftConfirm) ? automationHintHeight + 4 : 0
+        let body = automationChrome + confirm + hint + list
         return SpotlightGeometry.clampHeight(
             top + bottom + tabChrome + pad + body,
             visible: CGRect(x: 0, y: 0, width: 1000, height: visibleHeight)

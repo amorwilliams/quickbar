@@ -186,30 +186,41 @@ public final class ChatClient: @unchecked Sendable {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (bytes, response) = try await session.bytes(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw StreamError("HTTP \(http.statusCode)：请确认 \(provider.rawValue) 已启动且模型 \(model) 可用")
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                if http.statusCode == 404 {
+                    throw StreamError("模型不可用：\(model)")
+                }
+                throw StreamError("HTTP \(http.statusCode)：请确认 \(provider.rawValue) 已启动且模型 \(model) 可用")
+            }
+            var full = ""
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                let raw = line.trimmingCharacters(in: .whitespaces)
+                guard raw.hasPrefix("data:") else { continue }
+                let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard let pdata = payload.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: pdata) as? [String: Any],
+                      let choices = obj["choices"] as? [[String: Any]],
+                      let delta = choices.first?["delta"] as? [String: Any],
+                      let piece = delta["content"] as? String
+                else { continue }
+                full += piece
+                onDelta(piece)
+            }
+            if full.isEmpty {
+                throw StreamError("模型无输出：请确认 Splash/Ollama 已启动并选择可用模型")
+            }
+            return full
+        } catch let stream as StreamError {
+            throw stream
+        } catch let url as URLError {
+            throw url
+        } catch {
+            throw StreamError(error.localizedDescription)
         }
-        var full = ""
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            let raw = line.trimmingCharacters(in: .whitespaces)
-            guard raw.hasPrefix("data:") else { continue }
-            let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if payload == "[DONE]" { break }
-            guard let pdata = payload.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: pdata) as? [String: Any],
-                  let choices = obj["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any],
-                  let piece = delta["content"] as? String
-            else { continue }
-            full += piece
-            onDelta(piece)
-        }
-        if full.isEmpty {
-            throw StreamError("模型无输出：请确认 Splash/Ollama 已启动并选择可用模型")
-        }
-        return full
     }
 }
 

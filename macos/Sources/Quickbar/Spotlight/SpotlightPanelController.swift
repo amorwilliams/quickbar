@@ -486,6 +486,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         chatTab.onModelChange = { [weak self] model in
             self?.viewModel.setChatModel(model)
         }
+        chatTab.onRecoveryAction = { [weak self] action in
+            Task {
+                await self?.viewModel.handleChatRecovery(action)
+                self?.render()
+            }
+        }
         chatTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
@@ -516,6 +522,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onCancelDraft = { [weak self] in
             self?.viewModel.discardAutomationDraft()
             self?.render()
+        }
+        automationTab.onGoToChat = { [weak self] in
+            guard let self else { return }
+            self.viewModel.goToChatFromAutomationHint()
+            self.render()
+            self.focusActiveTab()
         }
         automationTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
@@ -596,7 +608,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         )
 
         if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading
-            || viewModel.chatStreaming || viewModel.automationBusy {
+            || viewModel.chatStreaming || viewModel.automationBusy || viewModel.chatRecoveryBusy {
             loadingIndicator.startAnimation(nil)
         } else {
             loadingIndicator.stopAnimation(nil)
@@ -629,10 +641,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 title: viewModel.chatTitle,
                 model: viewModel.chatModel,
                 locality: viewModel.chatLocality,
+                providerStatus: viewModel.chatProviderHeaderStatus,
                 messages: viewModel.chatMessages,
                 streaming: viewModel.chatStreaming,
                 status: viewModel.chatStatus,
-                models: viewModel.chatModels
+                models: viewModel.chatModels,
+                error: viewModel.chatError,
+                recoveryBusy: viewModel.chatRecoveryBusy,
+                focusModelPickerToken: viewModel.chatFocusModelPickerToken
             )
         case .automation:
             automationTab.render(
@@ -640,7 +656,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 selected: viewModel.automationSelectedIndex,
                 draft: viewModel.automationDraftSummary,
                 status: viewModel.automationStatus,
-                busy: viewModel.automationBusy
+                busy: viewModel.automationBusy,
+                chatHint: viewModel.automationChatHint
             )
         case .create:
             createTab.render(

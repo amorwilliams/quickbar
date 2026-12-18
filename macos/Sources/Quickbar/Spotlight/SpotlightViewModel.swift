@@ -69,6 +69,13 @@ final class SpotlightViewModel {
     /// Populated from Splash/Ollama `/v1/models` (and splash discover); never hardcodes local/default.
     private(set) var chatModels: [String] = []
     private(set) var chatSessions: [ChatSessionSummaryView] = []
+    /// Actionable inline error (item 14); shown in transcript area with recovery buttons.
+    private(set) var chatError: ChatErrorPresentation?
+    private(set) var chatSplashRunning: Bool?
+    private(set) var chatOllamaRunning: Bool?
+    private(set) var chatRecoveryBusy = false
+    /// Bumped when the model popup should become first responder ("切换模型").
+    private(set) var chatFocusModelPickerToken: UInt64 = 0
 
     // Automation tab
     private(set) var automations: [AutomationView] = []
@@ -78,6 +85,8 @@ final class SpotlightViewModel {
     private(set) var automationDraftSummary: AutomationDraftSummary?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
+    /// Shown in-tab when Enter on automation was not classified as create.
+    private(set) var automationChatHint: String?
     private(set) var lastIntent: IntentRoute?
 
     func setSelectedIndex(_ index: Int) {
@@ -148,20 +157,200 @@ final class SpotlightViewModel {
         if labels.isEmpty {
             labels = await chatClient.discoverChatModelLabels()
         }
-        chatModels = labels
+        chatModels = ChatErrorMapper.usableModels(labels)
         let needsDefault = chatModel.isEmpty
             || ChatClient.isPlaceholderModel(chatModel)
-            || (!labels.isEmpty && !labels.contains(chatModel))
+            || (!chatModels.isEmpty && !chatModels.contains(chatModel))
         if needsDefault {
-            if let pref = settingsDefault, labels.contains(pref) {
+            if let pref = settingsDefault, chatModels.contains(pref) {
                 chatModel = pref
-            } else if let first = labels.first {
+            } else if let first = chatModels.first {
                 chatModel = first
+            } else {
+                chatModel = ""
             }
         }
         let resolved = ChatClient.resolve(model: chatModel)
         chatLocality = resolved.0.locality
+        await refreshChatRuntimeStatus()
         notify()
+    }
+
+    /// Probe Splash/Ollama without blocking the UI thread long.
+    func refreshChatRuntimeStatus() async {
+        if let st = try? await client.status(tool: "splash") {
+            chatSplashRunning = st.kind == .running
+        } else {
+            chatSplashRunning = (try? await chatClient.listModels(provider: .splash, timeout: 0.8)) != nil
+        }
+        chatOllamaRunning = (try? await chatClient.listModels(provider: .ollama, timeout: 0.8)) != nil
+        notify()
+    }
+
+    var chatProviderHeaderStatus: String {
+        let resolved = ChatClient.resolve(model: chatModel)
+        return ChatErrorMapper.headerStatus(
+            provider: resolved.0,
+            splashRunning: chatSplashRunning,
+            ollamaRunning: chatOllamaRunning,
+            modelCount: chatModels.count
+        )
+    }
+
+    func clearChatError() {
+        guard chatError != nil else { return }
+        chatError = nil
+        notify()
+    }
+
+    func presentChatError(_ presentation: ChatErrorPresentation) {
+        chatError = presentation
+        chatStatus = presentation.title
+        notify()
+    }
+
+    func handleChatRecovery(_ action: ChatRecoveryAction) async {
+        switch action {
+        case .retry:
+            clearChatError()
+            await retryLastChat()
+        case .switchModel:
+            chatFocusModelPickerToken &+= 1
+            notify()
+        case .redetect:
+            await redetectChatProviders()
+        case .startSplash:
+            await startSplashForChat()
+        case .startOllama:
+            await startOllamaForChat()
+        }
+    }
+
+    func redetectChatProviders() async {
+        guard !chatRecoveryBusy else { return }
+        chatRecoveryBusy = true
+        chatStatus = "正在重新检测…"
+        notify()
+        defer { chatRecoveryBusy = false; notify() }
+        await refreshChatModels()
+        if chatModels.isEmpty {
+            let provider = ChatClient.resolve(model: chatModel).0
+            presentChatError(
+                ChatErrorMapper.map(
+                    message: "未发现本地聊天模型",
+                    provider: provider,
+                    model: chatModel
+                )
+            )
+        } else {
+            clearChatError()
+            chatStatus = chatProviderHeaderStatus
+            toast("已重新检测：\(chatModels.count) 个模型")
+        }
+    }
+
+    func startSplashForChat() async {
+        guard !chatRecoveryBusy else { return }
+        chatRecoveryBusy = true
+        chatStatus = "正在启动 Splash…"
+        notify()
+        defer { chatRecoveryBusy = false; notify() }
+        do {
+            _ = try await client.run(
+                tool: "splash",
+                action: "start",
+                confirmed: true,
+                source: "panel"
+            )
+            // Wait briefly for the OpenAI-compatible endpoint.
+            for _ in 0..<8 {
+                if (try? await chatClient.listModels(provider: .splash, timeout: 1.0)) != nil {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            await refreshChatModels()
+            if chatSplashRunning == true {
+                clearChatError()
+                chatStatus = "Splash 已启动 · 可点重试继续"
+                toast("Splash 已启动")
+            } else {
+                presentChatError(
+                    ChatErrorMapper.map(
+                        message: "Splash 未启动",
+                        provider: .splash,
+                        model: chatModel
+                    )
+                )
+            }
+        } catch {
+            presentChatError(
+                ChatErrorMapper.map(error: error, provider: .splash, model: chatModel)
+            )
+        }
+    }
+
+    func startOllamaForChat() async {
+        guard !chatRecoveryBusy else { return }
+        chatRecoveryBusy = true
+        chatStatus = "正在启动 Ollama…"
+        notify()
+        defer { chatRecoveryBusy = false; notify() }
+        // refresh_semantic_settings → ensure_running (existing daemon path).
+        if let view = try? await client.refreshSemanticSettings() {
+            chatOllamaRunning = view.ollamaRunning
+            if !view.ollamaBinaryFound {
+                presentChatError(
+                    ChatErrorPresentation(
+                        kind: .ollamaNotRunning,
+                        detail: "未找到 Ollama，请先安装 Ollama 应用后再点启动。",
+                        provider: "ollama",
+                        model: chatModel
+                    )
+                )
+                return
+            }
+            if view.ollamaRunning {
+                await refreshChatModels()
+                clearChatError()
+                chatStatus = "Ollama 已启动 · 可点重试继续"
+                toast("Ollama 已启动")
+                return
+            }
+            let detail = view.ollamaDetail ?? view.detail ?? "Ollama 未能自动启动，请手动打开 Ollama 应用。"
+            presentChatError(
+                ChatErrorPresentation(
+                    kind: .ollamaNotRunning,
+                    detail: detail,
+                    provider: "ollama",
+                    model: chatModel
+                )
+            )
+            return
+        }
+        // Fallback: try opening the app bundle.
+        let appURL = URL(fileURLWithPath: "/Applications/Ollama.app")
+        if FileManager.default.fileExists(atPath: appURL.path) {
+            NSWorkspace.shared.open(appURL)
+            for _ in 0..<10 {
+                if (try? await chatClient.listModels(provider: .ollama, timeout: 1.0)) != nil {
+                    await refreshChatModels()
+                    clearChatError()
+                    chatStatus = "Ollama 已启动 · 可点重试继续"
+                    toast("Ollama 已启动")
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        presentChatError(
+            ChatErrorPresentation(
+                kind: .ollamaNotRunning,
+                detail: "无法自动启动 Ollama，请手动打开应用后点「重新检测」。",
+                provider: "ollama",
+                model: chatModel
+            )
+        )
     }
 
     func refreshAll() async {
@@ -419,7 +608,10 @@ final class SpotlightViewModel {
             Task { await refreshCreatorBootstrap() }
         }
         if tab == .chat {
-            Task { await ensureChatSession() }
+            Task {
+                await refreshChatRuntimeStatus()
+                await ensureChatSession()
+            }
         }
         if tab == .automation {
             Task { await refreshAutomations() }
@@ -647,13 +839,14 @@ final class SpotlightViewModel {
             )
         case .chat:
             return SpotlightHeight.chatHeight(
-                messageCount: max(chatMessages.count, 1),
+                messageCount: chatMessages.count,
                 visibleHeight: visibleHeight
             )
         case .automation:
             return SpotlightHeight.automationHeight(
                 rowCount: automations.count,
                 hasDraftConfirm: automationDraftSummary != nil,
+                hasChatHint: automationChatHint != nil,
                 visibleHeight: visibleHeight
             )
         }
@@ -1112,8 +1305,14 @@ final class SpotlightViewModel {
             return
         }
         guard !chatModel.isEmpty, !ChatClient.isPlaceholderModel(chatModel) else {
-            chatStatus = "未发现本地聊天模型（Splash/Ollama）"
-            notify()
+            let provider = ChatClient.resolve(model: chatModel).0
+            presentChatError(
+                ChatErrorMapper.map(
+                    message: "未发现本地聊天模型",
+                    provider: provider,
+                    model: chatModel
+                )
+            )
             return
         }
         do {
@@ -1125,8 +1324,8 @@ final class SpotlightViewModel {
             applyChatSession(session)
             await refreshChatSessions()
         } catch {
-            chatStatus = error.localizedDescription
-            notify()
+            let provider = ChatClient.resolve(model: chatModel).0
+            presentChatError(ChatErrorMapper.map(error: error, provider: provider, model: chatModel))
         }
     }
 
@@ -1170,6 +1369,7 @@ final class SpotlightViewModel {
         chatModel = model
         let resolved = ChatClient.resolve(model: model)
         chatLocality = resolved.0.locality
+        clearChatError()
         if let id = chatSessionId {
             Task {
                 _ = try? await client.call(
@@ -1223,10 +1423,23 @@ final class SpotlightViewModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard !chatStreaming else { return }
+        clearChatError()
         if chatSessionId == nil {
             await ensureChatSession()
         }
-        guard let sessionId = chatSessionId else { return }
+        guard let sessionId = chatSessionId else {
+            if chatError == nil {
+                let provider = ChatClient.resolve(model: chatModel).0
+                presentChatError(
+                    ChatErrorMapper.map(
+                        message: chatModel.isEmpty ? "未发现本地聊天模型" : "无法创建聊天会话",
+                        provider: provider,
+                        model: chatModel
+                    )
+                )
+            }
+            return
+        }
 
         let userMsg = ChatMessageView(
             role: "user",
@@ -1276,14 +1489,29 @@ final class SpotlightViewModel {
                 params: ["id": sessionId, "role": "assistant", "content": full],
                 as: ChatMessageView.self
             )
+            clearChatError()
             chatStatus = "\(resolved.0.locality) · \(chatModel)"
             await refreshChatSessions()
+        } catch is CancellationError {
+            chatStatus = "已停止"
         } catch {
             if chatMessages.last?.content.isEmpty == true {
                 chatMessages.removeLast()
             }
-            chatStatus = error.localizedDescription
-            toast(error.localizedDescription)
+            // Keep the failure visible in the transcript (not only toast/status).
+            let presentation = ChatErrorMapper.map(
+                error: error,
+                provider: resolved.0,
+                model: resolved.1
+            )
+            chatMessages.append(
+                ChatMessageView(
+                    role: "assistant",
+                    content: "⚠️ \(presentation.displayText)",
+                    createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
+                )
+            )
+            presentChatError(presentation)
         }
         chatStreaming = false
         notify()
@@ -1349,10 +1577,28 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func clearAutomationChatHint() {
+        guard automationChatHint != nil else { return }
+        automationChatHint = nil
+        notify()
+    }
+
+    func showAutomationNotRecognizedHint() {
+        automationChatHint = AutomationDraftSummary.notAutomationHintMessage
+        automationStatus = AutomationDraftSummary.notAutomationHintMessage
+        notify()
+    }
+
+    func goToChatFromAutomationHint() {
+        clearAutomationChatHint()
+        selectTab(.chat)
+    }
+
     func draftAutomation(from query: String) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard !automationBusy else { return }
+        automationChatHint = nil
         automationBusy = true
         notify()
         defer { automationBusy = false; notify() }
@@ -1440,10 +1686,12 @@ final class SpotlightViewModel {
     }
 
     /// Natural-language Enter when no tool is selected: intent → chat / automation draft / create…
+    /// When already on the automation tab, never auto-switch to chat — draft or show an in-tab hint.
     func handleSpotlightNaturalLanguage(_ text: String) async {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         guard !chatStreaming, !automationBusy else { return }
+        let stayOnAutomation = tab == .automation
         do {
             let route: IntentRoute = try await client.call(
                 "route_intent",
@@ -1451,6 +1699,15 @@ final class SpotlightViewModel {
                 as: IntentRoute.self
             )
             lastIntent = route
+            if stayOnAutomation {
+                switch AutomationDraftSummary.automationTabSubmitAction(forIntentKind: route.kind) {
+                case .draftAutomation:
+                    await draftAutomation(from: q)
+                case .stayWithNotAutomationHint:
+                    showAutomationNotRecognizedHint()
+                }
+                return
+            }
             switch route.kind {
             case "automation_create":
                 selectTab(.automation)
@@ -1473,6 +1730,10 @@ final class SpotlightViewModel {
                 await sendChat(q)
             }
         } catch {
+            if stayOnAutomation {
+                showAutomationNotRecognizedHint()
+                return
+            }
             selectTab(.chat)
             await sendChat(q)
         }

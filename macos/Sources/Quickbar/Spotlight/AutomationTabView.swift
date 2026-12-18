@@ -9,6 +9,8 @@ final class AutomationTabView: NSView {
     static let chromeHeight: CGFloat = 28
     /// Matches SpotlightHeight.automationConfirmHeight — inline draft editor height.
     static let draftHeight: CGFloat = 210
+    /// Matches SpotlightHeight.automationHintHeight.
+    static let hintHeight: CGFloat = 48
 
     private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
@@ -27,11 +29,17 @@ final class AutomationTabView: NSView {
     private let confirmButton = NSButton(title: "确认添加", target: nil, action: nil)
     private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
 
+    /// In-tab hint when Enter did not produce an automation draft (no auto jump to chat).
+    private let hintStrip = NSView()
+    private let hintLabel = NSTextField(labelWithString: "")
+    private let goChatButton = NSButton(title: "去聊天", target: nil, action: nil)
+
     private var items: [AutomationView] = []
     private var selected = 0
     private var rowViews: [AutomationRowView] = []
     private var busy = false
     private var showingDraft = false
+    private var showingHint = false
 
     var onRefresh: (() -> Void)?
     var onRun: ((String) -> Void)?
@@ -40,6 +48,7 @@ final class AutomationTabView: NSView {
     var onSelect: ((Int) -> Void)?
     var onConfirmDraft: ((_ name: String, _ prompt: String) -> Void)?
     var onCancelDraft: (() -> Void)?
+    var onGoToChat: (() -> Void)?
     var onEscape: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -55,7 +64,8 @@ final class AutomationTabView: NSView {
     var preferredContentHeight: CGFloat {
         let list: CGFloat = items.isEmpty && !showingDraft ? 72 : CGFloat(items.count) * Self.rowHeight
         let draft: CGFloat = showingDraft ? Self.draftHeight + 8 : 0
-        return Self.chromeHeight + draft + list
+        let hint: CGFloat = showingHint && !showingDraft ? Self.hintHeight + 4 : 0
+        return Self.chromeHeight + draft + hint + list
     }
 
     func render(
@@ -63,25 +73,34 @@ final class AutomationTabView: NSView {
         selected: Int,
         draft: AutomationDraftSummary?,
         status: String?,
-        busy: Bool
+        busy: Bool,
+        chatHint: String? = nil
     ) {
         let changed = items != self.items
         self.items = items
         self.selected = selected
         self.busy = busy
         showingDraft = draft != nil
+        showingHint = chatHint != nil && draft == nil
         draftStrip.isHidden = draft == nil
         draftDivider.isHidden = draft == nil
+        hintStrip.isHidden = !showingHint
 
         let base = status ?? "\(items.count) 条自动化"
         if busy {
             metaLabel.stringValue = "\(base) · 处理中…"
         } else if draft != nil {
             metaLabel.stringValue = "\(base) · 确认草稿后添加"
+        } else if showingHint {
+            metaLabel.stringValue = "\(items.count) 条自动化"
         } else if items.isEmpty {
             metaLabel.stringValue = base
         } else {
             metaLabel.stringValue = "\(base) · ⌘↩ 立即运行"
+        }
+
+        if let chatHint {
+            hintLabel.stringValue = chatHint
         }
 
         if let draft {
@@ -105,7 +124,7 @@ final class AutomationTabView: NSView {
         } else {
             refreshSelection()
         }
-        emptyLabel.isHidden = !items.isEmpty || showingDraft
+        emptyLabel.isHidden = !items.isEmpty || showingDraft || showingHint
         needsLayout = true
     }
 
@@ -113,8 +132,25 @@ final class AutomationTabView: NSView {
         addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(emptyLabel)
+        addSubview(hintStrip)
         addSubview(draftStrip)
         addSubview(draftDivider)
+
+        hintStrip.addSubview(hintLabel)
+        hintStrip.addSubview(goChatButton)
+        hintStrip.isHidden = true
+        hintStrip.wantsLayer = true
+        hintStrip.layer?.cornerRadius = 8
+        hintStrip.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.08).cgColor
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = SpotlightTokens.text
+        hintLabel.maximumNumberOfLines = 2
+        hintLabel.lineBreakMode = .byWordWrapping
+        goChatButton.target = self
+        goChatButton.action = #selector(goToChat)
+        goChatButton.isBordered = false
+        goChatButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        goChatButton.contentTintColor = SpotlightTokens.accent
 
         draftStrip.addSubview(draftTitle)
         draftStrip.addSubview(nameCaption)
@@ -259,6 +295,7 @@ final class AutomationTabView: NSView {
 
         var listTop = metaLabel.frame.minY - 4
         if showingDraft {
+            hintStrip.frame = .zero
             let draftH = Self.draftHeight
             draftStrip.frame = NSRect(
                 x: pad,
@@ -274,9 +311,22 @@ final class AutomationTabView: NSView {
                 height: 1
             )
             listTop = draftDivider.frame.minY - 6
+        } else if showingHint {
+            draftStrip.frame = .zero
+            draftDivider.frame = .zero
+            let hintH = Self.hintHeight
+            hintStrip.frame = NSRect(
+                x: pad,
+                y: listTop - hintH,
+                width: bounds.width - pad * 2,
+                height: hintH
+            )
+            layoutHintStrip()
+            listTop = hintStrip.frame.minY - 4
         } else {
             draftStrip.frame = .zero
             draftDivider.frame = .zero
+            hintStrip.frame = .zero
         }
 
         var y = listTop
@@ -292,6 +342,13 @@ final class AutomationTabView: NSView {
             width: bounds.width - pad * 2 - 40,
             height: 64
         )
+    }
+
+    private func layoutHintStrip() {
+        let w = hintStrip.bounds.width
+        let h = hintStrip.bounds.height
+        goChatButton.frame = NSRect(x: w - 64, y: (h - 24) / 2, width: 56, height: 24)
+        hintLabel.frame = NSRect(x: 10, y: 6, width: max(0, goChatButton.frame.minX - 16), height: h - 12)
     }
 
     private func layoutDraftStrip() {
@@ -329,6 +386,10 @@ final class AutomationTabView: NSView {
 
     @objc private func cancelDraft() {
         onCancelDraft?()
+    }
+
+    @objc private func goToChat() {
+        onGoToChat?()
     }
 }
 
