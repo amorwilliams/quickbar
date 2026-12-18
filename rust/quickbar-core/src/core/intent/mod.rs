@@ -608,32 +608,177 @@ pub fn expand_automation_prompt_with_tools(user: &str, tools_catalog: Option<&st
     )
 }
 
-fn draft_system_prompt(tools_catalog: Option<&str>, now_ms: u64) -> String {
+fn local_timezone_name() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let t = tz.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(link) = std::fs::read_link("/etc/localtime") {
+            let s = link.to_string_lossy();
+            if let Some(idx) = s.find("zoneinfo/") {
+                let name = &s[idx + "zoneinfo/".len()..];
+                if !name.is_empty() {
+                    return name.to_string();
+                }
+            }
+        }
+    }
+    "Asia/Shanghai".into()
+}
+
+fn draft_system_prompt(tools_catalog: Option<&str>, now_ms: u64, timezone: &str) -> String {
     let catalog = tools_catalog.unwrap_or(
         "## Core capabilities\n- notify, reminder, model-status, context, history, audit.search, tool:*",
     );
     format!(
-        r#"你是 Quickbar 自动化草稿助手。根据用户一句话，判断意图并在需要时生成自动化 JSON。
+        r#"你是 Quickbar「创建自动化」助手。用户已在自动化 Tab；不要做意图分类，不要返回 chat/tool_run。
 只输出一个 JSON 对象，不要 Markdown，不要解释。
-当前时间 unix ms = {now_ms}，默认时区 Asia/Shanghai。
-字段：
-- kind: automation_create | chat | tool_create | reminder | tool_run
-- name: 简洁中文名（≤16字），不要整句用户原话；例如「早间 Splash 环境检查」「纽约时间提醒」
-- id: 英文短 slug（小写字母数字与连字符），例如 morning-splash-check / ny-time-remind
-- trigger: 对象，二选一：
-  - 周期：{{"kind":"cron","cron":"5段cron","timezone":"Asia/Shanghai"}}（也可用顶层 cron 字段）
-  - 一次性：{{"kind":"once","at":<unix ms>}} 或顶层 at / atMs / delaySeconds（相对秒，相对当前时间）
-  「一分钟后」「30秒后」「今晚9点一次」必须用 once，不要用 cron。
-- timezone: 默认 Asia/Shanghai
-- prompt: 给执行 agent 的可执行说明；必须引用下方已有工具能力 id（如 tool:us-time-notify:notify-ny），不要发明不存在的工具
-- allowedCapabilities: 字符串数组，优先写具体 tool:<id>:<action> / tool:<id>:*，也可含 notify / model-status / context / history / audit.search / reminder
-- resultsTo: notification | panel | reminder | history | none（reminder/EventKit 不可用时宿主会回退到 notification）
-若不是创建自动化，kind 设为 chat/tool_create/reminder/tool_run，其它字段可省略。
+当前时间 unix ms = {now_ms}，时区 = {timezone}。
+成功草稿字段：
+- name: 简洁中文名（≤16字），不要整句用户原话
+- id: 英文短 slug（小写字母数字与连字符）
+- trigger: 二选一
+  - 周期：{{"kind":"cron","cron":"5段cron","timezone":"{timezone}"}}（也可用顶层 cron）
+  - 一次性：{{"kind":"once","at":<unix ms>}} 或 delaySeconds（相对当前时间的秒）
+  「一分钟后」「30秒后」必须用 once，不要用 cron。
+- timezone: 默认 {timezone}
+- prompt: 给执行 agent 的可执行说明；必须引用下方已有工具能力（如 tool:us-time-notify:notify-ny），优先复用已有工具，不要发明不存在的工具
+- allowedCapabilities: 字符串数组，优先 tool:<id>:<action> / tool:<id>:*，也可含 notify / model-status / context / history / audit.search / reminder
+- resultsTo: notification | panel | reminder | history | none
+信息不足时只输出：{{"needsClarification":"用中文问用户缺什么","source":"ai"}}
+可选 kind 仅可为 automation_create（可省略）。
 
 已安装工具与核心能力目录：
 {catalog}
 "#
     )
+}
+
+/// Validate a single allowedCapabilities entry against installed tools / core ids.
+pub fn validate_allowed_capability_entry(entry: &str, tools: &[crate::core::registry::Tool]) -> Result<(), String> {
+    let e = entry.trim();
+    if e.is_empty() {
+        return Err("empty capability".into());
+    }
+    const CORE: &[&str] = &[
+        "*",
+        "all",
+        "notify",
+        "reminder",
+        "calendar",
+        "model-status",
+        "model-start",
+        "context",
+        "history",
+        "audit.search",
+        "tool.install",
+        "tool",
+        "tool:*",
+    ];
+    if CORE.iter().any(|c| c.eq_ignore_ascii_case(e)) {
+        return Ok(());
+    }
+    if let Some(rest) = e.strip_prefix("tool:") {
+        if rest == "*" || rest.is_empty() {
+            return Ok(());
+        }
+        let parts: Vec<&str> = rest.splitn(2, ':').collect();
+        let tool_id = parts[0];
+        if tool_id.is_empty() {
+            return Err(format!("invalid capability `{e}`"));
+        }
+        let Some(tool) = tools.iter().find(|t| t.id == tool_id) else {
+            return Err(format!("unknown tool `{tool_id}` in `{e}`"));
+        };
+        if parts.len() == 1 || parts[1] == "*" {
+            return Ok(());
+        }
+        let action = parts[1];
+        let ok = tool.actions.iter().any(|a| a.id == action)
+            || (action == "start" && !tool.models.is_empty());
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("unknown action `{action}` on tool `{tool_id}`"))
+        }
+    } else {
+        // Bare capability id from catalog
+        if crate::core::capabilities::show_capability(tools, e).is_some() {
+            Ok(())
+        } else {
+            Err(format!("unknown capability `{e}`"))
+        }
+    }
+}
+
+fn validate_draft_value(
+    value: &Value,
+    tools: &[crate::core::registry::Tool],
+) -> Result<(), String> {
+    let caps = value
+        .get("agent")
+        .and_then(|a| a.get("allowedCapabilities"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if caps.is_empty() {
+        return Err("allowedCapabilities 不能为空".into());
+    }
+    for c in &caps {
+        let Some(s) = c.as_str() else {
+            return Err("allowedCapabilities 项必须是字符串".into());
+        };
+        validate_allowed_capability_entry(s, tools)?;
+    }
+    let trigger = value.get("trigger").ok_or("缺少 trigger")?;
+    let kind = trigger
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if kind.eq_ignore_ascii_case("once") {
+        let at = trigger
+            .get("at")
+            .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64)))
+            .unwrap_or(0);
+        if at == 0 {
+            return Err("once trigger 需要合法 at".into());
+        }
+    } else if kind.eq_ignore_ascii_case("cron") || kind.eq_ignore_ascii_case("every") {
+        let cron = trigger
+            .get("rrule")
+            .or_else(|| trigger.get("cron"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if cron.split_whitespace().count() >= 5 {
+            crate::core::automation::CronExpr::parse(cron).map_err(|e| format!("非法 cron: {e}"))?;
+        } else if kind.eq_ignore_ascii_case("cron") {
+            return Err("cron trigger 需要 5 段表达式".into());
+        }
+    } else {
+        return Err(format!("未知 trigger.kind `{kind}`"));
+    }
+    let prompt = value
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if prompt.is_empty() {
+        return Err("prompt 不能为空".into());
+    }
+    let name = value
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if name.is_empty() {
+        return Err("name 不能为空".into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -778,13 +923,39 @@ fn apply_ai_object(
     preferred_model: Option<&str>,
     tools_catalog: Option<&str>,
 ) -> Result<DraftResult, String> {
+    if let Some(clarify) = obj
+        .get("needsClarification")
+        .or_else(|| obj.get("needs_clarification"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(DraftResult {
+            value: json!({
+                "needsClarification": clarify,
+                "source": "ai",
+            }),
+            source: "ai",
+            warning: None,
+        });
+    }
     let kind_str = obj
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("automation_create");
     let kind = IntentKind::parse(kind_str);
-    if kind != IntentKind::AutomationCreate {
-        return Err(format!("ai kind is {kind_str}, not automation"));
+    if kind != IntentKind::AutomationCreate && kind != IntentKind::Unknown {
+        // Tab mode never classifies away from automation; ask for clarification instead.
+        return Ok(DraftResult {
+            value: json!({
+                "needsClarification": format!(
+                    "请补充自动化的触发时间或要执行的动作（刚才模型返回了 {kind_str}）"
+                ),
+                "source": "ai",
+            }),
+            source: "ai",
+            warning: None,
+        });
     }
     let name = obj
         .get("name")
@@ -916,10 +1087,9 @@ fn apply_ai_object(
     })
 }
 
-/// Try local LLM draft; on any failure return rules draft (+ optional warning).
-/// `preferred_model` comes from prefs (`default_llm_model`); unavailable → discovery.
+/// Tab-mode automation draft via AgentProvider. No rules/template fallback.
 pub fn draft_automation_with_ai(query: &str, preferred_model: Option<&str>) -> DraftResult {
-    draft_automation_with_ai_and_tools(query, preferred_model, None)
+    draft_automation_tab_mode(query, preferred_model, None, &[])
 }
 
 pub fn draft_automation_with_ai_and_tools(
@@ -927,43 +1097,149 @@ pub fn draft_automation_with_ai_and_tools(
     preferred_model: Option<&str>,
     tools_catalog: Option<&str>,
 ) -> DraftResult {
+    draft_automation_tab_mode(query, preferred_model, tools_catalog, &[])
+}
+
+/// Automation Tab draft: always create-automation mode; validate caps/cron; repair once.
+pub fn draft_automation_tab_mode(
+    query: &str,
+    preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
+    tools: &[crate::core::registry::Tool],
+) -> DraftResult {
     let q = query.trim();
     if q.is_empty() {
         return DraftResult {
-            value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
-            source: "rules",
-            warning: Some("empty query".into()),
+            value: json!({
+                "needsClarification": "请描述要创建的自动化（例如：一分钟后告诉我纽约时间）",
+                "source": "ai",
+            }),
+            source: "ai",
+            warning: None,
         };
     }
     let now = crate::core::automation::now_ms();
-    let system = draft_system_prompt(tools_catalog, now);
-    match chat_completion_first(preferred_model, &system, q) {
-        Ok((content, label)) => match extract_json_object(&content).and_then(|obj| {
-            let kind = obj
-                .get("kind")
-                .and_then(|v| v.as_str())
-                .unwrap_or("automation_create");
-            if IntentKind::parse(kind) != IntentKind::AutomationCreate {
-                return Err(format!("not automation ({kind})"));
+    let timezone = local_timezone_name();
+    let system = draft_system_prompt(tools_catalog, now, &timezone);
+    let (content, label) = match chat_completion_first(preferred_model, &system, q) {
+        Ok(v) => v,
+        Err(_) => {
+            return DraftResult {
+                value: json!({
+                    "error": "需要可用 AgentProvider/模型",
+                    "source": "none",
+                }),
+                source: "none",
+                warning: Some("no AgentProvider/model".into()),
+            };
+        }
+    };
+
+    let parse_and_build = |content: &str, label: &str| -> Result<DraftResult, String> {
+        let obj = extract_json_object(content)?;
+        apply_ai_object(q, &obj, label, preferred_model, tools_catalog)
+    };
+
+    let mut drafted = match parse_and_build(&content, &label) {
+        Ok(d) => d,
+        Err(e) => {
+            // One repair attempt.
+            let repair_user = format!(
+                "上一次输出无法使用（{e}）。请只输出修正后的自动化 JSON，或 needsClarification。用户原话：{q}"
+            );
+            match chat_completion_first(preferred_model, &system, &repair_user) {
+                Ok((fixed, label2)) => match parse_and_build(&fixed, &label2) {
+                    Ok(d) => d,
+                    Err(e2) => {
+                        return DraftResult {
+                            value: json!({
+                                "error": format!("AI 草稿无效：{e2}"),
+                                "source": "ai",
+                            }),
+                            source: "ai",
+                            warning: Some(e2),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DraftResult {
+                        value: json!({
+                            "error": format!("AI 草稿无效：{e}"),
+                            "source": "ai",
+                        }),
+                        source: "ai",
+                        warning: Some(e),
+                    };
+                }
             }
-            apply_ai_object(q, &obj, &label, preferred_model, tools_catalog)
-        }) {
-            Ok(mut d) => {
-                d.source = "ai";
-                d
-            }
-            Err(e) => DraftResult {
-                value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
-                source: "rules",
-                warning: Some(format!("AI 草稿解析失败，已用规则：{e}")),
-            },
-        },
-        Err(e) => DraftResult {
-            value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
-            source: "rules",
-            warning: Some(format!("本地模型不可用，已用规则：{e}")),
-        },
+        }
+    };
+
+    // Clarification / error payloads skip structural validation.
+    if drafted.value.get("needsClarification").is_some()
+        || drafted.value.get("error").is_some()
+    {
+        return drafted;
     }
+
+    if !tools.is_empty() {
+        if let Err(e) = validate_draft_value(&drafted.value, tools) {
+            let repair_user = format!(
+                "草稿校验失败：{e}\n请修正 allowedCapabilities / trigger / prompt，只输出 JSON。用户原话：{q}\n当前草稿：{}",
+                drafted.value
+            );
+            match chat_completion_first(preferred_model, &system, &repair_user) {
+                Ok((fixed, label2)) => match parse_and_build(&fixed, &label2) {
+                    Ok(d) => {
+                        if d.value.get("needsClarification").is_some()
+                            || d.value.get("error").is_some()
+                        {
+                            return d;
+                        }
+                        if let Err(e2) = validate_draft_value(&d.value, tools) {
+                            return DraftResult {
+                                value: json!({
+                                    "needsClarification": format!(
+                                        "草稿仍无法校验（{e2}）。请补充更具体的工具或时间"
+                                    ),
+                                    "source": "ai",
+                                }),
+                                source: "ai",
+                                warning: Some(e2),
+                            };
+                        }
+                        drafted = d;
+                    }
+                    Err(e2) => {
+                        return DraftResult {
+                            value: json!({
+                                "needsClarification": format!(
+                                    "草稿校验失败：{e2}"
+                                ),
+                                "source": "ai",
+                            }),
+                            source: "ai",
+                            warning: Some(e2),
+                        };
+                    }
+                },
+                Err(_) => {
+                    return DraftResult {
+                        value: json!({
+                            "needsClarification": format!("草稿校验失败：{e}"),
+                            "source": "ai",
+                        }),
+                        source: "ai",
+                        warning: Some(e),
+                    };
+                }
+            }
+        }
+    }
+
+    drafted.source = "ai";
+    let _ = label;
+    drafted
 }
 
 /// Route with optional LLM refinement. Falls back to rules immediately on failure.
@@ -1118,14 +1394,27 @@ mod tests {
     }
 
     #[test]
-    fn ai_draft_falls_back_without_model() {
-        // Rules draft always works; AI path may succeed when a local model is up.
+    fn ai_draft_errors_without_model() {
+        // Rules helper still available for tests/compat; tab-mode AI path must not template.
         let rules = draft_automation("帮我每天检查 Splash");
         assert_eq!(rules.get("source").and_then(|v| v.as_str()), Some("rules"));
-        let d = draft_automation_with_ai("帮我每天检查 Splash", None);
-        assert!(d.value.get("name").is_some());
-        if d.source == "rules" {
-            assert!(d.warning.is_some());
+        let d = draft_automation_with_ai("帮我每天检查 Splash", Some("local/nonexistent-no-provider"));
+        // Without a usable AgentProvider, return explicit error (no silent rules template).
+        if d.source == "none" || d.value.get("error").is_some() {
+            assert!(
+                d.value
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .contains("AgentProvider")
+                    || d.source == "none"
+            );
+        } else {
+            // Live model available in this environment — either draft or clarification.
+            assert!(
+                d.value.get("name").is_some()
+                    || d.value.get("needsClarification").is_some()
+            );
         }
     }
 
@@ -1149,9 +1438,69 @@ mod tests {
     }
 
     #[test]
-    fn apply_ai_rejects_non_automation_kind() {
+    fn apply_ai_non_automation_kind_asks_clarification() {
         let obj = json!({"kind": "chat", "name": "x"});
-        assert!(apply_ai_object("hi", &obj, "test", None, None).is_err());
+        let d = apply_ai_object("hi", &obj, "test", None, None).unwrap();
+        assert!(d.value.get("needsClarification").is_some());
+    }
+
+    #[test]
+    fn apply_ai_needs_clarification_passthrough() {
+        let obj = json!({"needsClarification": "几点执行？"});
+        let d = apply_ai_object("提醒我", &obj, "test", None, None).unwrap();
+        assert_eq!(
+            d.value.get("needsClarification").and_then(|v| v.as_str()),
+            Some("几点执行？")
+        );
+    }
+
+    #[test]
+    fn validate_capability_entries() {
+        use crate::core::registry::{Tool, ToolAction, ToolSource, ToolType};
+        use std::collections::HashMap;
+        let tool = Tool {
+            id: "us-time-notify".into(),
+            name: "美国时间通知".into(),
+            group: None,
+            icon: None,
+            tool_type: ToolType::Script,
+            plugin: None,
+            entry: None,
+            runtime: None,
+            timeout: None,
+            port: None,
+            binary: None,
+            models_root: None,
+            draft_root: None,
+            served_aliases: HashMap::new(),
+            description: None,
+            keywords: vec![],
+            aliases: vec![],
+            models: vec![],
+            actions: vec![ToolAction {
+                id: "notify-ny".into(),
+                label: "纽约时间".into(),
+                command: None,
+                path: None,
+                url: None,
+                app: None,
+                model: None,
+                args: vec![],
+                confirm: false,
+                timeout: None,
+                description: None,
+                keywords: vec![],
+                aliases: vec![],
+            }],
+            source: ToolSource::Builtin,
+            source_path: None,
+            permissions: None,
+            status: None,
+        };
+        let tools = vec![tool];
+        assert!(validate_allowed_capability_entry("tool:us-time-notify:notify-ny", &tools).is_ok());
+        assert!(validate_allowed_capability_entry("tool:us-time-notify:nope", &tools).is_err());
+        assert!(validate_allowed_capability_entry("notify", &tools).is_ok());
     }
 
     #[test]
@@ -1218,10 +1567,18 @@ mod tests {
 
     #[test]
     fn draft_system_prompt_includes_tools() {
-        let p = draft_system_prompt(Some("us-time-notify notify-ny"), 1_700_000_000_000);
+        let p = draft_system_prompt(
+            Some("us-time-notify notify-ny"),
+            1_700_000_000_000,
+            "Asia/Shanghai",
+        );
         assert!(p.contains("us-time-notify"));
         assert!(p.contains("once"));
         assert!(p.contains("1700000000000"));
+        assert!(p.contains("Asia/Shanghai"));
+        assert!(p.contains("needsClarification"));
+        assert!(p.contains("创建自动化"));
+        assert!(!p.contains("kind: automation_create | chat"));
     }
 
     #[test]

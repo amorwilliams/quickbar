@@ -97,13 +97,32 @@ pub struct SuggestRequest {
     pub related_tools_summary: String,
 }
 
+fn suggest_now_context() -> String {
+    let now = crate::core::automation::now_ms();
+    let tz = std::env::var("TZ").unwrap_or_else(|_| {
+        #[cfg(unix)]
+        {
+            if let Ok(link) = std::fs::read_link("/etc/localtime") {
+                let s = link.to_string_lossy();
+                if let Some(idx) = s.find("zoneinfo/") {
+                    return s[idx + "zoneinfo/".len()..].to_string();
+                }
+            }
+        }
+        "Asia/Shanghai".into()
+    });
+    format!("nowMs={now}, timezone={tz}")
+}
+
 /// Shared user message for AgentProvider-backed suggest.
 pub fn build_suggest_user_message(request: &SuggestRequest) -> String {
     let mut parts = vec![
         format!("## Query\n{}", request.query),
+        format!("## Current time\n{}", suggest_now_context()),
         format!("## Catalog\n{}", request.catalog_summary),
         format!("## Pinned / frequent\n{}", request.pinned_top.join(", ")),
         format!("## Recent\n{}", request.recent_actions.join(", ")),
+        "## Automation rule\nIf the query is future/scheduled/repeating/reminder, append one automation_create candidate (keep tool matches). Do not invent automation_create without AI judgment; never hardcode without model.".into(),
     ];
     let related = request.related_tools_summary.trim();
     if !related.is_empty() {
@@ -176,6 +195,22 @@ pub fn validate_candidates(
             "create_tool" => {
                 if c.label.trim().is_empty() {
                     c.label = "用 AI 创建工具".into();
+                }
+                out.push(c);
+            }
+            "automation_create" => {
+                // AI-only: keep when label present; normalize action_id / empty tool_id.
+                if c.label.trim().is_empty() {
+                    continue;
+                }
+                if !c.label.contains("创建自动化") && !c.label.to_ascii_lowercase().contains("automation")
+                {
+                    c.label = format!("创建自动化：{}", c.label.trim());
+                }
+                c.tool_id = Some(String::new());
+                c.action_id = Some("automation_create".into());
+                if c.source.is_none() {
+                    c.source = Some("ai".into());
                 }
                 out.push(c);
             }
@@ -317,5 +352,52 @@ mod tests {
         assert_eq!(SuggestionProviderId::parse("off").as_str(), "off");
         assert_eq!(SuggestionProviderId::parse("splash").as_str(), "splash");
         assert_eq!(SuggestionProviderId::parse("on").as_str(), "splash");
+    }
+
+    #[test]
+    fn validate_keeps_automation_create() {
+        let tools = vec![tool("hello", &["run"])];
+        let raw = vec![
+            SuggestionCandidate {
+                kind: "run_action".into(),
+                tool_id: Some("hello".into()),
+                action_id: Some("run".into()),
+                model_id: None,
+                args: None,
+                label: "hello/run".into(),
+                reason: None,
+                confidence: Some(0.8),
+                source: Some("ai".into()),
+            },
+            SuggestionCandidate {
+                kind: "automation_create".into(),
+                tool_id: Some("".into()),
+                action_id: Some("automation_create".into()),
+                model_id: None,
+                args: None,
+                label: "创建自动化：一分钟后纽约时间".into(),
+                reason: Some("定时提醒".into()),
+                confidence: Some(0.9),
+                source: Some("ai".into()),
+            },
+        ];
+        let out = validate_candidates(&tools, raw);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].kind, "automation_create");
+        assert_eq!(out[1].action_id.as_deref(), Some("automation_create"));
+    }
+
+    #[test]
+    fn suggest_user_message_includes_time_and_automation_rule() {
+        let msg = build_suggest_user_message(&SuggestRequest {
+            query: "一分钟后告诉我纽约时间".into(),
+            catalog_summary: "- us-time-notify".into(),
+            pinned_top: vec![],
+            recent_actions: vec![],
+            related_tools_summary: String::new(),
+        });
+        assert!(msg.contains("Current time"));
+        assert!(msg.contains("automation_create"));
+        assert!(msg.contains("us-time-notify"));
     }
 }

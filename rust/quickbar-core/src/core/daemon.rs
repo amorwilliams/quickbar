@@ -1432,30 +1432,7 @@ impl Daemon {
     pub fn reset_prefs(&self) -> Result<(), String> {
         let prefs = Prefs {
             version: 1,
-            pinned: vec![],
-            usage: vec![],
-            splash_models_root: None,
-            splash_draft_root: None,
-            global_shortcut: None,
-            acked_dangerous: vec![],
-            wizard_completed: None,
-            theme: None,
-            creator_shortcut: None,
-            ai_suggestions: None,
-            default_llm_model: None,
-            default_agent: None,
-            default_effort: None,
-            agent_pi_enabled: None,
-            agent_suggest: None,
-            agent_chat: None,
-            agent_automation: None,
-            agent_creator: None,
-            agents: None,
-            engines: None,
-            semantic_rerank: None,
-            embedding_model: None,
-            embedding_keep_alive: None,
-            spotlight_opacity: None,
+            ..Default::default()
         };
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
@@ -1812,9 +1789,50 @@ impl Daemon {
         unattended: bool,
         confirmed: bool,
     ) -> crate::core::automation::InvokeResult {
-        crate::core::automation::invoke_capability(
-            self, id, args, allowed, unattended, confirmed,
+        self.capability_invoke_with_provider(id, args, allowed, unattended, confirmed, None)
+    }
+
+    pub fn capability_invoke_with_provider(
+        &self,
+        id: &str,
+        args: serde_json::Value,
+        allowed: Option<&[String]>,
+        unattended: bool,
+        confirmed: bool,
+        provider_id: Option<&str>,
+    ) -> crate::core::automation::InvokeResult {
+        crate::core::automation::invoke_capability_with_provider(
+            self,
+            id,
+            args,
+            allowed,
+            unattended,
+            confirmed,
+            provider_id,
         )
+    }
+
+    pub fn chat_context(&self) -> serde_json::Value {
+        let tools = self.registry.read().tools.clone();
+        crate::core::chat_context::chat_context_json(&tools)
+    }
+
+    pub fn get_agent_permissions(&self) -> serde_json::Value {
+        let prefs = Prefs::load();
+        crate::core::agent::AgentPermissionsView::from_prefs(&prefs).to_json()
+    }
+
+    pub fn set_agent_permissions(
+        &self,
+        default_mode: Option<&str>,
+        overrides: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        let view =
+            crate::core::agent::apply_agent_permissions(&mut prefs, default_mode, overrides)?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentPermissionDefault", "agentPermissionOverrides"]);
+        Ok(view.to_json())
     }
 
     pub fn automation_list(&self) -> Result<Vec<crate::core::automation::Automation>, String> {
@@ -2400,12 +2418,23 @@ impl Daemon {
         let tools = self.registry.read().tools.clone();
         let catalog =
             crate::core::capabilities::compact_capabilities_summary(&tools, 3500);
-        let drafted = crate::core::intent::draft_automation_with_ai_and_tools(
+        let drafted = crate::core::intent::draft_automation_tab_mode(
             query,
             prefs.default_llm_model.as_deref(),
             Some(&catalog),
+            &tools,
         );
         let mut draft = drafted.value;
+        // Error / clarification: ensure source and return as-is (no schedule enrich).
+        if draft.get("error").is_some() || draft.get("needsClarification").is_some() {
+            if let Some(obj) = draft.as_object_mut() {
+                obj.insert("source".into(), json!(drafted.source));
+                if let Some(w) = drafted.warning {
+                    obj.insert("warning".into(), json!(w));
+                }
+            }
+            return draft;
+        }
         if let Some(trigger_val) = draft.get("trigger").cloned() {
             match serde_json::from_value::<crate::core::automation::AutomationTrigger>(
                 trigger_val.clone(),

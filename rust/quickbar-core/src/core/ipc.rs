@@ -1095,13 +1095,29 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                         .filter_map(|x| x.as_str().map(|s| s.to_string()))
                         .collect::<Vec<_>>()
                 });
-            ser(daemon.capability_invoke(
+            let provider_id = params
+                .get("providerId")
+                .or_else(|| params.get("provider_id"))
+                .or_else(|| params.get("provider"))
+                .and_then(|v| v.as_str());
+            ser(daemon.capability_invoke_with_provider(
                 id,
                 args,
                 allowed.as_deref(),
                 unattended,
                 confirmed,
+                provider_id,
             ))
+        }
+        "chat_context" | "get_chat_context" => ser(daemon.chat_context()),
+        "get_agent_permissions" | "agent_permissions_get" => ser(daemon.get_agent_permissions()),
+        "set_agent_permissions" | "agent_permissions_set" => {
+            let default_mode = params
+                .get("defaultMode")
+                .or_else(|| params.get("default_mode"))
+                .and_then(|v| v.as_str());
+            let overrides = params.get("overrides");
+            ser(daemon.set_agent_permissions(default_mode, overrides)?)
         }
         "automation_list" | "list_automations" => ser(daemon.automation_list()?),
         "automation_show" | "show_automation" => {

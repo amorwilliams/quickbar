@@ -384,10 +384,25 @@ pub fn apply_provider_config(
     }
     if let Some(p) = patch.permissions {
         let t = p.trim().to_string();
-        entry.permissions = if t.is_empty() { None } else { Some(t) };
+        if t.is_empty() {
+            entry.permissions = None;
+            if let Some(map) = prefs.agent_permission_overrides.as_mut() {
+                map.remove(provider_id);
+            }
+        } else {
+            let mode = crate::core::agent::AgentPermissionMode::parse(&t)?;
+            entry.permissions = Some(mode.as_str().into());
+            let mut map = prefs
+                .agent_permission_overrides
+                .clone()
+                .unwrap_or_default();
+            map.insert(provider_id.to_string(), mode.as_str().to_string());
+            prefs.agent_permission_overrides = Some(map);
+        }
     }
     prefs.agents = Some(agents);
     let _ = migrate_agents_prefs(prefs);
+    let _ = crate::core::agent::migrate_permission_prefs(prefs);
     Ok(())
 }
 

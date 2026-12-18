@@ -63,6 +63,12 @@ pub struct InvokeResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_confirmation: Option<bool>,
     pub duration_ms: u64,
+    /// Effective agent permission mode used for AI-initiated gating (diagnostic).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    /// allow | needs_confirmation (diagnostic).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_decision: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +87,10 @@ struct AgentCall {
 }
 
 /// Invoke a single capability with optional automation permission scope.
+///
+/// When `unattended` is true (AI / automation), agent permission modes apply.
+/// Manual user runs should pass `unattended=false` so existing confirm /
+/// acked_dangerous paths are unchanged.
 pub fn invoke_capability(
     daemon: &Daemon,
     capability_id: &str,
@@ -88,6 +98,26 @@ pub fn invoke_capability(
     allowed: Option<&[String]>,
     unattended: bool,
     confirmed: bool,
+) -> InvokeResult {
+    invoke_capability_with_provider(
+        daemon,
+        capability_id,
+        args,
+        allowed,
+        unattended,
+        confirmed,
+        None,
+    )
+}
+
+pub fn invoke_capability_with_provider(
+    daemon: &Daemon,
+    capability_id: &str,
+    args: Value,
+    allowed: Option<&[String]>,
+    unattended: bool,
+    confirmed: bool,
+    provider_id: Option<&str>,
 ) -> InvokeResult {
     let started = now_ms();
     let tools = daemon.registry.read().tools.clone();
@@ -104,6 +134,8 @@ pub fn invoke_capability(
                 )),
                 needs_confirmation: None,
                 duration_ms: now_ms().saturating_sub(started),
+                permission_mode: None,
+                permission_decision: None,
             };
         }
     }
@@ -117,23 +149,49 @@ pub fn invoke_capability(
             error: Some(format!("unknown capability `{capability_id}`")),
             needs_confirmation: None,
             duration_ms: now_ms().saturating_sub(started),
+            permission_mode: None,
+            permission_decision: None,
         };
     };
 
-    if cap.requires_confirmation && unattended && !confirmed {
-        return InvokeResult {
-            ok: false,
-            capability_id: capability_id.into(),
-            outcome: Some("needs_confirmation".into()),
-            result: Some(json!({
-                "message": "此能力需要确认，无人值守运行不会静默执行",
-                "capability": cap.id,
-                "name": cap.name,
-            })),
-            error: None,
-            needs_confirmation: Some(true),
-            duration_ms: now_ms().saturating_sub(started),
-        };
+    let mut permission_mode: Option<String> = None;
+    let mut permission_decision: Option<String> = None;
+
+    if unattended {
+        let prefs = crate::core::prefs::Prefs::load();
+        let pid = provider_id
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("pi");
+        let mode = crate::core::agent::resolve_effective_for_provider(&prefs, pid);
+        let decision =
+            crate::core::agent::decide_capability_permission(mode, &cap, confirmed);
+        permission_mode = Some(mode.as_str().into());
+        permission_decision = Some(decision.as_str().into());
+        if decision == crate::core::agent::PermissionDecision::NeedsConfirmation {
+            return InvokeResult {
+                ok: false,
+                capability_id: capability_id.into(),
+                outcome: Some("needs_confirmation".into()),
+                result: Some(json!({
+                    "message": "此能力需要确认（AI 权限策略）",
+                    "capability": cap.id,
+                    "name": cap.name,
+                    "permissionMode": mode.as_str(),
+                    "readonly": cap.readonly,
+                    "requiresConfirmation": cap.requires_confirmation,
+                })),
+                error: None,
+                needs_confirmation: Some(true),
+                duration_ms: now_ms().saturating_sub(started),
+                permission_mode,
+                permission_decision,
+            };
+        }
+    } else if cap.requires_confirmation && !confirmed {
+        // Non-AI path: keep legacy confirm for dangerous capabilities when caller
+        // marks unattended=false but still wants confirm (manual host flows).
+        // Most manual tool runs go through daemon.run_with_options instead.
     }
 
     let result = match execute_capability(daemon, &tools, &cap, args) {
@@ -145,6 +203,8 @@ pub fn invoke_capability(
             error: None,
             needs_confirmation: None,
             duration_ms: now_ms().saturating_sub(started),
+            permission_mode,
+            permission_decision,
         },
         Err(e) => InvokeResult {
             ok: false,
@@ -154,6 +214,8 @@ pub fn invoke_capability(
             error: Some(e),
             needs_confirmation: None,
             duration_ms: now_ms().saturating_sub(started),
+            permission_mode,
+            permission_decision,
         },
     };
     result
@@ -441,13 +503,14 @@ pub fn run_automation(
             return Ok(run);
         }
         let started = now_ms();
-        let inv = invoke_capability(
+        let inv = invoke_capability_with_provider(
             daemon,
             &call.capability,
             call.args.clone(),
             Some(&allowed),
             true,
             false,
+            Some(automation.agent.provider.as_str()),
         );
         if inv.needs_confirmation == Some(true) {
             needs_confirm = true;
@@ -847,6 +910,153 @@ mod tests {
             false,
         );
         assert_eq!(needs.needs_confirmation, Some(true));
+        assert_eq!(needs.permission_mode.as_deref(), Some("ask"));
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn permission_modes_ask_auto_full_and_override() {
+        use crate::core::agent::{apply_agent_permissions, AgentPermissionMode};
+        use crate::core::prefs::Prefs;
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-perm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        let allowed = ["notify".into(), "model-status".into(), "reminder".into()];
+
+        // ask: readonly model-status ok; notify (write) needs confirm
+        {
+            let mut prefs = Prefs::load();
+            apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+            prefs.save().unwrap();
+            let ro = invoke_capability(
+                &daemon,
+                "model-status",
+                json!({}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_eq!(ro.outcome.as_deref(), Some("ok"), "{ro:?}");
+            let write = invoke_capability(
+                &daemon,
+                "notify",
+                json!({"title": "t", "body": "b"}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_eq!(write.needs_confirmation, Some(true));
+            assert_eq!(write.permission_mode.as_deref(), Some("ask"));
+        }
+
+        // auto: notify allowed; reminder still needs confirm
+        {
+            let mut prefs = Prefs::load();
+            apply_agent_permissions(&mut prefs, Some("auto"), None).unwrap();
+            prefs.save().unwrap();
+            let write = invoke_capability(
+                &daemon,
+                "notify",
+                json!({"title": "t", "body": "b"}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_eq!(write.outcome.as_deref(), Some("ok"), "{write:?}");
+            let danger = invoke_capability(
+                &daemon,
+                "reminder",
+                json!({"title": "x"}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_eq!(danger.needs_confirmation, Some(true));
+            assert_eq!(danger.permission_mode.as_deref(), Some("auto"));
+        }
+
+        // full-access: reminder allowed (still audited; may error on host EventKit)
+        {
+            let mut prefs = Prefs::load();
+            apply_agent_permissions(&mut prefs, Some("full-access"), None).unwrap();
+            prefs.save().unwrap();
+            let danger = invoke_capability(
+                &daemon,
+                "reminder",
+                json!({"title": "x"}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_ne!(danger.needs_confirmation, Some(true));
+            assert_eq!(danger.permission_mode.as_deref(), Some("full-access"));
+        }
+
+        // own + provider override auto
+        {
+            let mut prefs = Prefs::load();
+            apply_agent_permissions(
+                &mut prefs,
+                Some("own"),
+                Some(&json!({"pi": "auto"})),
+            )
+            .unwrap();
+            prefs.save().unwrap();
+            let write = invoke_capability_with_provider(
+                &daemon,
+                "notify",
+                json!({"title": "t", "body": "b"}),
+                Some(&allowed),
+                true,
+                false,
+                Some("pi"),
+            );
+            assert_eq!(write.outcome.as_deref(), Some("ok"), "{write:?}");
+            assert_eq!(write.permission_mode.as_deref(), Some("auto"));
+
+            // missing override → ask
+            let other = invoke_capability_with_provider(
+                &daemon,
+                "notify",
+                json!({"title": "t", "body": "b"}),
+                Some(&allowed),
+                true,
+                false,
+                Some("other-agent"),
+            );
+            assert_eq!(other.needs_confirmation, Some(true));
+            assert_eq!(other.permission_mode.as_deref(), Some("ask"));
+        }
+
+        // Manual (unattended=false) skips AI permission gate for notify
+        {
+            let mut prefs = Prefs::load();
+            apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+            prefs.save().unwrap();
+            let manual = invoke_capability(
+                &daemon,
+                "notify",
+                json!({"title": "t", "body": "b"}),
+                Some(&allowed),
+                false,
+                false,
+            );
+            assert_eq!(manual.outcome.as_deref(), Some("ok"), "{manual:?}");
+            assert!(manual.permission_mode.is_none());
+        }
+
+        let _ = AgentPermissionMode::Ask;
 
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
