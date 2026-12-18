@@ -9,7 +9,6 @@ final class SpotlightPanelLogicTests: XCTestCase {
             visibleHeight: 900
         )
         XCTAssertEqual(first, SpotlightGeometry.collapsedHeight, accuracy: 0.1)
-        XCTAssertFalse(SpotlightPanelLogic.shouldPaintToolsResultsList(queryIsEmpty: true))
         XCTAssertEqual(SpotlightPanelLogic.toolsModeForShow(queryIsEmpty: true), "collapsed")
         // Stale full/list row counts must not inflate the empty show height.
         let staleList = SpotlightHeight.toolsHeight(
@@ -64,13 +63,23 @@ final class SpotlightPanelLogicTests: XCTestCase {
         }
     }
 
-    func testEmptyQueryIgnoresStaleExpandedMode() {
+    func testEmptyQueryKeepsRequestedMode() {
+        // ⌘1 on the capsule sets .allTools with an empty query: the panel must
+        // expand to the full list instead of snapping back to collapsed.
+        XCTAssertEqual(
+            SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "allTools"),
+            "full"
+        )
         XCTAssertEqual(
             SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "full"),
-            "collapsed"
+            "full"
         )
         XCTAssertEqual(
             SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "results"),
+            "results"
+        )
+        XCTAssertEqual(
+            SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "collapsed"),
             "collapsed"
         )
         XCTAssertEqual(
