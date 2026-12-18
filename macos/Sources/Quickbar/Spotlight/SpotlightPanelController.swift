@@ -94,17 +94,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         viewModel.prepareForShow(tab: tab)
         searchField.stringValue = viewModel.query
 
-        let queryEmpty = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let settledHeight: CGFloat
-        if tab == .tools {
-            settledHeight = SpotlightPanelLogic.firstShowHeight(
-                queryIsEmpty: queryEmpty,
-                resultRowCount: queryEmpty ? 0 : viewModel.mergedHits.count,
-                visibleHeight: screen.visibleFrame.height
-            )
-        } else {
-            settledHeight = viewModel.contentHeight()
-        }
+        // After prepareForShow the view model already holds the settled tools
+        // mode (full list for an empty query), so trust its height — the tab
+        // bar and rows are visible from the first frame.
+        let settledHeight = viewModel.contentHeight()
         let frame = SpotlightGeometry.initialFrame(
             visibleFrame: screen.visibleFrame,
             height: settledHeight

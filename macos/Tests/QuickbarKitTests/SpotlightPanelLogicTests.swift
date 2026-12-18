@@ -2,22 +2,22 @@ import XCTest
 @testable import QuickbarKit
 
 final class SpotlightPanelLogicTests: XCTestCase {
-    func testFirstShowEmptyQueryUsesCollapsedHeightNotListHeight() {
+    func testFirstShowEmptyQueryShowsFullToolList() {
+        // Regression: an empty show used to collapse to the 72pt capsule, which
+        // hid the tab bar — the 工具 tab and ⌘1 looked dead.
         let first = SpotlightPanelLogic.firstShowHeight(
             queryIsEmpty: true,
             resultRowCount: 12,
             visibleHeight: 900
         )
-        XCTAssertEqual(first, SpotlightGeometry.collapsedHeight, accuracy: 0.1)
-        XCTAssertFalse(SpotlightPanelLogic.shouldPaintToolsResultsList(queryIsEmpty: true))
-        XCTAssertEqual(SpotlightPanelLogic.toolsModeForShow(queryIsEmpty: true), "collapsed")
-        // Stale full/list row counts must not inflate the empty show height.
-        let staleList = SpotlightHeight.toolsHeight(
-            mode: "full",
-            rowCount: 12,
-            visibleHeight: 900
+        XCTAssertGreaterThan(first, SpotlightGeometry.collapsedHeight + 1)
+        XCTAssertTrue(SpotlightPanelLogic.shouldPaintToolsResultsList(queryIsEmpty: true))
+        XCTAssertEqual(SpotlightPanelLogic.toolsModeForShow(queryIsEmpty: true), "full")
+        XCTAssertEqual(
+            first,
+            SpotlightHeight.toolsHeight(mode: "full", rowCount: 12, visibleHeight: 900),
+            accuracy: 0.1
         )
-        XCTAssertGreaterThan(staleList, first + 1)
     }
 
     func testFirstShowWithResultsUsesResultsHeight() {
@@ -67,11 +67,11 @@ final class SpotlightPanelLogicTests: XCTestCase {
     func testEmptyQueryIgnoresStaleExpandedMode() {
         XCTAssertEqual(
             SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "full"),
-            "collapsed"
+            "full"
         )
         XCTAssertEqual(
             SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: true, storedMode: "results"),
-            "collapsed"
+            "full"
         )
         XCTAssertEqual(
             SpotlightPanelLogic.effectiveToolsModeForPaint(queryIsEmpty: false, storedMode: "allTools"),

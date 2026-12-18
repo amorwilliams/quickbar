@@ -3,22 +3,24 @@ import Foundation
 
 /// Pure show/reveal rules for the Spotlight panel (testable without AppKit).
 ///
-/// First paint must already be the settled empty/collapsed or results height —
-/// never a stale tools-list height that then shrinks after data/mode catches up.
+/// First paint must already be the settled height — never a stale tools-list
+/// height that then shrinks, and never a bare capsule: opening Quickbar shows the
+/// tool list so the tab bar and rows are there from the first frame.
 public enum SpotlightPanelLogic {
     /// Tools chrome mode for a fresh show given the search field contents.
     public static func toolsModeForShow(queryIsEmpty: Bool) -> String {
-        queryIsEmpty ? "collapsed" : "results"
+        queryIsEmpty ? "full" : "results"
     }
 
-    /// Empty query must not paint a results/tools list (stale `full` mode included).
+    /// The tool list is always painted (empty query shows every tool).
     public static func shouldPaintToolsResultsList(queryIsEmpty: Bool) -> Bool {
-        !queryIsEmpty
+        _ = queryIsEmpty
+        return true
     }
 
-    /// If the query is empty, ignore any leftover expanded mode from a prior session.
+    /// Empty query keeps the full list; a stored expanded mode is respected as-is.
     public static func effectiveToolsModeForPaint(queryIsEmpty: Bool, storedMode: String) -> String {
-        if queryIsEmpty { return "collapsed" }
+        if queryIsEmpty { return "full" }
         switch storedMode {
         case "collapsed", "results", "searchResults", "full", "allTools":
             return storedMode == "searchResults" ? "results"
@@ -29,7 +31,7 @@ public enum SpotlightPanelLogic {
         }
     }
 
-    /// Settled tools-tab height for show/reveal. Empty query → capsule; else results height.
+    /// Settled tools-tab height for show/reveal. Empty query → full list; else results height.
     public static func toolsShowHeight(
         queryIsEmpty: Bool,
         resultRowCount: Int,
@@ -38,8 +40,8 @@ public enum SpotlightPanelLogic {
         let mode = toolsModeForShow(queryIsEmpty: queryIsEmpty)
         if queryIsEmpty {
             return SpotlightHeight.toolsHeight(
-                mode: "collapsed",
-                rowCount: 0,
+                mode: mode,
+                rowCount: max(resultRowCount, 0),
                 visibleHeight: visibleHeight
             )
         }

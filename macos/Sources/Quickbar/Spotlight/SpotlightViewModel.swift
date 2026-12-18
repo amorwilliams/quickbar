@@ -233,7 +233,9 @@ final class SpotlightViewModel {
         mergedHits = []
         ghost = nil
         selectedIndex = -1
-        mode = .collapsed
+        // Open on the full tool list, not a bare capsule: the tab bar and rows
+        // must be there from the first frame (工具 tab / ⌘1 used to look dead).
+        mode = .allTools
         emptyPlaceholder = "输入以搜索动作"
     }
 
