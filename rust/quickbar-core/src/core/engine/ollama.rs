@@ -280,6 +280,8 @@ impl EngineProvider for OllamaEngine {
                     engine_id: "ollama".into(),
                     kind,
                     available: true,
+                    installed: true,
+                    downloadable: true,
                     active,
                     detail: None,
                     size_hint: None,

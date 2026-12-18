@@ -183,15 +183,20 @@ impl EngineProvider for SplashEngine {
         let active = info.model.as_deref();
         Ok(models
             .into_iter()
-            .map(|m| EngineModel {
-                id: m.model.clone(),
-                label: m.label.clone(),
-                engine_id: "splash".into(),
-                kind: EngineModelKind::Chat,
-                available: true,
-                active: active.map(|a| a == m.model || a == m.id).unwrap_or(false),
-                detail: Some(m.model_dir),
-                size_hint: None,
+            .map(|m| {
+                let on_disk = splash::model_dir_ready(&m.model_dir);
+                EngineModel {
+                    id: m.model.clone(),
+                    label: m.label.clone(),
+                    engine_id: "splash".into(),
+                    kind: EngineModelKind::Chat,
+                    available: on_disk,
+                    installed: on_disk,
+                    downloadable: false,
+                    active: active.map(|a| a == m.model || a == m.id).unwrap_or(false),
+                    detail: Some(m.model_dir),
+                    size_hint: None,
+                }
             })
             .collect())
     }

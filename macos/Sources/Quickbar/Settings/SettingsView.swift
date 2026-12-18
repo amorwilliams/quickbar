@@ -4,12 +4,28 @@ import SwiftUI
 
 struct SettingsRootView: View {
     @ObservedObject var model: SettingsViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sidebarQuery = ""
     @State private var shortcutQuery = ""
     @State private var hoveredTab: SettingsTabId?
 
     private var filteredTabs: [SettingsTabId] {
         SettingsTabId.allCases.filter { $0.matchesSearch(sidebarQuery) }
+    }
+
+    /// Animate expand/collapse unless Reduce Motion is on (instant, no scroll shake).
+    private func runExpandCollapse(_ updates: () -> Void) {
+        if reduceMotion {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction, updates)
+        } else {
+            withAnimation(.easeInOut(duration: SettingsLogic.expandCollapseDuration), updates)
+        }
+    }
+
+    private var expandCollapseTransition: AnyTransition {
+        .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
     }
 
     var body: some View {
@@ -333,7 +349,7 @@ struct SettingsRootView: View {
                 ) {
                     Button("打开") {
                         model.tab = .engines
-                        model.toggleExpandEngine("ollama")
+                        runExpandCollapse { model.toggleExpandEngine("ollama") }
                     }
                     .buttonStyle(SettingsSecondaryButtonStyle())
                 }
@@ -821,12 +837,14 @@ struct SettingsRootView: View {
     }
 
     private func engineMoreButton(_ engine: EngineProviderView) -> some View {
-        Button {
-            model.toggleExpandEngine(engine.id)
+        let expanded = model.expandedEngineId == engine.id
+        return Button {
+            runExpandCollapse { model.toggleExpandEngine(engine.id) }
         } label: {
             HStack(spacing: 2) {
-                Image(systemName: model.expandedEngineId == engine.id ? "chevron.up" : "chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(SettingsLogic.chevronRotationDegrees(expanded: expanded)))
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 14))
             }
@@ -835,7 +853,7 @@ struct SettingsRootView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(model.expandedEngineId == engine.id ? "收起参数配置" : "展开参数配置")
+        .help(expanded ? "收起参数配置" : "展开参数配置")
         .contextMenu {
             Button("重新检测") {
                 Task { await model.refreshEnginesList() }
@@ -903,12 +921,15 @@ struct SettingsRootView: View {
             .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
 
             if model.expandedEngineId == engine.id {
-                SettingsRowDivider()
-                if engine.placeholder {
-                    addableEngineExpanded(engine)
-                } else {
-                    engineExpandedForm(engine)
+                Group {
+                    SettingsRowDivider()
+                    if engine.placeholder {
+                        addableEngineExpanded(engine)
+                    } else {
+                        engineExpandedForm(engine)
+                    }
                 }
+                .transition(expandCollapseTransition)
             }
 
             if showDivider {
@@ -1083,6 +1104,12 @@ struct SettingsRootView: View {
 
     private func engineModelsSection(_ engine: EngineProviderView) -> some View {
         let models = model.engineModels[engine.id] ?? []
+        let recommendedBlock = engine.id == "ollama"
+            ? EngineModelActionLogic.filterRecommended(
+                model.semantic.recommended,
+                installedIds: EngineModelActionLogic.installedModelIds(from: models)
+            )
+            : .hidden
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("模型")
@@ -1103,55 +1130,116 @@ struct SettingsRootView: View {
                     .foregroundStyle(SettingsTheme.secondaryLabel)
                     .padding(.leading, SettingsLogic.formLabelWidth + 10)
             } else {
-                ForEach(models) { m in
-                    HStack(spacing: 8) {
-                        Text(m.label)
-                            .font(.system(size: 12))
-                            .lineLimit(1)
-                        Text(m.kind)
-                            .font(.system(size: 9))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5))
-                        if m.active {
-                            Text("当前")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(SettingsTheme.switchTint)
-                        }
-                        Spacer(minLength: 4)
-                        Button("切换") {
-                            Task { await model.runEngineAction(id: engine.id, action: "switch", model: m.id) }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(model.engineActionBusy || m.active)
-                    }
-                    .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                ForEach(models) { entry in
+                    engineModelRow(engine: engine, entry: entry)
                 }
             }
 
             if engine.id == "ollama" {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("推荐 Embedding（不会自动拉取）")
-                        .font(.system(size: 11))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                    ForEach(model.semantic.recommended) { rec in
-                        Button("下载 \(rec.label)（\(rec.sizeHint)）") {
-                            Task {
-                                await model.pullModel(rec.id)
-                                await model.refreshEngineModels("ollama")
-                            }
-                        }
-                        .buttonStyle(SettingsSecondaryButtonStyle())
-                        .disabled(model.pullBusy || model.engineActionBusy)
-                    }
-                }
-                .padding(.leading, SettingsLogic.formLabelWidth + 10)
-                .padding(.top, 4)
+                recommendedEmbeddingBlock(recommendedBlock)
             }
         }
         .padding(.top, 6)
+    }
+
+    @ViewBuilder
+    private func engineModelRow(engine: EngineProviderView, entry: EngineModelView) -> some View {
+        // Only `pullBusy` maps to 「下载中…」; engine actions still disable buttons below.
+        let action = EngineModelActionLogic.rowAction(for: entry, isPulling: model.pullBusy)
+        let controlsBusy = model.pullBusy || model.engineActionBusy
+        HStack(spacing: 8) {
+            Text(entry.label)
+                .font(.system(size: 12))
+                .lineLimit(1)
+            Text(entry.kind)
+                .font(.system(size: 9))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5))
+            if entry.active {
+                Text("当前")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(SettingsTheme.switchTint)
+            }
+            Spacer(minLength: 4)
+            switch action {
+            case .current:
+                EmptyView()
+            case .switchModel:
+                Button("切换") {
+                    Task { await model.runEngineAction(id: engine.id, action: "switch", model: entry.id) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controlsBusy)
+            case .download(let title):
+                Button(title) {
+                    Task {
+                        if engine.id == "ollama" {
+                            await model.pullModel(entry.id)
+                        } else {
+                            await model.runEngineAction(id: engine.id, action: "pull", model: entry.id)
+                        }
+                        await model.refreshEngineModels(engine.id)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controlsBusy)
+            case .downloading:
+                Button("下载中…") {}
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(true)
+            case .missingLocal:
+                Text("未下载")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                let openPath = entry.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? model.engineForm.modelsRoot
+                if !openPath.isEmpty {
+                    Button("打开模型目录") {
+                        model.openPath(openPath)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.leading, SettingsLogic.formLabelWidth + 10)
+    }
+
+    @ViewBuilder
+    private func recommendedEmbeddingBlock(_ block: RecommendedModelsBlock) -> some View {
+        switch block {
+        case .hidden:
+            EmptyView()
+        case .allInstalled:
+            Text("推荐模型均已安装")
+                .font(.system(size: 11))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                .padding(.top, 4)
+        case .downloadable(let pending):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("推荐 Embedding（不会自动拉取）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                ForEach(pending) { rec in
+                    Button("下载 \(rec.label)（\(rec.sizeHint)）") {
+                        Task {
+                            await model.pullModel(rec.id)
+                            await model.refreshEngineModels("ollama")
+                        }
+                    }
+                    .buttonStyle(SettingsSecondaryButtonStyle())
+                    .disabled(model.pullBusy || model.engineActionBusy)
+                }
+            }
+            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.top, 4)
+        }
     }
 
     // MARK: - Tools
@@ -1402,12 +1490,14 @@ struct SettingsRootView: View {
     }
 
     private func agentMoreButton(_ agent: AgentProviderView) -> some View {
-        Button {
-            model.toggleExpandAgent(agent.id)
+        let expanded = model.expandedAgentId == agent.id
+        return Button {
+            runExpandCollapse { model.toggleExpandAgent(agent.id) }
         } label: {
             HStack(spacing: 2) {
-                Image(systemName: model.expandedAgentId == agent.id ? "chevron.up" : "chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(SettingsLogic.chevronRotationDegrees(expanded: expanded)))
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 14))
             }
@@ -1416,7 +1506,7 @@ struct SettingsRootView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(model.expandedAgentId == agent.id ? "收起参数配置" : "展开参数配置")
+        .help(expanded ? "收起参数配置" : "展开参数配置")
         .contextMenu {
             Button("设为默认智能体") {
                 Task { await model.setDefaultAgentId(agent.id) }
@@ -1665,12 +1755,15 @@ struct SettingsRootView: View {
             .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
 
             if model.expandedAgentId == agent.id {
-                SettingsRowDivider()
-                if agent.placeholder {
-                    addableAgentExpanded(agent)
-                } else {
-                    agentExpandedForm(agent)
+                Group {
+                    SettingsRowDivider()
+                    if agent.placeholder {
+                        addableAgentExpanded(agent)
+                    } else {
+                        agentExpandedForm(agent)
+                    }
                 }
+                .transition(expandCollapseTransition)
             }
 
             if showDivider {

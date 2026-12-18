@@ -148,12 +148,23 @@ pub struct EngineModel {
     pub engine_id: String,
     pub kind: EngineModelKind,
     pub available: bool,
+    /// Whether model files are present locally. Defaults to `true` for older
+    /// payloads that only set `available`.
+    #[serde(default = "default_true")]
+    pub installed: bool,
+    /// Whether this engine can pull/download the model (Ollama yes, Splash no).
+    #[serde(default)]
+    pub downloadable: bool,
     #[serde(default)]
     pub active: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_hint: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Result of a Settings engine action (start/stop/restart/switch/pull).
@@ -209,5 +220,14 @@ mod tests {
     fn detect_status_labels() {
         assert_eq!(EngineDetectStatus::Available.label_zh(), "可用");
         assert_eq!(EngineDetectStatus::NotInstalled.as_str(), "not_installed");
+    }
+
+    #[test]
+    fn engine_model_serde_defaults_keep_old_payloads() {
+        let json = r#"{"id":"m","label":"M","engineId":"ollama","kind":"chat","available":true}"#;
+        let m: EngineModel = serde_json::from_str(json).expect("decode");
+        assert!(m.installed);
+        assert!(!m.downloadable);
+        assert!(!m.active);
     }
 }

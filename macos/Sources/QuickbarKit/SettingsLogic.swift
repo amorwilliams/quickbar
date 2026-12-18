@@ -518,6 +518,14 @@ public enum SettingsLogic {
     public static let formCommandMaxWidth: CGFloat = 420
     public static let scrollGutterWidth: CGFloat = 14
 
+    /// Settings card 「更多 / 参数配置」 expand/collapse duration (seconds).
+    public static let expandCollapseDuration: Double = 0.2
+
+    /// Chevron rotation for a single `chevron.down` (0 collapsed → 180 expanded).
+    public static func chevronRotationDegrees(expanded: Bool) -> Double {
+        expanded ? 180 : 0
+    }
+
     public static func envMapToText(_ env: [String: String]) -> String {
         env.keys.sorted().map { key in
             let value = env[key] ?? ""

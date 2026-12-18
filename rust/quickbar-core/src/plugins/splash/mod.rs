@@ -1339,6 +1339,12 @@ fn dir_has_weight_gguf(dir: &Path) -> bool {
         })
 }
 
+/// True when `model_dir` exists and contains a weight GGUF (not just mmproj).
+pub fn model_dir_ready(model_dir: &str) -> bool {
+    let path = Path::new(model_dir);
+    path.is_dir() && dir_has_weight_gguf(path)
+}
+
 fn find_mmproj(dir: &Path) -> Option<PathBuf> {
     let mut matches: Vec<PathBuf> = fs::read_dir(dir)
         .ok()?

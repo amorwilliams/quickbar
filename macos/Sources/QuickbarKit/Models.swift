@@ -1255,9 +1255,37 @@ public struct EngineModelView: Decodable, Equatable, Identifiable {
     public let engineId: String
     public let kind: String
     public let available: Bool
+    /// Local files present. Defaults to `available` when omitted (older daemons).
+    public let installed: Bool
+    /// Engine can pull this model (Ollama). Defaults to `false` when omitted.
+    public let downloadable: Bool
     public let active: Bool
     public let detail: String?
     public let sizeHint: String?
+
+    public init(
+        id: String,
+        label: String? = nil,
+        engineId: String = "",
+        kind: String = "chat",
+        available: Bool = true,
+        installed: Bool? = nil,
+        downloadable: Bool = false,
+        active: Bool = false,
+        detail: String? = nil,
+        sizeHint: String? = nil
+    ) {
+        self.id = id
+        self.label = label ?? id
+        self.engineId = engineId
+        self.kind = kind
+        self.available = available
+        self.installed = installed ?? available
+        self.downloadable = downloadable
+        self.active = active
+        self.detail = detail
+        self.sizeHint = sizeHint
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1266,13 +1294,15 @@ public struct EngineModelView: Decodable, Equatable, Identifiable {
         engineId = try c.decodeIfPresent(String.self, forKey: .engineId) ?? ""
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "chat"
         available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? available
+        downloadable = try c.decodeIfPresent(Bool.self, forKey: .downloadable) ?? false
         active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
         sizeHint = try c.decodeIfPresent(String.self, forKey: .sizeHint)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, engineId, kind, available, active, detail, sizeHint
+        case id, label, engineId, kind, available, installed, downloadable, active, detail, sizeHint
     }
 }
 

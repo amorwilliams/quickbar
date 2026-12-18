@@ -136,4 +136,11 @@ final class EngineSettingsLogicTests: XCTestCase {
         XCTAssertEqual(SettingsLogic.scrollGutterWidth, 14)
         XCTAssertEqual(SettingsLogic.formLabelWidth, 80)
     }
+
+    func testExpandCollapseAnimationConstants() {
+        XCTAssertGreaterThanOrEqual(SettingsLogic.expandCollapseDuration, 0.18)
+        XCTAssertLessThanOrEqual(SettingsLogic.expandCollapseDuration, 0.22)
+        XCTAssertEqual(SettingsLogic.chevronRotationDegrees(expanded: false), 0)
+        XCTAssertEqual(SettingsLogic.chevronRotationDegrees(expanded: true), 180)
+    }
 }
