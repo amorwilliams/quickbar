@@ -155,22 +155,55 @@ final class SettingsLayoutLogicTests: XCTestCase {
         XCTAssertGreaterThan(withMore.trailingColumnWidth, switchOnly.trailingColumnWidth)
     }
 
-    func testIconTitleCenterOffsetCentersIconOnTitleBand() {
-        let offset = SettingsLayoutLogic.iconTitleCenterOffset()
-        XCTAssertEqual(
-            offset,
-            (SettingsLayoutLogic.titleLineHeight - SettingsLayoutLogic.iconColumnWidth) / 2
+    func testIconVerticalAlignmentCentersInFullContent() {
+        let plain = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: false, hasSubtitle: false, hasTrailing: true
         )
-        let metrics = SettingsLayoutLogic.rowMetrics(
-            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+        let tagged = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: true, hasSubtitle: false, hasTrailing: true
         )
-        XCTAssertEqual(metrics.iconTitleCenterOffset, offset)
+        let full = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true
+        )
+        for content in [plain, tagged, full] {
+            let metrics = SettingsLayoutLogic.rowMetrics(content)
+            XCTAssertEqual(metrics.iconVerticalAlignment, .centerInContent)
+            XCTAssertEqual(
+                SettingsLayoutLogic.iconVerticalAlignment(for: content),
+                .centerInContent
+            )
+            // Center alignment uses HStack.center → no top padding.
+            XCTAssertEqual(metrics.iconContentCenterOffset, 0)
+            XCTAssertEqual(metrics.iconTitleCenterOffset, 0)
+            let stack = SettingsLayoutLogic.textStackHeight(
+                hasTags: content.hasTags,
+                hasSubtitle: content.hasSubtitle
+            )
+            XCTAssertEqual(metrics.iconCenterYInContent, stack / 2, accuracy: 0.01)
+            XCTAssertEqual(
+                SettingsLayoutLogic.iconCenterYInContent(
+                    hasTags: content.hasTags,
+                    hasSubtitle: content.hasSubtitle
+                ),
+                stack / 2,
+                accuracy: 0.01
+            )
+            XCTAssertGreaterThanOrEqual(metrics.minHeight, stack)
+        }
+        // Multi-line stacks are taller; icon center Y moves down with the stack.
+        let plainY = SettingsLayoutLogic.iconCenterYInContent(hasTags: false, hasSubtitle: false)
+        let taggedY = SettingsLayoutLogic.iconCenterYInContent(hasTags: true, hasSubtitle: false)
+        let fullY = SettingsLayoutLogic.iconCenterYInContent(hasTags: true, hasSubtitle: true)
+        XCTAssertEqual(plainY, SettingsLayoutLogic.titleLineHeight / 2, accuracy: 0.01)
+        XCTAssertGreaterThan(taggedY, plainY)
+        XCTAssertGreaterThan(fullY, taggedY)
         let noIcon = SettingsLayoutLogic.rowMetrics(
             .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
         )
         XCTAssertEqual(noIcon.iconColumnWidth, 0)
         XCTAssertEqual(noIcon.iconSpacing, 0)
-        XCTAssertEqual(noIcon.iconTitleCenterOffset, 0)
+        XCTAssertEqual(noIcon.iconContentCenterOffset, 0)
+        XCTAssertEqual(noIcon.iconCenterYInContent, 0)
     }
 
     func testFormLabelGridIsTrailingAligned() {

@@ -59,8 +59,9 @@ struct SettingsGlyphIcon: View {
     }
 }
 
-/// Shared list-row chrome: icon centered on the title band, trailing controls
-/// vertically centered on the full row, text column sharing one leading edge.
+/// Shared list-row chrome: icon vertically centered in the text stack
+/// (title ± tags ± subtitle), trailing controls centered on the full row,
+/// text column sharing one leading edge.
 struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
     var metrics: SettingsLayoutLogic.RowMetrics
     var showDivider: Bool = true
@@ -70,12 +71,14 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                HStack(alignment: .top, spacing: metrics.iconSpacing) {
+            ZStack {
+                HStack(alignment: .center, spacing: metrics.iconSpacing) {
                     if metrics.iconColumnWidth > 0 {
+                        // Stretch to the text-stack height, then center the tile —
+                        // avoids title-band / `.top` pinning on multi-line rows.
                         icon()
                             .frame(width: metrics.iconColumnWidth, height: metrics.iconColumnWidth)
-                            .padding(.top, metrics.iconTitleCenterOffset)
+                            .frame(maxHeight: .infinity, alignment: .center)
                             .layoutPriority(2)
                     }
                     textColumn()
@@ -101,7 +104,7 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
             }
             .padding(.horizontal, metrics.horizontalPadding)
             .padding(.vertical, metrics.verticalPadding)
-            .frame(minHeight: metrics.minHeight, alignment: .topLeading)
+            .frame(minHeight: metrics.minHeight, alignment: .center)
             if showDivider {
                 SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }

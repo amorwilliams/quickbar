@@ -178,8 +178,12 @@ public enum SettingsLayoutLogic {
         public var trailingColumnWidth: CGFloat
         /// Divider starts under the text column (matches title leading when icon present).
         public var dividerLeadingInset: CGFloat
-        /// Vertical offset applied to the icon so its center matches the title band.
-        public var iconTitleCenterOffset: CGFloat
+        /// How the leading icon aligns relative to the text stack.
+        public var iconVerticalAlignment: IconVerticalAlignment
+        /// Top padding when the icon/text HStack is top-aligned (0 for center alignment).
+        public var iconContentCenterOffset: CGFloat
+        /// Icon center Y within the text stack when vertically centered in content.
+        public var iconCenterYInContent: CGFloat
         public var isSingleLine: Bool
 
         public init(
@@ -192,7 +196,9 @@ public enum SettingsLayoutLogic {
             minHeight: CGFloat,
             trailingColumnWidth: CGFloat,
             dividerLeadingInset: CGFloat,
-            iconTitleCenterOffset: CGFloat,
+            iconVerticalAlignment: IconVerticalAlignment,
+            iconContentCenterOffset: CGFloat,
+            iconCenterYInContent: CGFloat,
             isSingleLine: Bool
         ) {
             self.horizontalPadding = horizontalPadding
@@ -204,9 +210,20 @@ public enum SettingsLayoutLogic {
             self.minHeight = minHeight
             self.trailingColumnWidth = trailingColumnWidth
             self.dividerLeadingInset = dividerLeadingInset
-            self.iconTitleCenterOffset = iconTitleCenterOffset
+            self.iconVerticalAlignment = iconVerticalAlignment
+            self.iconContentCenterOffset = iconContentCenterOffset
+            self.iconCenterYInContent = iconCenterYInContent
             self.isSingleLine = isSingleLine
         }
+
+        /// Compatibility alias — always 0 under `centerInContent` (HStack.center).
+        public var iconTitleCenterOffset: CGFloat { iconContentCenterOffset }
+    }
+
+    /// Vertical placement of the leading icon relative to the text column.
+    public enum IconVerticalAlignment: String, Equatable, Sendable {
+        /// Icon center matches the full text stack (title ± tags ± subtitle).
+        case centerInContent
     }
 
     /// Content pane width inside the window (excludes fixed sidebar + divider).
@@ -345,9 +362,39 @@ public enum SettingsLayoutLogic {
         return height
     }
 
-    /// Offset that centers a fixed icon column on the title band (not the full multi-line stack).
+    /// Icons always center in the full text stack (single-line or title+tags+subtitle).
+    public static func iconVerticalAlignment(for content: RowContent) -> IconVerticalAlignment {
+        _ = content
+        return .centerInContent
+    }
+
+    /// Center Y of the icon within the text stack when using `centerInContent`.
+    public static func iconCenterYInContent(
+        hasTags: Bool,
+        hasSubtitle: Bool,
+        iconHeight: CGFloat = iconColumnWidth
+    ) -> CGFloat {
+        _ = iconHeight
+        return textStackHeight(hasTags: hasTags, hasSubtitle: hasSubtitle) / 2
+    }
+
+    /// Top padding only needed for a top-aligned HStack. Center alignment uses 0.
+    public static func iconContentCenterOffset(
+        content: RowContent,
+        iconHeight: CGFloat = iconColumnWidth
+    ) -> CGFloat {
+        switch iconVerticalAlignment(for: content) {
+        case .centerInContent:
+            return 0
+        }
+    }
+
+    /// Legacy name kept for call sites; prefer `iconContentCenterOffset`.
     public static func iconTitleCenterOffset(iconHeight: CGFloat = iconColumnWidth) -> CGFloat {
-        (titleLineHeight - iconHeight) / 2
+        // Previously centered on the title band; that pinned icons to the top of
+        // multi-line rows. Center-in-content uses HStack.center → offset 0.
+        _ = iconHeight
+        return 0
     }
 
     /// Leading inset for controls indented under a form label column.
@@ -405,6 +452,11 @@ public enum SettingsLayoutLogic {
             usableWidth: usableWidth
         )
         let textLeading = textLeadingInset(hasIcon: content.hasIcon)
+        let iconAlign = iconVerticalAlignment(for: content)
+        let iconOffset = content.hasIcon ? iconContentCenterOffset(content: content) : 0
+        let iconCenterY = content.hasIcon
+            ? iconCenterYInContent(hasTags: content.hasTags, hasSubtitle: content.hasSubtitle)
+            : 0
         return RowMetrics(
             horizontalPadding: rowHorizontalPadding,
             iconColumnWidth: content.hasIcon ? iconColumnWidth : 0,
@@ -415,7 +467,9 @@ public enum SettingsLayoutLogic {
             minHeight: minHeight,
             trailingColumnWidth: trailing,
             dividerLeadingInset: dividerLeadingInset(hasIcon: content.hasIcon),
-            iconTitleCenterOffset: content.hasIcon ? iconTitleCenterOffset() : 0,
+            iconVerticalAlignment: iconAlign,
+            iconContentCenterOffset: iconOffset,
+            iconCenterYInContent: iconCenterY,
             isSingleLine: !hasMultiLine
         )
     }
