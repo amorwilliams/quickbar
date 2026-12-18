@@ -52,6 +52,23 @@ public struct IPCClientConfiguration: Sendable {
             "automation_run": 360,
             "chat_complete": 180,
             "capability_invoke": 120,
+            // Agent probe / model discovery can take longer than the 5s default.
+            "get_agents": 30,
+            "agents_status": 30,
+            "list_agents": 30,
+            "refresh_agents": 45,
+            "probe_agent": 30,
+            "agent_probe": 30,
+            "test_agent_connection": 30,
+            "list_agent_models": 30,
+            "agent_models": 30,
+            "get_default_llm_model": 30,
+            "list_llm_models": 30,
+            "update_agent_provider_config": 30,
+            "set_agent_enabled": 20,
+            "set_default_agent": 20,
+            "set_default_effort": 20,
+            "set_module_agent": 20,
         ]
     ) {
         self.socketPath = socketPath

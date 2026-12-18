@@ -444,6 +444,71 @@ public enum SettingsLogic {
         agents.filter(\.placeholder)
     }
 
+    /// Prefer live agent placeholders; fall back to catalog descriptors so the
+    /// Settings page never shows an empty「可添加」section after a failed probe.
+    public static func addableAgents(
+        from agents: [AgentProviderView],
+        catalog: [AgentCatalogEntryView]
+    ) -> [AgentProviderView] {
+        let live = addableAgents(from: agents)
+        if !live.isEmpty { return live }
+        let installedIds = Set(agents.filter { !$0.placeholder }.map(\.id))
+        return catalog
+            .filter { $0.placeholder && !installedIds.contains($0.id) }
+            .map { entry in
+                AgentProviderView(
+                    id: entry.id,
+                    name: entry.name,
+                    installed: false,
+                    available: false,
+                    enabled: false,
+                    detail: entry.installHint ?? "可添加智能体",
+                    placeholder: true,
+                    detectStatus: "placeholder",
+                    docsUrl: entry.docsUrl,
+                    icon: entry.icon
+                )
+            }
+    }
+
+    /// Built-in catalog used when daemon status is unavailable.
+    public static let builtinAddableCatalog: [AgentCatalogEntryView] = [
+        AgentCatalogEntryView(
+            id: "claude",
+            name: "Claude Code",
+            icon: "brain.head.profile",
+            executable: "claude",
+            docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+            installHint: "安装 Claude Code CLI 后可启用"
+        ),
+        AgentCatalogEntryView(
+            id: "codex",
+            name: "Codex",
+            icon: "terminal",
+            executable: "codex",
+            docsUrl: "https://github.com/openai/codex",
+            installHint: "安装 Codex CLI 后可启用"
+        ),
+        AgentCatalogEntryView(
+            id: "gemini",
+            name: "Gemini CLI",
+            icon: "sparkles",
+            executable: "gemini",
+            docsUrl: "https://github.com/google-gemini/gemini-cli",
+            installHint: "安装 Gemini CLI 后可启用"
+        ),
+        AgentCatalogEntryView(
+            id: "custom",
+            name: "自定义智能体…",
+            icon: "plus.app",
+            executable: "",
+            installHint: "添加自定义 CLI 命令"
+        ),
+    ]
+
+    public static let trailingPickerWidth: CGFloat = 280
+    public static let trailingPickerNarrowWidth: CGFloat = 160
+
     public static func envMapToText(_ env: [String: String]) -> String {
         env.keys.sorted().map { key in
             let value = env[key] ?? ""

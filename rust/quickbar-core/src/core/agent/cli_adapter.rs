@@ -7,10 +7,10 @@
 
 use super::config::{effort_options_for_model, provider_config_from_prefs, ProviderConfig};
 use super::descriptor::{AgentCatalog, AgentDescriptor, DetectStatus};
+use super::process::{run_command_with_timeout, DETECT_TIMEOUT};
 use super::provider::{AgentProvider, ProviderProbe, ProviderTestResult};
 use super::types::{AgentModel, AgentProviderMeta};
-use crate::core::deps::probe_named;
-use crate::core::platform::enriched_path;
+use crate::core::platform::{enriched_path, resolve_binary};
 use crate::core::prefs::Prefs;
 use std::fs;
 use std::path::PathBuf;
@@ -51,6 +51,16 @@ impl CliAgentAdapter {
 
     /// Probe binary presence using descriptor detect_args (or `--version`).
     pub fn probe_with_config(&self, cfg: &ProviderConfig) -> ProviderProbe {
+        self.probe_with_config_opts(cfg, true)
+    }
+
+    /// Fast presence-only probe (no `--version` spawn). Used for catalog rows on
+    /// Settings snapshots so a hanging CLI cannot block IPC.
+    pub fn probe_presence(&self, cfg: &ProviderConfig) -> ProviderProbe {
+        self.probe_with_config_opts(cfg, false)
+    }
+
+    fn probe_with_config_opts(&self, cfg: &ProviderConfig, run_version: bool) -> ProviderProbe {
         let desc = self.descriptor();
         let command = self.resolve_command(cfg);
         if command.trim().is_empty() {
@@ -64,24 +74,32 @@ impl CliAgentAdapter {
                 diagnostics: "command empty".into(),
             };
         }
-        // Absolute / relative path: check file exists.
+        // Resolve binary without running it; version uses a bounded detect.
         let path_candidate = PathBuf::from(&command);
-        let probe = if path_candidate.is_file()
+        let resolved_path = if path_candidate.is_file()
             || (command.contains('/') && path_candidate.exists())
         {
-            let version = run_detect(&command, &desc.detect_args);
+            Some(command.clone())
+        } else {
+            resolve_binary(&command).map(|p| p.to_string_lossy().into_owned())
+        };
+        let probe = if let Some(path) = resolved_path {
+            let version = if run_version {
+                run_detect(&path, &desc.detect_args)
+            } else {
+                None
+            };
             crate::core::deps::BinaryProbe {
                 found: true,
-                path: Some(command.clone()),
+                path: Some(path),
                 version,
             }
         } else {
-            let args: Vec<&str> = if desc.detect_args.is_empty() {
-                vec!["--version"]
-            } else {
-                desc.detect_args.iter().map(String::as_str).collect()
-            };
-            probe_named(&command, &args)
+            crate::core::deps::BinaryProbe {
+                found: false,
+                path: None,
+                version: None,
+            }
         };
 
         // Fixture override for CI: QUICKBAR_AGENT_PROBE_<ID>=installed|missing
@@ -242,21 +260,16 @@ fn run_detect(bin: &str, detect_args: &[String]) -> Option<String> {
 
 fn run_detect_output(bin: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(args)
-        .env("PATH", enriched_path())
-        .stdin(std::process::Stdio::null());
-    let output = cmd
-        .output()
-        .map_err(|e| format!("执行失败: {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
+    cmd.args(args).env("PATH", enriched_path());
+    let (code, stdout, stderr) = run_command_with_timeout(cmd, DETECT_TIMEOUT)?;
+    if code != 0 {
         return Err(format!(
             "exit {}: {}",
-            output.status.code().unwrap_or(-1),
-            err.trim().chars().take(160).collect::<String>()
+            code,
+            stderr.trim().chars().take(160).collect::<String>()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(stdout)
 }
 
 /// Placeholder CLI provider: detect + catalog only (no complete yet).

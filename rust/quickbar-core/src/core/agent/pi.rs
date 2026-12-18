@@ -6,6 +6,7 @@
 use super::cli_adapter::CliAgentAdapter;
 use super::config::{effort_options_for_model, provider_config_from_prefs, ProviderConfig};
 use super::descriptor::{AgentCatalog, AgentDescriptor, DetectStatus};
+use super::process::{run_command_with_timeout, LIST_MODELS_TIMEOUT};
 use super::provider::{AgentProvider, ProviderProbe, ProviderTestResult};
 use super::types::{
     pi_storage_label, title_case_provider, AgentModel, AgentProviderMeta, ModelLocality,
@@ -99,21 +100,20 @@ impl PiAgentProvider {
         let bin = probe
             .path
             .ok_or_else(|| "未找到 pi（请安装 pi 或检查 PATH / nvm）".to_string())?;
-        let output = Command::new(&bin)
-            .arg("--list-models")
+        let mut cmd = Command::new(&bin);
+        cmd.arg("--list-models")
             .env("PATH", enriched_path())
-            .env("PI_OFFLINE", "1")
-            .output()
+            .env("PI_OFFLINE", "1");
+        let (code, stdout, stderr) = run_command_with_timeout(cmd, LIST_MODELS_TIMEOUT)
             .map_err(|e| format!("pi --list-models 失败: {e}"))?;
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
+        if code != 0 {
             return Err(format!(
                 "pi --list-models exit {}: {}",
-                output.status.code().unwrap_or(-1),
-                err.trim()
+                code,
+                stderr.trim()
             ));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(stdout)
     }
 
     fn write_system_snapshot(system: &str) -> Result<PathBuf, String> {

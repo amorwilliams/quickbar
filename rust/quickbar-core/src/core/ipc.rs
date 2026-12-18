@@ -423,9 +423,8 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("");
             ser(daemon.set_default_llm_model(model)?)
         }
-        "get_agents" | "agents_status" | "list_agents" | "refresh_agents" => {
-            ser(daemon.refresh_agents())
-        }
+        "get_agents" | "agents_status" | "list_agents" => ser(daemon.get_agents_status()),
+        "refresh_agents" => ser(daemon.refresh_agents()),
         "get_agent_catalog" | "agent_catalog" => ser(daemon.get_agent_catalog()),
         "set_default_agent" | "default_agent_set" => {
             let agent = params

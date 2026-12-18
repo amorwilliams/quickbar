@@ -342,7 +342,7 @@ pub struct LlmModelOption {
 }
 
 /// Settings / chat picker options from agent providers (grouped via detail/label).
-pub fn list_llm_model_options() -> Vec<LlmModelOption> {
+fn llm_options_from_models(models: &[crate::core::agent::AgentModel]) -> Vec<LlmModelOption> {
     let mut out = Vec::new();
     out.push(LlmModelOption {
         id: String::new(),
@@ -351,7 +351,7 @@ pub fn list_llm_model_options() -> Vec<LlmModelOption> {
         available: true,
         detail: Some("未指定时使用已启用智能体的第一个可用模型（当前为 Pi）".into()),
     });
-    for m in default_registry().list_all_models() {
+    for m in models {
         if out.iter().any(|o| o.id == m.id) {
             continue;
         }
@@ -366,6 +366,15 @@ pub fn list_llm_model_options() -> Vec<LlmModelOption> {
         });
     }
     out
+}
+
+pub fn list_llm_model_options() -> Vec<LlmModelOption> {
+    llm_options_from_models(&default_registry().list_all_models())
+}
+
+/// Settings / `get_default_llm_model` path: never block on `pi --list-models`.
+pub fn list_llm_model_options_cached() -> Vec<LlmModelOption> {
+    llm_options_from_models(&default_registry().list_all_models_cached())
 }
 
 /// Candidate agent backends for soft-fail over.

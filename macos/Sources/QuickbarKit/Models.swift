@@ -897,6 +897,38 @@ public struct AgentProviderView: Decodable, Equatable, Identifiable {
     public let badges: [String]
     public let configFields: [AgentConfigFieldView]
 
+    public init(
+        id: String,
+        name: String,
+        installed: Bool = false,
+        available: Bool = false,
+        enabled: Bool = false,
+        commandPath: String? = nil,
+        version: String? = nil,
+        detail: String? = nil,
+        placeholder: Bool = false,
+        detectStatus: String? = nil,
+        docsUrl: String? = nil,
+        icon: String? = nil,
+        badges: [String] = [],
+        configFields: [AgentConfigFieldView] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.installed = installed
+        self.available = available
+        self.enabled = enabled
+        self.commandPath = commandPath
+        self.version = version
+        self.detail = detail
+        self.placeholder = placeholder
+        self.detectStatus = detectStatus
+        self.docsUrl = docsUrl
+        self.icon = icon
+        self.badges = badges
+        self.configFields = configFields
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -1007,6 +1039,8 @@ public struct AgentsStatusView: Decodable, Equatable {
     public let modules: AgentModulesView?
     public let providersConfig: [String: AgentProviderConfigView]
     public let catalog: [AgentCatalogEntryView]
+    public let modelsError: String?
+    public let modelsRefreshing: Bool
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1018,10 +1052,13 @@ public struct AgentsStatusView: Decodable, Equatable {
         modules = try c.decodeIfPresent(AgentModulesView.self, forKey: .modules)
         providersConfig = try c.decodeIfPresent([String: AgentProviderConfigView].self, forKey: .providersConfig) ?? [:]
         catalog = try c.decodeIfPresent([AgentCatalogEntryView].self, forKey: .catalog) ?? []
+        modelsError = try c.decodeIfPresent(String.self, forKey: .modelsError)
+        modelsRefreshing = try c.decodeIfPresent(Bool.self, forKey: .modelsRefreshing) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case agents, defaultAgent, defaultEffort, detectedCount, extensionPoint, modules, providersConfig, catalog
+        case modelsError, modelsRefreshing
     }
 }
 
@@ -1033,6 +1070,24 @@ public struct AgentCatalogEntryView: Decodable, Equatable, Identifiable {
     public let docsUrl: String?
     public let placeholder: Bool
     public let installHint: String?
+
+    public init(
+        id: String,
+        name: String,
+        icon: String? = nil,
+        executable: String? = nil,
+        docsUrl: String? = nil,
+        placeholder: Bool = true,
+        installHint: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.executable = executable
+        self.docsUrl = docsUrl
+        self.placeholder = placeholder
+        self.installHint = installHint
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
