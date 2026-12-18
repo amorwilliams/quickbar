@@ -69,4 +69,91 @@ final class ChatExperienceTests: XCTestCase {
             "plain text"
         )
     }
+
+    func testBubbleSideUserTrailingAssistantLeading() {
+        XCTAssertEqual(ChatBubbleLayout.side(forRole: "user"), .trailing)
+        XCTAssertEqual(ChatBubbleLayout.side(forRole: "assistant"), .leading)
+        XCTAssertEqual(ChatBubbleLayout.side(forRole: "system"), .leading)
+        XCTAssertTrue(ChatBubbleLayout.isErrorContent("⚠️ 出错了"))
+        XCTAssertFalse(ChatBubbleLayout.isErrorContent("正常回复"))
+    }
+
+    func testThinkingPlaceholderWhileStreaming() {
+        let placeholder = ChatMessageView(role: "assistant", content: "", createdAt: 1)
+        XCTAssertEqual(
+            ChatBubbleLayout.displayContent(for: placeholder, streaming: true, isLast: true),
+            ChatBubbleLayout.thinkingPlaceholder
+        )
+        XCTAssertEqual(
+            ChatBubbleLayout.displayContent(for: placeholder, streaming: false, isLast: true),
+            ""
+        )
+        let filled = ChatMessageView(role: "assistant", content: "你好", createdAt: 2)
+        XCTAssertEqual(
+            ChatBubbleLayout.displayContent(for: filled, streaming: true, isLast: true),
+            "你好"
+        )
+        let user = ChatMessageView(role: "user", content: "", createdAt: 3)
+        XCTAssertEqual(
+            ChatBubbleLayout.displayContent(for: user, streaming: true, isLast: true),
+            ""
+        )
+    }
+
+    func testOptimisticSendSequenceUiBeforeNetwork() {
+        XCTAssertEqual(
+            ChatOptimisticSend.uiFirstSequence,
+            [.clearInput, .appendUserBubble, .appendThinkingPlaceholder, .notifyUI]
+        )
+        XCTAssertEqual(
+            ChatOptimisticSend.networkSequence,
+            [.ensureSession, .chatAppendUser, .streamModel]
+        )
+        XCTAssertTrue(ChatOptimisticSend.clearsInputBeforeModel)
+        for step in ChatOptimisticSend.uiFirstSequence {
+            XCTAssertTrue(ChatOptimisticSend.blocksFirstPaint(step))
+        }
+        for step in ChatOptimisticSend.networkSequence {
+            XCTAssertFalse(ChatOptimisticSend.blocksFirstPaint(step))
+        }
+        // Full sequence: UI feedback steps precede model I/O.
+        let full = ChatOptimisticSend.fullSequence
+        let notifyIdx = full.firstIndex(of: .notifyUI)!
+        let appendIdx = full.firstIndex(of: .chatAppendUser)!
+        let streamIdx = full.firstIndex(of: .streamModel)!
+        XCTAssertLessThan(notifyIdx, appendIdx)
+        XCTAssertLessThan(appendIdx, streamIdx)
+        XCTAssertLessThan(full.firstIndex(of: .clearInput)!, notifyIdx)
+        XCTAssertLessThan(full.firstIndex(of: .appendUserBubble)!, notifyIdx)
+    }
+
+    func testOptimisticMessagesAndSessionFailureRetention() {
+        var messages: [ChatMessageView] = [
+            ChatMessageView(role: "assistant", content: "先前", createdAt: 1),
+        ]
+        ChatOptimisticSend.applyOptimisticMessages(to: &messages, text: "你好", now: 42)
+        XCTAssertEqual(messages.count, 3)
+        XCTAssertEqual(messages[1].role, "user")
+        XCTAssertEqual(messages[1].content, "你好")
+        XCTAssertEqual(messages[2].role, "assistant")
+        XCTAssertEqual(messages[2].content, "")
+
+        ChatOptimisticSend.retainUserDropEmptyAssistant(messages: &messages)
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages.last?.role, "user")
+        XCTAssertEqual(messages.last?.content, "你好")
+
+        // Non-empty assistant (error/partial) must not be dropped.
+        messages.append(ChatMessageView(role: "assistant", content: "⚠️ 失败", createdAt: 43))
+        ChatOptimisticSend.retainUserDropEmptyAssistant(messages: &messages)
+        XCTAssertEqual(messages.last?.content, "⚠️ 失败")
+    }
+
+    func testAppendOrderUserBeforeAssistantPlaceholder() {
+        var messages: [ChatMessageView] = []
+        ChatOptimisticSend.applyOptimisticMessages(to: &messages, text: "a", now: 1)
+        ChatOptimisticSend.applyOptimisticMessages(to: &messages, text: "b", now: 2)
+        XCTAssertEqual(messages.map(\.role), ["user", "assistant", "user", "assistant"])
+        XCTAssertEqual(messages.map(\.content), ["a", "", "b", ""])
+    }
 }

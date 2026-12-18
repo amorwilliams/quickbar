@@ -197,10 +197,15 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 return
             }
 
+            // Instant feedback: clear Spotlight input before any await (intent / model / daemon).
+            if ChatOptimisticSend.clearsInputBeforeModel {
+                viewModel.clearSpotlightQuery()
+                searchField.stringValue = ""
+                render()
+            }
+
             // No tool selection: intent → chat / automation draft / create…
             await viewModel.handleSpotlightNaturalLanguage(text)
-            viewModel.clearSpotlightQuery()
-            searchField.stringValue = ""
             render()
             searchField.focus()
         }

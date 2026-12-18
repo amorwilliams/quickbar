@@ -95,3 +95,103 @@ public enum ChatMessageActions {
         return content
     }
 }
+
+/// Left/right bubble alignment for the chat transcript (V0.8-M1).
+public enum ChatBubbleSide: String, Equatable, Sendable {
+    /// Assistant / system — left-aligned.
+    case leading
+    /// User — right-aligned.
+    case trailing
+}
+
+public enum ChatBubbleLayout {
+    public static let thinkingPlaceholder = "正在思考…"
+    /// Max bubble width as a fraction of the transcript width.
+    public static let maxWidthFraction: CGFloat = 0.78
+
+    public static func side(forRole role: String) -> ChatBubbleSide {
+        role == "user" ? .trailing : .leading
+    }
+
+    public static func isErrorContent(_ content: String) -> Bool {
+        content.hasPrefix("⚠️")
+    }
+
+    /// Visible text for a row; empty streaming assistant → thinking placeholder.
+    public static func displayContent(
+        for message: ChatMessageView,
+        streaming: Bool,
+        isLast: Bool
+    ) -> String {
+        if message.role == "assistant",
+           message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           streaming,
+           isLast
+        {
+            return thinkingPlaceholder
+        }
+        return message.content
+    }
+}
+
+/// Optimistic send ordering: clear input + show bubbles before model / daemon I/O.
+public enum ChatOptimisticSend {
+    public enum Step: String, Equatable, CaseIterable, Sendable {
+        case clearInput
+        case appendUserBubble
+        case appendThinkingPlaceholder
+        case notifyUI
+        case ensureSession
+        case chatAppendUser
+        case streamModel
+    }
+
+    /// Required order for Enter → first paint (tests assert this).
+    public static let uiFirstSequence: [Step] = [
+        .clearInput,
+        .appendUserBubble,
+        .appendThinkingPlaceholder,
+        .notifyUI,
+    ]
+
+    /// Full send pipeline after UI feedback.
+    public static let networkSequence: [Step] = [
+        .ensureSession,
+        .chatAppendUser,
+        .streamModel,
+    ]
+
+    public static let fullSequence: [Step] = uiFirstSequence + networkSequence
+
+    public static var clearsInputBeforeModel: Bool { true }
+
+    /// Append user + empty assistant placeholder; caller must `notify()` next.
+    public static func applyOptimisticMessages(
+        to messages: inout [ChatMessageView],
+        text: String,
+        now: UInt64
+    ) {
+        messages.append(ChatMessageView(role: "user", content: text, createdAt: now))
+        messages.append(ChatMessageView(role: "assistant", content: "", createdAt: now))
+    }
+
+    /// On session-create failure: keep the user bubble, drop empty placeholder.
+    public static func retainUserDropEmptyAssistant(messages: inout [ChatMessageView]) {
+        guard let last = messages.last else { return }
+        if last.role == "assistant",
+           last.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            messages.removeLast()
+        }
+    }
+
+    /// Whether a step must complete before the first UI paint.
+    public static func blocksFirstPaint(_ step: Step) -> Bool {
+        switch step {
+        case .clearInput, .appendUserBubble, .appendThinkingPlaceholder, .notifyUI:
+            return true
+        case .ensureSession, .chatAppendUser, .streamModel:
+            return false
+        }
+    }
+}
