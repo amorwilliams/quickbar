@@ -1397,6 +1397,30 @@ public struct EnginesStatusView: Decodable, Equatable {
     public let error: String?
     public let extensionPoint: String?
 
+    public init(
+        engines: [EngineProviderView] = [],
+        detectedCount: Int = 0,
+        catalog: [EngineCatalogEntryView] = [],
+        providersConfig: [String: EngineProviderConfigView] = [:],
+        models: [String: [EngineModelView]] = [:],
+        embeddingModel: String = "",
+        semanticRerank: Bool = true,
+        refreshing: Bool = false,
+        error: String? = nil,
+        extensionPoint: String? = nil
+    ) {
+        self.engines = engines
+        self.detectedCount = detectedCount
+        self.catalog = catalog
+        self.providersConfig = providersConfig
+        self.models = models
+        self.embeddingModel = embeddingModel
+        self.semanticRerank = semanticRerank
+        self.refreshing = refreshing
+        self.error = error
+        self.extensionPoint = extensionPoint
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         engines = try c.decodeIfPresent([EngineProviderView].self, forKey: .engines) ?? []

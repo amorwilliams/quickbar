@@ -100,9 +100,15 @@ final class SettingsViewModel: ObservableObject {
     @Published var engines: EnginesStatusView?
     @Published var expandedEngineId: String?
     @Published var engineForm = EngineProviderFormState()
+    /// True only for explicit「刷新」/ actions that should show「检测中」.
     @Published var engineActionBusy = false
+    /// Background cache refresh — never flashes loading or clears cards.
+    @Published var engineSilentRefreshing = false
     @Published var engineActionMessage = ""
     @Published var engineModels: [String: [EngineModelView]] = [:]
+    /// Last explicit or boot probe failed / timed out (cleared on success).
+    @Published var enginesLastProbeFailed = false
+    private var enginesTabAppearTask: Task<Void, Never>?
 
     var installedEngines: [EngineProviderView] {
         SettingsLogic.installedEngines(from: engines?.engines ?? [])
@@ -119,6 +125,25 @@ final class SettingsViewModel: ObservableObject {
 
     var detectedEnginesCount: Int {
         engines?.detectedCount ?? installedEngines.filter(\.installed).count
+    }
+
+    var hasCachedEngines: Bool { engines != nil }
+
+    var engineProbePresentation: EngineProbePresentation {
+        EngineSettingsLogic.probePresentation(
+            hasCachedEngines: hasCachedEngines,
+            installedCount: installedEngines.count,
+            isExplicitRefresh: engineActionBusy,
+            lastProbeFailed: enginesLastProbeFailed
+        )
+    }
+
+    var showEngineDetecting: Bool {
+        EngineSettingsLogic.shouldShowDetecting(
+            hasCachedEngines: hasCachedEngines,
+            isExplicitRefresh: engineActionBusy,
+            lastProbeFailed: enginesLastProbeFailed
+        )
     }
 
     var agentPiSubtitle: String {
@@ -295,13 +320,17 @@ final class SettingsViewModel: ObservableObject {
         do {
             let e = try await enginesTask
             applyEngines(e)
+            enginesLastProbeFailed = false
             if let err = e.error, !err.isEmpty {
                 engineActionMessage = err
             }
+            // Daemon still probing in background — pull again without flashing「检测中」.
             if e.refreshing {
                 Task { await self.pullEnginesAfterDiscovery() }
             }
         } catch {
+            // Keep any prior cache painted; only mark failure for empty first paint.
+            enginesLastProbeFailed = true
             engineActionMessage = error.localizedDescription
             setStatus("模型引擎检测失败：\(error.localizedDescription)", error: true)
         }
@@ -1037,18 +1066,73 @@ final class SettingsViewModel: ObservableObject {
     // MARK: - Engines
 
     func applyEngines(_ view: EnginesStatusView) {
-        engines = view
-        engineModels = view.models
+        if EngineSettingsLogic.shouldReplaceStatus(previous: engines, next: view) {
+            engines = view
+        }
+        let merged = EngineSettingsLogic.mergeEngineModels(existing: engineModels, incoming: view.models)
+        if merged != engineModels {
+            engineModels = merged
+        }
         if let expanded = expandedEngineId {
             let eng = view.engines.first(where: { $0.id == expanded })
-            engineForm = SettingsLogic.engineConfigDraft(engineId: expanded, from: view, engine: eng)
+            let draft = SettingsLogic.engineConfigDraft(engineId: expanded, from: view, engine: eng)
+            if draft != engineForm {
+                engineForm = draft
+            }
         }
     }
 
     private func pullEnginesAfterDiscovery() async {
         try? await Task.sleep(nanoseconds: 800_000_000)
-        if let refreshed = try? await client.getEnginesStatus() {
-            applyEngines(refreshed)
+        await silentRefreshEngines()
+    }
+
+    /// Called when the 模型引擎 tab becomes visible: paint cache, refresh in background.
+    func onEnginesTabAppear() {
+        enginesTabAppearTask?.cancel()
+        enginesTabAppearTask = Task { await ensureEnginesOnAppear() }
+    }
+
+    private func ensureEnginesOnAppear() async {
+        let hasCache = hasCachedEngines
+        let busy = engineActionBusy || engineSilentRefreshing
+        if EngineSettingsLogic.shouldSilentRefreshOnEnter(
+            hasCachedEngines: hasCache,
+            isExplicitRefresh: engineActionBusy,
+            isAlreadyRefreshing: busy
+        ) {
+            await silentRefreshEngines()
+            return
+        }
+        if EngineSettingsLogic.shouldVisibleProbeOnEnter(
+            hasCachedEngines: hasCache,
+            isAlreadyRefreshing: busy
+        ) {
+            await refreshEnginesList(explicit: true)
+        }
+    }
+
+    /// Cache-first get_engines: never sets engineActionBusy / never clears cards.
+    func silentRefreshEngines() async {
+        guard !engineSilentRefreshing else { return }
+        engineSilentRefreshing = true
+        defer { engineSilentRefreshing = false }
+        do {
+            let view = try await client.getEnginesStatus()
+            applyEngines(view)
+            enginesLastProbeFailed = false
+            if let err = view.error, !err.isEmpty {
+                engineActionMessage = err
+            }
+            if view.refreshing {
+                Task { await self.pullEnginesAfterDiscovery() }
+            }
+        } catch {
+            // Keep showing last cache; mark failure only when nothing to show.
+            if !hasCachedEngines {
+                enginesLastProbeFailed = true
+                engineActionMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1063,20 +1147,26 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
-    func refreshEnginesList() async {
-        engineActionBusy = true
-        engineActionMessage = ""
-        defer { engineActionBusy = false }
+    func refreshEnginesList(explicit: Bool = true) async {
+        if explicit {
+            engineActionBusy = true
+            engineActionMessage = ""
+        }
+        defer {
+            if explicit { engineActionBusy = false }
+        }
         do {
             let view = try await client.refreshEngines()
             applyEngines(view)
+            enginesLastProbeFailed = false
             if let err = view.error, !err.isEmpty {
                 engineActionMessage = err
                 setStatus("检测完成（部分失败，可重试）：\(err)", error: true)
-            } else {
+            } else if explicit {
                 setStatus("已刷新模型引擎检测（已检测 \(view.detectedCount)）")
             }
         } catch {
+            enginesLastProbeFailed = true
             engineActionMessage = error.localizedDescription
             setStatus(error.localizedDescription, error: true)
         }
@@ -1085,7 +1175,9 @@ final class SettingsViewModel: ObservableObject {
     func refreshEngineModels(_ id: String) async {
         do {
             let models = try await client.listEngineModels(engine: id)
-            engineModels[id] = models
+            if engineModels[id] != models {
+                engineModels[id] = models
+            }
         } catch {
             engineActionMessage = error.localizedDescription
         }
