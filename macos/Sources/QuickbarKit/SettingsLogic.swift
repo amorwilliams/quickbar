@@ -135,6 +135,50 @@ public enum SettingsLogic {
         case start, progress, done, error, unknown
     }
 
+    /// Structured UI state for embedding model download (progress bar, not a log dump).
+    public struct PullProgressSnapshot: Equatable, Sendable {
+        public var status: String
+        public var percent: Double?
+        public var total: UInt64?
+        public var completed: UInt64?
+        public var determinate: Bool
+
+        public init(
+            status: String = "",
+            percent: Double? = nil,
+            total: UInt64? = nil,
+            completed: UInt64? = nil
+        ) {
+            self.status = status
+            self.total = total
+            self.completed = completed
+            if let p = percent {
+                self.percent = min(100, max(0, p))
+                self.determinate = true
+            } else if let t = total, t > 0, let c = completed {
+                self.percent = min(100, max(0, Double(c) * 100.0 / Double(t)))
+                self.determinate = true
+            } else {
+                self.percent = nil
+                self.determinate = false
+            }
+        }
+
+        public var fraction: Double? {
+            guard determinate, let p = percent else { return nil }
+            return p / 100.0
+        }
+
+        public var statusLabel: String {
+            if status.isEmpty { return "下载中…" }
+            if let p = percent, determinate {
+                let pct = Int(p.rounded())
+                return "\(status) · \(pct)%"
+            }
+            return status
+        }
+    }
+
     /// Keep pull UI logs bounded so SwiftUI TextSelection does not freeze.
     public static let pullLogMaxLines = 80
     public static let pullLogMaxBytes = 24_000
@@ -142,9 +186,15 @@ public enum SettingsLogic {
     /// ~20Hz main-thread flush for progress events.
     public static let pullLogFlushIntervalNs: UInt64 = 50_000_000
 
-    public static func parsePullProgress(_ payload: AnyCodable?) -> (phase: PullPhase, model: String, line: String, ok: Bool?) {
+    public static func parsePullProgress(_ payload: AnyCodable?) -> (
+        phase: PullPhase,
+        model: String,
+        line: String,
+        ok: Bool?,
+        progress: PullProgressSnapshot
+    ) {
         guard let dict = payload?.value as? [String: Any] else {
-            return (.unknown, "", "", nil)
+            return (.unknown, "", "", nil, PullProgressSnapshot())
         }
         let phaseRaw = (dict["phase"] as? String) ?? ""
         let phase = PullPhase(rawValue: phaseRaw) ?? .unknown
@@ -154,7 +204,139 @@ public enum SettingsLogic {
             ?? ""
         let line = truncatePullLine(lineRaw)
         let ok = dict["ok"] as? Bool
-        return (phase, model, line, ok)
+
+        let fromLine = parseOllamaPullLine(line)
+        let status = (dict["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let percent = doubleValue(dict["percent"]) ?? doubleValue(dict["percentage"]) ?? fromLine.percent
+        let total = uint64Value(dict["total"]) ?? fromLine.total
+        let completed = uint64Value(dict["completed"]) ?? fromLine.completed
+        let resolvedStatus: String = {
+            if let status, !status.isEmpty { return status }
+            if !fromLine.status.isEmpty { return fromLine.status }
+            switch phase {
+            case .start: return "准备下载"
+            case .done: return "完成"
+            case .error: return "失败"
+            default: return line.isEmpty ? "下载中…" : String(line.prefix(48))
+            }
+        }()
+        let progress = PullProgressSnapshot(
+            status: resolvedStatus,
+            percent: percent,
+            total: total,
+            completed: completed
+        )
+        return (phase, model, line, ok, progress)
+    }
+
+    /// Parse a raw ollama pull CLI/JSON line into structured progress.
+    public static func parseOllamaPullLine(_ line: String) -> PullProgressSnapshot {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bare = trimmed.hasPrefix("[err] ")
+            ? String(trimmed.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmed
+        guard !bare.isEmpty else { return PullProgressSnapshot() }
+
+        if let data = bare.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let status = (obj["status"] as? String) ?? "downloading"
+            let total = uint64Value(obj["total"])
+            let completed = uint64Value(obj["completed"])
+            let percent = doubleValue(obj["percent"]) ?? doubleValue(obj["percentage"])
+            return PullProgressSnapshot(status: status, percent: percent, total: total, completed: completed)
+        }
+
+        let percent = firstPercent(in: bare)
+        let pair = firstBytePair(in: bare)
+        let status = statusLabel(from: bare)
+        return PullProgressSnapshot(
+            status: status,
+            percent: percent,
+            total: pair?.total,
+            completed: pair?.completed
+        )
+    }
+
+    private static func doubleValue(_ any: Any?) -> Double? {
+        if let d = any as? Double { return d }
+        if let n = any as? NSNumber { return n.doubleValue }
+        if let i = any as? Int { return Double(i) }
+        if let s = any as? String { return Double(s) }
+        return nil
+    }
+
+    private static func uint64Value(_ any: Any?) -> UInt64? {
+        if let u = any as? UInt64 { return u }
+        if let i = any as? Int, i >= 0 { return UInt64(i) }
+        if let n = any as? NSNumber { return n.uint64Value }
+        if let s = any as? String, let v = UInt64(s) { return v }
+        return nil
+    }
+
+    private static func firstPercent(in line: String) -> Double? {
+        var num = ""
+        var sawDot = false
+        for ch in line {
+            if ch.isNumber {
+                num.append(ch)
+            } else if ch == ".", !sawDot, !num.isEmpty {
+                num.append(ch)
+                sawDot = true
+            } else if ch == "%", !num.isEmpty {
+                return Double(num).map { min(100, max(0, $0)) }
+            } else {
+                num = ""
+                sawDot = false
+            }
+        }
+        return nil
+    }
+
+    private static func firstBytePair(in line: String) -> (completed: UInt64, total: UInt64)? {
+        // Match `450 MB/999 MB` style tokens.
+        let pattern = #"(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)\s*/\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)"#
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(line.startIndex..<line.endIndex, in: line)
+        guard let match = re.firstMatch(in: line, options: [], range: range),
+              match.numberOfRanges == 5,
+              let r1 = Range(match.range(at: 1), in: line),
+              let r2 = Range(match.range(at: 2), in: line),
+              let r3 = Range(match.range(at: 3), in: line),
+              let r4 = Range(match.range(at: 4), in: line),
+              let n1 = Double(line[r1]),
+              let n2 = Double(line[r3])
+        else { return nil }
+        let c = toBytes(n1, unit: String(line[r2]))
+        let t = toBytes(n2, unit: String(line[r4]))
+        return (c, t)
+    }
+
+    private static func toBytes(_ n: Double, unit: String) -> UInt64 {
+        let mul: Double
+        switch unit.uppercased() {
+        case "GB": mul = 1_000_000_000
+        case "MB": mul = 1_000_000
+        case "KB": mul = 1_000
+        default: mul = 1
+        }
+        return UInt64((n * mul).rounded())
+    }
+
+    private static func statusLabel(from line: String) -> String {
+        let beforePct = line.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first
+            .map(String.init) ?? line
+        var cleaned = beforePct
+        while let last = cleaned.last, last.isNumber || last == "." || last.isWhitespace {
+            cleaned.removeLast()
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasSuffix(":") {
+            cleaned.removeLast()
+        }
+        cleaned = String(cleaned.prefix(48)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "下载中…" : cleaned
     }
 
     public static func truncatePullLine(_ line: String, maxChars: Int = pullLogMaxLineChars) -> String {

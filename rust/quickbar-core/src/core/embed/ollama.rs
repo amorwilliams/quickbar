@@ -461,6 +461,204 @@ pub fn pull_argv(bin: &Path, model: &str) -> Result<Vec<String>, String> {
 /// Max chars kept for a single progress chunk (ollama status lines can be huge).
 pub const PULL_CHUNK_MAX_CHARS: usize = 512;
 
+/// Structured fields parsed from an ollama pull progress line / JSON blob.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullProgressInfo {
+    pub status: String,
+    pub percent: Option<f64>,
+    pub total: Option<u64>,
+    pub completed: Option<u64>,
+}
+
+/// Parse CLI text or JSON progress into structured fields for the UI.
+pub fn parse_pull_progress_line(line: &str) -> PullProgressInfo {
+    let trimmed = line.trim();
+    let bare = trimmed.strip_prefix("[err] ").unwrap_or(trimmed).trim();
+    if bare.is_empty() {
+        return PullProgressInfo {
+            status: String::new(),
+            percent: None,
+            total: None,
+            completed: None,
+        };
+    }
+    if let Some(info) = parse_pull_progress_json(bare) {
+        return info;
+    }
+    let mut percent = extract_percent(bare);
+    let (completed, total) = extract_byte_pair(bare);
+    if percent.is_none() {
+        if let (Some(c), Some(t)) = (completed, total) {
+            if t > 0 {
+                percent = Some((c as f64) * 100.0 / (t as f64));
+            }
+        }
+    }
+    let status = extract_status_label(bare);
+    PullProgressInfo {
+        status,
+        percent,
+        total,
+        completed,
+    }
+}
+
+fn parse_pull_progress_json(raw: &str) -> Option<PullProgressInfo> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if !v.is_object() {
+        return None;
+    }
+    let status = v
+        .get("status")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let total = v.get("total").and_then(|x| x.as_u64());
+    let completed = v.get("completed").and_then(|x| x.as_u64());
+    let mut percent = v
+        .get("percent")
+        .and_then(|x| x.as_f64())
+        .or_else(|| v.get("percentage").and_then(|x| x.as_f64()));
+    if percent.is_none() {
+        if let (Some(c), Some(t)) = (completed, total) {
+            if t > 0 {
+                percent = Some((c as f64) * 100.0 / (t as f64));
+            }
+        }
+    }
+    Some(PullProgressInfo {
+        status: if status.is_empty() {
+            "downloading".into()
+        } else {
+            status
+        },
+        percent,
+        total,
+        completed,
+    })
+}
+
+fn extract_percent(line: &str) -> Option<f64> {
+    // Prefer the first `NN%` / `NN.N%` token (ollama progress bars).
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'%' {
+                let num = &line[start..i];
+                if let Ok(v) = num.parse::<f64>() {
+                    return Some(v.clamp(0.0, 100.0));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_byte_pair(line: &str) -> (Option<u64>, Option<u64>) {
+    // Match patterns like `450 MB/999 MB` or `4.1 GB/4.1 GB`.
+    let lower = line.to_ascii_lowercase();
+    let re_units = ["gb", "mb", "kb", "b"];
+    // Simple scan: number + unit + '/' + number + unit
+    let chars: Vec<char> = lower.chars().collect();
+    let mut idx = 0;
+    while idx < chars.len() {
+        if let Some((n1, unit1, next)) = read_size_token(&chars, idx) {
+            let mut j = next;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '/' {
+                j += 1;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if let Some((n2, unit2, _)) = read_size_token(&chars, j) {
+                    if re_units.contains(&unit1) && re_units.contains(&unit2) {
+                        return (Some(to_bytes(n1, unit1)), Some(to_bytes(n2, unit2)));
+                    }
+                }
+            }
+            idx = next;
+            continue;
+        }
+        idx += 1;
+    }
+    (None, None)
+}
+
+fn read_size_token(chars: &[char], start: usize) -> Option<(f64, &'static str, usize)> {
+    let mut i = start;
+    if i >= chars.len() || !(chars[i].is_ascii_digit()) {
+        return None;
+    }
+    let num_start = i;
+    while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+        i += 1;
+    }
+    let num: f64 = chars[num_start..i].iter().collect::<String>().parse().ok()?;
+    while i < chars.len() && chars[i].is_whitespace() {
+        i += 1;
+    }
+    let unit_start = i;
+    while i < chars.len() && chars[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    if unit_start == i {
+        return None;
+    }
+    let unit_raw: String = chars[unit_start..i].iter().collect();
+    let unit = match unit_raw.as_str() {
+        "g" | "gb" | "gib" => "gb",
+        "m" | "mb" | "mib" => "mb",
+        "k" | "kb" | "kib" => "kb",
+        "b" | "byte" | "bytes" => "b",
+        _ => return None,
+    };
+    Some((num, unit, i))
+}
+
+fn to_bytes(n: f64, unit: &str) -> u64 {
+    let mul = match unit {
+        "gb" => 1_000_000_000.0,
+        "mb" => 1_000_000.0,
+        "kb" => 1_000.0,
+        _ => 1.0,
+    };
+    (n * mul).round().max(0.0) as u64
+}
+
+fn extract_status_label(line: &str) -> String {
+    let cleaned = line
+        .trim()
+        .trim_start_matches("[err] ")
+        .chars()
+        .take(80)
+        .collect::<String>();
+    // Prefer leading words before `%` / bar glyphs.
+    let cut = cleaned
+        .find('%')
+        .map(|i| cleaned[..i].trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace()))
+        .unwrap_or(cleaned.as_str());
+    let cut = cut
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .chars()
+        .take(48)
+        .collect::<String>();
+    if cut.is_empty() {
+        "downloading".into()
+    } else {
+        cut
+    }
+}
+
 /// Split buffered ollama pull output on `\n` and `\r` (progress rewrites).
 /// Leaves any incomplete trailing fragment in `buffer`.
 pub fn take_pull_chunks(buffer: &mut String) -> Vec<String> {
@@ -789,5 +987,35 @@ mod tests {
         let rows: Vec<_> = rx.try_iter().collect();
         assert_eq!(rows, vec!["a", "b", "c", "final"]);
         assert!(log.contains("a\nb\nc\nfinal\n"));
+    }
+
+    #[test]
+    fn parse_pull_progress_from_cli_percent() {
+        let info = parse_pull_progress_line(
+            "pulling 8a90fd7d... 45% ▕█████▏ 450 MB/999 MB 50 MB/s 11s",
+        );
+        assert!(info.status.contains("pulling"));
+        assert_eq!(info.percent, Some(45.0));
+        assert_eq!(info.completed, Some(450_000_000));
+        assert_eq!(info.total, Some(999_000_000));
+    }
+
+    #[test]
+    fn parse_pull_progress_from_json() {
+        let info = parse_pull_progress_line(
+            r#"{"status":"downloading","digest":"sha256:abc","total":1000,"completed":250}"#,
+        );
+        assert_eq!(info.status, "downloading");
+        assert_eq!(info.total, Some(1000));
+        assert_eq!(info.completed, Some(250));
+        assert!((info.percent.unwrap() - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn parse_pull_progress_phase_only() {
+        let info = parse_pull_progress_line("pulling manifest");
+        assert_eq!(info.status, "pulling manifest");
+        assert!(info.percent.is_none());
+        assert!(info.total.is_none());
     }
 }

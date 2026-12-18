@@ -107,14 +107,23 @@ impl PullProgressThrottle {
 
     pub fn flush(&mut self) {
         if let Some(line) = self.pending.take() {
-            self.events.broadcast(
-                "ollama-pull-progress",
-                json!({
-                    "phase": "progress",
-                    "model": self.model,
-                    "line": line,
-                }),
-            );
+            let parsed = crate::core::embed::ollama::parse_pull_progress_line(&line);
+            let mut payload = json!({
+                "phase": "progress",
+                "model": self.model,
+                "line": line,
+                "status": parsed.status,
+            });
+            if let Some(p) = parsed.percent {
+                payload["percent"] = json!(p);
+            }
+            if let Some(t) = parsed.total {
+                payload["total"] = json!(t);
+            }
+            if let Some(c) = parsed.completed {
+                payload["completed"] = json!(c);
+            }
+            self.events.broadcast("ollama-pull-progress", payload);
             self.last_flush = Instant::now();
             self.emitted += 1;
         }

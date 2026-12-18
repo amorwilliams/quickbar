@@ -293,6 +293,26 @@ struct SettingsTextField: View {
     }
 }
 
+struct SettingsPullProgressRow: View {
+    let progress: SettingsLogic.PullProgressSnapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(progress.statusLabel)
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .lineLimit(1)
+            if let fraction = progress.fraction {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+        }
+    }
+}
+
 struct SettingsMonoBlock: View {
     let text: String
     var maxHeight: CGFloat = 140

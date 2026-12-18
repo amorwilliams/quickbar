@@ -75,6 +75,8 @@ final class Phase4LogicTests: XCTestCase {
         XCTAssertEqual(parsed.phase, .progress)
         XCTAssertEqual(parsed.model, "bge-m3")
         XCTAssertEqual(parsed.line, "pulling manifest")
+        XCTAssertEqual(parsed.progress.status, "pulling manifest")
+        XCTAssertFalse(parsed.progress.determinate)
     }
 
     func testPullProgressParseReadsErrorField() {
@@ -86,6 +88,42 @@ final class Phase4LogicTests: XCTestCase {
         let parsed = SettingsLogic.parsePullProgress(payload)
         XCTAssertEqual(parsed.phase, .error)
         XCTAssertEqual(parsed.line, "ollama pull 失败")
+    }
+
+    func testPullProgressParseStructuredFields() {
+        let payload = AnyCodable([
+            "phase": "progress",
+            "model": "bge-m3",
+            "line": "pulling 8a90fd7d... 45%",
+            "status": "pulling 8a90fd7d",
+            "percent": 45.0,
+            "total": 999_000_000,
+            "completed": 450_000_000,
+        ] as [String: Any])
+        let parsed = SettingsLogic.parsePullProgress(payload)
+        XCTAssertTrue(parsed.progress.determinate)
+        XCTAssertEqual(parsed.progress.percent, 45.0)
+        XCTAssertEqual(parsed.progress.total, 999_000_000)
+        XCTAssertEqual(parsed.progress.completed, 450_000_000)
+        XCTAssertTrue(parsed.progress.statusLabel.contains("45%"))
+    }
+
+    func testParseOllamaPullLinePercentAndJSON() {
+        let cli = SettingsLogic.parseOllamaPullLine(
+            "pulling 8a90fd7d... 45% ▕█████▏ 450 MB/999 MB 50 MB/s 11s"
+        )
+        XCTAssertEqual(cli.percent, 45.0)
+        XCTAssertEqual(cli.completed, 450_000_000)
+        XCTAssertEqual(cli.total, 999_000_000)
+        XCTAssertTrue(cli.status.contains("pulling"))
+
+        let json = SettingsLogic.parseOllamaPullLine(
+            #"{"status":"downloading","total":1000,"completed":250}"#
+        )
+        XCTAssertEqual(json.status, "downloading")
+        XCTAssertEqual(json.total, 1000)
+        XCTAssertEqual(json.completed, 250)
+        XCTAssertEqual(json.percent, 25.0)
     }
 
     func testAppendPullLogCapsLinesAndBytes() {
