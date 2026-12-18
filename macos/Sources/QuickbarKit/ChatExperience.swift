@@ -88,11 +88,14 @@ public enum ChatMessageActions {
     }
 
     /// Prefer the last code block when present; otherwise the full message.
+    /// Strips `quickbar-actions` fences so copied text is user-facing prose.
     public static func preferredCopyPayload(for content: String) -> String {
-        if let last = extractCodeBlocks(from: content).last {
+        let stripped = ChatSuggestedActions.parse(content).displayText
+        let blocks = extractCodeBlocks(from: stripped)
+        if let last = blocks.last {
             return last
         }
-        return content
+        return stripped
     }
 }
 

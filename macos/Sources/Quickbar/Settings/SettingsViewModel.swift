@@ -92,6 +92,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var agentForm = AgentProviderFormState()
     @Published var agentActionBusy = false
     @Published var agentActionMessage = ""
+    @Published var agentPermissionDefault: AgentPermissionMode = .ask
+    @Published var agentPermissionOverrides: [String: AgentPermissionMode] = [:]
+    @Published var agentPermissionsBusy = false
+    @Published var agentPermissionsError = ""
 
     @Published var engines: EnginesStatusView?
     @Published var expandedEngineId: String?
@@ -287,6 +291,7 @@ final class SettingsViewModel: ObservableObject {
             agentActionMessage = error.localizedDescription
             setStatus("智能体检测失败：\(error.localizedDescription)", error: true)
         }
+        await refreshAgentPermissions()
         do {
             let e = try await enginesTask
             applyEngines(e)
@@ -843,6 +848,7 @@ final class SettingsViewModel: ObservableObject {
             if let d = try? await client.getDefaultLlmModel() {
                 applyDefaultLlm(d)
             }
+            await refreshAgentPermissions()
             if let err = view.modelsError, !err.isEmpty {
                 agentActionMessage = err
                 setStatus("检测完成（模型发现失败，可重试）：\(err)", error: true)
@@ -853,6 +859,57 @@ final class SettingsViewModel: ObservableObject {
             agentActionMessage = error.localizedDescription
             setStatus(error.localizedDescription, error: true)
         }
+    }
+
+    func applyAgentPermissions(_ view: AgentPermissionsView) {
+        agentPermissionDefault = view.defaultMode
+        agentPermissionOverrides = view.overrides
+        agentPermissionsError = ""
+    }
+
+    func refreshAgentPermissions() async {
+        do {
+            let view = try await client.getAgentPermissions()
+            applyAgentPermissions(view)
+        } catch {
+            // Backend may not have shipped yet — keep defaults, surface softly.
+            agentPermissionsError = error.localizedDescription
+        }
+    }
+
+    func setAgentPermissionDefault(_ mode: AgentPermissionMode) async {
+        agentPermissionsBusy = true
+        defer { agentPermissionsBusy = false }
+        do {
+            let view = try await client.setAgentPermissions(defaultMode: mode)
+            applyAgentPermissions(view)
+            setStatus("已更新默认权限：\(mode.label)")
+        } catch {
+            agentPermissionsError = error.localizedDescription
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setAgentPermissionOverride(providerId: String, mode: AgentPermissionMode) async {
+        agentPermissionsBusy = true
+        defer { agentPermissionsBusy = false }
+        let next = AgentPermissionsLogic.mergeOverrides(
+            existing: agentPermissionOverrides,
+            providerId: providerId,
+            mode: mode
+        )
+        do {
+            let view = try await client.setAgentPermissions(overrides: next)
+            applyAgentPermissions(view)
+            setStatus("已更新 \(providerId) 权限：\(mode.providerOverrideLabel)")
+        } catch {
+            agentPermissionsError = error.localizedDescription
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func permissionOverride(for providerId: String) -> AgentPermissionMode {
+        agentPermissionOverrides[providerId] ?? .own
     }
 
     func setDefaultAgentId(_ agent: String) async {

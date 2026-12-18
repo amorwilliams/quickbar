@@ -264,6 +264,47 @@ public struct SuggestionCandidate: Decodable, Equatable {
     public let reason: String?
     public let confidence: Double?
     public let source: String?
+
+    public init(
+        kind: String,
+        toolId: String? = nil,
+        actionId: String? = nil,
+        modelId: String? = nil,
+        label: String,
+        reason: String? = nil,
+        confidence: Double? = nil,
+        source: String? = nil
+    ) {
+        self.kind = kind
+        self.toolId = toolId
+        self.actionId = actionId
+        self.modelId = modelId
+        self.label = label
+        self.reason = reason
+        self.confidence = confidence
+        self.source = source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        toolId = try c.decodeIfPresent(String.self, forKey: .toolId)
+            ?? c.decodeIfPresent(String.self, forKey: .tool_id)
+        actionId = try c.decodeIfPresent(String.self, forKey: .actionId)
+            ?? c.decodeIfPresent(String.self, forKey: .action_id)
+        modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
+            ?? c.decodeIfPresent(String.self, forKey: .model_id)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, label, reason, confidence, source
+        case toolId, actionId, modelId
+        case tool_id, action_id, model_id
+    }
 }
 
 public struct ActionResult: Decodable, Equatable {

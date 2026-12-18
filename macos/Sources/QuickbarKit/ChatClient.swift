@@ -321,23 +321,64 @@ public final class ChatClient: @unchecked Sendable {
     public func streamRoute(
         _ route: ResolvedRoute,
         messages: [(role: String, content: String)],
+        appendSystemPrompt: String? = nil,
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         cancel()
         if Self.isPlaceholderModel(route.model) {
             throw StreamError("模型 id 无效：请从设置中选择已配置的 Pi 智能体模型")
         }
-        return try await streamPi(route: route, messages: messages, onDelta: onDelta)
+        return try await streamPi(
+            route: route,
+            messages: messages,
+            appendSystemPrompt: appendSystemPrompt,
+            onDelta: onDelta
+        )
+    }
+
+    /// Arguments used for Pi chat (tools disabled). Exposed for tests.
+    public static func piChatArguments(
+        nestedProvider: String,
+        model: String,
+        systemSnapshotPath: String,
+        userPrompt: String
+    ) -> [String] {
+        [
+            "--print", "--mode", "text",
+            "--no-session", "--no-tools", "--no-extensions", "--no-mcp",
+            "--no-skills", "--no-context-files", "--offline",
+            "--thinking", "off",
+            "--model", "\(nestedProvider)/\(model)",
+            "--append-system-prompt", systemSnapshotPath,
+            "--", userPrompt,
+        ]
+    }
+
+    /// Resolve system prompt: explicit chat_context > message system role > fallback.
+    public static func resolveAppendSystemPrompt(
+        explicit: String?,
+        messages: [(role: String, content: String)],
+        fallback: String = ChatContextView.fallbackSystemPrompt
+    ) -> String {
+        if let explicit {
+            let t = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { return t }
+        }
+        if let system = messages.first(where: { $0.role == "system" })?.content {
+            let t = system.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { return t }
+        }
+        return fallback
     }
 
     private func streamPi(
         route: ResolvedRoute,
         messages: [(role: String, content: String)],
+        appendSystemPrompt: String? = nil,
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         let bin = whichPi() ?? "pi"
-        let system = messages.first(where: { $0.role == "system" })?.content
-            ?? "You are a helpful assistant."
+        let system = Self.resolveAppendSystemPrompt(explicit: appendSystemPrompt, messages: messages)
         var transcript = ""
         for m in messages.suffix(8) where m.role != "system" {
             transcript += "\(m.role): \(m.content)\n"
@@ -351,15 +392,12 @@ public final class ChatClient: @unchecked Sendable {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
-        proc.arguments = [
-            "--print", "--mode", "text",
-            "--no-session", "--no-tools", "--no-extensions", "--no-mcp",
-            "--no-skills", "--no-context-files", "--offline",
-            "--thinking", "off",
-            "--model", "\(route.nestedProvider)/\(route.model)",
-            "--append-system-prompt", snapshot.path,
-            "--", user,
-        ]
+        proc.arguments = Self.piChatArguments(
+            nestedProvider: route.nestedProvider,
+            model: route.model,
+            systemSnapshotPath: snapshot.path,
+            userPrompt: user
+        )
         var env = ProcessInfo.processInfo.environment
         env["PI_OFFLINE"] = "1"
         proc.environment = env

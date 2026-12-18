@@ -49,6 +49,7 @@ final class ChatTabView: NSView {
     var onRecoveryAction: ((ChatRecoveryAction) -> Void)?
     var onEscape: (() -> Void)?
     var onCopyLastReply: (() -> Void)?
+    var onSuggestedAction: ((ChatSuggestedActions.Action) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -377,15 +378,22 @@ final class ChatTabView: NSView {
         let menu = makeTranscriptMenu()
         for (index, msg) in messages.enumerated() {
             let side = ChatBubbleLayout.side(forRole: msg.role)
-            let display = ChatBubbleLayout.displayContent(
+            let isLast = index == messages.count - 1
+            let display = ChatSuggestedActions.displayText(
                 for: msg,
                 streaming: streaming,
-                isLast: index == messages.count - 1
+                isLast: isLast
             )
+            let actions: [ChatSuggestedActions.Action]
+            if msg.role == "assistant", !(streaming && isLast) {
+                actions = ChatSuggestedActions.actions(for: msg)
+            } else {
+                actions = []
+            }
             let isThinking = msg.role == "assistant"
                 && msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && streaming
-                && index == messages.count - 1
+                && isLast
             let isError = ChatBubbleLayout.isErrorContent(msg.content)
             if index < messageRows.count {
                 messageRows[index].configure(
@@ -393,7 +401,8 @@ final class ChatTabView: NSView {
                     side: side,
                     isError: isError,
                     isThinking: isThinking,
-                    menu: menu
+                    menu: menu,
+                    actions: actions
                 )
             } else {
                 let row = ChatMessageRowView()
@@ -402,12 +411,16 @@ final class ChatTabView: NSView {
                     side: side,
                     isError: isError,
                     isThinking: isThinking,
-                    menu: menu
+                    menu: menu,
+                    actions: actions
                 )
                 messageRows.append(row)
                 transcriptRoot.addSubview(row)
             }
             messageRows[index].messageIndex = index
+            messageRows[index].onAction = { [weak self] action in
+                self?.onSuggestedAction?(action)
+            }
         }
         layoutTranscriptStack()
         if ChatScrollPolicy.shouldAutoFollow(userScrolledAway: userScrolledAway) {
@@ -623,14 +636,18 @@ private final class ChatTranscriptRootView: NSView {
 @MainActor
 private final class ChatMessageRowView: NSView {
     let textView = NSTextView()
+    private let actionsStack = NSStackView()
     private var side: ChatBubbleSide = .leading
     private var cachedText = ""
+    private var actions: [ChatSuggestedActions.Action] = []
     var messageIndex: Int = 0
+    var onAction: ((ChatSuggestedActions.Action) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         addSubview(textView)
+        addSubview(actionsStack)
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -651,6 +668,12 @@ private final class ChatMessageRowView: NSView {
             height: CGFloat.greatestFiniteMagnitude
         )
         textView.minSize = .zero
+
+        actionsStack.orientation = .horizontal
+        actionsStack.alignment = .centerY
+        actionsStack.spacing = 6
+        actionsStack.distribution = .gravityAreas
+        actionsStack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }
 
     required init?(coder: NSCoder) {
@@ -662,10 +685,12 @@ private final class ChatMessageRowView: NSView {
         side: ChatBubbleSide,
         isError: Bool,
         isThinking: Bool,
-        menu: NSMenu
+        menu: NSMenu,
+        actions: [ChatSuggestedActions.Action] = []
     ) {
         self.side = side
         cachedText = text
+        self.actions = actions
         textView.menu = menu
         let color: NSColor
         if isThinking {
@@ -683,7 +708,33 @@ private final class ChatMessageRowView: NSView {
             color = SpotlightTokens.text
         }
         applyAttributedText(text, color: color, side: side)
+        rebuildActionChips()
         needsLayout = true
+    }
+
+    private func rebuildActionChips() {
+        for view in actionsStack.arrangedSubviews {
+            actionsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        actionsStack.isHidden = actions.isEmpty || side == .trailing
+        guard !actionsStack.isHidden else { return }
+        for (idx, action) in actions.enumerated() {
+            let btn = NSButton(title: action.label, target: self, action: #selector(actionTapped(_:)))
+            btn.tag = idx
+            btn.bezelStyle = .rounded
+            btn.isBordered = true
+            btn.font = .systemFont(ofSize: 11, weight: .medium)
+            btn.contentTintColor = SpotlightTokens.accent
+            btn.setButtonType(.momentaryPushIn)
+            actionsStack.addArrangedSubview(btn)
+        }
+    }
+
+    @objc private func actionTapped(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx >= 0, idx < actions.count else { return }
+        onAction?(actions[idx])
     }
 
     private func applyAttributedText(_ text: String, color: NSColor, side: ChatBubbleSide) {
@@ -718,7 +769,11 @@ private final class ChatMessageRowView: NSView {
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container).height
         let inset = textView.textContainerInset.height * 2
-        return ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
+        var height = ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
+        if !actionsStack.isHidden, !actions.isEmpty {
+            height += 28
+        }
+        return height
     }
 
     override func layout() {
@@ -730,9 +785,17 @@ private final class ChatMessageRowView: NSView {
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
         let inset = textView.textContainerInset.height * 2
-        let rowH = ChatBubbleLayout.rowHeight(forTextHeight: used.height + inset)
+        let textH = ChatBubbleLayout.rowHeight(forTextHeight: used.height + inset)
         // Full-width text column; alignment comes from paragraph style (right for user).
-        textView.frame = NSRect(x: insetX, y: 0, width: textWidth, height: rowH)
+        // AppKit y grows upward: text at top of row, chips below.
+        let chipsH: CGFloat = (!actionsStack.isHidden && !actions.isEmpty) ? 26 : 0
+        let rowH = textH + (chipsH > 0 ? chipsH + 2 : 0)
+        textView.frame = NSRect(x: insetX, y: chipsH > 0 ? chipsH + 2 : 0, width: textWidth, height: textH)
+        if chipsH > 0 {
+            actionsStack.frame = NSRect(x: insetX, y: 0, width: textWidth, height: chipsH)
+        } else {
+            actionsStack.frame = .zero
+        }
         if abs(frame.size.height - rowH) > 0.5 {
             frame.size.height = rowH
         }

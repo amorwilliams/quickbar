@@ -155,6 +155,14 @@ final class Phase3LogicTests: XCTestCase {
                 selectedIndex: 0
             )
         )
+        XCTAssertTrue(
+            SpotlightHeight.submitRoutesToChat(
+                tabIsTools: true,
+                toolsMode: "results",
+                searchHitCount: 3,
+                selectedIndex: -1
+            )
+        )
         XCTAssertFalse(
             SpotlightHeight.submitRoutesToChat(
                 tabIsTools: true,

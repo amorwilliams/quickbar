@@ -6,6 +6,7 @@ public struct ActionMatch: Equatable, Identifiable, Sendable {
         case model
         case aiCreate = "ai_create"
         case aiSuggest = "ai_suggest"
+        case automationCreate = "automation_create"
         case history
     }
 
@@ -15,6 +16,7 @@ public struct ActionMatch: Equatable, Identifiable, Sendable {
         case localSemantic = "local_semantic"
         case aiSuggest = "ai_suggest"
         case aiCreate = "ai_create"
+        case automationCreate = "automation_create"
         case history
         case model
     }
@@ -299,6 +301,20 @@ public enum ActionSearch {
     ) -> [ActionMatch] {
         candidates.compactMap { c in
             let kindLower = c.kind.lowercased()
+            let actionLower = (c.actionId ?? "").lowercased()
+            if kindLower == "automation_create" || actionLower == "automation_create" {
+                return ActionMatch(
+                    toolId: "",
+                    toolName: "AI",
+                    actionId: "automation_create",
+                    label: c.label,
+                    key: "automation_create:\(c.label)",
+                    kind: .automationCreate,
+                    score: c.confidence ?? 0.55,
+                    source: .automationCreate,
+                    reason: c.reason
+                )
+            }
             if kindLower == "create" || kindLower == "ai_create" {
                 return ActionMatch(
                     toolId: "",
@@ -312,7 +328,9 @@ public enum ActionSearch {
                     reason: c.reason
                 )
             }
-            guard let toolId = c.toolId, let actionId = c.actionId else { return nil }
+            guard let toolId = c.toolId, !toolId.isEmpty, let actionId = c.actionId, !actionId.isEmpty else {
+                return nil
+            }
             let tool = tools.first(where: { $0.id == toolId })
             let action = tool?.actions.first(where: { $0.id == actionId })
             return ActionMatch(

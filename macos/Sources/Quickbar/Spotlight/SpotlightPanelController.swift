@@ -11,6 +11,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private let divider = NSView()
     private let bodyView = NSView()
     private let results = ResultsTableView()
+    private let selectionHintLabel = NSTextField(labelWithString: SpotlightHeight.toolsSelectionHint)
     private let chatTab = ChatTabView()
     private let automationTab = AutomationTabView()
     private let createTab = CreateTabView()
@@ -331,6 +332,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         divider.translatesAutoresizingMaskIntoConstraints = true
         bodyView.translatesAutoresizingMaskIntoConstraints = true
         results.translatesAutoresizingMaskIntoConstraints = true
+        selectionHintLabel.translatesAutoresizingMaskIntoConstraints = true
         chatTab.translatesAutoresizingMaskIntoConstraints = true
         automationTab.translatesAutoresizingMaskIntoConstraints = true
         createTab.translatesAutoresizingMaskIntoConstraints = true
@@ -341,6 +343,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         divider.autoresizingMask = []
         bodyView.autoresizingMask = []
         results.autoresizingMask = []
+        selectionHintLabel.autoresizingMask = []
         chatTab.autoresizingMask = []
         automationTab.autoresizingMask = []
         createTab.autoresizingMask = []
@@ -349,6 +352,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         bodyView.layer?.backgroundColor = NSColor.clear.cgColor
         divider.wantsLayer = true
         divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
+        selectionHintLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        selectionHintLabel.textColor = SpotlightTokens.muted
+        selectionHintLabel.alignment = .center
+        selectionHintLabel.isHidden = true
         toast.translatesAutoresizingMaskIntoConstraints = false
         loadingIndicator.style = .spinning
         loadingIndicator.controlSize = .small
@@ -361,6 +368,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         root.addSubview(bodyView)
         bodyView.addSubview(tabBar)
         bodyView.addSubview(results)
+        bodyView.addSubview(selectionHintLabel)
         bodyView.addSubview(chatTab)
         bodyView.addSubview(automationTab)
         bodyView.addSubview(createTab)
@@ -404,6 +412,29 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.viewModel.selectTab(.create)
             self?.viewModel.expandAllTools()
             self?.focusActiveTab()
+        }
+
+        chatTab.onSuggestedAction = { [weak self] action in
+            guard let self else { return }
+            Task { @MainActor in
+                switch action.kind {
+                case .runTool:
+                    guard let toolId = action.toolId, let actionId = action.actionId else { return }
+                    await self.viewModel.runSuggestedTool(
+                        toolId: toolId,
+                        actionId: actionId,
+                        label: action.label,
+                        confirmHandler: self.confirm
+                    )
+                case .createAutomation:
+                    let prompt = action.prompt ?? action.label
+                    await self.viewModel.openAutomationDraft(from: prompt)
+                    if self.panel.isVisible {
+                        self.render()
+                        self.focusActiveTab()
+                    }
+                }
+            }
         }
 
         createTab.onPromptChange = { [weak self] text in
@@ -667,7 +698,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 }
             }
             results.setRows(display, selectedSelectableIndex: viewModel.selectedIndex)
+            selectionHintLabel.stringValue = SpotlightHeight.toolsSelectionHint
+            selectionHintLabel.isHidden = !viewModel.shouldShowToolsSelectionHint()
+            selectionHintLabel.textColor = SpotlightTokens.muted
         case .chat:
+            selectionHintLabel.isHidden = true
             chatTab.render(
                 title: viewModel.chatTitle,
                 model: viewModel.chatModel,
@@ -684,6 +719,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 currentSessionId: viewModel.chatSessionId
             )
         case .automation:
+            selectionHintLabel.isHidden = true
             automationTab.render(
                 items: viewModel.automations,
                 selected: viewModel.automationSelectedIndex,
@@ -698,6 +734,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 chatHint: viewModel.automationChatHint
             )
         case .create:
+            selectionHintLabel.isHidden = true
             createTab.render(
                 prompt: viewModel.creatorPrompt,
                 providers: viewModel.creatorProviders,
@@ -709,6 +746,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 detailsExpanded: viewModel.creatorDetailsExpanded
             )
         case .history:
+            selectionHintLabel.isHidden = true
             historyTab.render(
                 query: viewModel.historyQuery,
                 items: viewModel.historyDisplayRows(),
@@ -755,7 +793,26 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         bodyView.frame = layout.body
         // Tabs and content are already in body-local coordinates.
         tabBar.frame = layout.tabs
-        results.frame = layout.content
+        let showHint = !selectionHintLabel.isHidden
+        let hintH = showHint ? SpotlightHeight.toolsSelectionHintHeight : 0
+        var content = layout.content
+        if showHint, content.height > hintH + 8 {
+            selectionHintLabel.frame = NSRect(
+                x: content.minX + 8,
+                y: content.minY + 2,
+                width: max(0, content.width - 16),
+                height: hintH
+            )
+            content = NSRect(
+                x: content.minX,
+                y: content.minY + hintH + 2,
+                width: content.width,
+                height: content.height - hintH - 2
+            )
+        } else {
+            selectionHintLabel.frame = .zero
+        }
+        results.frame = content
         chatTab.frame = layout.content
         automationTab.frame = layout.content
         createTab.frame = layout.content

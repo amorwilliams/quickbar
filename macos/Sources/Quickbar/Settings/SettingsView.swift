@@ -1513,6 +1513,22 @@ struct SettingsRootView: View {
                 }
             }
 
+            formField("权限") {
+                Picker("", selection: Binding(
+                    get: { model.permissionOverride(for: agent.id) },
+                    set: { mode in
+                        Task { await model.setAgentPermissionOverride(providerId: agent.id, mode: mode) }
+                    }
+                )) {
+                    ForEach(AgentPermissionMode.providerOverrideOptions, id: \.self) { mode in
+                        Text(mode.providerOverrideLabel).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(model.agentPermissionsBusy)
+            }
+
             HStack(spacing: 8) {
                 Button("保存") {
                     Task { await model.saveExpandedAgentForm() }
@@ -1698,6 +1714,36 @@ struct SettingsRootView: View {
 
     private var agentsTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(
+                title: "权限",
+                footnote: model.agentPermissionDefault == .own
+                    ? AgentPermissionsLogic.ownModeEmphasis
+                    : AgentPermissionsLogic.sectionFootnote
+            ) {
+                SettingsRow(icon: "lock.shield", style: .indigo, title: "全局默认", showDivider: false) {
+                    Picker("", selection: Binding(
+                        get: { model.agentPermissionDefault },
+                        set: { mode in
+                            Task { await model.setAgentPermissionDefault(mode) }
+                        }
+                    )) {
+                        ForEach(AgentPermissionMode.globalOptions, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: SettingsLogic.trailingPickerNarrowWidth + 40, alignment: .trailing)
+                    .disabled(model.agentPermissionsBusy)
+                }
+                if !model.agentPermissionsError.isEmpty {
+                    Text(model.agentPermissionsError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                }
+            }
+
             SettingsSection(
                 title: "已安装 \(model.detectedAgentsCount) 已检测",
                 footnote: model.agentActionMessage.isEmpty ? "默认模型与模块覆盖请在「通用」中配置；此处只管理智能体 Provider。" : model.agentActionMessage
