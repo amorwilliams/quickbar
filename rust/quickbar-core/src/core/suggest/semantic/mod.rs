@@ -331,6 +331,7 @@ mod tests {
                     model: None,
                     args: vec![],
                     confirm: false,
+            readonly: false,
                     timeout: None,
                     description: None,
                     keywords: vec![(*label).into()],

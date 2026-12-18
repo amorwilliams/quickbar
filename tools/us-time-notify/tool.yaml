@@ -1,0 +1,22 @@
+id: us-time-notify
+name: 美国时间通知
+type: script
+runtime: bash
+entry: run.sh
+group: 实用工具
+icon: clock
+timeout: 10
+description: 查询美国主要城市当前时间（只读查询 + 可选系统通知）
+actions:
+  - id: notify
+    label: 显示美国时间
+    description: 查询并弹出系统通知（写入/通知副作用）
+    readonly: false
+  - id: notify-ny
+    label: 纽约时间
+    description: 只读查询纽约（美东）当前时间
+    readonly: true
+  - id: notify-la
+    label: 洛杉矶时间
+    description: 只读查询洛杉矶（美西）当前时间
+    readonly: true

@@ -1487,6 +1487,7 @@ mod tests {
                 model: None,
                 args: vec![],
                 confirm: false,
+                readonly: true,
                 timeout: None,
                 description: None,
                 keywords: vec![],

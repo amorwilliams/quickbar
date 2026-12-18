@@ -3,7 +3,7 @@
 use super::model::{
     now_ms, Automation, AutomationRun, CapabilityCallRecord, ResultsTo, RunStatus,
 };
-use super::schedule::{refresh_trigger, should_catch_up};
+use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
     latest_run, list_automations, load_automation, mark_run_status, new_run_id, save_automation,
     save_run,
@@ -88,9 +88,13 @@ struct AgentCall {
 
 /// Invoke a single capability with optional automation permission scope.
 ///
-/// When `unattended` is true (AI / automation), agent permission modes apply.
-/// Manual user runs should pass `unattended=false` so existing confirm /
-/// acked_dangerous paths are unchanged.
+/// When `allowed` is `Some(...)` and the capability matches that list, the
+/// caller (typically a user-created automation) has already authorized the
+/// call — the AI permission gate does not demand a second confirmation.
+/// Capabilities outside the list are denied with a recorded reason.
+///
+/// When `allowed` is `None` and `unattended` is true, agent permission modes
+/// apply. Manual user runs should pass `unattended=false`.
 pub fn invoke_capability(
     daemon: &Daemon,
     capability_id: &str,
@@ -122,20 +126,26 @@ pub fn invoke_capability_with_provider(
     let started = now_ms();
     let tools = daemon.registry.read().tools.clone();
 
+    let scoped_allow_list = allowed.is_some();
     if let Some(allowed) = allowed {
         if !is_capability_allowed(capability_id, allowed) {
             return InvokeResult {
                 ok: false,
                 capability_id: capability_id.into(),
                 outcome: Some("denied".into()),
-                result: None,
+                result: Some(json!({
+                    "message": format!(
+                        "capability `{capability_id}` not in allowedCapabilities"
+                    ),
+                    "reason": "not_in_allowed_capabilities",
+                })),
                 error: Some(format!(
                     "capability `{capability_id}` not in allowedCapabilities"
                 )),
                 needs_confirmation: None,
                 duration_ms: now_ms().saturating_sub(started),
                 permission_mode: None,
-                permission_decision: None,
+                permission_decision: Some("denied".into()),
             };
         }
     }
@@ -164,29 +174,35 @@ pub fn invoke_capability_with_provider(
             .filter(|s| !s.is_empty())
             .unwrap_or("pi");
         let mode = crate::core::agent::resolve_effective_for_provider(&prefs, pid);
-        let decision =
-            crate::core::agent::decide_capability_permission(mode, &cap, confirmed);
         permission_mode = Some(mode.as_str().into());
-        permission_decision = Some(decision.as_str().into());
-        if decision == crate::core::agent::PermissionDecision::NeedsConfirmation {
-            return InvokeResult {
-                ok: false,
-                capability_id: capability_id.into(),
-                outcome: Some("needs_confirmation".into()),
-                result: Some(json!({
-                    "message": "此能力需要确认（AI 权限策略）",
-                    "capability": cap.id,
-                    "name": cap.name,
-                    "permissionMode": mode.as_str(),
-                    "readonly": cap.readonly,
-                    "requiresConfirmation": cap.requires_confirmation,
-                })),
-                error: None,
-                needs_confirmation: Some(true),
-                duration_ms: now_ms().saturating_sub(started),
-                permission_mode,
-                permission_decision,
-            };
+        // Explicit allow-list (automation agent.allowedCapabilities) is the
+        // user's approval for this run — do not soft-block with needs_confirmation.
+        if scoped_allow_list {
+            permission_decision = Some("allow".into());
+        } else {
+            let decision =
+                crate::core::agent::decide_capability_permission(mode, &cap, confirmed);
+            permission_decision = Some(decision.as_str().into());
+            if decision == crate::core::agent::PermissionDecision::NeedsConfirmation {
+                return InvokeResult {
+                    ok: false,
+                    capability_id: capability_id.into(),
+                    outcome: Some("needs_confirmation".into()),
+                    result: Some(json!({
+                        "message": "此能力需要确认（AI 权限策略）",
+                        "capability": cap.id,
+                        "name": cap.name,
+                        "permissionMode": mode.as_str(),
+                        "readonly": cap.readonly,
+                        "requiresConfirmation": cap.requires_confirmation,
+                    })),
+                    error: None,
+                    needs_confirmation: Some(true),
+                    duration_ms: now_ms().saturating_sub(started),
+                    permission_mode,
+                    permission_decision,
+                };
+            }
         }
     } else if cap.requires_confirmation && !confirmed {
         // Non-AI path: keep legacy confirm for dangerous capabilities when caller
@@ -438,6 +454,15 @@ pub fn run_automation(
             .insert(run.run_id.clone(), flag.clone());
         flag
     };
+    crate::core::logging::info(
+        "automation.run.start",
+        json!({
+            "automationId": automation.id,
+            "runId": run.run_id,
+            "manual": manual,
+            "status": "running",
+        }),
+    );
     daemon.events().broadcast(
         "automation-run-started",
         json!({ "runId": run.run_id, "automationId": automation.id }),
@@ -538,6 +563,13 @@ pub fn run_automation(
 
     if needs_confirm {
         mark_run_status(&mut run, RunStatus::NeedsConfirmation);
+        let reason = run
+            .capability_calls
+            .iter()
+            .find(|c| c.outcome == "needs_confirmation")
+            .and_then(|c| c.summary.clone().or_else(|| c.error.clone()))
+            .unwrap_or_else(|| "capability needs confirmation".into());
+        run.error = Some(reason.clone());
         let _ = deliver_results(
             &automation,
             &format!("自动化「{}」需要确认后才能继续危险操作", automation.name),
@@ -548,7 +580,13 @@ pub fn run_automation(
         .any(|c| c.outcome == "error" || c.outcome == "denied")
     {
         mark_run_status(&mut run, RunStatus::Failed);
-        run.error = Some("one or more capability calls failed".into());
+        let reason = run
+            .capability_calls
+            .iter()
+            .find(|c| c.outcome == "error" || c.outcome == "denied")
+            .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
+            .unwrap_or_else(|| "one or more capability calls failed".into());
+        run.error = Some(reason);
         let _ = deliver_results(&automation, &format!("自动化失败：{summary}"));
     } else {
         mark_run_status(&mut run, RunStatus::Succeeded);
@@ -565,6 +603,16 @@ pub fn run_automation(
         let _ = save_automation(automation);
     }
 
+    crate::core::logging::info(
+        "automation.run.finish",
+        json!({
+            "automationId": run.automation_id,
+            "runId": run.run_id,
+            "status": run.status,
+            "error": run.error,
+            "manual": manual,
+        }),
+    );
     daemon.events().broadcast(
         "automation-run-finished",
         json!({
@@ -806,13 +854,43 @@ fn parse_plan_json(text: &str) -> Result<AgentPlan, String> {
     serde_json::from_str(json_str).map_err(|e| format!("parse plan: {e}"))
 }
 
-/// Tick scheduler: catch up due automations (single-threaded).
+/// Tick scheduler: fire due automations and catch up missed ones (single-threaded).
 pub fn scheduler_tick(daemon: &Daemon) -> Vec<AutomationRun> {
-    let now = now_ms();
+    scheduler_tick_at(daemon, now_ms())
+}
+
+/// Testable scheduler tick with an injected clock (`now` unix ms).
+pub fn scheduler_tick_at(daemon: &Daemon, now: u64) -> Vec<AutomationRun> {
     let Ok(list) = list_automations() else {
         return vec![];
     };
     let mut out = Vec::new();
+    let mut due_work = Vec::new();
+
+    for a in &list {
+        if !a.enabled {
+            continue;
+        }
+        if a.trigger.trigger_type != super::model::TriggerType::Schedule {
+            continue;
+        }
+        if let Some(due) = schedule_due_at(&a.trigger) {
+            if due <= now {
+                due_work.push((a.id.clone(), due));
+            }
+        }
+    }
+    if !due_work.is_empty() {
+        crate::core::logging::info(
+            "automation.scheduler.tick",
+            json!({
+                "now": now,
+                "dueCount": due_work.len(),
+                "due": due_work,
+            }),
+        );
+    }
+
     for mut a in list {
         if !a.enabled {
             continue;
@@ -820,20 +898,26 @@ pub fn scheduler_tick(daemon: &Daemon) -> Vec<AutomationRun> {
         if a.trigger.trigger_type != super::model::TriggerType::Schedule {
             continue;
         }
-        refresh_trigger(&mut a.trigger, Some(now));
-        let due = match a.trigger.next_run_at {
+
+        // Read due *before* refresh: refresh_trigger clears next_run_at for
+        // past-due once schedules, which previously made them invisible.
+        let due = match schedule_due_at(&a.trigger) {
             Some(t) => t,
             None => {
+                refresh_trigger(&mut a.trigger, Some(now));
                 let _ = save_automation(a);
                 continue;
             }
         };
+
         if due > now {
+            refresh_trigger(&mut a.trigger, Some(now));
             let _ = save_automation(a);
             continue;
         }
-        // Due now or overdue — honor missed-run policy.
-        if due < now
+
+        let overdue = due < now;
+        if overdue
             && !should_catch_up(
                 Some(due),
                 now,
@@ -841,25 +925,62 @@ pub fn scheduler_tick(daemon: &Daemon) -> Vec<AutomationRun> {
                 a.missed_run_grace_minutes,
             )
         {
-            // Skip missed slot and advance.
+            crate::core::logging::info(
+                "automation.scheduler.missed_skip",
+                json!({
+                    "automationId": a.id,
+                    "due": due,
+                    "now": now,
+                    "policy": format!("{:?}", a.missed_run_policy),
+                    "graceMinutes": a.missed_run_grace_minutes,
+                }),
+            );
+            // Skip missed slot and advance (once → disable / mark completed).
             advance_schedule_after_run(&mut a);
             continue;
         }
+
+        let catch_up = overdue;
+        crate::core::logging::info(
+            if catch_up {
+                "automation.scheduler.catch_up"
+            } else {
+                "automation.scheduler.trigger"
+            },
+            json!({
+                "automationId": a.id,
+                "due": due,
+                "now": now,
+                "catchUp": catch_up,
+                "kind": a.trigger.kind,
+            }),
+        );
+
         match run_automation(daemon, &a.id, false, None) {
             Ok(run) => out.push(run),
             Err(e) => {
-                eprintln!("quickbar: automation {} tick failed: {e}", a.id);
+                crate::core::logging::error(
+                    "automation.scheduler.run_failed",
+                    json!({
+                        "automationId": a.id,
+                        "error": e,
+                    }),
+                );
             }
         }
     }
     out
 }
 
-/// Background scheduler loop (15s tick).
+/// Background scheduler loop (~15s tick).
 pub fn spawn_scheduler(daemon: Arc<Daemon>, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("quickbar-automation-sched".into())
         .spawn(move || {
+            crate::core::logging::info(
+                "automation.scheduler.started",
+                json!({ "tickMs": 15_000 }),
+            );
             while !stop.load(Ordering::SeqCst) && !daemon.is_shutdown_requested() {
                 let _ = scheduler_tick(&daemon);
                 for _ in 0..30 {
@@ -876,13 +997,15 @@ pub fn spawn_scheduler(daemon: Arc<Daemon>, stop: Arc<AtomicBool>) -> std::threa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::automation::store::{create_automation, CreateAutomationInput};
+    use crate::core::automation::store::{
+        create_automation, load_automation, CreateAutomationInput,
+    };
     use crate::core::paths::{ToolsPaths, TEST_ENV_LOCK};
     use std::env;
     use std::fs;
 
     #[test]
-    fn permission_gate_denies() {
+    fn permission_gate_denies_outside_allow_list() {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = env::temp_dir().join(format!("qb-exec-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -900,17 +1023,91 @@ mod tests {
             false,
         );
         assert_eq!(denied.outcome.as_deref(), Some("denied"));
+        assert!(
+            denied
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("not in allowedCapabilities"),
+            "{denied:?}"
+        );
+        assert_eq!(denied.permission_decision.as_deref(), Some("denied"));
 
+        // Allow-list authorizes even write/confirm caps (automation approval).
+        let allowed_write = invoke_capability(
+            &daemon,
+            "notify",
+            json!({"title": "t", "body": "b"}),
+            Some(&["notify".into()]),
+            true,
+            false,
+        );
+        assert_ne!(allowed_write.needs_confirmation, Some(true), "{allowed_write:?}");
+        assert_eq!(allowed_write.permission_decision.as_deref(), Some("allow"));
+
+        // Without allow-list, ask mode still gates writes.
+        use crate::core::agent::apply_agent_permissions;
+        use crate::core::prefs::Prefs;
+        let mut prefs = Prefs::load();
+        apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+        prefs.save().unwrap();
         let needs = invoke_capability(
             &daemon,
-            "reminder",
-            json!({"title": "x"}),
-            Some(&["reminder".into()]),
+            "notify",
+            json!({"title": "t", "body": "b"}),
+            None,
             true,
             false,
         );
         assert_eq!(needs.needs_confirmation, Some(true));
         assert_eq!(needs.permission_mode.as_deref(), Some("ask"));
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn allow_list_executes_without_confirmation_and_denies_outside() {
+        use crate::core::agent::apply_agent_permissions;
+        use crate::core::prefs::Prefs;
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-allow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        let mut prefs = Prefs::load();
+        apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+        prefs.save().unwrap();
+
+        let allowed = ["model-status".into(), "context".into()];
+        let ok = invoke_capability(
+            &daemon,
+            "model-status",
+            json!({}),
+            Some(&allowed),
+            true,
+            false,
+        );
+        assert_eq!(ok.outcome.as_deref(), Some("ok"), "{ok:?}");
+        assert_ne!(ok.needs_confirmation, Some(true));
+
+        let denied = invoke_capability(
+            &daemon,
+            "notify",
+            json!({"title": "t", "body": "b"}),
+            Some(&allowed),
+            true,
+            false,
+        );
+        assert_eq!(denied.outcome.as_deref(), Some("denied"));
+        assert!(denied.error.as_ref().is_some());
 
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
@@ -932,14 +1129,8 @@ mod tests {
         env::set_var("QUICKBAR_DATA", &tmp);
 
         let daemon = Daemon::new(ToolsPaths::resolve());
-        // context is readonly+safe (cross-platform). notify is non-readonly (gate only;
-        // osascript may fail on Linux — assert permission_* / needs_confirmation, not outcome).
-        let allowed = [
-            "notify".into(),
-            "model-status".into(),
-            "reminder".into(),
-            "context".into(),
-        ];
+        // No allow-list → AI permission modes apply.
+        // context is readonly+safe; notify is non-readonly (gate only).
 
         // ask: readonly model-status / context ok; notify (write) needs confirm
         {
@@ -950,7 +1141,7 @@ mod tests {
                 &daemon,
                 "model-status",
                 json!({}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -960,7 +1151,7 @@ mod tests {
                 &daemon,
                 "notify",
                 json!({"title": "t", "body": "b"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -970,8 +1161,7 @@ mod tests {
             assert_eq!(write.outcome.as_deref(), Some("needs_confirmation"));
         }
 
-        // auto: notify permission-allowed (execution may error without osascript);
-        // reminder still needs confirm; context executes ok cross-platform
+        // auto: notify permission-allowed; reminder still needs confirm
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("auto"), None).unwrap();
@@ -980,7 +1170,7 @@ mod tests {
                 &daemon,
                 "notify",
                 json!({"title": "t", "body": "b"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -995,7 +1185,7 @@ mod tests {
                 &daemon,
                 "context",
                 json!({}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -1004,7 +1194,7 @@ mod tests {
                 &daemon,
                 "reminder",
                 json!({"title": "x"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -1012,7 +1202,7 @@ mod tests {
             assert_eq!(danger.permission_mode.as_deref(), Some("auto"));
         }
 
-        // full-access: reminder allowed past gate (host EventKit may still error)
+        // full-access: reminder allowed past gate
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("full-access"), None).unwrap();
@@ -1021,7 +1211,7 @@ mod tests {
                 &daemon,
                 "reminder",
                 json!({"title": "x"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
             );
@@ -1044,7 +1234,7 @@ mod tests {
                 &daemon,
                 "notify",
                 json!({"title": "t", "body": "b"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
                 Some("pi"),
@@ -1058,7 +1248,7 @@ mod tests {
                 &daemon,
                 "notify",
                 json!({"title": "t", "body": "b"}),
-                Some(&allowed),
+                None,
                 true,
                 false,
                 Some("other-agent"),
@@ -1068,7 +1258,7 @@ mod tests {
             assert_eq!(other.permission_decision.as_deref(), Some("needs_confirmation"));
         }
 
-        // Manual (unattended=false) skips AI permission gate; may still fail without osascript
+        // Manual (unattended=false) skips AI permission gate
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
@@ -1077,7 +1267,7 @@ mod tests {
                 &daemon,
                 "notify",
                 json!({"title": "t", "body": "b"}),
-                Some(&allowed),
+                None,
                 false,
                 false,
             );
@@ -1092,7 +1282,7 @@ mod tests {
                 &daemon,
                 "context",
                 json!({}),
-                Some(&allowed),
+                None,
                 false,
                 false,
             );
@@ -1205,5 +1395,202 @@ mod tests {
         );
         env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn once_scheduler_fires_at_then_disables() {
+        use super::super::model::{
+            AutomationAgent, AutomationTrigger, MissedRunPolicy, ScheduleKind, TriggerType,
+        };
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-once-sched-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let fixture = tmp.join("plan.json");
+        fs::write(
+            &fixture,
+            r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"ok"}"#,
+        )
+        .unwrap();
+        let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &fixture);
+
+        let at = 1_900_000_000_000u64;
+        create_automation(CreateAutomationInput {
+            id: Some("once-fire".into()),
+            name: "once fire".into(),
+            prompt: "status".into(),
+            enabled: Some(true),
+            trigger: Some(AutomationTrigger {
+                trigger_type: TriggerType::Schedule,
+                kind: Some(ScheduleKind::Once),
+                at: Some(at),
+                next_run_at: Some(at),
+                timezone: "UTC".into(),
+                ..AutomationTrigger::default()
+            }),
+            agent: Some(AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: vec![
+                    "model-status".into(),
+                    "context".into(),
+                    "notify".into(),
+                ],
+                effort: None,
+            }),
+            missed_run_policy: Some(MissedRunPolicy::RunOnceWithinGrace),
+            missed_run_grace_minutes: Some(720),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+
+        // Before due: no runs.
+        let early = scheduler_tick_at(&daemon, at - 1_000);
+        assert!(early.is_empty());
+        let still = load_automation("once-fire").unwrap();
+        assert!(still.enabled);
+        assert_eq!(still.trigger.next_run_at, Some(at));
+
+        // Exactly at: fire once and disable.
+        let fired = scheduler_tick_at(&daemon, at);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert_ne!(
+            fired[0].status,
+            RunStatus::NeedsConfirmation,
+            "allow-list must authorize: {:?}",
+            fired[0]
+        );
+        let after = load_automation("once-fire").unwrap();
+        assert!(!after.enabled, "once must disable after fire");
+        assert!(after.trigger.next_run_at.is_none());
+
+        // Second tick must not re-fire.
+        let again = scheduler_tick_at(&daemon, at + 1_000);
+        assert!(again.is_empty());
+
+        match prev_fix {
+            Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn missed_once_within_grace_catch_up_outside_skips() {
+        use super::super::model::{
+            AutomationAgent, AutomationTrigger, MissedRunPolicy, ScheduleKind, TriggerType,
+        };
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-once-miss-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let fixture = tmp.join("plan.json");
+        fs::write(
+            &fixture,
+            r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"catchup"}"#,
+        )
+        .unwrap();
+        let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &fixture);
+
+        let at = 1_900_000_100_000u64;
+        let grace_min = 60u64;
+        create_automation(CreateAutomationInput {
+            id: Some("once-grace".into()),
+            name: "once grace".into(),
+            prompt: "status".into(),
+            enabled: Some(true),
+            trigger: Some(AutomationTrigger {
+                trigger_type: TriggerType::Schedule,
+                kind: Some(ScheduleKind::Once),
+                at: Some(at),
+                next_run_at: None, // refresh would clear this; due_at still uses `at`
+                timezone: "UTC".into(),
+                ..AutomationTrigger::default()
+            }),
+            agent: Some(AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: vec![
+                    "model-status".into(),
+                    "context".into(),
+                    "notify".into(),
+                ],
+                effort: None,
+            }),
+            missed_run_policy: Some(MissedRunPolicy::RunOnceWithinGrace),
+            missed_run_grace_minutes: Some(grace_min),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+
+        // Within grace → catch up once.
+        let within = at + 10 * 60_000;
+        let runs = scheduler_tick_at(&daemon, within);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let done = load_automation("once-grace").unwrap();
+        assert!(!done.enabled);
+
+        // Outside grace → skip + disable, no run.
+        create_automation(CreateAutomationInput {
+            id: Some("once-stale".into()),
+            name: "once stale".into(),
+            prompt: "status".into(),
+            enabled: Some(true),
+            overwrite: true,
+            trigger: Some(AutomationTrigger {
+                trigger_type: TriggerType::Schedule,
+                kind: Some(ScheduleKind::Once),
+                at: Some(at),
+                timezone: "UTC".into(),
+                ..AutomationTrigger::default()
+            }),
+            agent: Some(AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: vec![
+                    "model-status".into(),
+                    "context".into(),
+                    "notify".into(),
+                ],
+                effort: None,
+            }),
+            missed_run_policy: Some(MissedRunPolicy::RunOnceWithinGrace),
+            missed_run_grace_minutes: Some(grace_min),
+            ..Default::default()
+        })
+        .unwrap();
+        let outside = at + (grace_min + 30) * 60_000;
+        let skipped = scheduler_tick_at(&daemon, outside);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let stale = load_automation("once-stale").unwrap();
+        assert!(!stale.enabled, "outside grace must mark/disable once");
+
+        match prev_fix {
+            Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

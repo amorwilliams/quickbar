@@ -91,6 +91,10 @@ pub struct ToolAction {
     /// Panel/CLI should confirm before running.
     #[serde(default)]
     pub confirm: bool,
+    /// True when the action is a read-only lookup (no side effects).
+    /// Used by the AI permission gateway under `ask` mode.
+    #[serde(default)]
+    pub readonly: bool,
     /// Per-action timeout seconds (overrides tool.timeout).
     #[serde(default)]
     pub timeout: Option<u64>,

@@ -612,6 +612,34 @@ pub fn should_catch_up(
     }
 }
 
+/// Persisted due instant for scheduler catch-up / fire checks.
+///
+/// Important: `refresh_trigger` clears `next_run_at` for past-due `once`
+/// schedules. The scheduler must read this *before* refresh so a due `at`
+/// is not silently dropped between ticks.
+pub fn schedule_due_at(trigger: &AutomationTrigger) -> Option<u64> {
+    let kind = trigger.kind.clone().unwrap_or_else(|| {
+        if trigger.every_minutes.is_some() {
+            ScheduleKind::Every
+        } else if trigger.at.is_some() {
+            ScheduleKind::Once
+        } else if trigger
+            .rrule
+            .as_deref()
+            .map(|s| s.contains('='))
+            .unwrap_or(false)
+        {
+            ScheduleKind::Rrule
+        } else {
+            ScheduleKind::Cron
+        }
+    });
+    match kind {
+        ScheduleKind::Once => trigger.at.or(trigger.next_run_at),
+        _ => trigger.next_run_at.or(trigger.at),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,11 +706,70 @@ mod tests {
         };
         refresh_trigger(&mut t, Some(now));
         assert_eq!(t.next_run_at, Some(at));
+        assert_eq!(schedule_due_at(&t), Some(at));
         let (summary, next) = describe_schedule(&t, 3);
         assert!(summary.contains("一次性"), "summary={summary}");
         assert_eq!(next.len(), 1);
-        // After the fire time, next is None.
+        // After the fire time, refresh clears next_run_at — but due_at keeps `at`.
         refresh_trigger(&mut t, Some(at + 1));
         assert_eq!(t.next_run_at, None);
+        assert_eq!(schedule_due_at(&t), Some(at));
+    }
+
+    #[test]
+    fn once_fires_exactly_once_at_instant() {
+        let at = 1_800_000_000_000u64;
+        let mut t = AutomationTrigger {
+            trigger_type: TriggerType::Schedule,
+            kind: Some(ScheduleKind::Once),
+            at: Some(at),
+            timezone: "UTC".into(),
+            ..AutomationTrigger::default()
+        };
+        // Before: next is at.
+        refresh_trigger(&mut t, Some(at - 5_000));
+        assert_eq!(t.next_run_at, Some(at));
+        // Exactly at: refresh clears next (display), due stays at for the tick.
+        refresh_trigger(&mut t, Some(at));
+        assert_eq!(t.next_run_at, None);
+        assert_eq!(schedule_due_at(&t), Some(at));
+        assert!(should_catch_up(
+            schedule_due_at(&t),
+            at,
+            &MissedRunPolicy::RunOnceWithinGrace,
+            720
+        ));
+    }
+
+    #[test]
+    fn missed_once_within_and_outside_grace() {
+        let at = 1_800_000_000_000u64;
+        let grace = 60u64; // minutes
+        let within = at + 30 * 60_000;
+        let outside = at + 90 * 60_000;
+        assert!(should_catch_up(
+            Some(at),
+            within,
+            &MissedRunPolicy::RunOnceWithinGrace,
+            grace
+        ));
+        assert!(!should_catch_up(
+            Some(at),
+            outside,
+            &MissedRunPolicy::RunOnceWithinGrace,
+            grace
+        ));
+        assert!(should_catch_up(
+            Some(at),
+            outside,
+            &MissedRunPolicy::RunOnce,
+            grace
+        ));
+        assert!(!should_catch_up(
+            Some(at),
+            outside,
+            &MissedRunPolicy::Skip,
+            grace
+        ));
     }
 }
