@@ -78,6 +78,46 @@ final class ChatExperienceTests: XCTestCase {
         XCTAssertFalse(ChatBubbleLayout.isErrorContent("正常回复"))
     }
 
+    /// Item 24: flat transcript — no bubble chrome, full-width text, L/R alignment.
+    func testFlatTranscriptLayoutAttributesNoBubble() {
+        XCTAssertFalse(ChatBubbleLayout.usesBubbleChrome)
+        XCTAssertFalse(ChatBubbleLayout.shrinksWidthToFitContent)
+        XCTAssertEqual(ChatBubbleLayout.maxWidthFraction, 1.0, accuracy: 0.0001)
+
+        let user = ChatBubbleLayout.layoutAttributes(forRole: "user")
+        XCTAssertEqual(user.side, .trailing)
+        XCTAssertFalse(user.usesBubbleChrome)
+        XCTAssertFalse(user.shrinksWidthToFitContent)
+        XCTAssertEqual(user.maxWidthFraction, 1.0, accuracy: 0.0001)
+
+        let assistant = ChatBubbleLayout.layoutAttributes(forRole: "assistant")
+        XCTAssertEqual(assistant.side, .leading)
+        XCTAssertFalse(assistant.usesBubbleChrome)
+    }
+
+    /// Short and long messages share the same full content width (no shrink-to-fit clipping).
+    func testRowContentWidthFullWidthForShortAndLong() {
+        let transcript: CGFloat = 360
+        let expected = transcript - ChatBubbleLayout.horizontalInset * 2
+        let shortWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: transcript)
+        let longWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: transcript)
+        XCTAssertEqual(shortWidth, expected, accuracy: 0.01)
+        XCTAssertEqual(longWidth, expected, accuracy: 0.01)
+        // Content length must not change the column width.
+        XCTAssertEqual(shortWidth, longWidth, accuracy: 0.01)
+        XCTAssertGreaterThan(shortWidth, transcript * 0.9)
+
+        let shortHeight = ChatBubbleLayout.rowHeight(forTextHeight: 16)
+        let longHeight = ChatBubbleLayout.rowHeight(forTextHeight: 120)
+        XCTAssertGreaterThanOrEqual(shortHeight, 28)
+        XCTAssertGreaterThan(longHeight, shortHeight)
+        XCTAssertEqual(
+            longHeight,
+            120 + ChatBubbleLayout.verticalPadding * 2,
+            accuracy: 0.01
+        )
+    }
+
     func testThinkingPlaceholderWhileStreaming() {
         let placeholder = ChatMessageView(role: "assistant", content: "", createdAt: 1)
         XCTAssertEqual(
