@@ -237,8 +237,8 @@ public enum SpotlightHeight {
     public static let automationRowHeight: CGFloat = 64
     public static let automationEmptyHeight: CGFloat = 72
     /// Inline draft strip height at the top of the automation list (not a modal).
-    /// Taller for full schedule/model/caps/results editing (item 17).
-    public static let automationConfirmHeight: CGFloat = 320
+    /// Tall enough for one-field-per-row layout (no overlapping absolute rows).
+    public static let automationConfirmHeight: CGFloat = 420
     /// Banner when Enter on automation tab did not produce a draft.
     public static let automationHintHeight: CGFloat = 48
 

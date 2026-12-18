@@ -11,7 +11,7 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldAcceptGhostOrExpand()
     func searchFieldSelectTab(_ index: Int)
     func searchFieldReload()
-    /// ⌘↩ — used by Automation tab for “run now”.
+    /// ⌘↩ — Automation: confirm draft or run selected; Create: generate.
     func searchFieldCommandReturn()
 }
 

@@ -260,3 +260,28 @@ public enum AutomationSubmitFeedback {
     public static var clearsInputBeforeModel: Bool { true }
     public static var busyMessage: String { AutomationDraftSummary.draftingBusyMessage }
 }
+
+/// Shared gate for automation-draft ⌘Return / confirm-button enablement.
+/// Keep UI and unit tests aligned on the same rules.
+public enum DraftConfirmationLogic: Sendable {
+    /// Confirm/create is allowed only when a draft is visible, valid, and not busy generating.
+    public static func canConfirmDraft(hasDraft: Bool, isValid: Bool, isBusy: Bool) -> Bool {
+        hasDraft && isValid && !isBusy
+    }
+
+    /// ⌘Return runs the selected automation only when no draft is open.
+    public static func canRunSelected(hasDraft: Bool, isBusy: Bool, hasSelection: Bool) -> Bool {
+        !hasDraft && !isBusy && hasSelection
+    }
+
+    /// Visible hint under the draft editor actions.
+    public static let shortcutHintLine = "⌘⏎ 确认 · Esc 取消草稿 · Return 换行"
+
+    public static func confirmButtonTitle(isEditing: Bool) -> String {
+        isEditing ? "保存 (⌘⏎)" : "创建 (⌘⏎)"
+    }
+
+    public static func cancelButtonTitle() -> String {
+        "取消 (Esc)"
+    }
+}

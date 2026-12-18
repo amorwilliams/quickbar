@@ -4,7 +4,7 @@ import QuickbarKit
 /// Automation list with an optional inline draft strip at the top of the list.
 /// Natural-language input stays in the Spotlight search field.
 @MainActor
-final class AutomationTabView: NSView {
+final class AutomationTabView: NSView, NSTextFieldDelegate {
     static let rowHeight: CGFloat = SpotlightHeight.automationRowHeight
     static let chromeHeight: CGFloat = SpotlightHeight.automationChrome
     /// Matches SpotlightHeight.automationConfirmHeight — inline draft editor height.
@@ -36,9 +36,10 @@ final class AutomationTabView: NSView {
     private let schedulePreviewLabel = NSTextField(labelWithString: "")
     private let validationLabel = NSTextField(labelWithString: "")
     private let promptScroll = NSScrollView()
-    private let promptView = NSTextView()
-    private let confirmButton = NSButton(title: "确认添加", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "取消", target: nil, action: nil)
+    private let promptView = DraftPromptTextView()
+    private let shortcutHintLabel = NSTextField(labelWithString: DraftConfirmationLogic.shortcutHintLine)
+    private let confirmButton = NSButton(title: DraftConfirmationLogic.confirmButtonTitle(isEditing: false), target: nil, action: nil)
+    private let cancelButton = NSButton(title: DraftConfirmationLogic.cancelButtonTitle(), target: nil, action: nil)
 
     /// In-tab hint when Enter did not produce an automation draft (no auto jump to chat).
     private let hintStrip = NSView()
@@ -125,7 +126,7 @@ final class AutomationTabView: NSView {
         } else if busy {
             metaLabel.stringValue = "\(base) · 处理中…"
         } else if draft != nil {
-            metaLabel.stringValue = "\(base) · 确认草稿后添加"
+            metaLabel.stringValue = "\(base) · ⌘⏎ 确认 · Esc 取消"
         } else if showingHint {
             metaLabel.stringValue = "\(items.count) 条自动化"
         } else if items.isEmpty {
@@ -155,15 +156,17 @@ final class AutomationTabView: NSView {
                 modelField.placeholderString = "跟随默认"
             }
             if !editingCaps {
-                capsField.stringValue = edit.allowedCapabilities.joined(separator: ", ")
+                let caps = edit.allowedCapabilities.joined(separator: ", ")
+                capsField.stringValue = caps
+                capsField.toolTip = caps.isEmpty ? nil : caps
             }
             if !editingPrompt { promptView.string = edit.prompt }
             resultsPopup.selectItem(withTitle: edit.resultsTo)
-            sourceLabel.stringValue = edit.sourceLabel
+            applyTruncatingLabel(sourceLabel, full: edit.sourceLabel)
             draftTitle.stringValue = editingId == nil ? "新草稿" : "编辑自动化"
-            confirmButton.title = editingId == nil ? "确认添加" : "保存"
+            draftTitle.toolTip = draftTitle.stringValue
+            confirmButton.title = DraftConfirmationLogic.confirmButtonTitle(isEditing: editingId != nil)
             updateDraftValidationPreview(fromFields: false, seed: edit)
-            confirmButton.isEnabled = !busy
             cancelButton.isEnabled = !busy
             draftEdit = edit
         }
@@ -214,7 +217,7 @@ final class AutomationTabView: NSView {
             draftTitle, sourceLabel, nameCaption, nameField, cronCaption, cronField,
             tzCaption, tzField, modelCaption, modelField, capsCaption, capsField,
             resultsCaption, resultsPopup, schedulePreviewLabel, validationLabel,
-            promptScroll, confirmButton, cancelButton,
+            promptScroll, shortcutHintLabel, confirmButton, cancelButton,
         ] {
             draftStrip.addSubview(v)
         }
@@ -225,8 +228,12 @@ final class AutomationTabView: NSView {
 
         draftTitle.font = .systemFont(ofSize: 12, weight: .semibold)
         draftTitle.textColor = SpotlightTokens.text
+        draftTitle.lineBreakMode = .byTruncatingTail
+        draftTitle.maximumNumberOfLines = 1
         sourceLabel.font = .systemFont(ofSize: 10)
         sourceLabel.textColor = SpotlightTokens.muted
+        sourceLabel.lineBreakMode = .byTruncatingMiddle
+        sourceLabel.maximumNumberOfLines = 1
 
         for caption in [nameCaption, cronCaption, tzCaption, modelCaption, capsCaption, resultsCaption] {
             caption.font = .systemFont(ofSize: 10)
@@ -236,12 +243,19 @@ final class AutomationTabView: NSView {
             styleDraftField(field)
             field.target = self
             field.action = #selector(draftFieldChanged)
+            field.delegate = self
         }
         nameField.placeholderString = "自动化名称"
+        nameField.lineBreakMode = .byTruncatingTail
         cronField.placeholderString = "分 时 日 月 周（空=手动）"
+        cronField.lineBreakMode = .byTruncatingTail
         tzField.placeholderString = "Asia/Shanghai"
+        tzField.lineBreakMode = .byTruncatingMiddle
         modelField.placeholderString = "跟随默认"
+        modelField.lineBreakMode = .byTruncatingMiddle
         capsField.placeholderString = "notify, model-status, …"
+        capsField.lineBreakMode = .byTruncatingMiddle
+        capsField.cell?.truncatesLastVisibleLine = true
 
         resultsPopup.removeAllItems()
         resultsPopup.addItems(withTitles: AutomationDraftEdit.resultsToOptions)
@@ -251,11 +265,15 @@ final class AutomationTabView: NSView {
 
         schedulePreviewLabel.font = .systemFont(ofSize: 10)
         schedulePreviewLabel.textColor = SpotlightTokens.muted
-        schedulePreviewLabel.lineBreakMode = .byTruncatingTail
-        schedulePreviewLabel.maximumNumberOfLines = 2
+        schedulePreviewLabel.lineBreakMode = .byWordWrapping
+        schedulePreviewLabel.maximumNumberOfLines = 0
+        schedulePreviewLabel.usesSingleLineMode = false
+        schedulePreviewLabel.cell?.wraps = true
         validationLabel.font = .systemFont(ofSize: 10)
         validationLabel.textColor = NSColor.systemOrange
-        validationLabel.lineBreakMode = .byTruncatingTail
+        validationLabel.lineBreakMode = .byWordWrapping
+        validationLabel.maximumNumberOfLines = 2
+        validationLabel.usesSingleLineMode = false
 
         promptScroll.drawsBackground = false
         promptScroll.hasVerticalScroller = true
@@ -267,17 +285,29 @@ final class AutomationTabView: NSView {
         promptView.drawsBackground = false
         promptView.isEditable = true
         promptView.textContainerInset = NSSize(width: 4, height: 4)
+        promptView.onCommandReturn = { [weak self] in
+            _ = self?.handleCommandReturn()
+        }
+        promptView.onEscape = { [weak self] in
+            self?.cancelDraft()
+        }
+
+        shortcutHintLabel.font = .systemFont(ofSize: 10)
+        shortcutHintLabel.textColor = SpotlightTokens.muted
+        shortcutHintLabel.lineBreakMode = .byTruncatingTail
 
         confirmButton.target = self
         confirmButton.action = #selector(confirmDraft)
         confirmButton.isBordered = false
         confirmButton.font = .systemFont(ofSize: 11, weight: .semibold)
         confirmButton.contentTintColor = SpotlightTokens.accent
+        confirmButton.toolTip = "⌘⏎"
 
         cancelButton.target = self
         cancelButton.action = #selector(cancelDraft)
         cancelButton.isBordered = false
         cancelButton.font = .systemFont(ofSize: 11, weight: .medium)
+        cancelButton.toolTip = "Esc"
 
         refreshButton.target = self
         refreshButton.action = #selector(refresh)
@@ -338,7 +368,12 @@ final class AutomationTabView: NSView {
 
     @discardableResult
     func runSelectedNow() -> Bool {
-        guard !busy, !showingDraft, !items.isEmpty, selected >= 0, selected < items.count else {
+        let hasSelection = !items.isEmpty && selected >= 0 && selected < items.count
+        guard DraftConfirmationLogic.canRunSelected(
+            hasDraft: showingDraft,
+            isBusy: busy,
+            hasSelection: hasSelection
+        ) else {
             return false
         }
         let id = items[selected].id
@@ -349,13 +384,31 @@ final class AutomationTabView: NSView {
         return true
     }
 
+    /// ⌘Return from anywhere in the automation tab (search field, draft fields, prompt).
+    /// When a draft is open, confirms if enabled; otherwise runs the selected automation.
+    @discardableResult
+    func handleCommandReturn() -> Bool {
+        if showingDraft {
+            updateDraftValidationPreview(fromFields: true)
+            let canConfirm = DraftConfirmationLogic.canConfirmDraft(
+                hasDraft: true,
+                isValid: draftEdit.isValid,
+                isBusy: busy
+            )
+            guard canConfirm else { return false }
+            confirmDraft()
+            return true
+        }
+        return runSelectedNow()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if Self.isCommandReturn(event), runSelectedNow() { return true }
+        if Self.isCommandReturn(event), handleCommandReturn() { return true }
         return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
-        if Self.isCommandReturn(event), runSelectedNow() { return }
+        if Self.isCommandReturn(event), handleCommandReturn() { return }
         if event.keyCode == 53 {
             if !detailsPanel.isHidden {
                 detailsPanel.isHidden = true
@@ -366,6 +419,8 @@ final class AutomationTabView: NSView {
                 cancelDraft()
                 return
             }
+            onEscape?()
+            return
         }
         super.keyDown(with: event)
     }
@@ -505,37 +560,108 @@ final class AutomationTabView: NSView {
         hintLabel.frame = NSRect(x: 10, y: 6, width: max(0, goChatButton.frame.minX - 16), height: h - 12)
     }
 
+    /// Sequential top-down rows — no shared Y band, no side-by-side field overlap.
     private func layoutDraftStrip() {
-        let w = draftStrip.bounds.width
+        let w = max(0, draftStrip.bounds.width)
         let h = draftStrip.bounds.height
-        draftTitle.frame = NSRect(x: 4, y: h - 18, width: w * 0.45, height: 14)
-        sourceLabel.frame = NSRect(x: w * 0.45, y: h - 18, width: w * 0.55 - 4, height: 14)
+        let inset: CGFloat = 4
+        let captionW: CGFloat = 36
+        let fieldX = inset + captionW
+        let fieldW = max(40, w - fieldX - inset)
+        let rowGap: CGFloat = 4
+        let fieldH: CGFloat = 18
+        let captionH: CGFloat = 14
+        let actionH: CGFloat = 24
+        let hintH: CGFloat = 14
+        let bottomReserve = actionH + hintH + 10
 
-        nameCaption.frame = NSRect(x: 4, y: h - 36, width: 36, height: 14)
-        nameField.frame = NSRect(x: 40, y: h - 38, width: w - 44, height: 18)
+        var y = h - inset
 
-        let col = (w - 12) / 2
-        cronCaption.frame = NSRect(x: 4, y: h - 56, width: 36, height: 14)
-        cronField.frame = NSRect(x: 40, y: h - 58, width: col - 44, height: 18)
-        tzCaption.frame = NSRect(x: col + 8, y: h - 56, width: 36, height: 14)
-        tzField.frame = NSRect(x: col + 44, y: h - 58, width: col - 48, height: 18)
+        // Title on its own line, source on the next — avoids long Chinese titles colliding.
+        y -= 16
+        draftTitle.frame = NSRect(x: inset, y: y, width: max(40, w - inset * 2), height: 16)
+        y -= rowGap + 14
+        sourceLabel.frame = NSRect(x: inset, y: y, width: max(40, w - inset * 2), height: 14)
 
-        modelCaption.frame = NSRect(x: 4, y: h - 76, width: 36, height: 14)
-        modelField.frame = NSRect(x: 40, y: h - 78, width: col - 44, height: 18)
-        resultsCaption.frame = NSRect(x: col + 8, y: h - 76, width: 36, height: 14)
-        resultsPopup.frame = NSRect(x: col + 44, y: h - 80, width: col - 48, height: 22)
+        func placeLabeledField(caption: NSTextField, field: NSView, height: CGFloat = fieldH) {
+            y -= rowGap + max(captionH, height)
+            caption.frame = NSRect(x: inset, y: y + (height - captionH) / 2, width: captionW, height: captionH)
+            field.frame = NSRect(x: fieldX, y: y, width: fieldW, height: height)
+        }
 
-        capsCaption.frame = NSRect(x: 4, y: h - 96, width: 36, height: 14)
-        capsField.frame = NSRect(x: 40, y: h - 98, width: w - 44, height: 18)
+        placeLabeledField(caption: nameCaption, field: nameField)
+        placeLabeledField(caption: cronCaption, field: cronField)
+        placeLabeledField(caption: tzCaption, field: tzField)
+        placeLabeledField(caption: modelCaption, field: modelField)
+        placeLabeledField(caption: resultsCaption, field: resultsPopup, height: 22)
+        placeLabeledField(caption: capsCaption, field: capsField)
+        capsField.toolTip = capsField.stringValue.isEmpty ? nil : capsField.stringValue
+        tzField.toolTip = tzField.stringValue.isEmpty ? nil : tzField.stringValue
+        modelField.toolTip = modelField.stringValue.isEmpty ? nil : modelField.stringValue
+        cronField.toolTip = cronField.stringValue.isEmpty ? nil : cronField.stringValue
+        nameField.toolTip = nameField.stringValue.isEmpty ? nil : nameField.stringValue
 
-        schedulePreviewLabel.frame = NSRect(x: 4, y: h - 118, width: w - 8, height: 28)
-        validationLabel.frame = NSRect(x: 4, y: h - 136, width: w - 8, height: 14)
+        let previewText = schedulePreviewLabel.stringValue
+        let previewWidth = max(40, w - inset * 2)
+        schedulePreviewLabel.preferredMaxLayoutWidth = previewWidth
+        let previewFit = schedulePreviewLabel.sizeThatFits(
+            NSSize(width: previewWidth, height: 120)
+        )
+        let previewH = max(14, min(56, ceil(previewFit.height)))
+        y -= rowGap + previewH
+        schedulePreviewLabel.frame = NSRect(x: inset, y: y, width: previewWidth, height: previewH)
+        schedulePreviewLabel.toolTip = previewText.isEmpty ? nil : previewText
 
-        let promptTop = validationLabel.frame.minY - 4
-        promptScroll.frame = NSRect(x: 0, y: 34, width: w, height: max(40, promptTop - 34))
+        if validationLabel.isHidden || validationLabel.stringValue.isEmpty {
+            validationLabel.frame = .zero
+        } else {
+            validationLabel.preferredMaxLayoutWidth = previewWidth
+            let fit = validationLabel.sizeThatFits(NSSize(width: previewWidth, height: 40))
+            let vh = max(14, min(32, ceil(fit.height)))
+            y -= rowGap + vh
+            validationLabel.frame = NSRect(x: inset, y: y, width: previewWidth, height: vh)
+            validationLabel.toolTip = validationLabel.stringValue
+        }
+
+        let promptTop = y - rowGap
+        let promptBottom = bottomReserve
+        promptScroll.frame = NSRect(
+            x: 0,
+            y: promptBottom,
+            width: w,
+            height: max(48, promptTop - promptBottom)
+        )
+        if let container = promptView.textContainer {
+            container.widthTracksTextView = true
+            container.containerSize = NSSize(
+                width: max(1, promptScroll.contentSize.width),
+                height: CGFloat.greatestFiniteMagnitude
+            )
+        }
         promptView.frame = NSRect(origin: .zero, size: promptScroll.contentSize)
-        cancelButton.frame = NSRect(x: w - 116, y: 4, width: 48, height: 24)
-        confirmButton.frame = NSRect(x: w - 64, y: 4, width: 60, height: 24)
+
+        confirmButton.sizeToFit()
+        cancelButton.sizeToFit()
+        let confirmW = max(72, confirmButton.frame.width + 8)
+        let cancelW = max(64, cancelButton.frame.width + 8)
+        confirmButton.frame = NSRect(x: w - inset - confirmW, y: 4, width: confirmW, height: actionH)
+        cancelButton.frame = NSRect(
+            x: confirmButton.frame.minX - 8 - cancelW,
+            y: 4,
+            width: cancelW,
+            height: actionH
+        )
+        shortcutHintLabel.frame = NSRect(
+            x: inset,
+            y: 8,
+            width: max(40, cancelButton.frame.minX - inset - 8),
+            height: hintH
+        )
+    }
+
+    private func applyTruncatingLabel(_ label: NSTextField, full: String) {
+        label.stringValue = full
+        label.toolTip = full.isEmpty ? nil : full
     }
 
     private func currentEditFromFields() -> AutomationDraftEdit {
@@ -559,7 +685,11 @@ final class AutomationTabView: NSView {
         let errors = edit.validationErrors()
         validationLabel.stringValue = errors.first ?? ""
         validationLabel.isHidden = errors.isEmpty
-        confirmButton.isEnabled = errors.isEmpty && !busy
+        confirmButton.isEnabled = DraftConfirmationLogic.canConfirmDraft(
+            hasDraft: showingDraft,
+            isValid: errors.isEmpty,
+            isBusy: busy
+        )
 
         var previewParts: [String] = []
         if !edit.scheduleSummary.isEmpty {
@@ -578,7 +708,13 @@ final class AutomationTabView: NSView {
         if !edit.nextRunsPreview.isEmpty {
             previewParts.append("预览：\(edit.nextRunsPreview.prefix(3).joined(separator: "，"))")
         }
-        schedulePreviewLabel.stringValue = previewParts.joined(separator: " · ")
+        if !edit.allowedCapabilities.isEmpty {
+            previewParts.append("能力：\(edit.allowedCapabilities.joined(separator: ", "))")
+        }
+        let preview = previewParts.joined(separator: " · ")
+        schedulePreviewLabel.stringValue = preview
+        schedulePreviewLabel.toolTip = preview.isEmpty ? nil : preview
+        needsLayout = true
     }
 
     @objc private func draftFieldChanged() {
@@ -624,7 +760,11 @@ final class AutomationTabView: NSView {
     @objc private func confirmDraft() {
         updateDraftValidationPreview(fromFields: true)
         let edit = currentEditFromFields()
-        guard edit.isValid else { return }
+        guard DraftConfirmationLogic.canConfirmDraft(
+            hasDraft: showingDraft,
+            isValid: edit.isValid,
+            isBusy: busy
+        ) else { return }
         onConfirmDraft?(edit)
     }
 
@@ -639,6 +779,40 @@ final class AutomationTabView: NSView {
     func dismissDetails() {
         detailsPanel.isHidden = true
         needsLayout = true
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if showingDraft {
+                cancelDraft()
+                return true
+            }
+        }
+        return false
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        draftFieldChanged()
+    }
+}
+
+// MARK: - Draft prompt (⌘Return confirms, Escape discards, Return inserts newline)
+
+@MainActor
+private final class DraftPromptTextView: NSTextView {
+    var onCommandReturn: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), event.keyCode == 36 || event.keyCode == 76 {
+            onCommandReturn?()
+            return
+        }
+        if event.keyCode == 53 {
+            onEscape?()
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 

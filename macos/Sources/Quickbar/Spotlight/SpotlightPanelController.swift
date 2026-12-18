@@ -214,7 +214,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     func searchFieldCommandReturn() {
         if viewModel.tab == .automation {
-            _ = automationTab.runSelectedNow()
+            // With a draft open, ⌘Return confirms/creates; otherwise run selected.
+            _ = automationTab.handleCommandReturn()
             return
         }
         if viewModel.tab == .create {
