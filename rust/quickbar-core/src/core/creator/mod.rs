@@ -244,10 +244,19 @@ impl CreatorService {
             crate::core::suggest::SuggestionTarget::Pi { provider, model } => {
                 (Some(provider.clone()), Some(model.clone()))
             }
-            _ => (
-                Some("splash".into()),
-                model.or_else(|| ctx.splash_model.clone()),
-            ),
+            _ => {
+                // Follow unified default local model; fall back to Splash status model.
+                let provider = ctx
+                    .default_model_provider
+                    .clone()
+                    .unwrap_or_else(|| "splash".into());
+                let resolved = ctx
+                    .default_model_label
+                    .clone()
+                    .or(model)
+                    .or_else(|| ctx.splash_model.clone());
+                (Some(provider), resolved)
+            }
         };
         let req = GenerateRequest {
             draft_id: draft_id.clone(),

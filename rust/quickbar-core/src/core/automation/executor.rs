@@ -632,26 +632,30 @@ fn request_agent_plan(
 }
 
 fn resolve_automation_model(automation: &Automation) -> Result<String, String> {
-    if let Some(m) = automation.agent.model.as_deref() {
-        if !crate::core::intent::is_placeholder_model(m) {
-            if let Some(ep) = crate::core::intent::endpoint_for_configured_label(m) {
-                let label = if ep.base_url.contains("11434") {
-                    if ep.model.starts_with("ollama/") {
-                        ep.model
-                    } else {
-                        format!("ollama/{}", ep.model)
-                    }
-                } else {
-                    ep.model
-                };
+    let prefs = crate::core::prefs::Prefs::load();
+    let explicit = automation.agent.model.as_deref().filter(|m| {
+        !m.trim().is_empty() && !crate::core::intent::is_placeholder_model(m)
+    });
+    // Explicit override that is configured but currently unavailable → clear error
+    // (do not silently fall through when the user named a concrete model).
+    if let Some(m) = explicit {
+        if let Some((label, src)) =
+            crate::core::intent::resolve_model_label(Some(m), prefs.default_llm_model.as_deref())
+        {
+            if src == crate::core::intent::ModelSource::Override {
                 return Ok(label);
             }
-            return Ok(m.to_string());
         }
+        return Err(format!(
+            "automation agent.model `{m}` 不可用：请确认 Splash/Ollama 已启动并已加载该模型，或改用设置中的默认本地模型"
+        ));
     }
-    let prefs = crate::core::prefs::Prefs::load();
-    crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
-        .ok_or_else(|| "no local model for automation agent".to_string())
+    crate::core::intent::resolve_model_label(None, prefs.default_llm_model.as_deref())
+        .map(|(label, _)| label)
+        .ok_or_else(|| {
+            "无可用本地模型：自动化执行需要 Splash 或 Ollama 上的聊天模型，请在设置中选择默认本地模型或启动本地服务"
+                .to_string()
+        })
 }
 
 fn chat_json_plan(

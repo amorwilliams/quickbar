@@ -633,6 +633,7 @@ mod tests {
                 provider: "deepseek".into(),
                 model: "deepseek-flash".into(),
             },
+            ..Default::default()
         });
         if probe_pi().found {
             assert!(st.available, "deepseek should not require splash_running");
@@ -658,6 +659,7 @@ mod tests {
             splash_model_label: None,
             skill_path: None,
             ai_target: SuggestionTarget::Off,
+            ..Default::default()
         });
         assert!(!st.available);
         assert!(!st.hints.is_empty());
@@ -675,6 +677,7 @@ mod tests {
     #[test]
     fn uses_local_splash_for_off_and_splash_only() {
         assert!(uses_local_splash(&SuggestionTarget::Off));
+        assert!(uses_local_splash(&SuggestionTarget::FollowDefault));
         assert!(uses_local_splash(&SuggestionTarget::Splash { model: None }));
         assert!(!uses_local_splash(&SuggestionTarget::Pi {
             provider: "deepseek".into(),

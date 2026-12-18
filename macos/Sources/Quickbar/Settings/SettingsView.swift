@@ -237,22 +237,19 @@ struct SettingsRootView: View {
             }
 
             SettingsSection(title: "AI 与语义") {
-                SettingsRow(icon: "sparkles", style: .purple, title: "AI 建议", showDivider: true) {
-                    Picker("", selection: Binding(
-                        get: { model.aiSuggestions },
-                        set: { id in Task { await model.setAi(id) } }
-                    )) {
-                        ForEach(model.aiModels) { m in
-                            Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
-                        }
-                        if model.aiModels.isEmpty {
-                            Text("关闭").tag("off")
-                            Text("Splash").tag("splash")
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
-                }
+                SettingsToggleRow(
+                    icon: "sparkles",
+                    style: .purple,
+                    title: "AI 建议",
+                    subtitle: model.aiSuggestionsEnabled
+                        ? "跟随下方默认本地模型"
+                        : "关闭后仍可用搜索与本地语义重排",
+                    isOn: Binding(
+                        get: { model.aiSuggestionsEnabled },
+                        set: { on in Task { await model.setAiEnabled(on) } }
+                    ),
+                    showDivider: true
+                )
 
                 SettingsRow(icon: "cpu", style: .purple, title: "默认本地模型", showDivider: true) {
                     VStack(alignment: .trailing, spacing: 4) {
@@ -270,7 +267,11 @@ struct SettingsRootView: View {
                         .labelsHidden()
                         .frame(maxWidth: 260)
                         if let effective = model.defaultLlmEffective, !effective.isEmpty {
-                            Text("当前：\(effective)")
+                            Text(model.defaultLlmSourceCaption.map { "当前：\(effective)（\($0)）" } ?? "当前：\(effective)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        } else {
+                            Text("当前：无可用模型")
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                         }

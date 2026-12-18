@@ -874,6 +874,8 @@ public struct LlmModelOption: Decodable, Equatable, Identifiable {
 public struct DefaultLlmModelView: Decodable, Equatable {
     public let configured: String
     public let effective: String?
+    /// `prefs` | `discovered` | `override` | `none` — where the effective model came from.
+    public let source: String?
     public let models: [LlmModelOption]
 }
 

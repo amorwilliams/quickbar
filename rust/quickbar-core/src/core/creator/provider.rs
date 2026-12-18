@@ -144,8 +144,12 @@ pub struct ProviderContext {
     pub splash_model_label: Option<String>,
     pub skill_path: Option<PathBuf>,
     /// From prefs `ai_suggestions` — shared with Spotlight suggest.
-    /// `Off` still uses local Splash for creation (off only disables suggest).
+    /// `Off` still uses local default for creation (off only disables suggest).
     pub ai_target: crate::core::suggest::SuggestionTarget,
+    /// Unified default local model label (`local/…` or `ollama/…`), when available.
+    pub default_model_label: Option<String>,
+    /// Provider hint for the unified default (`splash` / `ollama`).
+    pub default_model_provider: Option<String>,
 }
 
 /// Frontend-agnostic generation backend.

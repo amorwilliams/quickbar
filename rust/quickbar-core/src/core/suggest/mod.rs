@@ -56,7 +56,9 @@ impl SuggestionProviderId {
     pub fn parse(s: &str) -> Self {
         match SuggestionTarget::parse(s) {
             SuggestionTarget::Off => Self::Off,
-            SuggestionTarget::Splash { .. } | SuggestionTarget::Pi { .. } => Self::Splash,
+            SuggestionTarget::FollowDefault
+            | SuggestionTarget::Splash { .. }
+            | SuggestionTarget::Pi { .. } => Self::Splash,
         }
     }
 }

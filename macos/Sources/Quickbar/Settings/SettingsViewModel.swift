@@ -19,12 +19,25 @@ final class SettingsViewModel: ObservableObject {
     @Published var themePreference: ThemePreference = .followSystem
     @Published var spotlightOpacity: Double = Double(SettingsLogic.opacityDefault)
     @Published var autostart = false
+    /// Raw prefs value: `off` | `on` | optional advanced `pi:…`.
     @Published var aiSuggestions = "off"
-    @Published var aiModels: [SuggestionModelOption] = []
+    /// Main Settings exposes an on/off toggle (follows unified default model when on).
+    @Published var aiSuggestionsEnabled = false
     /// Empty id = auto discover. Persisted as prefs.default_llm_model.
     @Published var defaultLlmModel = ""
     @Published var defaultLlmEffective: String?
+    @Published var defaultLlmSource: String?
     @Published var llmModels: [LlmModelOption] = []
+
+    var defaultLlmSourceCaption: String? {
+        switch defaultLlmSource {
+        case "prefs": return "设置"
+        case "discovered": return "自动发现"
+        case "override": return "覆盖"
+        case "none": return nil
+        default: return defaultLlmSource
+        }
+    }
 
     @Published var globalShortcut = ""
     @Published var globalShortcutDisplay = Accelerator.defaultPanel
@@ -115,7 +128,6 @@ final class SettingsViewModel: ObservableObject {
         async let opacity = client.spotlightOpacityGet()
         async let auto = client.getAutostart()
         async let ai = client.getAiSuggestions()
-        async let models = client.listSuggestionModels()
         async let defaultLlm = client.getDefaultLlmModel()
         async let global = client.getGlobalShortcut()
         async let creator = client.getCreatorShortcut()
@@ -141,10 +153,7 @@ final class SettingsViewModel: ObservableObject {
             autostart = a.enabled
         }
         if let v = try? await ai {
-            aiSuggestions = v
-        }
-        if let m = try? await models {
-            aiModels = m
+            applyAiSuggestions(v)
         }
         if let d = try? await defaultLlm {
             applyDefaultLlm(d)
@@ -268,7 +277,7 @@ final class SettingsViewModel: ObservableObject {
             onPrefsApplied?(nil, nil, g, c)
         }
         if let a = try? await client.getAiSuggestions() {
-            aiSuggestions = a
+            applyAiSuggestions(a)
         }
         if let d = try? await client.getDefaultLlmModel() {
             applyDefaultLlm(d)
@@ -280,9 +289,15 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
+    private func applyAiSuggestions(_ value: String) {
+        aiSuggestions = value
+        aiSuggestionsEnabled = value != "off" && !value.isEmpty
+    }
+
     private func applyDefaultLlm(_ view: DefaultLlmModelView) {
         defaultLlmModel = view.configured
         defaultLlmEffective = view.effective
+        defaultLlmSource = view.source
         llmModels = view.models
     }
 
@@ -320,10 +335,11 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
-    func setAi(_ id: String) async {
+    func setAiEnabled(_ enabled: Bool) async {
         do {
-            aiSuggestions = try await client.setAiSuggestions(id)
-            setStatus("已更新 AI 建议模型")
+            let stored = try await client.setAiSuggestions(enabled ? "on" : "off")
+            applyAiSuggestions(stored)
+            setStatus(enabled ? "已开启 AI 建议（跟随默认本地模型）" : "已关闭 AI 建议")
         } catch {
             setStatus("AI 建议失败：\(error.localizedDescription)", error: true)
         }
