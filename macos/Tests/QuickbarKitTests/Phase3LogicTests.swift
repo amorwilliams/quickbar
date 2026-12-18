@@ -105,6 +105,37 @@ final class Phase3LogicTests: XCTestCase {
             withConfirm,
             one + SpotlightHeight.automationConfirmHeight - 1
         )
+        let withHint = SpotlightHeight.automationHeight(
+            rowCount: 1,
+            hasChatHint: true,
+            visibleHeight: 2000
+        )
+        XCTAssertGreaterThan(withHint, one + SpotlightHeight.automationHintHeight - 1)
+    }
+
+    func testChatHeightGrowsWithMessagesAndRespectsScreenCap() {
+        let visible: CGFloat = 1000
+        let empty = SpotlightHeight.chatHeight(messageCount: 0, visibleHeight: visible)
+        let one = SpotlightHeight.chatHeight(messageCount: 1, visibleHeight: visible)
+        let many = SpotlightHeight.chatHeight(messageCount: 8, visibleHeight: visible)
+        let capped = SpotlightHeight.chatHeight(messageCount: 40, visibleHeight: visible)
+
+        XCTAssertGreaterThan(one, empty - 1)
+        XCTAssertGreaterThan(many, one + 40)
+        // Multi-turn should clearly exceed the old ~360 transcript ceiling.
+        let top = SpotlightLayout.topChromeHeight(for: .full)
+        let bottom = SpotlightLayout.bottomChromeHeight(for: .full)
+        let tabChrome = SpotlightLayout.bodyTabChrome(for: .full)
+        let pad = SpotlightLayout.bodyPadding * 2
+        let fixed = top + bottom + tabChrome + pad + SpotlightHeight.chatChrome
+        XCTAssertGreaterThan(many - fixed, 360)
+
+        let maxAllowed = min(visible * 0.70, SpotlightGeometry.maxHeightCap)
+        XCTAssertLessThanOrEqual(capped, maxAllowed + 0.5)
+        XCTAssertEqual(capped, maxAllowed, accuracy: 1.0)
+
+        let smallScreen = SpotlightHeight.chatHeight(messageCount: 20, visibleHeight: 600)
+        XCTAssertLessThanOrEqual(smallScreen, min(600 * 0.70, SpotlightGeometry.maxHeightCap) + 0.5)
     }
 
     func testSubmitRoutesToChatWhenNoToolMatch() {

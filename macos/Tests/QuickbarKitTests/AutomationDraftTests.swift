@@ -40,6 +40,22 @@ final class AutomationDraftTests: XCTestCase {
         XCTAssertFalse(AutomationDraftSummary.intentKindPrefersAutomationDraft("tool_create"))
     }
 
+    func testAutomationTabSubmitActionNeverRoutesAwayForNonAutomation() {
+        XCTAssertEqual(
+            AutomationDraftSummary.automationTabSubmitAction(forIntentKind: "automation_create"),
+            .draftAutomation
+        )
+        for kind in ["chat", "tool_run", "tool_create", "reminder", "unknown", ""] {
+            XCTAssertEqual(
+                AutomationDraftSummary.automationTabSubmitAction(forIntentKind: kind),
+                .stayWithNotAutomationHint,
+                "kind \(kind) must stay on automation tab with hint"
+            )
+        }
+        XCTAssertFalse(AutomationDraftSummary.notAutomationHintMessage.isEmpty)
+        XCTAssertTrue(AutomationDraftSummary.notAutomationHintMessage.contains("自动化"))
+    }
+
     func testSubmitNaturalLanguageVsToolSelection() {
         // No tool hits → natural language (chat / automation intent).
         XCTAssertTrue(

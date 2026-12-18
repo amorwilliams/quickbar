@@ -517,6 +517,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.viewModel.discardAutomationDraft()
             self?.render()
         }
+        automationTab.onGoToChat = { [weak self] in
+            guard let self else { return }
+            self.viewModel.goToChatFromAutomationHint()
+            self.render()
+            self.focusActiveTab()
+        }
         automationTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
@@ -640,7 +646,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 selected: viewModel.automationSelectedIndex,
                 draft: viewModel.automationDraftSummary,
                 status: viewModel.automationStatus,
-                busy: viewModel.automationBusy
+                busy: viewModel.automationBusy,
+                chatHint: viewModel.automationChatHint
             )
         case .create:
             createTab.render(

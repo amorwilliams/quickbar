@@ -98,4 +98,23 @@ public struct AutomationDraftSummary: Equatable, Sendable {
     public static func intentKindPrefersAutomationDraft(_ kind: String) -> Bool {
         kind == "automation_create"
     }
+
+    /// Copy shown when automation-tab Enter is not classified as automation create.
+    public static let notAutomationHintMessage =
+        "这句话没识别为自动化任务，可补充时间/目标，或点聊天 Tab 提问"
+
+    /// What the automation tab should do for a routed intent kind.
+    /// Always stays on the automation tab — never auto-jumps to chat.
+    public static func automationTabSubmitAction(forIntentKind kind: String) -> AutomationTabSubmitAction {
+        if intentKindPrefersAutomationDraft(kind) {
+            return .draftAutomation
+        }
+        return .stayWithNotAutomationHint
+    }
+}
+
+/// Outcome of Enter on the automation tab after intent routing.
+public enum AutomationTabSubmitAction: Equatable, Sendable {
+    case draftAutomation
+    case stayWithNotAutomationHint
 }

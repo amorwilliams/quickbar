@@ -78,6 +78,8 @@ final class SpotlightViewModel {
     private(set) var automationDraftSummary: AutomationDraftSummary?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
+    /// Shown in-tab when Enter on automation was not classified as create.
+    private(set) var automationChatHint: String?
     private(set) var lastIntent: IntentRoute?
 
     func setSelectedIndex(_ index: Int) {
@@ -647,13 +649,14 @@ final class SpotlightViewModel {
             )
         case .chat:
             return SpotlightHeight.chatHeight(
-                messageCount: max(chatMessages.count, 1),
+                messageCount: chatMessages.count,
                 visibleHeight: visibleHeight
             )
         case .automation:
             return SpotlightHeight.automationHeight(
                 rowCount: automations.count,
                 hasDraftConfirm: automationDraftSummary != nil,
+                hasChatHint: automationChatHint != nil,
                 visibleHeight: visibleHeight
             )
         }
@@ -1349,10 +1352,28 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func clearAutomationChatHint() {
+        guard automationChatHint != nil else { return }
+        automationChatHint = nil
+        notify()
+    }
+
+    func showAutomationNotRecognizedHint() {
+        automationChatHint = AutomationDraftSummary.notAutomationHintMessage
+        automationStatus = AutomationDraftSummary.notAutomationHintMessage
+        notify()
+    }
+
+    func goToChatFromAutomationHint() {
+        clearAutomationChatHint()
+        selectTab(.chat)
+    }
+
     func draftAutomation(from query: String) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard !automationBusy else { return }
+        automationChatHint = nil
         automationBusy = true
         notify()
         defer { automationBusy = false; notify() }
@@ -1440,10 +1461,12 @@ final class SpotlightViewModel {
     }
 
     /// Natural-language Enter when no tool is selected: intent → chat / automation draft / create…
+    /// When already on the automation tab, never auto-switch to chat — draft or show an in-tab hint.
     func handleSpotlightNaturalLanguage(_ text: String) async {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         guard !chatStreaming, !automationBusy else { return }
+        let stayOnAutomation = tab == .automation
         do {
             let route: IntentRoute = try await client.call(
                 "route_intent",
@@ -1451,6 +1474,15 @@ final class SpotlightViewModel {
                 as: IntentRoute.self
             )
             lastIntent = route
+            if stayOnAutomation {
+                switch AutomationDraftSummary.automationTabSubmitAction(forIntentKind: route.kind) {
+                case .draftAutomation:
+                    await draftAutomation(from: q)
+                case .stayWithNotAutomationHint:
+                    showAutomationNotRecognizedHint()
+                }
+                return
+            }
             switch route.kind {
             case "automation_create":
                 selectTab(.automation)
@@ -1473,6 +1505,10 @@ final class SpotlightViewModel {
                 await sendChat(q)
             }
         } catch {
+            if stayOnAutomation {
+                showAutomationNotRecognizedHint()
+                return
+            }
             selectTab(.chat)
             await sendChat(q)
         }
