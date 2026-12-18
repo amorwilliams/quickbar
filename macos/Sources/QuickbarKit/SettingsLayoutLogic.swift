@@ -358,6 +358,20 @@ public enum SettingsLayoutLogic {
         labelWidth + spacing
     }
 
+    /// Expanded agent/engine forms stay on a **single** label→value grid.
+    /// Pairing two `formField`s into dual columns shifts the secondary label
+    /// off that vertical edge (e.g. 「推理强度」 beside 「模型」).
+    public static let formUsesSingleColumnGrid: Bool = true
+
+    /// Whether an expanded settings form should stack fields instead of
+    /// placing two labeled controls side-by-side.
+    public static func formStacksLabeledFields(
+        windowColumns: FormColumns
+    ) -> Bool {
+        _ = windowColumns
+        return formUsesSingleColumnGrid
+    }
+
     /// Cap reserved trailing so the text column keeps at least `minTextColumnWidth`.
     public static func clampedTrailingColumnWidth(
         requested: CGFloat,

@@ -1062,30 +1062,21 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity)
             }
 
+            // Full-width rows so port / Base URL share the same label→value
+            // edge as 命令 (dual-column half-rows break that grid).
+            formField("端口", fillControl: false) {
+                TextField("端口", value: $model.engineForm.port, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .frame(width: SettingsLogic.formTimeoutFieldWidth)
+                    .multilineTextAlignment(.trailing)
+            }
             if engine.id == "ollama" {
-                SettingsAdaptiveFormColumns(columns: layoutStrategy.columns) {
-                    formField("端口", fillControl: false) {
-                        TextField("端口", value: $model.engineForm.port, format: .number)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(width: SettingsLogic.formTimeoutFieldWidth)
-                            .multilineTextAlignment(.trailing)
-                    }
-                } secondary: {
-                    formField("Base URL", labelWidth: 64) {
-                        TextField("http://127.0.0.1:11434", text: $model.engineForm.baseUrl)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            } else {
-                formField("端口", fillControl: false) {
-                    TextField("端口", value: $model.engineForm.port, format: .number)
+                formField("Base URL") {
+                    TextField("http://127.0.0.1:11434", text: $model.engineForm.baseUrl)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
-                        .frame(width: SettingsLogic.formTimeoutFieldWidth)
-                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: .infinity)
                 }
             }
 
@@ -1722,29 +1713,29 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity)
             }
 
-            SettingsAdaptiveFormColumns(columns: layoutStrategy.columns) {
-                formField("模型", fillControl: true) {
-                    Picker("", selection: $model.agentForm.defaultModel) {
-                        Text("智能体默认").tag("")
-                        ForEach(model.llmModels.filter { $0.id.hasPrefix("\(agent.id):") || agent.id == "pi" }) { m in
-                            if !m.id.isEmpty {
-                                Text(m.label).tag(m.id)
-                            }
+            // Keep 模型 / 推理强度 on the same full-width label→value grid as
+            // 命令 / 额外参数. Dual-column pairing shifts 推理强度 into a right
+            // half-row and breaks the vertical control edge.
+            formField("模型") {
+                Picker("", selection: $model.agentForm.defaultModel) {
+                    Text("智能体默认").tag("")
+                    ForEach(model.llmModels.filter { $0.id.hasPrefix("\(agent.id):") || agent.id == "pi" }) { m in
+                        if !m.id.isEmpty {
+                            Text(m.label).tag(m.id)
                         }
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            } secondary: {
-                formField("推理强度", fillControl: false) {
-                    Picker("", selection: $model.agentForm.defaultEffort) {
-                        ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
-                            Text(opt).tag(opt)
-                        }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            formField("推理强度") {
+                Picker("", selection: $model.agentForm.defaultEffort) {
+                    ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
+                        Text(opt).tag(opt)
                     }
-                    .labelsHidden()
-                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
                 }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             formField("额外参数") {

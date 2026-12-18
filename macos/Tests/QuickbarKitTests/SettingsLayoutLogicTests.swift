@@ -279,6 +279,10 @@ final class SettingsLayoutLogicTests: XCTestCase {
             200
         )
         XCTAssertEqual(SettingsLayoutLogic.trailingColumnWidth(.none), 0)
+        // Expanded forms must not dual-column labeled fields (breaks 推理强度 grid).
+        XCTAssertTrue(SettingsLayoutLogic.formUsesSingleColumnGrid)
+        XCTAssertTrue(SettingsLayoutLogic.formStacksLabeledFields(windowColumns: .one))
+        XCTAssertTrue(SettingsLayoutLogic.formStacksLabeledFields(windowColumns: .two))
     }
 
     func testClampedTrailingKeepsMinTextColumn() {
