@@ -25,8 +25,8 @@ public struct WindowStateFile: Codable, Equatable, Sendable {
 public enum WindowGeometryStore {
     public static let defaultWidth: Double = 920
     public static let defaultHeight: Double = 720
-    public static let minWidth: Double = 640
-    public static let minHeight: Double = 520
+    public static let minWidth: Double = Double(SettingsLayoutLogic.windowMinWidth)
+    public static let minHeight: Double = Double(SettingsLayoutLogic.windowMinHeight)
 
     public static func clamp(
         _ geo: WindowGeometry,

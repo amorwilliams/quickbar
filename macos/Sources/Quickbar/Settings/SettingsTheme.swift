@@ -18,18 +18,23 @@ enum SettingsTheme {
     static let cornerIcon: CGFloat = 7
     static let cornerButton: CGFloat = 8
     static let cornerInput: CGFloat = 8
-    static let sidebarWidth: CGFloat = 224
-    static let contentMaxWidth: CGFloat = 700
+    static let sidebarWidth: CGFloat = SettingsLayoutLogic.sidebarWidth
+    static let contentMaxWidth: CGFloat = SettingsLayoutLogic.contentMaxWidth
+    static let contentMinWidth: CGFloat = SettingsLayoutLogic.windowMinWidth
+        - SettingsLayoutLogic.sidebarWidth
+        - SettingsLayoutLogic.sidebarDividerWidth
     static let trafficLightInset: CGFloat = 34
     static let rowMinHeight: CGFloat = 48
     static let sectionSpacing: CGFloat = 14
-    static let contentPadding: CGFloat = 24
+    static let contentPadding: CGFloat = SettingsLayoutLogic.contentPadding
     /// Stable trailing inset so right-aligned controls do not jump if a legacy
     /// scroller briefly participates in layout before overlay style applies.
-    static let scrollGutter: CGFloat = SettingsLogic.scrollGutterWidth
+    static let scrollGutter: CGFloat = SettingsLayoutLogic.scrollGutter
     static let formRowSpacing: CGFloat = 7
     static let formGroupSpacing: CGFloat = 10
     static let agentRowVerticalPadding: CGFloat = 8
+    static let tagRowSpacing: CGFloat = 4
+    static let tagRowHeight: CGFloat = 20
 
     static func cardBackground(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? cardFill : cardFillLight

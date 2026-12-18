@@ -8,6 +8,9 @@ struct SettingsRootView: View {
     @State private var sidebarQuery = ""
     @State private var shortcutQuery = ""
     @State private var hoveredTab: SettingsTabId?
+    @State private var layoutStrategy = SettingsLayoutLogic.strategy(
+        windowWidth: SettingsLayoutLogic.windowMinWidth
+    )
 
     private var filteredTabs: [SettingsTabId] {
         SettingsTabId.allCases.filter { $0.matchesSearch(sidebarQuery) }
@@ -32,10 +35,29 @@ struct SettingsRootView: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: SettingsTheme.sidebarWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .layoutPriority(2)
             Rectangle()
                 .fill(SettingsTheme.sidebarDivider)
-                .frame(width: 1)
+                .frame(width: SettingsLayoutLogic.sidebarDividerWidth)
+                .layoutPriority(2)
             contentPane
+                .frame(minWidth: SettingsTheme.contentMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .preference(key: SettingsWindowWidthKey.self, value: geo.size.width)
+            }
+        )
+        .onPreferenceChange(SettingsWindowWidthKey.self) { width in
+            guard width > 0 else { return }
+            let next = SettingsLayoutLogic.strategy(windowWidth: width)
+            if next != layoutStrategy {
+                layoutStrategy = next
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(SettingsTheme.contentBackground)
@@ -185,6 +207,7 @@ struct SettingsRootView: View {
         VStack(spacing: 0) {
             Text(model.tab.navLabel)
                 .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
 
@@ -194,10 +217,12 @@ struct SettingsRootView: View {
                     .padding(.trailing, SettingsTheme.contentPadding + SettingsTheme.scrollGutter)
                     .padding(.bottom, 28)
                     .frame(maxWidth: SettingsTheme.contentMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .background(SettingsOverlayScrollConfigurator())
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder
@@ -229,7 +254,8 @@ struct SettingsRootView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
+                    .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
+                    .frame(maxWidth: layoutStrategy.trailingPickerWidth, alignment: .trailing)
                 }
 
                 SettingsRow(
@@ -247,7 +273,7 @@ struct SettingsRootView: View {
                             in: Double(SettingsLogic.opacityMin)...Double(SettingsLogic.opacityMax),
                             step: 1
                         )
-                        .frame(width: 160)
+                        .frame(width: layoutStrategy.sliderWidth)
                         Text("\(Int(model.spotlightOpacity))%")
                             .font(.system(size: 12, design: .monospaced))
                             .frame(width: 40, alignment: .trailing)
@@ -283,7 +309,7 @@ struct SettingsRootView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
+                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
                 }
 
                 SettingsRow(icon: "cpu", style: .purple, title: "默认模型", showDivider: true) {
@@ -300,11 +326,14 @@ struct SettingsRootView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
+                        .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
                         if let effective = model.defaultLlmEffective, !effective.isEmpty {
                             Text(model.defaultLlmSourceCaption.map { "当前：\(effective)（\($0)）" } ?? "当前：\(effective)")
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: layoutStrategy.trailingPickerWidth, alignment: .trailing)
                         } else {
                             Text("当前：无可用智能体模型")
                                 .font(.system(size: 10))
@@ -323,7 +352,7 @@ struct SettingsRootView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
+                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
                 }
 
                 SettingsToggleRow(
@@ -643,8 +672,13 @@ struct SettingsRootView: View {
             HStack(alignment: .center, spacing: 12) {
                 Text(row.title)
                     .font(.system(size: 13, weight: .medium))
-                Spacer(minLength: 8)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(row.title)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(0)
                 shortcutChip(for: row)
+                    .layoutPriority(2)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -877,50 +911,31 @@ struct SettingsRootView: View {
     }
 
     private func engineRow(_ engine: EngineProviderView, showDivider: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+        let detail = engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: engine.icon ?? "server.rack")
                     .font(.system(size: 13))
                     .foregroundStyle(SettingsTheme.switchTint)
                     .frame(width: 20)
+                    .layoutPriority(2)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(engine.name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .layoutPriority(1)
-                        engineStatusBadge(engine)
-                        if let version = engine.version, !version.isEmpty {
-                            Text(EngineSettingsLogic.singleLineTag(version))
-                                .font(.system(size: 10))
-                                .foregroundStyle(SettingsTheme.secondaryLabel)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        if engine.port > 0 {
-                            Text("端口 \(engine.port)")
-                                .font(.system(size: 10))
-                                .foregroundStyle(SettingsTheme.secondaryLabel)
-                                .lineLimit(1)
-                        }
-                        if !engine.badges.isEmpty {
-                            agentBadges(engine.badges)
-                        }
-                    }
-                    Text(EngineSettingsLogic.singleLineTag(
-                        engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id,
-                        maxChars: 72
-                    ))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(engine.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(engine.name)
+                    engineTagRow(engine)
+                    Text(EngineSettingsLogic.singleLineTag(detail, maxChars: 72))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id)
+                        .help(detail)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(0)
 
                 Toggle("", isOn: Binding(
                     get: { engine.enabled },
@@ -1025,21 +1040,30 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity)
             }
 
-            HStack(alignment: .center, spacing: 12) {
-                formField("端口", fillControl: false) {
-                    TextField("端口", value: $model.engineForm.port, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: SettingsLogic.formTimeoutFieldWidth)
-                        .multilineTextAlignment(.trailing)
-                }
-                if engine.id == "ollama" {
+            if engine.id == "ollama" {
+                SettingsAdaptiveFormColumns(columns: layoutStrategy.columns) {
+                    formField("端口", fillControl: false) {
+                        TextField("端口", value: $model.engineForm.port, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .frame(width: SettingsLogic.formTimeoutFieldWidth)
+                            .multilineTextAlignment(.trailing)
+                    }
+                } secondary: {
                     formField("Base URL", labelWidth: 64) {
                         TextField("http://127.0.0.1:11434", text: $model.engineForm.baseUrl)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
                             .frame(maxWidth: .infinity)
                     }
+                }
+            } else {
+                formField("端口", fillControl: false) {
+                    TextField("端口", value: $model.engineForm.port, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(width: SettingsLogic.formTimeoutFieldWidth)
+                        .multilineTextAlignment(.trailing)
                 }
             }
 
@@ -1165,25 +1189,34 @@ struct SettingsRootView: View {
         // Only `pullBusy` maps to 「下载中…」; engine actions still disable buttons below.
         let action = EngineModelActionLogic.rowAction(for: entry, isPulling: model.pullBusy)
         let controlsBusy = model.pullBusy || model.engineActionBusy
-        HStack(spacing: 8) {
-            Text(EngineSettingsLogic.singleLineTag(entry.label, maxChars: 64))
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(1)
-                .help(entry.label)
-            settingsTag(
-                EngineSettingsLogic.singleLineTag(entry.kind),
-                foreground: SettingsTheme.secondaryLabel,
-                filled: false
-            )
-            if entry.active {
-                Text("当前")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(SettingsTheme.switchTint)
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(EngineSettingsLogic.singleLineTag(entry.label, maxChars: 64))
+                    .font(.system(size: 12))
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(entry.label)
+                SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+                    settingsTag(
+                        EngineSettingsLogic.singleLineTag(entry.kind),
+                        foreground: SettingsTheme.secondaryLabel,
+                        filled: false
+                    )
+                    if entry.active {
+                        Text("当前")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(SettingsTheme.switchTint)
+                            .lineLimit(1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .overlay(Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
             }
-            Spacer(minLength: 4)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(0)
             switch action {
             case .current:
                 EmptyView()
@@ -1194,6 +1227,7 @@ struct SettingsRootView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(controlsBusy)
+                .layoutPriority(2)
             case .download(let title):
                 Button(title) {
                     Task {
@@ -1208,24 +1242,29 @@ struct SettingsRootView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(controlsBusy)
+                .layoutPriority(2)
             case .downloading:
                 Button("下载中…") {}
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(true)
+                    .layoutPriority(2)
             case .missingLocal:
-                Text("未下载")
-                    .font(.system(size: 11))
-                    .foregroundStyle(SettingsTheme.secondaryLabel)
-                let openPath = entry.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    ?? model.engineForm.modelsRoot
-                if !openPath.isEmpty {
-                    Button("打开模型目录") {
-                        model.openPath(openPath)
+                Group {
+                    Text("未下载")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    let openPath = entry.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ?? model.engineForm.modelsRoot
+                    if !openPath.isEmpty {
+                        Button("打开模型目录") {
+                            model.openPath(openPath)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
+                .layoutPriority(2)
             }
         }
         .padding(.leading, SettingsLogic.formLabelWidth + 10)
@@ -1322,25 +1361,56 @@ struct SettingsRootView: View {
         let subtitle = "\(tool.id) · \(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")"
         let description = tool.description.flatMap { $0.isEmpty ? nil : $0 }
         return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 SettingsIconTile(
                     systemName: toolSFSymbol(tool.iconGlyph),
                     style: .blue
                 )
-                VStack(alignment: .leading, spacing: 2) {
+                .layoutPriority(2)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(tool.name)
                         .font(.system(size: 13, weight: .medium))
-                    Text(subtitle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(tool.name)
+                    SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+                        settingsTag(
+                            EngineSettingsLogic.singleLineTag(tool.source),
+                            foreground: SettingsTheme.secondaryLabel,
+                            filled: false
+                        )
+                        settingsTag(
+                            EngineSettingsLogic.singleLineTag(tool.toolType),
+                            foreground: SettingsTheme.secondaryLabel,
+                            filled: false
+                        )
+                        if let group = tool.group, !group.isEmpty {
+                            settingsTag(
+                                EngineSettingsLogic.singleLineTag(group),
+                                foreground: SettingsTheme.secondaryLabel,
+                                filled: false
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
+                    Text(tool.id)
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(subtitle)
                     if let description {
                         Text(description)
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsTheme.secondaryLabel)
                             .lineLimit(2)
+                            .truncationMode(.tail)
+                            .help(description)
                     }
                 }
-                Spacer(minLength: 8)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(0)
                 HStack(spacing: 6) {
                     Button("编辑") { model.beginEdit(tool) }
                         .buttonStyle(.bordered)
@@ -1352,6 +1422,7 @@ struct SettingsRootView: View {
                         .disabled(!editable)
                         .foregroundStyle(Color.red)
                 }
+                .layoutPriority(2)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1479,7 +1550,7 @@ struct SettingsRootView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
+            .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
         }
     }
 
@@ -1491,9 +1562,26 @@ struct SettingsRootView: View {
         )
     }
 
-    private func agentBadges(_ badges: [String]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(badges, id: \.self) { badge in
+    @ViewBuilder
+    private func engineTagRow(_ engine: EngineProviderView) -> some View {
+        SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+            engineStatusBadge(engine)
+            if let version = engine.version, !version.isEmpty {
+                settingsTag(
+                    EngineSettingsLogic.singleLineTag(version),
+                    foreground: SettingsTheme.secondaryLabel,
+                    filled: false
+                )
+                .help(version)
+            }
+            if engine.port > 0 {
+                settingsTag(
+                    "端口 \(engine.port)",
+                    foreground: SettingsTheme.secondaryLabel,
+                    filled: false
+                )
+            }
+            ForEach(engine.badges, id: \.self) { badge in
                 settingsTag(
                     EngineSettingsLogic.singleLineTag(badge),
                     foreground: SettingsTheme.secondaryLabel,
@@ -1502,7 +1590,35 @@ struct SettingsRootView: View {
                 .help(badge)
             }
         }
-        .layoutPriority(0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func agentTagRow(_ agent: AgentProviderView) -> some View {
+        SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+            agentStatusBadge(agent)
+            if !agent.enabled && !agent.placeholder {
+                settingsTag("已禁用", foreground: SettingsTheme.secondaryLabel, filled: false)
+            }
+            if model.defaultAgentId == agent.id {
+                settingsTag(
+                    "默认",
+                    foreground: SettingsTheme.switchTint,
+                    filled: false
+                )
+            }
+            ForEach(agent.badges, id: \.self) { badge in
+                settingsTag(
+                    EngineSettingsLogic.singleLineTag(badge),
+                    foreground: SettingsTheme.secondaryLabel,
+                    filled: false
+                )
+                .help(badge)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
     }
 
     /// Status / kind chips: always one line; truncate instead of wrapping.
@@ -1578,7 +1694,7 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity)
             }
 
-            HStack(alignment: .center, spacing: 12) {
+            SettingsAdaptiveFormColumns(columns: layoutStrategy.columns) {
                 formField("模型", fillControl: true) {
                     Picker("", selection: $model.agentForm.defaultModel) {
                         Text("智能体默认").tag("")
@@ -1591,6 +1707,7 @@ struct SettingsRootView: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } secondary: {
                 formField("推理强度", labelWidth: 64, fillControl: false) {
                     Picker("", selection: $model.agentForm.defaultEffort) {
                         ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
@@ -1598,7 +1715,7 @@ struct SettingsRootView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
+                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
                 }
             }
 
@@ -1745,49 +1862,31 @@ struct SettingsRootView: View {
     }
 
     private func agentRow(_ agent: AgentProviderView, showDivider: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+        let detail = agent.commandPath ?? agent.detail ?? agent.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
                 Image(systemName: agent.icon ?? "cpu")
                     .font(.system(size: 13))
                     .foregroundStyle(SettingsTheme.switchTint)
                     .frame(width: 20)
+                    .layoutPriority(2)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(agent.name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .layoutPriority(1)
-                        agentStatusBadge(agent)
-                        if !agent.enabled && !agent.placeholder {
-                            Text("已禁用")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(SettingsTheme.secondaryLabel)
-                                .lineLimit(1)
-                        }
-                        if model.defaultAgentId == agent.id {
-                            Text("默认")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(SettingsTheme.switchTint)
-                                .lineLimit(1)
-                        }
-                        if !agent.badges.isEmpty {
-                            agentBadges(agent.badges)
-                        }
-                    }
-                    Text(EngineSettingsLogic.singleLineTag(
-                        agent.commandPath ?? agent.detail ?? agent.id,
-                        maxChars: 72
-                    ))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(agent.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(agent.name)
+                    agentTagRow(agent)
+                    Text(EngineSettingsLogic.singleLineTag(detail, maxChars: 72))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(agent.commandPath ?? agent.detail ?? agent.id)
+                        .help(detail)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(0)
 
                 Toggle("", isOn: Binding(
                     get: { agent.enabled },
@@ -2032,6 +2131,13 @@ struct SettingsRootView: View {
                 .padding(14)
             }
         }
+    }
+}
+
+private struct SettingsWindowWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
