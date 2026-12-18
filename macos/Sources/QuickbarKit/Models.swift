@@ -909,20 +909,45 @@ public struct AgentProviderView: Decodable, Equatable, Identifiable {
     }
 }
 
+public struct AgentModulesView: Decodable, Equatable {
+    public let defaultAgent: String
+    public let defaultModel: String
+    public let suggest: String
+    public let chat: String
+    public let automation: String
+    public let creator: String
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        defaultAgent = try c.decodeIfPresent(String.self, forKey: .defaultAgent) ?? "pi"
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? ""
+        suggest = try c.decodeIfPresent(String.self, forKey: .suggest) ?? "follow"
+        chat = try c.decodeIfPresent(String.self, forKey: .chat) ?? "follow"
+        automation = try c.decodeIfPresent(String.self, forKey: .automation) ?? "follow"
+        creator = try c.decodeIfPresent(String.self, forKey: .creator) ?? "follow"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultAgent, defaultModel, suggest, chat, automation, creator
+    }
+}
+
 public struct AgentsStatusView: Decodable, Equatable {
     public let agents: [AgentProviderView]
     public let defaultAgent: String
     public let extensionPoint: String?
+    public let modules: AgentModulesView?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         agents = try c.decodeIfPresent([AgentProviderView].self, forKey: .agents) ?? []
         defaultAgent = try c.decodeIfPresent(String.self, forKey: .defaultAgent) ?? "pi"
         extensionPoint = try c.decodeIfPresent(String.self, forKey: .extensionPoint)
+        modules = try c.decodeIfPresent(AgentModulesView.self, forKey: .modules)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agents, defaultAgent, extensionPoint
+        case agents, defaultAgent, extensionPoint, modules
     }
 }
 

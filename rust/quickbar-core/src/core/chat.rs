@@ -507,16 +507,17 @@ impl ChatRoute {
 pub fn resolve_chat_route(model: &str) -> ChatRoute {
     let m = model.trim();
     let prefs = crate::core::prefs::Prefs::load();
-    let resolved = if crate::core::intent::is_placeholder_model(m) {
-        crate::core::intent::resolve_feature_endpoint_soft(None, prefs.default_llm_model.as_deref())
+    let object = if crate::core::intent::is_placeholder_model(m) {
+        None
     } else {
-        crate::core::intent::resolve_feature_endpoint_soft(
-            Some(m),
-            prefs.default_llm_model.as_deref(),
-        )
+        Some(m)
     };
-    if let Some(r) = resolved {
-        return chat_route_from_backend(&r.backend);
+    if let Some(r) = crate::core::agent::resolve_feature_agent(
+        crate::core::agent::AiFeature::Chat,
+        object,
+        &prefs,
+    ) {
+        return chat_route_from_backend(&crate::core::intent::ModelBackend::from_resolved(&r));
     }
     // Last resort: parse pi: even if not currently listed (caller surfaces install/key errors).
     if let Some((provider, model_id)) = crate::core::intent::parse_pi_model_ref(m) {

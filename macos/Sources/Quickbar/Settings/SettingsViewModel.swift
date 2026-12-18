@@ -82,6 +82,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var piMessage = ""
     @Published var agents: AgentsStatusView?
     @Published var agentPiEnabled = true
+    @Published var moduleSuggest = "follow"
+    @Published var moduleChat = "follow"
+    @Published var moduleAutomation = "follow"
+    @Published var moduleCreator = "follow"
 
     var agentPiSubtitle: String {
         if let piAgent = agents?.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
@@ -687,6 +691,12 @@ final class SettingsViewModel: ObservableObject {
         if let piAgent = view.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
             agentPiEnabled = piAgent.enabled
         }
+        if let m = view.modules {
+            moduleSuggest = m.suggest
+            moduleChat = m.chat
+            moduleAutomation = m.automation
+            moduleCreator = m.creator
+        }
     }
 
     func setAgentPiEnabled(_ enabled: Bool) async {
@@ -697,6 +707,16 @@ final class SettingsViewModel: ObservableObject {
                 applyDefaultLlm(d)
             }
             setStatus(enabled ? "已启用 Pi 智能体" : "已禁用 Pi 智能体")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setModuleAgent(module: String, value: String) async {
+        do {
+            let view = try await client.setModuleAgent(module: module, value: value)
+            applyAgents(view)
+            setStatus("已更新 \(module) 模块智能体覆盖")
         } catch {
             setStatus(error.localizedDescription, error: true)
         }

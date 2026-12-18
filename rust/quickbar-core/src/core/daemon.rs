@@ -420,7 +420,7 @@ impl Daemon {
         let provider = if target.is_off() {
             None
         } else {
-            provider_for_target(&target, prefs.default_llm_model.as_deref()).ok()
+            provider_for_target(&target, &prefs).ok()
         };
         let mut llm_calls = 0u32;
         let mut sem = self.semantic_index.write();
@@ -451,27 +451,7 @@ impl Daemon {
     pub fn suggestion_provider_status(
         &self,
     ) -> crate::core::suggest::SuggestionProviderStatus {
-        use crate::core::suggest::{
-            provider_for_target, resolved_target, SuggestionTarget,
-        };
-        let prefs = Prefs::load();
-        match resolved_target(&prefs) {
-            SuggestionTarget::Off => crate::core::suggest::SuggestionProviderStatus {
-                id: "off".into(),
-                display_name: "关闭".into(),
-                available: true,
-                detail: Some("AI 建议已关闭".into()),
-            },
-            other => match provider_for_target(&other, prefs.default_llm_model.as_deref()) {
-                Ok(p) => p.status(),
-                Err(e) => crate::core::suggest::SuggestionProviderStatus {
-                    id: other.as_storage_str(),
-                    display_name: other.as_storage_str(),
-                    available: false,
-                    detail: Some(e),
-                },
-            },
-        }
+        crate::core::suggest::suggest_agent_status(&Prefs::load())
     }
 
     pub fn list_suggestion_models(&self) -> Vec<crate::core::suggest::SuggestionModelOption> {
@@ -490,10 +470,7 @@ impl Daemon {
         // Only hard-validate advanced pi targets so enabling the toggle always works.
         if matches!(target, SuggestionTarget::Pi { .. }) {
             let prefs = Prefs::load();
-            let _ = crate::core::suggest::provider_for_target(
-                &target,
-                prefs.default_llm_model.as_deref(),
-            )?;
+            let _ = crate::core::suggest::provider_for_target(&target, &prefs)?;
         }
         let stored = target.as_storage_str();
         let mut prefs = Prefs::load();
@@ -1466,6 +1443,10 @@ impl Daemon {
             default_llm_model: None,
             default_agent: None,
             agent_pi_enabled: None,
+            agent_suggest: None,
+            agent_chat: None,
+            agent_automation: None,
+            agent_creator: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1959,7 +1940,33 @@ impl Daemon {
     }
 
     pub fn get_agents_status(&self) -> serde_json::Value {
-        crate::core::agent::agents_status_json()
+        let mut v = crate::core::agent::agents_status_json();
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(
+                "modules".into(),
+                crate::core::agent::module_agent_prefs_json(&Prefs::load()),
+            );
+        }
+        v
+    }
+
+    pub fn set_module_agent(
+        &self,
+        module: &str,
+        value: &str,
+    ) -> Result<serde_json::Value, String> {
+        let stored = crate::core::agent::normalize_module_override(value);
+        let mut prefs = Prefs::load();
+        match module.trim().to_ascii_lowercase().as_str() {
+            "suggest" | "suggestions" | "ai_suggestions" => prefs.agent_suggest = stored,
+            "chat" => prefs.agent_chat = stored,
+            "automation" => prefs.agent_automation = stored,
+            "creator" | "create" => prefs.agent_creator = stored,
+            other => return Err(format!("unknown module `{other}` (suggest|chat|automation|creator)")),
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentModules"]);
+        Ok(self.get_agents_status())
     }
 
     pub fn set_default_agent(&self, agent_id: &str) -> Result<serde_json::Value, String> {

@@ -395,6 +395,10 @@ public final class IPCClient: @unchecked Sendable {
         try await call("set_agent_pi_enabled", params: ["enabled": enabled])
     }
 
+    public func setModuleAgent(module: String, value: String) async throws -> AgentsStatusView {
+        try await call("set_module_agent", params: ["module": module, "value": value])
+    }
+
     public func getSemanticSettings() async throws -> SemanticSettingsView {
         try await call("get_semantic_settings")
     }

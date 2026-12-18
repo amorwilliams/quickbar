@@ -25,6 +25,8 @@ pub fn is_placeholder_model(model: &str) -> bool {
 pub enum ModelSource {
     /// Explicit override (chat session / automation `agent.model`).
     Override,
+    /// Per-module prefs override (`agent_chat` / `agent_suggest` / …).
+    Module,
     /// Validated prefs `default_llm_model`.
     Prefs,
     /// First available model from an enabled agent provider catalog.

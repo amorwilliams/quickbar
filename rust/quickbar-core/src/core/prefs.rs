@@ -84,6 +84,16 @@ pub struct Prefs {
     /// Whether the Pi agent provider is enabled (default true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_pi_enabled: Option<bool>,
+    /// Per-module AgentProvider+model overrides (`follow` / missing → global default).
+    /// Values: `follow` | `pi` | `pi:<provider>/<model>` | legacy labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_suggest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_chat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_automation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_creator: Option<String>,
     /// Local semantic rerank before LLM (default true when missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_rerank: Option<bool>,

@@ -439,6 +439,20 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or(true);
             ser(daemon.set_agent_pi_enabled(enabled)?)
         }
+        "set_module_agent" | "module_agent_set" => {
+            let module = params
+                .get("module")
+                .or_else(|| params.get("feature"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let value = params
+                .get("value")
+                .or_else(|| params.get("model"))
+                .or_else(|| params.get("agent"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("follow");
+            ser(daemon.set_module_agent(module, value)?)
+        }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
         "refresh_semantic_settings" | "semantic_settings_refresh" => {

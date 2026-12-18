@@ -620,20 +620,24 @@ fn resolve_automation_backend(
     let explicit = automation.agent.model.as_deref().filter(|m| {
         !m.trim().is_empty() && !crate::core::intent::is_placeholder_model(m)
     });
-    if let Some(m) = explicit {
-        if let Some(resolved) = crate::core::intent::resolve_feature_endpoint(
-            Some(m),
-            prefs.default_llm_model.as_deref(),
-        ) {
-            if resolved.source == crate::core::intent::ModelSource::Override {
-                return Ok(resolved.backend);
-            }
+    let resolved = crate::core::agent::resolve_feature_agent(
+        crate::core::agent::AiFeature::Automation,
+        explicit,
+        &prefs,
+    )
+    .ok_or_else(|| {
+        if let Some(m) = explicit {
+            crate::core::agent::unavailable_override_error(m)
+        } else {
+            crate::core::agent::no_agent_model_error()
         }
-        return Err(crate::core::agent::unavailable_override_error(m));
+    })?;
+    if explicit.is_some() && resolved.source != crate::core::agent::ModelSource::Override {
+        return Err(crate::core::agent::unavailable_override_error(
+            explicit.unwrap_or(""),
+        ));
     }
-    crate::core::intent::resolve_feature_endpoint(None, prefs.default_llm_model.as_deref())
-        .map(|r| r.backend)
-        .ok_or_else(crate::core::agent::no_agent_model_error)
+    Ok(crate::core::intent::ModelBackend::from_resolved(&resolved))
 }
 
 /// Parse automation `agent.model` into pi `(provider, model)` without the `pi:` prefix.

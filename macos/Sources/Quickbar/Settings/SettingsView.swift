@@ -1045,6 +1045,27 @@ struct SettingsRootView: View {
 
     // MARK: - Agents
 
+    private func moduleAgentRow(
+        title: String,
+        module: String,
+        selection: Binding<String>,
+        showDivider: Bool
+    ) -> some View {
+        SettingsRow(icon: "arrow.triangle.branch", style: .teal, title: title, showDivider: showDivider) {
+            Picker("", selection: Binding(
+                get: { selection.wrappedValue },
+                set: { v in Task { await model.setModuleAgent(module: module, value: v) } }
+            )) {
+                Text("跟随全局默认").tag("follow")
+                ForEach(model.llmModels.filter { !$0.id.isEmpty }) { m in
+                    Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                }
+            }
+            .labelsHidden()
+            .frame(maxWidth: 260)
+        }
+    }
+
     private var agentsTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
             SettingsSection(title: "智能体") {
@@ -1074,7 +1095,7 @@ struct SettingsRootView: View {
                         }
                     }
                 }
-                SettingsRow(icon: "slider.horizontal.3", style: .purple, title: "默认模型", showDivider: false) {
+                SettingsRow(icon: "slider.horizontal.3", style: .purple, title: "默认模型", showDivider: true) {
                     VStack(alignment: .trailing, spacing: 4) {
                         Picker("", selection: Binding(
                             get: { model.defaultLlmModel },
@@ -1094,6 +1115,10 @@ struct SettingsRootView: View {
                             .foregroundStyle(SettingsTheme.secondaryLabel)
                     }
                 }
+                moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, showDivider: true)
+                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, showDivider: true)
+                moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, showDivider: true)
+                moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, showDivider: false)
             }
 
             SettingsSection(title: "Pi 配置") {

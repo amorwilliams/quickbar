@@ -8,12 +8,17 @@
 //! it. Chat, intent, automation, suggestions, and creator already call
 //! [`resolve::resolve_agent_model`] + registry complete.
 
+mod feature;
 mod pi;
 mod provider;
 mod registry;
 mod resolve;
 mod types;
 
+pub use feature::{
+    is_follow_override, module_agent_prefs_json, normalize_module_override, resolve_feature_agent,
+    resolve_feature_agent_with, AiFeature,
+};
 pub use pi::{pi_enabled_in_prefs, PiAgentProvider};
 pub use provider::AgentProvider;
 pub use registry::{agents_status_json, default_registry, future_agent_placeholders, AgentRegistry};

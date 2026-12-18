@@ -181,7 +181,9 @@ impl From<crate::core::agent::ModelSource> for ModelSource {
     fn from(s: crate::core::agent::ModelSource) -> Self {
         match s {
             crate::core::agent::ModelSource::Override => Self::Override,
-            crate::core::agent::ModelSource::Prefs => Self::Prefs,
+            crate::core::agent::ModelSource::Module | crate::core::agent::ModelSource::Prefs => {
+                Self::Prefs
+            }
             crate::core::agent::ModelSource::Discovered
             | crate::core::agent::ModelSource::ProviderDefault => Self::Discovered,
         }
