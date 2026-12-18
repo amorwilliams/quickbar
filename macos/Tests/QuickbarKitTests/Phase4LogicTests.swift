@@ -75,6 +75,89 @@ final class Phase4LogicTests: XCTestCase {
         XCTAssertEqual(parsed.phase, .progress)
         XCTAssertEqual(parsed.model, "bge-m3")
         XCTAssertEqual(parsed.line, "pulling manifest")
+        XCTAssertEqual(parsed.progress.status, "pulling manifest")
+        XCTAssertFalse(parsed.progress.determinate)
+    }
+
+    func testPullProgressParseReadsErrorField() {
+        let payload = AnyCodable([
+            "phase": "error",
+            "model": "bge-m3",
+            "error": "ollama pull 失败",
+        ] as [String: Any])
+        let parsed = SettingsLogic.parsePullProgress(payload)
+        XCTAssertEqual(parsed.phase, .error)
+        XCTAssertEqual(parsed.line, "ollama pull 失败")
+    }
+
+    func testPullProgressParseStructuredFields() {
+        let payload = AnyCodable([
+            "phase": "progress",
+            "model": "bge-m3",
+            "line": "pulling 8a90fd7d... 45%",
+            "status": "pulling 8a90fd7d",
+            "percent": 45.0,
+            "total": 999_000_000,
+            "completed": 450_000_000,
+        ] as [String: Any])
+        let parsed = SettingsLogic.parsePullProgress(payload)
+        XCTAssertTrue(parsed.progress.determinate)
+        XCTAssertEqual(parsed.progress.percent, 45.0)
+        XCTAssertEqual(parsed.progress.total, 999_000_000)
+        XCTAssertEqual(parsed.progress.completed, 450_000_000)
+        XCTAssertTrue(parsed.progress.statusLabel.contains("45%"))
+    }
+
+    func testParseOllamaPullLinePercentAndJSON() {
+        let cli = SettingsLogic.parseOllamaPullLine(
+            "pulling 8a90fd7d... 45% ▕█████▏ 450 MB/999 MB 50 MB/s 11s"
+        )
+        XCTAssertEqual(cli.percent, 45.0)
+        XCTAssertEqual(cli.completed, 450_000_000)
+        XCTAssertEqual(cli.total, 999_000_000)
+        XCTAssertTrue(cli.status.contains("pulling"))
+
+        let json = SettingsLogic.parseOllamaPullLine(
+            #"{"status":"downloading","total":1000,"completed":250}"#
+        )
+        XCTAssertEqual(json.status, "downloading")
+        XCTAssertEqual(json.total, 1000)
+        XCTAssertEqual(json.completed, 250)
+        XCTAssertEqual(json.percent, 25.0)
+    }
+
+    func testAppendPullLogCapsLinesAndBytes() {
+        var log = ""
+        let many = (0..<200).map { "line-\($0)-\(String(repeating: "x", count: 80))" }
+        log = SettingsLogic.appendPullLog(log, lines: many, maxLines: 50, maxBytes: 8_000)
+        let lines = log.split(separator: "\n")
+        XCTAssertLessThanOrEqual(lines.count, 50)
+        XCTAssertLessThanOrEqual(log.utf8.count, 8_000)
+        XCTAssertTrue(log.contains("line-199"))
+        XCTAssertFalse(log.contains("line-0-"))
+    }
+
+    func testTruncateAndDisplayPullLog() {
+        let long = String(repeating: "a", count: 400)
+        XCTAssertTrue(SettingsLogic.truncatePullLine(long, maxChars: 40).hasSuffix("…"))
+        XCTAssertEqual(SettingsLogic.truncatePullLine(long, maxChars: 40).count, 41)
+        let blob = (0..<100).map { "row\($0)" }.joined(separator: "\n")
+        let shown = SettingsLogic.displayPullLog(blob, maxLines: 10, maxLineChars: 20)
+        XCTAssertEqual(shown.split(separator: "\n").count, 10)
+        XCTAssertTrue(shown.contains("row99"))
+        XCTAssertTrue(shown.hasPrefix("row90"))
+        XCTAssertFalse(shown.split(separator: "\n").contains("row0"))
+    }
+
+    /// Repro: flooding append without caps would grow without bound (pre-fix freeze path).
+    func testPullLogFloodStaysBounded() {
+        let flood = (0..<5_000).map { "Downloading \($0)% \(String(repeating: "#", count: 120))" }
+        let capped = SettingsLogic.appendPullLog("", lines: flood)
+        XCTAssertLessThanOrEqual(capped.split(separator: "\n").count, SettingsLogic.pullLogMaxLines)
+        XCTAssertLessThanOrEqual(capped.utf8.count, SettingsLogic.pullLogMaxBytes)
+        let display = SettingsLogic.displayPullLog(capped)
+        XCTAssertLessThan(display.utf8.count, capped.utf8.count + 1)
+        XCTAssertLessThanOrEqual(display.split(separator: "\n").count, 40)
     }
 
     func testThemeAndSourceLabels() {

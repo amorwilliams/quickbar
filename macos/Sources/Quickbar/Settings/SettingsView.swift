@@ -289,7 +289,7 @@ struct SettingsRootView: View {
                     showDivider: true
                 )
 
-                SettingsRow(icon: "cube", style: .teal, title: "Embedding 模型", showDivider: model.semantic.availableModels.isEmpty || model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty) {
+                SettingsRow(icon: "cube", style: .teal, title: "Embedding 模型", showDivider: model.semantic.availableModels.isEmpty || model.pullBusy || !model.pullError.isEmpty) {
                     HStack(spacing: 8) {
                         Picker("", selection: Binding(
                             get: { model.semantic.embeddingModel },
@@ -325,18 +325,23 @@ struct SettingsRootView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    if model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty {
+                    if model.pullBusy || !model.pullError.isEmpty {
                         SettingsRowDivider()
                     } else {
                         EmptyView()
                     }
                 }
 
-                if model.pullBusy || !model.pullLog.isEmpty || !model.pullError.isEmpty {
+                if model.pullBusy {
+                    SettingsPullProgressRow(progress: model.pullProgress)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                } else if !model.pullError.isEmpty {
                     SettingsMonoBlock(
-                        text: model.pullError.isEmpty ? model.pullLog : model.pullError,
+                        text: model.pullError,
                         maxHeight: 100,
-                        isError: !model.pullError.isEmpty
+                        isError: true,
+                        compactLog: true
                     )
                     .padding(12)
                 }

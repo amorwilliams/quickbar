@@ -34,8 +34,14 @@ final class SettingsViewModel: ObservableObject {
 
     @Published var semantic = SemanticSettingsSnapshot()
     @Published var pullBusy = false
-    @Published var pullLog = ""
+    /// Structured download progress for the ProgressView (not a scrolling log).
+    @Published var pullProgress = SettingsLogic.PullProgressSnapshot()
+    /// Error detail shown only after failure (capped).
     @Published var pullError = ""
+    /// Retained only for failure diagnostics; not rendered while downloading.
+    private var pullErrorLogBuffer = ""
+    private var pullProgressFlushTask: Task<Void, Never>?
+    private var pullProgressPending: SettingsLogic.PullProgressSnapshot?
 
     @Published var splashConfig: SplashConfigView?
     @Published var splashModels: [ModelListing] = []
@@ -191,14 +197,19 @@ final class SettingsViewModel: ObservableObject {
             }
         case "ollama-pull-progress":
             let parsed = SettingsLogic.parsePullProgress(frame.payload)
-            if !parsed.line.isEmpty {
-                pullLog += (pullLog.isEmpty ? "" : "\n") + parsed.line
-            }
             if parsed.phase == .error {
-                pullError = parsed.line.isEmpty ? "下载失败" : parsed.line
+                flushPullProgressNow()
+                let detail = parsed.line.isEmpty ? "下载失败" : parsed.line
+                pullErrorLogBuffer = SettingsLogic.appendPullLog(pullErrorLogBuffer, lines: [detail])
+                pullError = SettingsLogic.displayPullLog(pullErrorLogBuffer, maxLines: 30)
                 pullBusy = false
+                pullProgress = SettingsLogic.PullProgressSnapshot()
             } else if parsed.phase == .done {
+                flushPullProgressNow()
                 pullBusy = false
+                pullProgress = SettingsLogic.PullProgressSnapshot()
+                pullError = ""
+                pullErrorLogBuffer = ""
                 Task {
                     if let s = try? await client.refreshSemanticSettings() {
                         var snap = semantic
@@ -209,9 +220,36 @@ final class SettingsViewModel: ObservableObject {
             } else if parsed.phase == .start {
                 pullBusy = true
                 pullError = ""
+                pullErrorLogBuffer = ""
+                pullProgress = SettingsLogic.PullProgressSnapshot(status: "准备下载")
+            } else {
+                // Progress: update bar state only; keep a capped failure buffer silently.
+                if !parsed.line.isEmpty {
+                    pullErrorLogBuffer = SettingsLogic.appendPullLog(pullErrorLogBuffer, lines: [parsed.line])
+                }
+                enqueuePullProgress(parsed.progress)
             }
         default:
             break
+        }
+    }
+
+    private func enqueuePullProgress(_ snap: SettingsLogic.PullProgressSnapshot) {
+        pullProgressPending = snap
+        guard pullProgressFlushTask == nil else { return }
+        pullProgressFlushTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: SettingsLogic.pullLogFlushIntervalNs)
+            pullProgressFlushTask = nil
+            flushPullProgressNow()
+        }
+    }
+
+    private func flushPullProgressNow() {
+        pullProgressFlushTask?.cancel()
+        pullProgressFlushTask = nil
+        if let pending = pullProgressPending {
+            pullProgress = pending
+            pullProgressPending = nil
         }
     }
 
@@ -407,14 +445,22 @@ final class SettingsViewModel: ObservableObject {
     func pullModel(_ model: String) async {
         guard !pullBusy else { return }
         pullBusy = true
-        pullLog = ""
         pullError = ""
+        pullErrorLogBuffer = ""
+        pullProgress = SettingsLogic.PullProgressSnapshot(status: "准备下载")
+        pullProgressPending = nil
+        pullProgressFlushTask?.cancel()
+        pullProgressFlushTask = nil
         setStatus("正在下载 \(model)…")
         do {
+            // IPC call runs off the main actor's cooperative pool; progress arrives via events.
             let result = try await client.pullEmbeddingModel(model)
-            pullLog = result.log
+            flushPullProgressNow()
             pullBusy = false
+            pullProgress = SettingsLogic.PullProgressSnapshot()
             if result.ok {
+                pullError = ""
+                pullErrorLogBuffer = ""
                 let s = try await client.refreshSemanticSettings()
                 var snap = semantic
                 snap.apply(s)
@@ -427,11 +473,21 @@ final class SettingsViewModel: ObservableObject {
                 }
                 setStatus("已下载并选中 \(model)")
             } else {
-                pullError = result.error ?? "下载失败"
-                setStatus(pullError, error: true)
+                let detail = result.error ?? "下载失败"
+                if !result.log.isEmpty {
+                    pullErrorLogBuffer = SettingsLogic.appendPullLog(
+                        pullErrorLogBuffer,
+                        lines: result.log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                    )
+                }
+                pullErrorLogBuffer = SettingsLogic.appendPullLog(pullErrorLogBuffer, lines: [detail])
+                pullError = SettingsLogic.displayPullLog(pullErrorLogBuffer, maxLines: 30)
+                setStatus(detail, error: true)
             }
         } catch {
+            flushPullProgressNow()
             pullBusy = false
+            pullProgress = SettingsLogic.PullProgressSnapshot()
             pullError = error.localizedDescription
             setStatus(pullError, error: true)
         }

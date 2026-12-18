@@ -537,19 +537,16 @@ impl Daemon {
         );
         let events = self.events.clone();
         let model_cb = model_owned.clone();
+        // Coalesce rapid ollama progress lines (~20Hz) so UI/subscribe sockets stay responsive.
+        let mut throttle = crate::core::events::PullProgressThrottle::new(events, model_cb);
         let result = {
             let mut on_line = |line: &str| {
-                events.broadcast(
-                    "ollama-pull-progress",
-                    json!({
-                        "phase": "progress",
-                        "model": model_cb,
-                        "line": line,
-                    }),
-                );
+                throttle.push_line(line);
             };
             crate::core::suggest::pull_model(model, Some(&mut on_line))?
         };
+        throttle.flush();
+        drop(throttle);
         if result.ok {
             let mut prefs = Prefs::load();
             if prefs.embedding_model.as_deref().unwrap_or("").is_empty() {
@@ -570,6 +567,7 @@ impl Daemon {
                     "phase": "error",
                     "model": result.model,
                     "error": result.error,
+                    "line": result.error,
                 }),
             );
         }
