@@ -10,6 +10,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.model = SettingsViewModel(client: client)
         let root = SettingsRootView(model: model)
         let hosting = NSHostingController(rootView: root)
+        // Low horizontal resistance so SwiftUI content can shrink with the window;
+        // sidebar width is fixed inside SettingsRootView.
+        hosting.view.translatesAutoresizingMaskIntoConstraints = true
+        hosting.view.autoresizingMask = [.width, .height]
+        hosting.view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        hosting.view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: WindowGeometryStore.defaultWidth, height: WindowGeometryStore.defaultHeight),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -22,6 +28,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.backgroundColor = SettingsTheme.windowBackground
         window.contentViewController = hosting
         window.minSize = NSSize(width: WindowGeometryStore.minWidth, height: WindowGeometryStore.minHeight)
+        window.contentMinSize = NSSize(width: WindowGeometryStore.minWidth, height: WindowGeometryStore.minHeight)
         window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)

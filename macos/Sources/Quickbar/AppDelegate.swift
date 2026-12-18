@@ -311,7 +311,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
             appMenu.addItem(item)
         }
+
+        // File > Close (⌘W): Settings/Wizard are regular windows; accessory apps omit
+        // this by default so the key equivalent never reaches performClose.
+        let fileMenuItem = NSMenuItem()
+        menu.addItem(fileMenuItem)
+        let fileMenu = NSMenu(title: AppMenuLogic.fileMenuTitle)
+        fileMenuItem.submenu = fileMenu
+        let closeItem = NSMenuItem(
+            title: AppMenuLogic.closeWindowTitle,
+            action: #selector(closeKeyWindowMenu(_:)),
+            keyEquivalent: AppMenuLogic.closeKeyEquivalent
+        )
+        closeItem.keyEquivalentModifierMask = [.command]
+        closeItem.target = self
+        fileMenu.addItem(closeItem)
+
         return menu
+    }
+
+    /// ⌘W / 文件 → 关闭窗口. Only titled closable document windows (Settings, Wizard).
+    @objc func closeKeyWindowMenu(_ sender: Any?) {
+        guard let window = NSApp.keyWindow else { return }
+        let shouldClose = AppMenuLogic.shouldPerformCloseOnKeyWindow(
+            isPanel: window is NSPanel,
+            isVisible: window.isVisible,
+            isClosable: window.styleMask.contains(.closable),
+            isTitled: window.styleMask.contains(.titled)
+        )
+        guard shouldClose else { return }
+        window.performClose(sender)
     }
 
     /// Cleanup before updater helper replaces the app. Returns daemon PID if known.
