@@ -155,22 +155,55 @@ final class SettingsLayoutLogicTests: XCTestCase {
         XCTAssertGreaterThan(withMore.trailingColumnWidth, switchOnly.trailingColumnWidth)
     }
 
-    func testIconTitleCenterOffsetCentersIconOnTitleBand() {
-        let offset = SettingsLayoutLogic.iconTitleCenterOffset()
-        XCTAssertEqual(
-            offset,
-            (SettingsLayoutLogic.titleLineHeight - SettingsLayoutLogic.iconColumnWidth) / 2
+    func testIconVerticalAlignmentCentersInFullContent() {
+        let plain = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: false, hasSubtitle: false, hasTrailing: true
         )
-        let metrics = SettingsLayoutLogic.rowMetrics(
-            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+        let tagged = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: true, hasSubtitle: false, hasTrailing: true
         )
-        XCTAssertEqual(metrics.iconTitleCenterOffset, offset)
+        let full = SettingsLayoutLogic.RowContent(
+            hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true
+        )
+        for content in [plain, tagged, full] {
+            let metrics = SettingsLayoutLogic.rowMetrics(content)
+            XCTAssertEqual(metrics.iconVerticalAlignment, .centerInContent)
+            XCTAssertEqual(
+                SettingsLayoutLogic.iconVerticalAlignment(for: content),
+                .centerInContent
+            )
+            // Center alignment uses HStack.center → no top padding.
+            XCTAssertEqual(metrics.iconContentCenterOffset, 0)
+            XCTAssertEqual(metrics.iconTitleCenterOffset, 0)
+            let stack = SettingsLayoutLogic.textStackHeight(
+                hasTags: content.hasTags,
+                hasSubtitle: content.hasSubtitle
+            )
+            XCTAssertEqual(metrics.iconCenterYInContent, stack / 2, accuracy: 0.01)
+            XCTAssertEqual(
+                SettingsLayoutLogic.iconCenterYInContent(
+                    hasTags: content.hasTags,
+                    hasSubtitle: content.hasSubtitle
+                ),
+                stack / 2,
+                accuracy: 0.01
+            )
+            XCTAssertGreaterThanOrEqual(metrics.minHeight, stack)
+        }
+        // Multi-line stacks are taller; icon center Y moves down with the stack.
+        let plainY = SettingsLayoutLogic.iconCenterYInContent(hasTags: false, hasSubtitle: false)
+        let taggedY = SettingsLayoutLogic.iconCenterYInContent(hasTags: true, hasSubtitle: false)
+        let fullY = SettingsLayoutLogic.iconCenterYInContent(hasTags: true, hasSubtitle: true)
+        XCTAssertEqual(plainY, SettingsLayoutLogic.titleLineHeight / 2, accuracy: 0.01)
+        XCTAssertGreaterThan(taggedY, plainY)
+        XCTAssertGreaterThan(fullY, taggedY)
         let noIcon = SettingsLayoutLogic.rowMetrics(
             .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
         )
         XCTAssertEqual(noIcon.iconColumnWidth, 0)
         XCTAssertEqual(noIcon.iconSpacing, 0)
-        XCTAssertEqual(noIcon.iconTitleCenterOffset, 0)
+        XCTAssertEqual(noIcon.iconContentCenterOffset, 0)
+        XCTAssertEqual(noIcon.iconCenterYInContent, 0)
     }
 
     func testFormLabelGridIsTrailingAligned() {
@@ -225,5 +258,91 @@ final class SettingsLayoutLogicTests: XCTestCase {
         XCTAssertEqual(metrics.textLeadingInset, SettingsLayoutLogic.rowHorizontalPadding)
         XCTAssertEqual(metrics.dividerLeadingInset, SettingsLayoutLogic.rowHorizontalPadding)
         XCTAssertTrue(metrics.isSingleLine)
+    }
+
+    func testTrailingKindReservesPickerAndButtonClusters() {
+        let usable = SettingsLayoutLogic.usableContentWidth(windowWidth: 820)
+        let picker = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: usable
+        )
+        let narrow = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .pickerNarrow),
+            usableWidth: usable
+        )
+        let buttons = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, trailingKind: .buttonCluster)
+        )
+        let wideButtons = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .buttonClusterWide)
+        )
+        let control = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .control)
+        )
+        XCTAssertEqual(
+            picker.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerWidth(usableWidth: usable)
+        )
+        XCTAssertEqual(
+            narrow.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerNarrowWidth(usableWidth: usable)
+        )
+        XCTAssertEqual(buttons.trailingColumnWidth, SettingsLayoutLogic.trailingButtonClusterWidth)
+        XCTAssertEqual(
+            wideButtons.trailingColumnWidth,
+            SettingsLayoutLogic.trailingButtonClusterWideWidth
+        )
+        XCTAssertEqual(control.trailingColumnWidth, SettingsLayoutLogic.trailingControlMinWidth)
+        XCTAssertGreaterThan(picker.trailingColumnWidth, control.trailingColumnWidth)
+        XCTAssertEqual(picker.textLeadingInset, control.textLeadingInset)
+        XCTAssertEqual(
+            SettingsLayoutLogic.sectionTitleHorizontalPadding,
+            SettingsLayoutLogic.rowHorizontalPadding
+        )
+    }
+
+    func testFormLabelWidthIsUniform() {
+        XCTAssertEqual(SettingsLayoutLogic.formLabelWidth, 80)
+        XCTAssertEqual(
+            SettingsLayoutLogic.formControlLeadingInset(),
+            80 + SettingsLayoutLogic.formLabelSpacing
+        )
+        XCTAssertEqual(
+            SettingsLayoutLogic.trailingColumnWidth(.custom(200)),
+            200
+        )
+        XCTAssertEqual(SettingsLayoutLogic.trailingColumnWidth(.none), 0)
+        // Expanded forms must not dual-column labeled fields (breaks 推理强度 grid).
+        XCTAssertTrue(SettingsLayoutLogic.formUsesSingleColumnGrid)
+        XCTAssertTrue(SettingsLayoutLogic.formStacksLabeledFields(windowColumns: .one))
+        XCTAssertTrue(SettingsLayoutLogic.formStacksLabeledFields(windowColumns: .two))
+    }
+
+    func testClampedTrailingKeepsMinTextColumn() {
+        let tightUsable: CGFloat = 280
+        let requested = SettingsLayoutLogic.preferredTrailingPickerWidth
+        let clamped = SettingsLayoutLogic.clampedTrailingColumnWidth(
+            requested: requested,
+            hasIcon: true,
+            usableWidth: tightUsable,
+            minTextColumnWidth: 96
+        )
+        XCTAssertLessThan(clamped, requested)
+        XCTAssertGreaterThanOrEqual(clamped, SettingsLayoutLogic.trailingControlMinWidth)
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: tightUsable
+        )
+        XCTAssertEqual(metrics.trailingColumnWidth, clamped)
+        // Wide windows keep the full preferred picker width.
+        let wide = SettingsLayoutLogic.usableContentWidth(windowWidth: 1200)
+        let wideMetrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: wide
+        )
+        XCTAssertEqual(
+            wideMetrics.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerWidth(usableWidth: wide)
+        )
     }
 }

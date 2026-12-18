@@ -205,13 +205,19 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         wrap.addSubview(chevron)
         wrap.addSubview(label)
         NSLayoutConstraint.activate([
-            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
+            chevron.leadingAnchor.constraint(
+                equalTo: wrap.leadingAnchor,
+                constant: SpotlightLayout.listRowHorizontalPadding
+            ),
             chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 11),
-            chevron.heightAnchor.constraint(equalToConstant: 11),
+            chevron.widthAnchor.constraint(equalToConstant: SpotlightLayout.listChevronColumnWidth),
+            chevron.heightAnchor.constraint(equalToConstant: SpotlightLayout.listChevronColumnWidth),
             label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -12),
+            label.trailingAnchor.constraint(
+                lessThanOrEqualTo: wrap.trailingAnchor,
+                constant: -SpotlightLayout.listTrailingPadding
+            ),
         ])
         return wrap
     }
@@ -234,7 +240,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 fallbackIcon: tool.icon
             ),
             fallbackSymbol: "wrench.and.screwdriver.fill",
-            size: 28,
+            size: SpotlightLayout.listIconColumnWidth,
             initialTitle: tool.name,
             initialSeed: tool.id
         )
@@ -264,18 +270,30 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         wrap.addSubview(dot)
         wrap.addSubview(status)
         NSLayoutConstraint.activate([
-            chevron.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
+            chevron.leadingAnchor.constraint(
+                equalTo: wrap.leadingAnchor,
+                constant: SpotlightLayout.listRowHorizontalPadding
+            ),
             chevron.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 11),
-            chevron.heightAnchor.constraint(equalToConstant: 11),
-            icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 8),
+            chevron.widthAnchor.constraint(equalToConstant: SpotlightLayout.listChevronColumnWidth),
+            chevron.heightAnchor.constraint(equalToConstant: SpotlightLayout.listChevronColumnWidth),
+            icon.leadingAnchor.constraint(
+                equalTo: chevron.trailingAnchor,
+                constant: SpotlightLayout.listChevronSpacing
+            ),
             icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 28),
-            icon.heightAnchor.constraint(equalToConstant: 28),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            icon.widthAnchor.constraint(equalToConstant: SpotlightLayout.listIconColumnWidth),
+            icon.heightAnchor.constraint(equalToConstant: SpotlightLayout.listIconColumnWidth),
+            title.leadingAnchor.constraint(
+                equalTo: icon.trailingAnchor,
+                constant: SpotlightLayout.listIconSpacing
+            ),
             title.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
-            status.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
+            status.trailingAnchor.constraint(
+                equalTo: wrap.trailingAnchor,
+                constant: -SpotlightLayout.listTrailingPadding
+            ),
             status.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             dot.trailingAnchor.constraint(equalTo: status.leadingAnchor, constant: -6),
             dot.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
@@ -297,7 +315,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             ),
             fallbackSymbol: (match.kind == .aiCreate || match.kind == .automationCreate)
                 ? "sparkles" : "bolt.fill",
-            size: 32,
+            size: SpotlightLayout.listIconColumnWidth,
             initialTitle: (match.kind == .aiCreate || match.kind == .automationCreate)
                 ? nil : match.label,
             initialSeed: match.toolId.isEmpty ? match.label : match.toolId
@@ -329,21 +347,31 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let textStack = NSStackView(views: [title, sub])
         textStack.orientation = .vertical
         textStack.alignment = .leading
-        textStack.spacing = 2
+        textStack.spacing = SpotlightLayout.listTextStackSpacing
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
         wrap.addSubview(icon)
         wrap.addSubview(textStack)
         wrap.addSubview(badgeLabel)
+        // Reserve the chevron gutter so action titles share the tool-row text edge.
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 12),
+            icon.leadingAnchor.constraint(
+                equalTo: wrap.leadingAnchor,
+                constant: SpotlightLayout.listIconLeadingInset(hasChevron: true)
+            ),
             icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 32),
-            icon.heightAnchor.constraint(equalToConstant: 32),
-            textStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            icon.widthAnchor.constraint(equalToConstant: SpotlightLayout.listIconColumnWidth),
+            icon.heightAnchor.constraint(equalToConstant: SpotlightLayout.listIconColumnWidth),
+            textStack.leadingAnchor.constraint(
+                equalTo: icon.trailingAnchor,
+                constant: SpotlightLayout.listIconSpacing
+            ),
             textStack.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -10),
-            badgeLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
+            badgeLabel.trailingAnchor.constraint(
+                equalTo: wrap.trailingAnchor,
+                constant: -SpotlightLayout.listTrailingPadding
+            ),
             badgeLabel.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
         ])
         return wrap

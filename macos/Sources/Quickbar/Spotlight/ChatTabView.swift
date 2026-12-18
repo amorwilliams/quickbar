@@ -1061,11 +1061,14 @@ private final class ChatSessionRowView: NSView {
 
     override func layout() {
         super.layout()
+        let textX = SpotlightLayout.listRowHorizontalPadding
+        let actionsW = SpotlightLayout.listChatActionsWidth
         deleteButton.frame = NSRect(x: bounds.width - 40, y: 10, width: 36, height: 20)
         renameButton.frame = NSRect(x: deleteButton.frame.minX - 40, y: 10, width: 36, height: 20)
-        let textW = max(40, renameButton.frame.minX - 12)
-        titleLabel.frame = NSRect(x: 8, y: 20, width: textW, height: 16)
-        metaLabel.frame = NSRect(x: 8, y: 4, width: textW, height: 14)
+        let textW = max(40, bounds.width - textX - actionsW - 4)
+        // Title and meta (tag-like) share one leading edge; actions share the trailing rail.
+        titleLabel.frame = NSRect(x: textX, y: 20, width: textW, height: 16)
+        metaLabel.frame = NSRect(x: textX, y: 4, width: textW, height: 14)
     }
 
     override func mouseDown(with event: NSEvent) {

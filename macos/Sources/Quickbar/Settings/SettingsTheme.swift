@@ -36,6 +36,7 @@ enum SettingsTheme {
     static let tagRowSpacing: CGFloat = SettingsLayoutLogic.tagRowSpacing
     static let tagRowHeight: CGFloat = SettingsLayoutLogic.tagRowHeight
     static let rowHorizontalPadding: CGFloat = SettingsLayoutLogic.rowHorizontalPadding
+    static let sectionTitleHorizontalPadding: CGFloat = SettingsLayoutLogic.sectionTitleHorizontalPadding
     static let iconColumnWidth: CGFloat = SettingsLayoutLogic.iconColumnWidth
     static let iconSpacing: CGFloat = SettingsLayoutLogic.iconSpacing
     static let textStackSpacing: CGFloat = SettingsLayoutLogic.textStackSpacing

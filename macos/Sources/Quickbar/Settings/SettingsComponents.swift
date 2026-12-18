@@ -59,8 +59,9 @@ struct SettingsGlyphIcon: View {
     }
 }
 
-/// Shared list-row chrome: icon centered on the title band, trailing controls
-/// vertically centered on the full row, text column sharing one leading edge.
+/// Shared list-row chrome: icon vertically centered in the text stack
+/// (title ± tags ± subtitle), trailing controls centered on the full row,
+/// text column sharing one leading edge.
 struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
     var metrics: SettingsLayoutLogic.RowMetrics
     var showDivider: Bool = true
@@ -70,12 +71,14 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                HStack(alignment: .top, spacing: metrics.iconSpacing) {
+            ZStack {
+                HStack(alignment: .center, spacing: metrics.iconSpacing) {
                     if metrics.iconColumnWidth > 0 {
+                        // Stretch to the text-stack height, then center the tile —
+                        // avoids title-band / `.top` pinning on multi-line rows.
                         icon()
                             .frame(width: metrics.iconColumnWidth, height: metrics.iconColumnWidth)
-                            .padding(.top, metrics.iconTitleCenterOffset)
+                            .frame(maxHeight: .infinity, alignment: .center)
                             .layoutPriority(2)
                     }
                     textColumn()
@@ -101,7 +104,7 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
             }
             .padding(.horizontal, metrics.horizontalPadding)
             .padding(.vertical, metrics.verticalPadding)
-            .frame(minHeight: metrics.minHeight, alignment: .topLeading)
+            .frame(minHeight: metrics.minHeight, alignment: .center)
             if showDivider {
                 SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }
@@ -150,7 +153,7 @@ struct SettingsSection<Content: View>: View {
                         .foregroundStyle(SettingsTheme.secondaryLabel.opacity(0.85))
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, SettingsLayoutLogic.sectionTitleHorizontalPadding)
             SettingsCard(content: content)
         }
     }
@@ -164,6 +167,10 @@ struct SettingsRow<Trailing: View>: View {
     var showDivider: Bool = true
     /// When false, no trailing column is reserved (e.g. status-only rows).
     var hasTrailing: Bool = true
+    /// Explicit trailing column role (picker / buttons). Defaults to `.control`.
+    var trailingKind: SettingsLayoutLogic.TrailingKind? = nil
+    /// Live usable content width so picker reserves match the window.
+    var usableWidth: CGFloat? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     private var metrics: SettingsLayoutLogic.RowMetrics {
@@ -172,8 +179,10 @@ struct SettingsRow<Trailing: View>: View {
                 hasIcon: true,
                 hasTags: false,
                 hasSubtitle: !(subtitle?.isEmpty ?? true),
-                hasTrailing: hasTrailing
-            )
+                hasTrailing: hasTrailing,
+                trailingKind: trailingKind
+            ),
+            usableWidth: usableWidth
         )
     }
 
@@ -367,9 +376,25 @@ struct SettingsPathRow: View {
     var onClear: (() -> Void)? = nil
     var onOpen: (() -> Void)? = nil
 
+    private var trailingKind: SettingsLayoutLogic.TrailingKind {
+        var buttons = 0
+        if onOpen != nil { buttons += 1 }
+        if onPick != nil { buttons += 1 }
+        if showClear, onClear != nil { buttons += 1 }
+        if buttons >= 3 { return .buttonClusterWide }
+        if buttons >= 2 { return .buttonCluster }
+        return .control
+    }
+
     private var metrics: SettingsLayoutLogic.RowMetrics {
         SettingsLayoutLogic.rowMetrics(
-            .init(hasIcon: true, hasTags: false, hasSubtitle: true, hasTrailing: true)
+            .init(
+                hasIcon: true,
+                hasTags: false,
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingKind: trailingKind
+            )
         )
     }
 

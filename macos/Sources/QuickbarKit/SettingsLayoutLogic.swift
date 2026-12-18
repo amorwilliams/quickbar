@@ -56,12 +56,20 @@ public enum SettingsLayoutLogic {
     public static let tagRowSpacing: CGFloat = 4
     /// Spacing between SettingsSection cards.
     public static let sectionSpacing: CGFloat = 14
+    /// Section title inset — matches card row padding so titles sit on the icon grid line.
+    public static let sectionTitleHorizontalPadding: CGFloat = 14
     /// Minimum width reserved for a trailing switch / button cluster.
     public static let trailingControlMinWidth: CGFloat = 52
     /// Extra width for the 「⋯」 more control beside a switch.
     public static let trailingMoreButtonWidth: CGFloat = 28
     /// Gap between switch and more button.
     public static let trailingControlSpacing: CGFloat = 6
+    /// Reserved width for a two-button trailing cluster (编辑 / 删除, 打开 / 选择…).
+    public static let trailingButtonClusterWidth: CGFloat = 148
+    /// Reserved width for a three-button trailing cluster (path rows with open+pick+clear).
+    public static let trailingButtonClusterWideWidth: CGFloat = 210
+    /// Slider + percent label trailing cluster.
+    public static let trailingSliderClusterWidth: CGFloat = 210
 
     /// Form label column (Agent / Engine expanded forms). Right-aligned for a neat value grid.
     public static let formLabelWidth: CGFloat = 80
@@ -106,6 +114,28 @@ public enum SettingsLayoutLogic {
         }
     }
 
+    /// Kind of trailing control column — drives reserved width so text/tags
+    /// never run under pickers and right edges share one rail.
+    public enum TrailingKind: Equatable, Sendable {
+        case none
+        /// Single switch / status / small control (≥52).
+        case control
+        /// Switch + ⋯ more.
+        case controlMore
+        /// Full trailing picker (theme / default model).
+        case picker
+        /// Narrow trailing picker (effort / agent).
+        case pickerNarrow
+        /// Slider + percent label.
+        case sliderCluster
+        /// Two bordered buttons (编辑/删除).
+        case buttonCluster
+        /// Three bordered buttons (打开/选择/清除).
+        case buttonClusterWide
+        /// Explicit width (e.g. permission picker +40).
+        case custom(CGFloat)
+    }
+
     /// Flags describing what a settings list row contains.
     public struct RowContent: Equatable, Sendable {
         public var hasIcon: Bool
@@ -114,19 +144,23 @@ public enum SettingsLayoutLogic {
         public var hasTrailing: Bool
         /// When true, trailing includes switch + more (⋯); otherwise a single control.
         public var hasTrailingMore: Bool
+        /// Preferred trailing column role (overrides hasTrailing / hasTrailingMore when set).
+        public var trailingKind: TrailingKind?
 
         public init(
             hasIcon: Bool = true,
             hasTags: Bool = false,
             hasSubtitle: Bool = false,
             hasTrailing: Bool = true,
-            hasTrailingMore: Bool = false
+            hasTrailingMore: Bool = false,
+            trailingKind: TrailingKind? = nil
         ) {
             self.hasIcon = hasIcon
             self.hasTags = hasTags
             self.hasSubtitle = hasSubtitle
             self.hasTrailing = hasTrailing
             self.hasTrailingMore = hasTrailingMore
+            self.trailingKind = trailingKind
         }
     }
 
@@ -144,8 +178,12 @@ public enum SettingsLayoutLogic {
         public var trailingColumnWidth: CGFloat
         /// Divider starts under the text column (matches title leading when icon present).
         public var dividerLeadingInset: CGFloat
-        /// Vertical offset applied to the icon so its center matches the title band.
-        public var iconTitleCenterOffset: CGFloat
+        /// How the leading icon aligns relative to the text stack.
+        public var iconVerticalAlignment: IconVerticalAlignment
+        /// Top padding when the icon/text HStack is top-aligned (0 for center alignment).
+        public var iconContentCenterOffset: CGFloat
+        /// Icon center Y within the text stack when vertically centered in content.
+        public var iconCenterYInContent: CGFloat
         public var isSingleLine: Bool
 
         public init(
@@ -158,7 +196,9 @@ public enum SettingsLayoutLogic {
             minHeight: CGFloat,
             trailingColumnWidth: CGFloat,
             dividerLeadingInset: CGFloat,
-            iconTitleCenterOffset: CGFloat,
+            iconVerticalAlignment: IconVerticalAlignment,
+            iconContentCenterOffset: CGFloat,
+            iconCenterYInContent: CGFloat,
             isSingleLine: Bool
         ) {
             self.horizontalPadding = horizontalPadding
@@ -170,9 +210,20 @@ public enum SettingsLayoutLogic {
             self.minHeight = minHeight
             self.trailingColumnWidth = trailingColumnWidth
             self.dividerLeadingInset = dividerLeadingInset
-            self.iconTitleCenterOffset = iconTitleCenterOffset
+            self.iconVerticalAlignment = iconVerticalAlignment
+            self.iconContentCenterOffset = iconContentCenterOffset
+            self.iconCenterYInContent = iconCenterYInContent
             self.isSingleLine = isSingleLine
         }
+
+        /// Compatibility alias — always 0 under `centerInContent` (HStack.center).
+        public var iconTitleCenterOffset: CGFloat { iconContentCenterOffset }
+    }
+
+    /// Vertical placement of the leading icon relative to the text column.
+    public enum IconVerticalAlignment: String, Equatable, Sendable {
+        /// Icon center matches the full text stack (title ± tags ± subtitle).
+        case centerInContent
     }
 
     /// Content pane width inside the window (excludes fixed sidebar + divider).
@@ -257,6 +308,48 @@ public enum SettingsLayoutLogic {
         return trailingControlMinWidth
     }
 
+    /// Resolve reserved trailing width from an explicit kind (window-aware for pickers).
+    public static func trailingColumnWidth(
+        _ kind: TrailingKind,
+        usableWidth: CGFloat? = nil
+    ) -> CGFloat {
+        switch kind {
+        case .none:
+            return 0
+        case .control:
+            return trailingControlMinWidth
+        case .controlMore:
+            return trailingControlMinWidth + trailingControlSpacing + trailingMoreButtonWidth
+        case .picker:
+            if let usableWidth {
+                return trailingPickerWidth(usableWidth: usableWidth)
+            }
+            return preferredTrailingPickerWidth
+        case .pickerNarrow:
+            if let usableWidth {
+                return trailingPickerNarrowWidth(usableWidth: usableWidth)
+            }
+            return preferredTrailingPickerNarrowWidth
+        case .sliderCluster:
+            return trailingSliderClusterWidth
+        case .buttonCluster:
+            return trailingButtonClusterWidth
+        case .buttonClusterWide:
+            return trailingButtonClusterWideWidth
+        case .custom(let width):
+            return max(0, width)
+        }
+    }
+
+    /// Map legacy flags + optional kind onto a concrete TrailingKind.
+    public static func resolvedTrailingKind(_ content: RowContent) -> TrailingKind {
+        if let kind = content.trailingKind {
+            return kind
+        }
+        if !content.hasTrailing { return .none }
+        return content.hasTrailingMore ? .controlMore : .control
+    }
+
     /// Content height of the text stack (title ± tags ± subtitle) before vertical padding.
     public static func textStackHeight(hasTags: Bool, hasSubtitle: Bool) -> CGFloat {
         var height = titleLineHeight
@@ -269,9 +362,39 @@ public enum SettingsLayoutLogic {
         return height
     }
 
-    /// Offset that centers a fixed icon column on the title band (not the full multi-line stack).
+    /// Icons always center in the full text stack (single-line or title+tags+subtitle).
+    public static func iconVerticalAlignment(for content: RowContent) -> IconVerticalAlignment {
+        _ = content
+        return .centerInContent
+    }
+
+    /// Center Y of the icon within the text stack when using `centerInContent`.
+    public static func iconCenterYInContent(
+        hasTags: Bool,
+        hasSubtitle: Bool,
+        iconHeight: CGFloat = iconColumnWidth
+    ) -> CGFloat {
+        _ = iconHeight
+        return textStackHeight(hasTags: hasTags, hasSubtitle: hasSubtitle) / 2
+    }
+
+    /// Top padding only needed for a top-aligned HStack. Center alignment uses 0.
+    public static func iconContentCenterOffset(
+        content: RowContent,
+        iconHeight: CGFloat = iconColumnWidth
+    ) -> CGFloat {
+        switch iconVerticalAlignment(for: content) {
+        case .centerInContent:
+            return 0
+        }
+    }
+
+    /// Legacy name kept for call sites; prefer `iconContentCenterOffset`.
     public static func iconTitleCenterOffset(iconHeight: CGFloat = iconColumnWidth) -> CGFloat {
-        (titleLineHeight - iconHeight) / 2
+        // Previously centered on the title band; that pinned icons to the top of
+        // multi-line rows. Center-in-content uses HStack.center → offset 0.
+        _ = iconHeight
+        return 0
     }
 
     /// Leading inset for controls indented under a form label column.
@@ -282,16 +405,58 @@ public enum SettingsLayoutLogic {
         labelWidth + spacing
     }
 
-    /// Row metrics for the given content flags (independent of window width except trailing reserve).
-    public static func rowMetrics(_ content: RowContent) -> RowMetrics {
+    /// Expanded agent/engine forms stay on a **single** label→value grid.
+    /// Pairing two `formField`s into dual columns shifts the secondary label
+    /// off that vertical edge (e.g. 「推理强度」 beside 「模型」).
+    public static let formUsesSingleColumnGrid: Bool = true
+
+    /// Whether an expanded settings form should stack fields instead of
+    /// placing two labeled controls side-by-side.
+    public static func formStacksLabeledFields(
+        windowColumns: FormColumns
+    ) -> Bool {
+        _ = windowColumns
+        return formUsesSingleColumnGrid
+    }
+
+    /// Cap reserved trailing so the text column keeps at least `minTextColumnWidth`.
+    public static func clampedTrailingColumnWidth(
+        requested: CGFloat,
+        hasIcon: Bool,
+        usableWidth: CGFloat?,
+        minTextColumnWidth: CGFloat = 96
+    ) -> CGFloat {
+        guard requested > 0 else { return 0 }
+        guard let usableWidth, usableWidth > 0 else { return requested }
+        let leading = rowHorizontalPadding * 2
+            + (hasIcon ? iconColumnWidth + iconSpacing : 0)
+            + iconSpacing // gap before trailing rail
+        let maxTrailing = max(trailingControlMinWidth, usableWidth - leading - minTextColumnWidth)
+        return min(requested, maxTrailing)
+    }
+
+    /// Row metrics for the given content flags.
+    /// Pass `usableWidth` so picker / narrow-picker rows reserve the live trailing width.
+    public static func rowMetrics(
+        _ content: RowContent,
+        usableWidth: CGFloat? = nil
+    ) -> RowMetrics {
         let hasMultiLine = content.hasTags || content.hasSubtitle
         let stackHeight = textStackHeight(hasTags: content.hasTags, hasSubtitle: content.hasSubtitle)
         let minHeight = max(rowMinHeight, stackHeight + rowVerticalPadding * 2)
-        let trailing = trailingColumnWidth(
-            hasTrailing: content.hasTrailing,
-            hasTrailingMore: content.hasTrailingMore
+        let kind = resolvedTrailingKind(content)
+        let requested = trailingColumnWidth(kind, usableWidth: usableWidth)
+        let trailing = clampedTrailingColumnWidth(
+            requested: requested,
+            hasIcon: content.hasIcon,
+            usableWidth: usableWidth
         )
         let textLeading = textLeadingInset(hasIcon: content.hasIcon)
+        let iconAlign = iconVerticalAlignment(for: content)
+        let iconOffset = content.hasIcon ? iconContentCenterOffset(content: content) : 0
+        let iconCenterY = content.hasIcon
+            ? iconCenterYInContent(hasTags: content.hasTags, hasSubtitle: content.hasSubtitle)
+            : 0
         return RowMetrics(
             horizontalPadding: rowHorizontalPadding,
             iconColumnWidth: content.hasIcon ? iconColumnWidth : 0,
@@ -302,7 +467,9 @@ public enum SettingsLayoutLogic {
             minHeight: minHeight,
             trailingColumnWidth: trailing,
             dividerLeadingInset: dividerLeadingInset(hasIcon: content.hasIcon),
-            iconTitleCenterOffset: content.hasIcon ? iconTitleCenterOffset() : 0,
+            iconVerticalAlignment: iconAlign,
+            iconContentCenterOffset: iconOffset,
+            iconCenterYInContent: iconCenterY,
             isSingleLine: !hasMultiLine
         )
     }

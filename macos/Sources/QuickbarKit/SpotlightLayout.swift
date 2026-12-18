@@ -31,6 +31,51 @@ public enum SpotlightLayout {
     public static let searchFontSize: CGFloat = 20
     public static let panelContentWidth: CGFloat = SpotlightGeometry.panelWidth
 
+    // MARK: - List row alignment grid (tools / automation / chat)
+
+    /// Leading inset shared by tool headers, action rows, automation, and chat.
+    public static let listRowHorizontalPadding: CGFloat = 12
+    /// Fixed chevron / disclosure column (empty spacer when row has no chevron).
+    public static let listChevronColumnWidth: CGFloat = 11
+    /// Gap between chevron column and icon column.
+    public static let listChevronSpacing: CGFloat = 8
+    /// Fixed icon tile size for list rows (tool + action share this).
+    public static let listIconColumnWidth: CGFloat = 28
+    /// Gap between icon and text stack.
+    public static let listIconSpacing: CGFloat = 12
+    /// Trailing inset for badges / status / action buttons.
+    public static let listTrailingPadding: CGFloat = 16
+    /// Title → subtitle / tag spacing inside a list row text stack.
+    public static let listTextStackSpacing: CGFloat = 2
+    /// Automation / chat action strip reserved width.
+    public static let listActionsColumnWidth: CGFloat = 168
+    /// Chat session rename+delete strip.
+    public static let listChatActionsWidth: CGFloat = 80
+
+    /// Left edge of the icon column (after optional chevron gutter).
+    /// When `hasChevron` is true, reserves the disclosure column even if empty
+    /// so tool headers and action rows share one text leading edge.
+    public static func listIconLeadingInset(hasChevron: Bool) -> CGFloat {
+        if hasChevron {
+            return listRowHorizontalPadding + listChevronColumnWidth + listChevronSpacing
+        }
+        return listRowHorizontalPadding
+    }
+
+    /// Left edge shared by title, subtitle, and tags.
+    public static func listTextLeadingInset(hasChevron: Bool = true, hasIcon: Bool = true) -> CGFloat {
+        var x = listIconLeadingInset(hasChevron: hasChevron)
+        if hasIcon {
+            x += listIconColumnWidth + listIconSpacing
+        }
+        return x
+    }
+
+    /// Group headers: chevron + label on the text grid (no icon column).
+    public static func listGroupLabelLeadingInset() -> CGFloat {
+        listRowHorizontalPadding + listChevronColumnWidth + 6
+    }
+
     public enum ChromeMode: String, Equatable, Sendable {
         case collapsed
         case results
