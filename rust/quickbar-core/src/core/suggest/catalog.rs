@@ -1,10 +1,9 @@
 //! Aggregate suggestion model options from registered SuggestionProviders.
 
-use super::http::HttpSuggestionProvider;
 use super::pi_cli::PiSuggestionProvider;
 use super::target::{SuggestionModelOption, SuggestionTarget};
 use super::SuggestionProvider;
-use crate::core::intent::{is_placeholder_model, resolve_feature_endpoint};
+use crate::core::intent::{is_placeholder_model, resolve_feature_endpoint_soft, ModelBackend};
 
 /// Build selectable suggestion backends.
 /// Main Settings UI uses an on/off toggle; list keeps `off`/`on` plus optional
@@ -22,10 +21,10 @@ pub fn list_suggestion_models() -> Vec<SuggestionModelOption> {
     });
     out.push(SuggestionModelOption {
         id: "on".into(),
-        label: "开启（跟随默认本地模型）".into(),
+        label: "开启（跟随默认模型）".into(),
         kind: "on".into(),
         available: true,
-        detail: Some("与聊天/自动化共用设置里的默认本地模型".into()),
+        detail: Some("与聊天/自动化共用设置里的默认智能体模型（经 Pi Agent Provider）".into()),
         locality: Some("local".into()),
         group: None,
     });
@@ -35,27 +34,24 @@ pub fn list_suggestion_models() -> Vec<SuggestionModelOption> {
     out
 }
 
-fn http_provider_from_resolved(
+fn provider_from_resolved(
     prefs_default: Option<&str>,
     splash_override: Option<&str>,
 ) -> Result<Box<dyn SuggestionProvider>, String> {
     let override_label = splash_override.filter(|m| !m.is_empty() && !is_placeholder_model(m));
-    let resolved = resolve_feature_endpoint(override_label, prefs_default).ok_or_else(|| {
-        "无可用本地模型：请启动 Splash 或 Ollama，或在设置中选择默认本地模型".to_string()
+    let resolved = resolve_feature_endpoint_soft(override_label, prefs_default).ok_or_else(|| {
+        crate::core::agent::no_agent_model_error()
     })?;
-    let ep = resolved.endpoint;
-    let kind = if ep.base_url.contains("11434") {
-        "ollama"
-    } else {
-        "splash"
-    };
-    Ok(Box::new(HttpSuggestionProvider {
-        id: format!("{kind}:{}", ep.model),
-        display_name: format!("本地默认 ({})", resolved.label),
-        base_url: ep.base_url,
-        model: ep.model,
-        api_key: None,
-    }))
+    match resolved.backend {
+        ModelBackend::Agent {
+            agent_id,
+            provider,
+            model,
+        } if agent_id == "pi" => Ok(Box::new(PiSuggestionProvider::for_model(&provider, &model))),
+        ModelBackend::Agent { agent_id, .. } => Err(format!(
+            "智能体 `{agent_id}` 尚未接入 AI 建议（当前仅支持 Pi）"
+        )),
+    }
 }
 
 /// Resolve a runnable provider for a stored target.
@@ -66,26 +62,16 @@ pub fn provider_for_target(
 ) -> Result<Box<dyn SuggestionProvider>, String> {
     match target {
         SuggestionTarget::Off => Err("AI 建议已关闭".into()),
-        SuggestionTarget::FollowDefault => http_provider_from_resolved(prefs_default, None),
+        SuggestionTarget::FollowDefault => provider_from_resolved(prefs_default, None),
         SuggestionTarget::Splash { model } => {
-            http_provider_from_resolved(prefs_default, model.as_deref())
+            // Legacy splash target → map through agent resolver (Pi splash nested models).
+            provider_from_resolved(prefs_default, model.as_deref())
         }
         SuggestionTarget::Pi { provider, model } => {
-            // Local pi splash/ollama still go through unified resolver when possible;
-            // cloud pi keeps the CLI backend.
-            if provider == "splash" || provider == "ollama" {
-                let label = if provider == "ollama" {
-                    if model.starts_with("ollama/") {
-                        model.clone()
-                    } else {
-                        format!("ollama/{model}")
-                    }
-                } else {
-                    model.clone()
-                };
-                if let Ok(p) = http_provider_from_resolved(prefs_default, Some(&label)) {
-                    return Ok(p);
-                }
+            // Always go through Pi agent — including splash/ollama nested providers.
+            let label = format!("pi:{provider}/{model}");
+            if let Ok(p) = provider_from_resolved(prefs_default, Some(&label)) {
+                return Ok(p);
             }
             Ok(Box::new(PiSuggestionProvider::for_model(provider, model)))
         }
@@ -111,6 +97,9 @@ mod tests {
 
     #[test]
     fn list_merges_pi_fixture_deepseek() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -142,23 +131,18 @@ mod tests {
         .unwrap();
         assert_eq!(p.id(), "pi");
         let st = p.status();
-        // available depends on whether pi is on PATH in the test env
         assert!(st.id.contains("deepseek") || st.id == "pi" || !st.id.is_empty());
     }
 
     #[test]
     fn provider_for_follow_default_errors_without_models() {
-        // When no Splash/Ollama is up, follow-default should error clearly (not use placeholder).
         match provider_for_target(&SuggestionTarget::FollowDefault, None) {
             Ok(p) => {
-                assert!(!crate::core::intent::is_placeholder_model(
-                    // Http provider embeds real model in id like "splash:local/qwen…"
-                    p.id().split_once(':').map(|(_, m)| m).unwrap_or(p.id())
-                ));
+                assert_eq!(p.id(), "pi");
             }
             Err(e) => {
                 assert!(
-                    e.contains("无可用") || e.contains("模型"),
+                    e.contains("无可用") || e.contains("模型") || e.contains("智能体"),
                     "unexpected err={e}"
                 );
             }

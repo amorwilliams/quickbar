@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub use llm::{
-    candidate_endpoints, chat_completion, chat_completion_first, default_chat_model_label,
+    backend_for_configured_label, candidate_backends, candidate_endpoints, chat_completion,
+    chat_completion_backend, chat_completion_first, default_chat_model_label,
     effective_model_label, effective_model_source, endpoint_for_configured_label,
     extract_json_object, is_placeholder_model, list_chat_model_labels, list_llm_model_options,
-    list_models_at, match_discovered_model, parse_openai_model_ids, pick_chat_model,
-    resolve_feature_endpoint, resolve_model_for_base, resolve_model_label, LlmEndpoint,
-    LlmModelOption, ModelSource, ResolvedModel,
+    list_models_at, match_discovered_model, parse_openai_model_ids, parse_pi_model_ref,
+    pi_chat_completion, pick_chat_model, resolve_feature_endpoint, resolve_feature_endpoint_soft,
+    resolve_model_for_base, resolve_model_label, LlmEndpoint, LlmModelOption, ModelBackend,
+    ModelSource, ResolvedModel,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

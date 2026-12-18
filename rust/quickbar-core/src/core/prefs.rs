@@ -70,12 +70,20 @@ pub struct Prefs {
     /// are migrated on load/save (see [`migrate_ai_model_prefs`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_suggestions: Option<String>,
-    /// Default local LLM for chat / AI draft / automation / suggestions / creator
-    /// when unset on the item. Storage labels like `local/qwen4-35b-a3b` or
-    /// `ollama/qwen4:35b-a3b`. Empty / missing → auto (first discovered available model).
+    /// Default agent model for chat / AI draft / automation / suggestions / creator
+    /// when unset on the item. Preferred storage: `pi:<provider>/<model>`
+    /// (e.g. `pi:bailian/qwen3.8-max`, `pi:splash/local/qwen4-35b-a3b`).
+    /// Legacy `local/…` / `ollama/…` labels are still read and mapped via Pi when listed.
+    /// Empty / missing → auto (first discovered available agent model).
     /// `local/default` is treated as an alias for auto (never sent as a request id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_llm_model: Option<String>,
+    /// Default agent provider id (`pi`). Missing → `pi`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_agent: Option<String>,
+    /// Whether the Pi agent provider is enabled (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_pi_enabled: Option<bool>,
     /// Local semantic rerank before LLM (default true when missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_rerank: Option<bool>,
@@ -362,6 +370,9 @@ pub fn migrate_ai_model_prefs(prefs: &mut Prefs) -> bool {
             prefs.default_llm_model = None;
             changed = true;
         }
+        // Legacy `local/…` / `ollama/…` values are kept as-is for compatibility;
+        // runtime resolve maps them onto `pi:…` when listed. Rewrites happen on
+        // explicit set_default_llm_model via normalize_storage_label.
     }
 
     let Some(raw) = prefs.ai_suggestions.clone() else {

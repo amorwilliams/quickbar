@@ -879,6 +879,53 @@ public struct DefaultLlmModelView: Decodable, Equatable {
     public let models: [LlmModelOption]
 }
 
+/// Agent Provider metadata from daemon `get_agents`.
+public struct AgentProviderView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let installed: Bool
+    public let available: Bool
+    public let enabled: Bool
+    public let commandPath: String?
+    public let version: String?
+    public let detail: String?
+    public let placeholder: Bool
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? false
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        commandPath = try c.decodeIfPresent(String.self, forKey: .commandPath)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        placeholder = try c.decodeIfPresent(Bool.self, forKey: .placeholder) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, installed, available, enabled, commandPath, version, detail, placeholder
+    }
+}
+
+public struct AgentsStatusView: Decodable, Equatable {
+    public let agents: [AgentProviderView]
+    public let defaultAgent: String
+    public let extensionPoint: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agents = try c.decodeIfPresent([AgentProviderView].self, forKey: .agents) ?? []
+        defaultAgent = try c.decodeIfPresent(String.self, forKey: .defaultAgent) ?? "pi"
+        extensionPoint = try c.decodeIfPresent(String.self, forKey: .extensionPoint)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case agents, defaultAgent, extensionPoint
+    }
+}
+
 public struct RecommendedEmbeddingModel: Decodable, Equatable, Identifiable {
     public let id: String
     public let label: String

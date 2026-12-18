@@ -189,7 +189,7 @@ struct SettingsRootView: View {
         case .splash: splashTab
         case .tools: toolsTab
         case .deps: depsTab
-        case .pi: piTab
+        case .agents: agentsTab
         case .maintain: maintainTab
         }
     }
@@ -242,7 +242,7 @@ struct SettingsRootView: View {
                     style: .purple,
                     title: "AI 建议",
                     subtitle: model.aiSuggestionsEnabled
-                        ? "跟随下方默认本地模型"
+                        ? "跟随智能体默认模型（设置 → 智能体）"
                         : "关闭后仍可用搜索与本地语义重排",
                     isOn: Binding(
                         get: { model.aiSuggestionsEnabled },
@@ -251,7 +251,7 @@ struct SettingsRootView: View {
                     showDivider: true
                 )
 
-                SettingsRow(icon: "cpu", style: .purple, title: "默认本地模型", showDivider: true) {
+                SettingsRow(icon: "cpu", style: .purple, title: "默认模型", showDivider: true) {
                     VStack(alignment: .trailing, spacing: 4) {
                         Picker("", selection: Binding(
                             get: { model.defaultLlmModel },
@@ -265,13 +265,13 @@ struct SettingsRootView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(maxWidth: 260)
+                        .frame(maxWidth: 280)
                         if let effective = model.defaultLlmEffective, !effective.isEmpty {
                             Text(model.defaultLlmSourceCaption.map { "当前：\(effective)（\($0)）" } ?? "当前：\(effective)")
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                         } else {
-                            Text("当前：无可用模型")
+                            Text("当前：无可用智能体模型")
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                         }
@@ -1043,11 +1043,60 @@ struct SettingsRootView: View {
         }
     }
 
-    // MARK: - Pi
+    // MARK: - Agents
 
-    private var piTab: some View {
+    private var agentsTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
-            SettingsSection(title: "Pi 状态") {
+            SettingsSection(title: "智能体") {
+                SettingsToggleRow(
+                    icon: "cpu",
+                    style: .indigo,
+                    title: "Pi",
+                    subtitle: model.agentPiSubtitle,
+                    isOn: Binding(
+                        get: { model.agentPiEnabled },
+                        set: { on in Task { await model.setAgentPiEnabled(on) } }
+                    ),
+                    showDivider: true
+                )
+                if let agents = model.agents {
+                    ForEach(agents.agents.filter { $0.placeholder }) { agent in
+                        SettingsRow(
+                            icon: "ellipsis.circle",
+                            style: .blueGray,
+                            title: agent.name,
+                            subtitle: agent.detail ?? "尚未接入",
+                            showDivider: agent.id != agents.agents.filter(\.placeholder).last?.id
+                        ) {
+                            Text("可扩展")
+                                .font(.system(size: 11))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                    }
+                }
+                SettingsRow(icon: "slider.horizontal.3", style: .purple, title: "默认模型", showDivider: false) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Picker("", selection: Binding(
+                            get: { model.defaultLlmModel },
+                            set: { id in Task { await model.setDefaultLlm(id) } }
+                        )) {
+                            if model.llmModels.isEmpty {
+                                Text("自动（发现）").tag("")
+                            }
+                            ForEach(model.llmModels) { m in
+                                Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 280)
+                        Text("格式 pi:<provider>/<model>；密钥由 pi 配置，Quickbar 不保存 API key")
+                            .font(.system(size: 10))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                    }
+                }
+            }
+
+            SettingsSection(title: "Pi 配置") {
                 if let pi = model.pi {
                     let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
                     let configLine = pi.splashConfigured
@@ -1056,7 +1105,7 @@ struct SettingsRootView: View {
                     SettingsRow(
                         icon: "cpu",
                         style: .indigo,
-                        title: "pi",
+                        title: "安装状态",
                         subtitle: "\(probe.text)\n\(pi.modelsPath)\n\(configLine)",
                         showDivider: true
                     ) {

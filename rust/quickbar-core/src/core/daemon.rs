@@ -657,14 +657,10 @@ impl Daemon {
                 None,
                 prefs.default_llm_model.as_deref(),
             ) {
-                Some(r) => {
-                    let provider = if r.endpoint.base_url.contains("11434") {
-                        "ollama"
-                    } else {
-                        "splash"
-                    };
-                    (Some(r.label), Some(provider.to_string()))
-                }
+                Some(r) => (
+                    Some(r.label),
+                    Some(r.backend.provider_kind().to_string()),
+                ),
                 None => (None, None),
             };
         ProviderContext {
@@ -1468,6 +1464,8 @@ impl Daemon {
             creator_shortcut: None,
             ai_suggestions: None,
             default_llm_model: None,
+            default_agent: None,
+            agent_pi_enabled: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1948,15 +1946,7 @@ impl Daemon {
     }
 
     pub fn set_default_llm_model(&self, model: &str) -> Result<serde_json::Value, String> {
-        let trimmed = model.trim();
-        // Empty or local/default → auto.
-        let stored = if trimmed.is_empty()
-            || crate::core::intent::is_placeholder_model(trimmed)
-        {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
+        let stored = crate::core::agent::normalize_storage_label(model);
         let mut prefs = Prefs::load();
         prefs.default_llm_model = stored;
         prefs.save().map_err(|e| e.to_string())?;
@@ -1966,6 +1956,32 @@ impl Daemon {
             json!({ "configured": prefs.default_llm_model.clone().unwrap_or_default() }),
         );
         Ok(self.get_default_llm_model())
+    }
+
+    pub fn get_agents_status(&self) -> serde_json::Value {
+        crate::core::agent::agents_status_json()
+    }
+
+    pub fn set_default_agent(&self, agent_id: &str) -> Result<serde_json::Value, String> {
+        let trimmed = agent_id.trim();
+        let stored = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        let mut prefs = Prefs::load();
+        prefs.default_agent = stored;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["defaultAgent"]);
+        Ok(self.get_agents_status())
+    }
+
+    pub fn set_agent_pi_enabled(&self, enabled: bool) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        prefs.agent_pi_enabled = Some(enabled);
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentPiEnabled"]);
+        Ok(self.get_agents_status())
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
@@ -2086,10 +2102,10 @@ impl Daemon {
             .or_else(|| {
                 crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
             })
-            .ok_or_else(|| "no local chat model discovered".to_string())?;
+            .ok_or_else(crate::core::agent::no_agent_model_error)?;
         if crate::core::intent::is_placeholder_model(&model_name) {
             return Err(format!(
-                "chat model `{model_name}` is a placeholder; pick a discovered Splash/Ollama model"
+                "chat model `{model_name}` is a placeholder; pick a Pi agent model from settings"
             ));
         }
         crate::core::chat::append_message(
@@ -2099,15 +2115,61 @@ impl Daemon {
             None,
         )?;
         session = crate::core::chat::load_session(session_id)?;
-        let (base, model_id, locality) =
-            crate::core::chat::resolve_provider_base(&model_name);
-        if crate::core::intent::is_placeholder_model(&model_id) {
-            return Err(format!(
-                "resolved chat model `{model_id}` is still a placeholder"
-            ));
-        }
-        let reply = crate::core::chat::complete_chat(base, &model_id, &session.messages, 120)
-            .map_err(|e| format!("chat complete failed ({locality}): {e}"))?;
+        let route = crate::core::chat::resolve_chat_route(&model_name);
+        let locality = route.locality();
+        let reply = match route {
+            crate::core::chat::ChatRoute::Agent {
+                agent_id,
+                provider,
+                model,
+                ..
+            } => {
+                if agent_id != "pi" {
+                    return Err(format!(
+                        "智能体 `{agent_id}` 尚未接入聊天（当前仅支持 Pi）"
+                    ));
+                }
+                if crate::core::intent::is_placeholder_model(&model) {
+                    return Err(format!(
+                        "resolved chat model `{model}` is still a placeholder"
+                    ));
+                }
+                let system = session
+                    .messages
+                    .iter()
+                    .find(|m| matches!(m.role, crate::core::chat::ChatRole::System))
+                    .map(|m| m.content.as_str())
+                    .unwrap_or("You are a helpful assistant.");
+                let user = session
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| matches!(m.role, crate::core::chat::ChatRole::User))
+                    .map(|m| m.content.as_str())
+                    .unwrap_or(user_message);
+                // Include brief prior turns for context without requiring HTTP.
+                let mut transcript = String::new();
+                for m in session.messages.iter().rev().take(8).collect::<Vec<_>>().into_iter().rev()
+                {
+                    let role = match m.role {
+                        crate::core::chat::ChatRole::User => "user",
+                        crate::core::chat::ChatRole::Assistant => "assistant",
+                        crate::core::chat::ChatRole::System => "system",
+                    };
+                    if role == "system" {
+                        continue;
+                    }
+                    transcript.push_str(&format!("{role}: {}\n", m.content));
+                }
+                let prompt = if transcript.trim().is_empty() {
+                    user.to_string()
+                } else {
+                    transcript
+                };
+                crate::core::intent::pi_chat_completion(&provider, &model, system, &prompt)
+                    .map_err(|e| format!("chat complete failed ({locality}): {e}"))?
+            }
+        };
         let assistant = crate::core::chat::append_message(
             session_id,
             crate::core::chat::ChatRole::Assistant,

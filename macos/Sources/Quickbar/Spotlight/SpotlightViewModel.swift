@@ -142,7 +142,7 @@ final class SpotlightViewModel {
         notify()
     }
 
-    /// Discover live Splash/Ollama chat models; default follows settings (`default_llm_model`).
+    /// Discover agent chat models from settings (Pi catalog); default follows `default_llm_model`.
     func refreshChatModels() async {
         var labels: [String] = []
         var settingsDefault: String?
@@ -159,9 +159,6 @@ final class SpotlightViewModel {
                 settingsDefault = effective
             }
         }
-        if labels.isEmpty {
-            labels = await chatClient.discoverChatModelLabels()
-        }
         chatModels = ChatErrorMapper.usableModels(labels)
         let needsDefault = chatModel.isEmpty
             || ChatClient.isPlaceholderModel(chatModel)
@@ -175,8 +172,8 @@ final class SpotlightViewModel {
                 chatModel = ""
             }
         }
-        let resolved = ChatClient.resolve(model: chatModel)
-        chatLocality = resolved.0.locality
+        let route = ChatClient.resolveRoute(model: chatModel)
+        chatLocality = route.locality
         await refreshChatRuntimeStatus()
         notify()
     }
@@ -193,9 +190,9 @@ final class SpotlightViewModel {
     }
 
     var chatProviderHeaderStatus: String {
-        let resolved = ChatClient.resolve(model: chatModel)
+        let route = ChatClient.resolveRoute(model: chatModel)
         return ChatErrorMapper.headerStatus(
-            provider: resolved.0,
+            provider: route.provider,
             splashRunning: chatSplashRunning,
             ollamaRunning: chatOllamaRunning,
             modelCount: chatModels.count
@@ -1541,12 +1538,11 @@ final class SpotlightViewModel {
         chatStatus = "生成中…"
         notify()
 
-        let resolved = ChatClient.resolve(model: chatModel)
+        let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
         do {
-            let full = try await chatClient.stream(
-                provider: resolved.0,
-                model: resolved.1,
+            let full = try await chatClient.streamRoute(
+                route,
                 messages: Array(history)
             ) { [weak self] piece in
                 Task { @MainActor in
@@ -1568,7 +1564,7 @@ final class SpotlightViewModel {
                 as: ChatMessageView.self
             )
             clearChatError()
-            chatStatus = "\(resolved.0.locality) · \(chatModel)"
+            chatStatus = "\(route.locality) · \(chatModel)"
             await refreshChatSessions()
         } catch is CancellationError {
             chatStatus = "已停止"
@@ -1579,8 +1575,8 @@ final class SpotlightViewModel {
             // Keep the failure visible in the transcript (not only toast/status).
             let presentation = ChatErrorMapper.map(
                 error: error,
-                provider: resolved.0,
-                model: resolved.1
+                provider: ChatClient.recoveryProvider(for: chatModel),
+                model: route.storageLabel
             )
             chatMessages.append(
                 ChatMessageView(
@@ -1620,8 +1616,8 @@ final class SpotlightViewModel {
             chatModel = model
         }
         chatMessages = session.messages
-        let resolved = ChatClient.resolve(model: chatModel)
-        chatLocality = resolved.0.locality
+        let route = ChatClient.resolveRoute(model: chatModel)
+        chatLocality = route.locality
         chatStatus = session.title
         notify()
     }

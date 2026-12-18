@@ -383,6 +383,18 @@ public final class IPCClient: @unchecked Sendable {
         try await call("set_default_llm_model", params: ["model": model])
     }
 
+    public func getAgentsStatus() async throws -> AgentsStatusView {
+        try await call("get_agents")
+    }
+
+    public func setDefaultAgent(_ agent: String) async throws -> AgentsStatusView {
+        try await call("set_default_agent", params: ["agent": agent])
+    }
+
+    public func setAgentPiEnabled(_ enabled: Bool) async throws -> AgentsStatusView {
+        try await call("set_agent_pi_enabled", params: ["enabled": enabled])
+    }
+
     public func getSemanticSettings() async throws -> SemanticSettingsView {
         try await call("get_semantic_settings")
     }

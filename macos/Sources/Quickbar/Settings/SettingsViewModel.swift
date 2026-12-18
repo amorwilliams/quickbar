@@ -80,6 +80,25 @@ final class SettingsViewModel: ObservableObject {
     @Published var pi: PiStatus?
     @Published var piBusy = false
     @Published var piMessage = ""
+    @Published var agents: AgentsStatusView?
+    @Published var agentPiEnabled = true
+
+    var agentPiSubtitle: String {
+        if let piAgent = agents?.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
+            if !piAgent.installed {
+                return piAgent.detail ?? "未安装 Pi"
+            }
+            if !piAgent.enabled {
+                return "已禁用"
+            }
+            return piAgent.detail ?? "已启用 · 通过 pi CLI"
+        }
+        if let pi {
+            let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
+            return probe.text
+        }
+        return "检测中…"
+    }
 
     @Published var cliStatus = CLIInstaller.status()
     @Published var cliBusy = false
@@ -139,6 +158,7 @@ final class SettingsViewModel: ObservableObject {
         async let dirs = client.getToolsDirs()
         async let depsTask = client.getDepsStatus()
         async let piTask = client.getPiStatus()
+        async let agentsTask = client.getAgentsStatus()
         async let metrics = client.getMetrics()
         async let perms = client.getPermissionsReport()
         async let audit = client.getAuditTail(limit: 40)
@@ -178,6 +198,9 @@ final class SettingsViewModel: ObservableObject {
         toolsDirs = try? await dirs
         deps = try? await depsTask
         pi = try? await piTask
+        if let a = try? await agentsTask {
+            applyAgents(a)
+        }
         if let m = try? await metrics {
             metricsText = SettingsLogic.metricsSummary(m)
         }
@@ -654,6 +677,26 @@ final class SettingsViewModel: ObservableObject {
             deps = result.deps
             depsOutput = result.outputTail
             setStatus(result.message, error: !result.ok)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func applyAgents(_ view: AgentsStatusView) {
+        agents = view
+        if let piAgent = view.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
+            agentPiEnabled = piAgent.enabled
+        }
+    }
+
+    func setAgentPiEnabled(_ enabled: Bool) async {
+        do {
+            let view = try await client.setAgentPiEnabled(enabled)
+            applyAgents(view)
+            if let d = try? await client.getDefaultLlmModel() {
+                applyDefaultLlm(d)
+            }
+            setStatus(enabled ? "已启用 Pi 智能体" : "已禁用 Pi 智能体")
         } catch {
             setStatus(error.localizedDescription, error: true)
         }

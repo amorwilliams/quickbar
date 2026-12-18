@@ -484,80 +484,101 @@ pub fn complete_chat(
         .ok_or_else(|| format!("no content in response: {text}"))
 }
 
-pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str) {
-    // Returns (base_url, model_id, locality label)
+/// Resolved chat routing — App AI chat goes through Agent Providers (Pi today).
+#[derive(Debug, Clone)]
+pub enum ChatRoute {
+    Agent {
+        agent_id: String,
+        provider: String,
+        model: String,
+        locality: &'static str,
+    },
+}
+
+impl ChatRoute {
+    pub fn locality(&self) -> &'static str {
+        match self {
+            Self::Agent { locality, .. } => locality,
+        }
+    }
+}
+
+/// Resolve a session/model label to an Agent Provider route (Pi).
+pub fn resolve_chat_route(model: &str) -> ChatRoute {
     let m = model.trim();
-    if crate::core::intent::is_placeholder_model(m) {
-        // `local/default` and empty → unified default (prefs → discovery).
-        let prefs = crate::core::prefs::Prefs::load();
-        if let Some(resolved) = crate::core::intent::resolve_feature_endpoint(
-            None,
+    let prefs = crate::core::prefs::Prefs::load();
+    let resolved = if crate::core::intent::is_placeholder_model(m) {
+        crate::core::intent::resolve_feature_endpoint_soft(None, prefs.default_llm_model.as_deref())
+    } else {
+        crate::core::intent::resolve_feature_endpoint_soft(
+            Some(m),
             prefs.default_llm_model.as_deref(),
-        ) {
-            let locality = if resolved.endpoint.base_url.contains("11434") {
+        )
+    };
+    if let Some(r) = resolved {
+        return chat_route_from_backend(&r.backend);
+    }
+    // Last resort: parse pi: even if not currently listed (caller surfaces install/key errors).
+    if let Some((provider, model_id)) = crate::core::intent::parse_pi_model_ref(m) {
+        let locality = if provider == "splash" || provider == "ollama" {
+            "本地"
+        } else {
+            "云端"
+        };
+        return ChatRoute::Agent {
+            agent_id: "pi".into(),
+            provider,
+            model: model_id,
+            locality,
+        };
+    }
+    ChatRoute::Agent {
+        agent_id: "pi".into(),
+        provider: "splash".into(),
+        model: m.to_string(),
+        locality: "本地",
+    }
+}
+
+fn chat_route_from_backend(backend: &crate::core::intent::ModelBackend) -> ChatRoute {
+    match backend {
+        crate::core::intent::ModelBackend::Agent {
+            agent_id,
+            provider,
+            model,
+        } => {
+            let locality = if provider == "splash" || provider == "ollama" {
                 "本地"
             } else {
-                "本地"
+                "云端"
             };
-            return (
-                if resolved.endpoint.base_url.contains("11434") {
-                    "http://127.0.0.1:11434/v1"
-                } else {
-                    "http://127.0.0.1:11435/v1"
-                },
-                resolved.endpoint.model,
+            ChatRoute::Agent {
+                agent_id: agent_id.clone(),
+                provider: provider.clone(),
+                model: model.clone(),
                 locality,
-            );
+            }
         }
-        return (
-            "http://127.0.0.1:11435/v1",
-            m.to_string(),
-            "本地",
-        );
     }
-    if m.starts_with("ollama/") || m.starts_with("ollama:") {
-        let id = m.split_once(['/', ':']).map(|(_, r)| r).unwrap_or(m);
-        let resolved = crate::core::intent::resolve_model_for_base(
-            "http://127.0.0.1:11434/v1",
-            Some(id),
-        )
-        .unwrap_or_else(|| id.to_string());
-        return ("http://127.0.0.1:11434/v1", resolved, "本地");
+}
+
+/// Compatibility shim — returns a synthetic base + storage label for older callers.
+pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str) {
+    match resolve_chat_route(model) {
+        ChatRoute::Agent {
+            agent_id,
+            provider,
+            model,
+            locality,
+        } => {
+            let label = if agent_id == "pi" {
+                format!("pi:{provider}/{model}")
+            } else {
+                format!("{agent_id}:{provider}/{model}")
+            };
+            ("agent://pi", label, locality)
+        }
     }
-    if m.starts_with("splash/") {
-        let id = m.trim_start_matches("splash/");
-        let resolved = crate::core::intent::resolve_model_for_base(
-            "http://127.0.0.1:11435/v1",
-            Some(id),
-        )
-        .unwrap_or_else(|| id.to_string());
-        return ("http://127.0.0.1:11435/v1", resolved, "本地");
-    }
-    if m.starts_with("local/") {
-        let resolved = crate::core::intent::resolve_model_for_base(
-            "http://127.0.0.1:11435/v1",
-            Some(m),
-        )
-        .unwrap_or_else(|| m.to_string());
-        return ("http://127.0.0.1:11435/v1", resolved, "本地");
-    }
-    if m.starts_with("pi:") {
-        // Hosted via local OpenAI shim is not assumed; caller may fall back.
-        let id = m.trim_start_matches("pi:");
-        return ("http://127.0.0.1:11435/v1", id.to_string(), "云端/pi");
-    }
-    // Bare id: try Splash discovery, else pass through.
-    if let Some(resolved) =
-        crate::core::intent::resolve_model_for_base("http://127.0.0.1:11435/v1", Some(m))
-    {
-        return ("http://127.0.0.1:11435/v1", resolved, "本地");
-    }
-    if let Some(resolved) =
-        crate::core::intent::resolve_model_for_base("http://127.0.0.1:11434/v1", Some(m))
-    {
-        return ("http://127.0.0.1:11434/v1", resolved, "本地");
-    }
-    ("http://127.0.0.1:11435/v1", m.to_string(), "本地")
 }
 
 #[cfg(test)]

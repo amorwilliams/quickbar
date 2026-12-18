@@ -407,6 +407,9 @@ splash    local/qwen3.8-27b-q8  262.1K   32.8K    yes       yes
 
     #[test]
     fn list_models_fixture_env() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "qb-pi-list-{}",
             std::time::SystemTime::now()

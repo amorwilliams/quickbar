@@ -87,6 +87,29 @@ final class ChatErrorMappingTests: XCTestCase {
             ),
             "Ollama 运行中 · 3 模型"
         )
+        XCTAssertEqual(
+            ChatErrorMapper.headerStatus(
+                provider: .pi,
+                splashRunning: nil,
+                ollamaRunning: nil,
+                modelCount: 2
+            ),
+            "Pi · 2 模型"
+        )
+    }
+
+    func testMapsPiMissingAndKeyErrors() {
+        let missing = ChatErrorMapper.map(
+            message: "未找到 pi（请安装 pi 或检查 PATH / nvm）",
+            provider: .pi
+        )
+        XCTAssertEqual(missing.kind, .piMissing)
+        let key = ChatErrorMapper.map(
+            message: "Pi 模型 bailian/qwen 缺少有效密钥：请在 pi 中配置",
+            provider: .pi,
+            model: "pi:bailian/qwen"
+        )
+        XCTAssertEqual(key.kind, .piKeyMissing)
     }
 
     func testRecoveryActionTitles() {
