@@ -1,10 +1,12 @@
 //! AI suggestion target stored in `prefs.ai_suggestions`.
 //!
-//! Compatible values:
-//! - `off` (default)
-//! - `splash` / `local` / `on` → local Splash HTTP (model `local`)
-//! - `splash:<model>` → Splash with explicit model id
-//! - `pi:<provider>/<model>` → pi CLI (`pi --list-models` / `pi --print --model …`)
+//! Compatible values (after P1 unification):
+//! - `off` (default) — AI suggestions disabled
+//! - `on` / `default` / `follow` — enabled; model follows unified `default_llm_model`
+//! - `splash` / `local` — treated as `on` (follow default); legacy `splash:<model>`
+//!   migrates into `default_llm_model` + `on`
+//! - `pi:<provider>/<model>` — optional advanced override (kept for compatibility;
+//!   main Settings UI is a toggle, not a second model picker)
 
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +14,14 @@ use serde::{Deserialize, Serialize};
 pub enum SuggestionTarget {
     #[default]
     Off,
+    /// Enabled; use unified default local model resolver.
+    FollowDefault,
+    /// Legacy Splash with optional explicit model (advanced / pre-migration).
     Splash {
         model: Option<String>,
     },
     /// Model from pi CLI (`provider` / `model` as listed by `pi --list-models`).
+    /// Advanced optional override — not shown as a parallel picker in main Settings.
     Pi {
         provider: String,
         model: String,
@@ -26,7 +32,8 @@ impl SuggestionTarget {
     pub fn as_storage_str(&self) -> String {
         match self {
             Self::Off => "off".into(),
-            Self::Splash { model: None } => "splash".into(),
+            Self::FollowDefault => "on".into(),
+            Self::Splash { model: None } => "on".into(),
             Self::Splash {
                 model: Some(model),
             } => format!("splash:{model}"),
@@ -43,14 +50,23 @@ impl SuggestionTarget {
         if lower == "off" || lower == "none" || lower == "disabled" {
             return Self::Off;
         }
-        if lower == "splash" || lower == "local" || lower == "on" {
-            return Self::Splash { model: None };
+        if lower == "on"
+            || lower == "default"
+            || lower == "follow"
+            || lower == "follow_default"
+            || lower == "auto"
+        {
+            return Self::FollowDefault;
+        }
+        // Legacy local toggles → follow unified default (migration normalizes storage).
+        if lower == "splash" || lower == "local" {
+            return Self::FollowDefault;
         }
         if let Some(rest) = lower.strip_prefix("splash:") {
             // Preserve original model id casing from `s`.
             let orig = s[s.len() - rest.len()..].trim();
             if orig.is_empty() {
-                return Self::Splash { model: None };
+                return Self::FollowDefault;
             }
             return Self::Splash {
                 model: Some(orig.to_string()),
@@ -77,15 +93,27 @@ impl SuggestionTarget {
     pub fn is_off(&self) -> bool {
         matches!(self, Self::Off)
     }
+
+    pub fn is_enabled(&self) -> bool {
+        !self.is_off()
+    }
+
+    /// True when suggestions should use the unified default model (not pi override).
+    pub fn follows_default_model(&self) -> bool {
+        matches!(
+            self,
+            Self::FollowDefault | Self::Splash { model: None }
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionModelOption {
-    /// Storage id (`off` / `splash` / `pi:provider/model`).
+    /// Storage id (`off` / `on` / `splash` / `pi:provider/model`).
     pub id: String,
     pub label: String,
-    /// `off` | `splash` | `pi`
+    /// `off` | `on` | `splash` | `pi`
     pub kind: String,
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,15 +135,16 @@ mod tests {
         assert_eq!(SuggestionTarget::parse("off"), SuggestionTarget::Off);
         assert_eq!(
             SuggestionTarget::parse("splash"),
-            SuggestionTarget::Splash { model: None }
+            SuggestionTarget::FollowDefault
         );
         assert_eq!(
-            SuggestionTarget::parse("SPLASH:local/qwen"),
-            SuggestionTarget::Splash {
-                model: Some("local/qwen".into())
-            }
+            SuggestionTarget::parse("on"),
+            SuggestionTarget::FollowDefault
         );
-        // strip_prefix is case-sensitive for "splash:" — uppercase handled via splash exact
+        assert_eq!(
+            SuggestionTarget::parse("local"),
+            SuggestionTarget::FollowDefault
+        );
         assert_eq!(
             SuggestionTarget::parse("splash:local/qwen"),
             SuggestionTarget::Splash {
@@ -138,8 +167,12 @@ mod tests {
         );
         assert_eq!(SuggestionTarget::parse("pi:bad"), SuggestionTarget::Off);
         assert_eq!(
+            SuggestionTarget::parse("on").as_storage_str(),
+            "on"
+        );
+        assert_eq!(
             SuggestionTarget::parse("splash").as_storage_str(),
-            "splash"
+            "on"
         );
         assert_eq!(
             SuggestionTarget::parse("pi:a/b/c").as_storage_str(),

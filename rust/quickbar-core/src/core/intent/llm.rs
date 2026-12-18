@@ -5,6 +5,7 @@
 //! Model ids are discovered from `/v1/models` (and prefs). Hardcoded placeholders
 //! like `local/default` / `llama3.2` are never sent as chat completion models.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -220,8 +221,28 @@ fn display_label_for(base_url: &str, model_id: &str) -> String {
     }
 }
 
+/// Where a resolved model came from (highest priority wins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSource {
+    /// Explicit per-session / per-automation override.
+    Override,
+    /// Validated prefs `default_llm_model`.
+    Prefs,
+    /// Dynamic Splash-then-Ollama discovery.
+    Discovered,
+}
+
+/// Concrete endpoint + display label + source for any AI feature.
+#[derive(Debug, Clone)]
+pub struct ResolvedModel {
+    pub endpoint: LlmEndpoint,
+    pub label: String,
+    pub source: ModelSource,
+}
+
 /// Resolve a user-facing model label to a concrete endpoint if the model is available.
-/// Placeholders / empty / `local/default` → None (means “auto”).
+/// Placeholders / empty / `local/default` → None (means “auto” / fall through).
 pub fn endpoint_for_configured_label(label: &str) -> Option<LlmEndpoint> {
     let raw = label.trim();
     if raw.is_empty() || is_placeholder_model(raw) {
@@ -242,14 +263,84 @@ pub fn endpoint_for_configured_label(label: &str) -> Option<LlmEndpoint> {
     })
 }
 
-/// Priority: configured & available → first discovered → None.
-pub fn effective_model_label(configured: Option<&str>) -> Option<String> {
-    if let Some(c) = configured {
-        if let Some(ep) = endpoint_for_configured_label(c) {
-            return Some(display_label_for(&ep.base_url, &ep.model));
+fn discovered_endpoint() -> Option<LlmEndpoint> {
+    let mut out = Vec::new();
+    push_endpoint(&mut out, SPLASH_BASE, "splash-discovered", None);
+    push_endpoint(&mut out, OLLAMA_BASE, "ollama-discovered", None);
+    out.into_iter().next()
+}
+
+/// Unified feature resolver (priority high → low):
+/// 1. Explicit override (chat session / automation `agent.model`) when available
+/// 2. Prefs `default_llm_model` when available (placeholders / missing → skip)
+/// 3. Dynamic discovery (Splash first, then Ollama)
+///
+/// `local/default` is only a compatibility alias for “use effective default” and
+/// never becomes a request model id.
+pub fn resolve_feature_endpoint(
+    explicit_override: Option<&str>,
+    prefs_default: Option<&str>,
+) -> Option<ResolvedModel> {
+    if let Some(raw) = explicit_override {
+        let t = raw.trim();
+        if !t.is_empty() && !is_placeholder_model(t) {
+            if let Some(ep) = endpoint_for_configured_label(t) {
+                let label = display_label_for(&ep.base_url, &ep.model);
+                return Some(ResolvedModel {
+                    endpoint: ep,
+                    label,
+                    source: ModelSource::Override,
+                });
+            }
+            // Explicit concrete id that is not currently available: do not invent.
+            // Fall through so callers can still try prefs/discovery unless they
+            // want hard-fail on override (automation uses resolve_model_label).
         }
     }
-    default_chat_model_label()
+    if let Some(raw) = prefs_default {
+        let t = raw.trim();
+        if !t.is_empty() && !is_placeholder_model(t) {
+            if let Some(ep) = endpoint_for_configured_label(t) {
+                let label = display_label_for(&ep.base_url, &ep.model);
+                return Some(ResolvedModel {
+                    endpoint: ep,
+                    label,
+                    source: ModelSource::Prefs,
+                });
+            }
+        }
+    }
+    let ep = discovered_endpoint()?;
+    let label = display_label_for(&ep.base_url, &ep.model);
+    Some(ResolvedModel {
+        endpoint: ep,
+        label,
+        source: ModelSource::Discovered,
+    })
+}
+
+/// Display label + source for UI / automation agent.model inheritance.
+pub fn resolve_model_label(
+    explicit_override: Option<&str>,
+    prefs_default: Option<&str>,
+) -> Option<(String, ModelSource)> {
+    resolve_feature_endpoint(explicit_override, prefs_default)
+        .map(|r| (r.label, r.source))
+}
+
+/// Priority: configured & available → first discovered → None.
+/// Prefer [`resolve_model_label`] when an explicit override may be present.
+pub fn effective_model_label(configured: Option<&str>) -> Option<String> {
+    resolve_model_label(None, configured).map(|(label, _)| label)
+}
+
+/// Source string for the effective default (no explicit override).
+pub fn effective_model_source(configured: Option<&str>) -> Option<&'static str> {
+    resolve_model_label(None, configured).map(|(_, src)| match src {
+        ModelSource::Override => "override",
+        ModelSource::Prefs => "prefs",
+        ModelSource::Discovered => "discovered",
+    })
 }
 
 /// Settings / chat picker options from live discovery (unavailable entries omitted).
@@ -306,45 +397,16 @@ pub fn list_llm_model_options() -> Vec<LlmModelOption> {
     out
 }
 
-/// Build endpoints: configured preferred (if available) → discovery.
-/// `ai_suggestions` is an optional soft hint (Splash/pi local); `off` no longer blocks
-/// draft/chat when a default model or discovery is available.
-/// Never emits placeholder model ids.
-pub fn candidate_endpoints(
-    preferred_model: Option<&str>,
-    ai_suggestions: Option<&str>,
-) -> Vec<LlmEndpoint> {
+/// Build endpoints via the unified resolver, then remaining discovery backends.
+/// `preferred_model` is typically prefs `default_llm_model` (or an explicit override).
+/// Never emits placeholder model ids. Does not consult `ai_suggestions`.
+pub fn candidate_endpoints(preferred_model: Option<&str>) -> Vec<LlmEndpoint> {
     let mut out = Vec::new();
-    if let Some(p) = preferred_model {
-        if let Some(ep) = endpoint_for_configured_label(p) {
-            out.push(ep);
-        }
+    if let Some(resolved) = resolve_feature_endpoint(None, preferred_model) {
+        out.push(resolved.endpoint);
     }
-    if let Some(s) = ai_suggestions {
-        let t = crate::core::suggest::SuggestionTarget::parse(s);
-        match t {
-            crate::core::suggest::SuggestionTarget::Off => {}
-            crate::core::suggest::SuggestionTarget::Splash { model } => {
-                let pref = model.as_deref().filter(|m| !is_placeholder_model(m));
-                push_endpoint(&mut out, SPLASH_BASE, "splash", pref);
-            }
-            crate::core::suggest::SuggestionTarget::Pi { provider, model } => {
-                if provider == "splash" || provider == "ollama" {
-                    let base = if provider == "ollama" {
-                        OLLAMA_BASE
-                    } else {
-                        SPLASH_BASE
-                    };
-                    let pref = if is_placeholder_model(&model) {
-                        None
-                    } else {
-                        Some(model.as_str())
-                    };
-                    push_endpoint(&mut out, base, &format!("pi:{provider}"), pref);
-                }
-            }
-        }
-    }
+    // Also offer the other backend when the winner was only one side, so draft/intent
+    // can soft-fail over (same Splash→Ollama order as discovery).
     push_endpoint(&mut out, SPLASH_BASE, "splash-discovered", None);
     push_endpoint(&mut out, OLLAMA_BASE, "ollama-discovered", None);
     let mut seen = std::collections::HashSet::new();
@@ -415,12 +477,11 @@ pub fn chat_completion(endpoint: &LlmEndpoint, system: &str, user: &str) -> Resu
 /// Try endpoints in order until one returns content.
 pub fn chat_completion_first(
     preferred_model: Option<&str>,
-    ai_suggestions: Option<&str>,
     system: &str,
     user: &str,
 ) -> Result<(String, String), String> {
     let mut last = "no local model".to_string();
-    let endpoints = candidate_endpoints(preferred_model, ai_suggestions);
+    let endpoints = candidate_endpoints(preferred_model);
     if endpoints.is_empty() {
         return Err(last);
     }
@@ -500,9 +561,9 @@ mod tests {
     }
 
     #[test]
-    fn candidates_off_still_allows_discovery() {
-        // `off` no longer hard-blocks; with no servers this may be empty.
-        let _ = candidate_endpoints(None, Some("off"));
+    fn candidates_without_servers_may_be_empty() {
+        // With no local servers this may be empty; must not panic.
+        let _ = candidate_endpoints(None);
     }
 
     #[test]
@@ -530,6 +591,29 @@ mod tests {
         assert!(is_placeholder_model("llama3.2"));
         assert!(!is_placeholder_model("local/qwen4-35b-a3b"));
         assert!(!is_placeholder_model("qwen4:35b-a3b"));
+    }
+
+    #[test]
+    fn resolve_rejects_placeholder_as_override() {
+        // local/default is an alias, not a concrete override.
+        assert!(endpoint_for_configured_label("local/default").is_none());
+        assert!(endpoint_for_configured_label("").is_none());
+        assert!(endpoint_for_configured_label("llama3.2").is_none());
+    }
+
+    #[test]
+    fn resolve_priority_override_over_prefs_unit() {
+        // Without live servers, unavailable concrete ids fall through.
+        // Override that is unavailable should not invent a label.
+        let none = resolve_feature_endpoint(
+            Some("local/definitely-missing-xyz"),
+            Some("local/also-missing-abc"),
+        );
+        // May be Some(discovered) if this machine has Splash/Ollama; never Override/Prefs.
+        if let Some(r) = none {
+            assert_eq!(r.source, ModelSource::Discovered);
+            assert!(!is_placeholder_model(&r.endpoint.model));
+        }
     }
 
     #[test]
@@ -595,11 +679,19 @@ mod live_tests {
         let best = pick_chat_model(&ids, Some("llama3.2")).expect("chat model from discovery");
         assert!(!is_placeholder_model(&best));
         assert!(!ids.iter().any(|id| id == "local/default"));
-        let eps = candidate_endpoints(None, None);
+        let eps = candidate_endpoints(None);
         assert!(
             eps.iter()
                 .any(|e| e.base_url.contains("11434") && !is_placeholder_model(&e.model)),
             "candidates={eps:?}"
+        );
+        let resolved = resolve_feature_endpoint(None, Some("local/default"));
+        assert!(
+            resolved
+                .as_ref()
+                .map(|r| r.source == ModelSource::Discovered && !is_placeholder_model(&r.endpoint.model))
+                .unwrap_or(true),
+            "local/default must alias to discovery, got {resolved:?}"
         );
         eprintln!("live ollama picked model={best}");
     }

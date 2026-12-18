@@ -420,7 +420,7 @@ impl Daemon {
         let provider = if target.is_off() {
             None
         } else {
-            provider_for_target(&target).ok()
+            provider_for_target(&target, prefs.default_llm_model.as_deref()).ok()
         };
         let mut llm_calls = 0u32;
         let mut sem = self.semantic_index.write();
@@ -462,7 +462,7 @@ impl Daemon {
                 available: true,
                 detail: Some("AI 建议已关闭".into()),
             },
-            other => match provider_for_target(&other) {
+            other => match provider_for_target(&other, prefs.default_llm_model.as_deref()) {
                 Ok(p) => p.status(),
                 Err(e) => crate::core::suggest::SuggestionProviderStatus {
                     id: other.as_storage_str(),
@@ -486,15 +486,22 @@ impl Daemon {
     pub fn set_ai_suggestions(&self, provider: &str) -> Result<String, String> {
         use crate::core::suggest::SuggestionTarget;
         let target = SuggestionTarget::parse(provider);
-        // Ensure the target resolves to a known backend (selection may still be unavailable → soft degrade).
-        if !matches!(target, SuggestionTarget::Off) {
-            let _ = crate::core::suggest::provider_for_target(&target)?;
+        // FollowDefault / Splash may soft-degrade at suggest time when no model is up.
+        // Only hard-validate advanced pi targets so enabling the toggle always works.
+        if matches!(target, SuggestionTarget::Pi { .. }) {
+            let prefs = Prefs::load();
+            let _ = crate::core::suggest::provider_for_target(
+                &target,
+                prefs.default_llm_model.as_deref(),
+            )?;
         }
         let stored = target.as_storage_str();
         let mut prefs = Prefs::load();
         prefs.ai_suggestions = Some(stored.clone());
+        // Persist may also migrate legacy splash:* → on + default_llm_model.
         prefs.save().map_err(|e| e.to_string())?;
-        self.emit_prefs_changed(&["aiSuggestions"]);
+        let stored = crate::core::suggest::resolved_target(&Prefs::load()).as_storage_str();
+        self.emit_prefs_changed(&["aiSuggestions", "defaultLlmModel"]);
         self.events.broadcast(
             "ai-suggestions-changed",
             json!({ "provider": stored }),
@@ -643,7 +650,23 @@ impl Daemon {
                 extras: None,
             });
         let running = status.kind == StatusKind::Running;
-        let ai_target = crate::core::suggest::resolved_target(&Prefs::load());
+        let prefs = Prefs::load();
+        let ai_target = crate::core::suggest::resolved_target(&prefs);
+        let (default_model_label, default_model_provider) =
+            match crate::core::intent::resolve_feature_endpoint(
+                None,
+                prefs.default_llm_model.as_deref(),
+            ) {
+                Some(r) => {
+                    let provider = if r.endpoint.base_url.contains("11434") {
+                        "ollama"
+                    } else {
+                        "splash"
+                    };
+                    (Some(r.label), Some(provider.to_string()))
+                }
+                None => (None, None),
+            };
         ProviderContext {
             splash_running: running,
             splash_weights_released: status.weights_released,
@@ -651,6 +674,8 @@ impl Daemon {
             splash_model_label: status.model.clone(),
             skill_path: crate::core::creator::resolve_skill_path(),
             ai_target,
+            default_model_label,
+            default_model_provider,
         }
     }
 
@@ -1899,12 +1924,25 @@ impl Daemon {
             .default_llm_model
             .clone()
             .unwrap_or_default();
-        let effective = crate::core::intent::effective_model_label(
+        let resolved = crate::core::intent::resolve_model_label(
+            None,
             prefs.default_llm_model.as_deref(),
         );
+        let (effective, source) = match resolved {
+            Some((label, src)) => (
+                Some(label),
+                match src {
+                    crate::core::intent::ModelSource::Override => "override",
+                    crate::core::intent::ModelSource::Prefs => "prefs",
+                    crate::core::intent::ModelSource::Discovered => "discovered",
+                },
+            ),
+            None => (None, "none"),
+        };
         json!({
             "configured": configured,
             "effective": effective,
+            "source": source,
             "models": self.list_llm_models(),
         })
     }
@@ -1935,7 +1973,6 @@ impl Daemon {
         let drafted = crate::core::intent::draft_automation_with_ai(
             query,
             prefs.default_llm_model.as_deref(),
-            prefs.ai_suggestions.as_deref(),
         );
         let mut draft = drafted.value;
         if let Some(trigger) = draft.get("trigger").cloned() {
@@ -1964,11 +2001,7 @@ impl Daemon {
 
     pub fn route_intent(&self, query: &str) -> crate::core::intent::IntentRoute {
         let prefs = Prefs::load();
-        crate::core::intent::route_intent_with_ai(
-            query,
-            prefs.default_llm_model.as_deref(),
-            prefs.ai_suggestions.as_deref(),
-        )
+        crate::core::intent::route_intent_with_ai(query, prefs.default_llm_model.as_deref())
     }
 
     pub fn chat_list(

@@ -65,13 +65,15 @@ pub struct Prefs {
     /// Creator (AI tool maker) global hotkey. Empty = disabled. Missing → default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_shortcut: Option<String>,
-    /// Spotlight AI suggestions provider: `off` (default) | `splash`.
+    /// Spotlight AI suggestions: `off` (default) | `on` (follow `default_llm_model`) |
+    /// optional advanced `pi:<provider>/<model>`. Legacy `splash` / `splash:<model>`
+    /// are migrated on load/save (see [`migrate_ai_model_prefs`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_suggestions: Option<String>,
-    /// Default local LLM for chat / AI draft / automation agent when unset on the item.
-    /// Storage labels like `local/qwen4-35b-a3b` or `ollama/qwen4:35b-a3b`.
-    /// Empty / missing → auto (first discovered available model).
-    /// `local/default` is treated as an alias for auto.
+    /// Default local LLM for chat / AI draft / automation / suggestions / creator
+    /// when unset on the item. Storage labels like `local/qwen4-35b-a3b` or
+    /// `ollama/qwen4:35b-a3b`. Empty / missing → auto (first discovered available model).
+    /// `local/default` is treated as an alias for auto (never sent as a request id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_llm_model: Option<String>,
     /// Local semantic rerank before LLM (default true when missing).
@@ -341,6 +343,74 @@ impl Prefs {
     }
 }
 
+/// Idempotent migration: unify legacy `ai_suggestions` model picks into the single
+/// `default_llm_model` + on/off suggestions toggle.
+///
+/// - `off` → unchanged
+/// - `splash` / `local` / `on` → `on` (follow default)
+/// - `splash:<model>` → `on`, and if `default_llm_model` empty/placeholder set it to `<model>`
+/// - `pi:…` → kept as advanced optional override (not a second Settings picker)
+/// - `local/default` in `default_llm_model` → cleared (alias for auto)
+///
+/// Returns `true` when any field changed.
+pub fn migrate_ai_model_prefs(prefs: &mut Prefs) -> bool {
+    let mut changed = false;
+
+    if let Some(raw) = prefs.default_llm_model.as_deref() {
+        let t = raw.trim();
+        if t.is_empty() || crate::core::intent::is_placeholder_model(t) {
+            prefs.default_llm_model = None;
+            changed = true;
+        }
+    }
+
+    let Some(raw) = prefs.ai_suggestions.clone() else {
+        return changed;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        prefs.ai_suggestions = None;
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "off" || lower == "none" || lower == "disabled" {
+        if prefs.ai_suggestions.as_deref() != Some("off") {
+            prefs.ai_suggestions = Some("off".into());
+            changed = true;
+        }
+        return changed;
+    }
+    if lower.starts_with("pi:") {
+        // Advanced override — keep verbatim (normalized via SuggestionTarget when set).
+        let normalized = crate::core::suggest::SuggestionTarget::parse(trimmed).as_storage_str();
+        if prefs.ai_suggestions.as_deref() != Some(normalized.as_str()) {
+            prefs.ai_suggestions = Some(normalized);
+            changed = true;
+        }
+        return changed;
+    }
+    // Local Splash / on / splash:<model> → enable + optionally seed default_llm_model.
+    if let Some(rest) = lower.strip_prefix("splash:") {
+        let model = trimmed[trimmed.len() - rest.len()..].trim();
+        if !model.is_empty() && !crate::core::intent::is_placeholder_model(model) {
+            let need_default = prefs
+                .default_llm_model
+                .as_deref()
+                .map(|s| s.trim().is_empty() || crate::core::intent::is_placeholder_model(s))
+                .unwrap_or(true);
+            if need_default {
+                prefs.default_llm_model = Some(model.to_string());
+                changed = true;
+            }
+        }
+    }
+    if prefs.ai_suggestions.as_deref() != Some("on") {
+        prefs.ai_suggestions = Some("on".into());
+        changed = true;
+    }
+    changed
+}
+
 fn load_unlocked() -> Prefs {
     let path = prefs_path();
     match fs::read_to_string(&path) {
@@ -350,6 +420,12 @@ fn load_unlocked() -> Prefs {
                 prefs.trim_usage();
                 // Drop pin entries that look empty.
                 prefs.pinned.retain(|id| !id.trim().is_empty());
+                if migrate_ai_model_prefs(&mut prefs) {
+                    // Persist migration idempotently so next load is a no-op.
+                    if let Err(e) = save_unlocked(&prefs) {
+                        eprintln!("quickbar: failed to persist prefs migration: {e}");
+                    }
+                }
                 prefs
             }
             Err(e) => {
@@ -372,13 +448,15 @@ fn load_unlocked() -> Prefs {
 }
 
 fn save_unlocked(prefs: &Prefs) -> Result<(), PrefsError> {
+    let mut normalized = prefs.clone();
+    let _ = migrate_ai_model_prefs(&mut normalized);
     let dir = resolve_data_dir();
     fs::create_dir_all(&dir).map_err(|e| {
         PrefsError::Message(format!("create data dir {}: {e}", dir.display()))
     })?;
     let path = prefs_path();
     let tmp = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(prefs)
+    let json = serde_json::to_string_pretty(&normalized)
         .map_err(|e| PrefsError::Message(format!("serialize prefs: {e}")))?;
     {
         let mut f = fs::File::create(&tmp)
@@ -466,6 +544,55 @@ mod tests {
     use super::*;
     use crate::core::registry::{Tool, ToolType};
     use crate::core::status::{StatusKind, ToolRuntimeStatus};
+
+    #[test]
+    fn migrate_ai_suggestions_off_and_on() {
+        let mut prefs = Prefs::default();
+        prefs.ai_suggestions = Some("off".into());
+        assert!(!migrate_ai_model_prefs(&mut prefs));
+        assert_eq!(prefs.ai_suggestions.as_deref(), Some("off"));
+
+        prefs.ai_suggestions = Some("splash".into());
+        assert!(migrate_ai_model_prefs(&mut prefs));
+        assert_eq!(prefs.ai_suggestions.as_deref(), Some("on"));
+        assert!(prefs.default_llm_model.is_none());
+
+        // Idempotent.
+        assert!(!migrate_ai_model_prefs(&mut prefs));
+    }
+
+    #[test]
+    fn migrate_splash_model_seeds_default() {
+        let mut prefs = Prefs::default();
+        prefs.ai_suggestions = Some("splash:local/qwen4-35b-a3b".into());
+        assert!(migrate_ai_model_prefs(&mut prefs));
+        assert_eq!(prefs.ai_suggestions.as_deref(), Some("on"));
+        assert_eq!(
+            prefs.default_llm_model.as_deref(),
+            Some("local/qwen4-35b-a3b")
+        );
+        // Existing default wins.
+        prefs.ai_suggestions = Some("splash:local/other".into());
+        assert!(migrate_ai_model_prefs(&mut prefs));
+        assert_eq!(
+            prefs.default_llm_model.as_deref(),
+            Some("local/qwen4-35b-a3b")
+        );
+        assert_eq!(prefs.ai_suggestions.as_deref(), Some("on"));
+    }
+
+    #[test]
+    fn migrate_keeps_pi_override_and_clears_placeholder_default() {
+        let mut prefs = Prefs::default();
+        prefs.ai_suggestions = Some("pi:deepseek/deepseek-flash".into());
+        prefs.default_llm_model = Some("local/default".into());
+        assert!(migrate_ai_model_prefs(&mut prefs));
+        assert_eq!(
+            prefs.ai_suggestions.as_deref(),
+            Some("pi:deepseek/deepseek-flash")
+        );
+        assert!(prefs.default_llm_model.is_none());
+    }
 
     #[test]
     fn theme_preference_parse_and_default() {

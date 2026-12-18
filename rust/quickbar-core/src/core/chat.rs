@@ -488,11 +488,26 @@ pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str
     // Returns (base_url, model_id, locality label)
     let m = model.trim();
     if crate::core::intent::is_placeholder_model(m) {
+        // `local/default` and empty → unified default (prefs → discovery).
         let prefs = crate::core::prefs::Prefs::load();
-        if let Some(label) =
-            crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
-        {
-            return resolve_provider_base(&label);
+        if let Some(resolved) = crate::core::intent::resolve_feature_endpoint(
+            None,
+            prefs.default_llm_model.as_deref(),
+        ) {
+            let locality = if resolved.endpoint.base_url.contains("11434") {
+                "本地"
+            } else {
+                "本地"
+            };
+            return (
+                if resolved.endpoint.base_url.contains("11434") {
+                    "http://127.0.0.1:11434/v1"
+                } else {
+                    "http://127.0.0.1:11435/v1"
+                },
+                resolved.endpoint.model,
+                locality,
+            );
         }
         return (
             "http://127.0.0.1:11435/v1",
