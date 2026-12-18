@@ -27,7 +27,7 @@ pub use ollama::OllamaEngine;
 pub use provider::EngineProvider;
 pub use registry::{
     default_registry, engines_status_json, future_engine_placeholders, refresh_engines_status_json,
-    EngineRegistry,
+    schedule_startup_scan, EngineRegistry,
 };
 pub use splash::SplashEngine;
 pub use types::{
