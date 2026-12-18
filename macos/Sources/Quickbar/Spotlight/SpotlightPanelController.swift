@@ -27,6 +27,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var animationTargetTop: CGFloat?
     private var previousApp: NSRunningApplication?
     private var resignWorkItem: DispatchWorkItem?
+    /// Nested count: NSAlert / sheet modals resign key on Spotlight; while > 0,
+    /// `handleResignKey` must not hide the panel (delete / confirm stay in-panel).
+    private var suppressResignDismissalCount = 0
     private var dismissingWithoutRestore = false
     private var opacityPercent: UInt8 = 93
     private var solidFallback = false
@@ -287,9 +290,15 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     // MARK: - Window
 
     @objc private func handleResignKey(_ note: Notification) {
+        guard suppressResignDismissalCount == 0 else {
+            resignWorkItem?.cancel()
+            resignWorkItem = nil
+            return
+        }
         resignWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            guard self.suppressResignDismissalCount == 0 else { return }
             guard self.panel.isVisible, !self.panel.isKeyWindow else { return }
             if self.dismissingWithoutRestore || self.shouldDeferToInternalWindow() {
                 self.dismiss(restorePreviousApp: false)
@@ -299,6 +308,35 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         resignWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    /// Run a modal (NSAlert) without Spotlight treating resign-key as “hide panel”.
+    @discardableResult
+    func performWithResignSuppressed<T>(_ work: () -> T) -> T {
+        suppressResignDismissalCount += 1
+        resignWorkItem?.cancel()
+        resignWorkItem = nil
+        defer {
+            suppressResignDismissalCount = max(0, suppressResignDismissalCount - 1)
+            if suppressResignDismissalCount == 0, panel.isVisible, !panel.isKeyWindow {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                focusActiveTab()
+            }
+        }
+        return work()
+    }
+
+    private func presentConfirmAlert(title: String, message: String, confirmTitle: String = "删除") -> Bool {
+        performWithResignSuppressed {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: confirmTitle)
+            alert.addButton(withTitle: "取消")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
     }
 
     @objc private func dismissToolsSelectionHint() {
@@ -568,8 +606,18 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onToggle = { [weak self] id, enabled in
             Task { await self?.viewModel.toggleAutomation(id: id, enabled: enabled) }
         }
+        automationTab.presentDeleteConfirm = { [weak self] name in
+            self?.presentConfirmAlert(
+                title: "删除自动化？",
+                message: "将删除「\(name)」。",
+                confirmTitle: "删除"
+            ) ?? false
+        }
         automationTab.onDelete = { [weak self] id in
-            Task { await self?.viewModel.deleteAutomation(id: id) }
+            Task {
+                await self?.viewModel.deleteAutomation(id: id)
+                self?.render()
+            }
         }
         automationTab.onEdit = { [weak self] id in
             self?.viewModel.beginEditAutomation(id: id)
@@ -1072,12 +1120,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     private func confirm(_ message: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "确认执行"
-        alert.informativeText = message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "执行")
-        alert.addButton(withTitle: "取消")
-        return alert.runModal() == .alertFirstButtonReturn
+        performWithResignSuppressed {
+            let alert = NSAlert()
+            alert.messageText = "确认执行"
+            alert.informativeText = message
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "执行")
+            alert.addButton(withTitle: "取消")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
     }
 }
