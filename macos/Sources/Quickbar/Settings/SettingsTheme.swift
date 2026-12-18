@@ -24,17 +24,21 @@ enum SettingsTheme {
         - SettingsLayoutLogic.sidebarWidth
         - SettingsLayoutLogic.sidebarDividerWidth
     static let trafficLightInset: CGFloat = 34
-    static let rowMinHeight: CGFloat = 48
-    static let sectionSpacing: CGFloat = 14
+    static let rowMinHeight: CGFloat = SettingsLayoutLogic.rowMinHeight
+    static let sectionSpacing: CGFloat = SettingsLayoutLogic.sectionSpacing
     static let contentPadding: CGFloat = SettingsLayoutLogic.contentPadding
     /// Stable trailing inset so right-aligned controls do not jump if a legacy
     /// scroller briefly participates in layout before overlay style applies.
     static let scrollGutter: CGFloat = SettingsLayoutLogic.scrollGutter
-    static let formRowSpacing: CGFloat = 7
-    static let formGroupSpacing: CGFloat = 10
-    static let agentRowVerticalPadding: CGFloat = 8
-    static let tagRowSpacing: CGFloat = 4
-    static let tagRowHeight: CGFloat = 20
+    static let formRowSpacing: CGFloat = SettingsLayoutLogic.formRowSpacing
+    static let formGroupSpacing: CGFloat = SettingsLayoutLogic.formGroupSpacing
+    static let agentRowVerticalPadding: CGFloat = SettingsLayoutLogic.rowVerticalPadding
+    static let tagRowSpacing: CGFloat = SettingsLayoutLogic.tagRowSpacing
+    static let tagRowHeight: CGFloat = SettingsLayoutLogic.tagRowHeight
+    static let rowHorizontalPadding: CGFloat = SettingsLayoutLogic.rowHorizontalPadding
+    static let iconColumnWidth: CGFloat = SettingsLayoutLogic.iconColumnWidth
+    static let iconSpacing: CGFloat = SettingsLayoutLogic.iconSpacing
+    static let textStackSpacing: CGFloat = SettingsLayoutLogic.textStackSpacing
 
     static func cardBackground(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? cardFill : cardFillLight

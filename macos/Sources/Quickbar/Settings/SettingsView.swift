@@ -668,27 +668,19 @@ struct SettingsRootView: View {
     }
 
     private func shortcutRow(_ row: ShortcutRowSpec, showDivider: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                Text(row.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(row.title)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(0)
-                shortcutChip(for: row)
-                    .layoutPriority(2)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: SettingsTheme.rowMinHeight)
-            if showDivider {
-                Rectangle()
-                    .fill(SettingsTheme.divider)
-                    .frame(height: 1)
-                    .padding(.leading, 14)
-            }
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
+        )
+        return SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
+            EmptyView()
+        } textColumn: {
+            Text(row.title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(row.title)
+        } trailing: {
+            shortcutChip(for: row)
         }
     }
 
@@ -912,15 +904,20 @@ struct SettingsRootView: View {
 
     private func engineRow(_ engine: EngineProviderView, showDivider: Bool) -> some View {
         let detail = engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(
+                hasIcon: true,
+                hasTags: true,
+                hasSubtitle: true,
+                hasTrailing: true,
+                hasTrailingMore: true
+            )
+        )
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: engine.icon ?? "server.rack")
-                    .font(.system(size: 13))
-                    .foregroundStyle(SettingsTheme.switchTint)
-                    .frame(width: 20)
-                    .layoutPriority(2)
-
-                VStack(alignment: .leading, spacing: 4) {
+            SettingsAlignedRow(metrics: metrics, showDivider: false) {
+                SettingsGlyphIcon(systemName: engine.icon ?? "server.rack")
+            } textColumn: {
+                VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
                     Text(engine.name)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
@@ -934,28 +931,23 @@ struct SettingsRootView: View {
                         .truncationMode(.tail)
                         .help(detail)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
-
-                Toggle("", isOn: Binding(
-                    get: { engine.enabled },
-                    set: { on in Task { await model.setEngineEnabled(id: engine.id, enabled: on) } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .disabled(engine.placeholder)
-                .layoutPriority(2)
-
-                engineMoreButton(engine)
-                    .layoutPriority(2)
+            } trailing: {
+                HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
+                    Toggle("", isOn: Binding(
+                        get: { engine.enabled },
+                        set: { on in Task { await model.setEngineEnabled(id: engine.id, enabled: on) } }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .disabled(engine.placeholder)
+                    engineMoreButton(engine)
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
 
             if model.expandedEngineId == engine.id {
                 Group {
-                    SettingsRowDivider()
+                    SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
                     if engine.placeholder {
                         addableEngineExpanded(engine)
                     } else {
@@ -966,7 +958,7 @@ struct SettingsRootView: View {
             }
 
             if showDivider {
-                SettingsRowDivider()
+                SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }
         }
     }
@@ -993,7 +985,7 @@ struct SettingsRootView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, SettingsLayoutLogic.rowHorizontalPadding)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
@@ -1101,7 +1093,7 @@ struct SettingsRootView: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
-            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
 
             HStack(spacing: 8) {
                 Button("保存") {
@@ -1135,11 +1127,11 @@ struct SettingsRootView: View {
                 Spacer(minLength: 0)
             }
             .padding(.top, 4)
-            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
 
             engineModelsSection(engine)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, SettingsLayoutLogic.rowHorizontalPadding)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
@@ -1164,13 +1156,13 @@ struct SettingsRootView: View {
                 .controlSize(.small)
                 .disabled(model.engineActionBusy)
             }
-            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
 
             if models.isEmpty {
                 Text(engine.id == "ollama" ? "暂无模型；可下方下载 embedding / chat 模型" : "未扫描到模型")
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsTheme.secondaryLabel)
-                    .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                    .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
             } else {
                 ForEach(models) { entry in
                     engineModelRow(engine: engine, entry: entry)
@@ -1267,7 +1259,7 @@ struct SettingsRootView: View {
                 .layoutPriority(2)
             }
         }
-        .padding(.leading, SettingsLogic.formLabelWidth + 10)
+        .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
     }
 
     @ViewBuilder
@@ -1279,7 +1271,7 @@ struct SettingsRootView: View {
             Text("推荐模型均已安装")
                 .font(.system(size: 11))
                 .foregroundStyle(SettingsTheme.secondaryLabel)
-                .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
                 .padding(.top, 4)
         case .downloadable(let pending):
             VStack(alignment: .leading, spacing: 6) {
@@ -1297,7 +1289,7 @@ struct SettingsRootView: View {
                     .disabled(model.pullBusy || model.engineActionBusy)
                 }
             }
-            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
             .padding(.top, 4)
         }
     }
@@ -1360,75 +1352,68 @@ struct SettingsRootView: View {
         let editable = SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable)
         let subtitle = "\(tool.id) · \(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")"
         let description = tool.description.flatMap { $0.isEmpty ? nil : $0 }
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                SettingsIconTile(
-                    systemName: toolSFSymbol(tool.iconGlyph),
-                    style: .blue
-                )
-                .layoutPriority(2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(tool.name)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(tool.name)
-                    SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+        )
+        return SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
+            SettingsIconTile(
+                systemName: toolSFSymbol(tool.iconGlyph),
+                style: .blue
+            )
+        } textColumn: {
+            VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
+                Text(tool.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(tool.name)
+                SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
+                    settingsTag(
+                        EngineSettingsLogic.singleLineTag(tool.source),
+                        foreground: SettingsTheme.secondaryLabel,
+                        filled: false
+                    )
+                    settingsTag(
+                        EngineSettingsLogic.singleLineTag(tool.toolType),
+                        foreground: SettingsTheme.secondaryLabel,
+                        filled: false
+                    )
+                    if let group = tool.group, !group.isEmpty {
                         settingsTag(
-                            EngineSettingsLogic.singleLineTag(tool.source),
+                            EngineSettingsLogic.singleLineTag(group),
                             foreground: SettingsTheme.secondaryLabel,
                             filled: false
                         )
-                        settingsTag(
-                            EngineSettingsLogic.singleLineTag(tool.toolType),
-                            foreground: SettingsTheme.secondaryLabel,
-                            filled: false
-                        )
-                        if let group = tool.group, !group.isEmpty {
-                            settingsTag(
-                                EngineSettingsLogic.singleLineTag(group),
-                                foreground: SettingsTheme.secondaryLabel,
-                                filled: false
-                            )
-                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
-                    Text(tool.id)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
+                Text(tool.id)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(subtitle)
+                if let description {
+                    Text(description)
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.tail)
-                        .help(subtitle)
-                    if let description {
-                        Text(description)
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                            .lineLimit(2)
-                            .truncationMode(.tail)
-                            .help(description)
-                    }
+                        .help(description)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
-                HStack(spacing: 6) {
-                    Button("编辑") { model.beginEdit(tool) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(!editable)
-                    Button("删除") { model.confirmDelete(tool) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(!editable)
-                        .foregroundStyle(Color.red)
-                }
-                .layoutPriority(2)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: SettingsTheme.rowMinHeight)
-            if showDivider {
-                SettingsRowDivider()
+        } trailing: {
+            HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
+                Button("编辑") { model.beginEdit(tool) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!editable)
+                Button("删除") { model.confirmDelete(tool) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!editable)
+                    .foregroundStyle(Color.red)
             }
         }
     }
@@ -1804,7 +1789,7 @@ struct SettingsRootView: View {
                 .disabled(agent.placeholder || !agent.enabled)
             }
             .padding(.top, 4)
-            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
 
             if agent.id == "pi", let pi = model.pi {
                 let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
@@ -1831,26 +1816,28 @@ struct SettingsRootView: View {
                     }
                 }
                 .padding(.top, 2)
-                .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, SettingsLayoutLogic.rowHorizontalPadding)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
 
     private func formField<Content: View>(
         _ title: String,
-        labelWidth: CGFloat = SettingsLogic.formLabelWidth,
+        labelWidth: CGFloat = SettingsLayoutLogic.formLabelWidth,
         fillControl: Bool = true,
         alignment: VerticalAlignment = .center,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        HStack(alignment: alignment, spacing: 10) {
+        let labelAlignment: Alignment =
+            SettingsLayoutLogic.formLabelAlignment == .trailing ? .trailing : .leading
+        return HStack(alignment: alignment, spacing: SettingsLayoutLogic.formLabelSpacing) {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsTheme.secondaryLabel)
-                .frame(width: labelWidth, alignment: .trailing)
+                .frame(width: labelWidth, alignment: labelAlignment)
                 .padding(.top, alignment == .top ? 6 : 0)
             if fillControl {
                 content()
@@ -1863,15 +1850,20 @@ struct SettingsRootView: View {
 
     private func agentRow(_ agent: AgentProviderView, showDivider: Bool) -> some View {
         let detail = agent.commandPath ?? agent.detail ?? agent.id
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(
+                hasIcon: true,
+                hasTags: true,
+                hasSubtitle: true,
+                hasTrailing: true,
+                hasTrailingMore: true
+            )
+        )
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: agent.icon ?? "cpu")
-                    .font(.system(size: 13))
-                    .foregroundStyle(SettingsTheme.switchTint)
-                    .frame(width: 20)
-                    .layoutPriority(2)
-
-                VStack(alignment: .leading, spacing: 4) {
+            SettingsAlignedRow(metrics: metrics, showDivider: false) {
+                SettingsGlyphIcon(systemName: agent.icon ?? "cpu")
+            } textColumn: {
+                VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
                     Text(agent.name)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
@@ -1885,28 +1877,23 @@ struct SettingsRootView: View {
                         .truncationMode(.tail)
                         .help(detail)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
-
-                Toggle("", isOn: Binding(
-                    get: { agent.enabled },
-                    set: { on in Task { await model.setAgentEnabled(id: agent.id, enabled: on) } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .disabled(agent.placeholder)
-                .layoutPriority(2)
-
-                agentMoreButton(agent)
-                    .layoutPriority(2)
+            } trailing: {
+                HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
+                    Toggle("", isOn: Binding(
+                        get: { agent.enabled },
+                        set: { on in Task { await model.setAgentEnabled(id: agent.id, enabled: on) } }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .disabled(agent.placeholder)
+                    agentMoreButton(agent)
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
 
             if model.expandedAgentId == agent.id {
                 Group {
-                    SettingsRowDivider()
+                    SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
                     if agent.placeholder {
                         addableAgentExpanded(agent)
                     } else {
@@ -1917,7 +1904,7 @@ struct SettingsRootView: View {
             }
 
             if showDivider {
-                SettingsRowDivider()
+                SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }
         }
     }
@@ -1950,7 +1937,7 @@ struct SettingsRootView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, SettingsLayoutLogic.rowHorizontalPadding)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
@@ -2069,7 +2056,8 @@ struct SettingsRootView: View {
                         style: .green,
                         title: "后台服务正常",
                         subtitle: "无需额外权限操作",
-                        showDivider: false
+                        showDivider: false,
+                        hasTrailing: false
                     ) {
                         EmptyView()
                     }
