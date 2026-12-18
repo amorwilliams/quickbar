@@ -259,12 +259,12 @@ mod tests {
             model: None,
             args: vec![],
             confirm,
+            readonly: false,
             timeout: None,
-        
             description: None,
             keywords: vec![],
             aliases: vec![],
-};
+        };
         let tool = Tool {
             id: "t1".into(),
             name: "T1".into(),

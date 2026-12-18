@@ -446,6 +446,7 @@ mod tests {
                     model: None,
                     args: vec!["--secret".into()],
                     confirm: false,
+            readonly: false,
                     timeout: None,
                     description: Some((*d).into()),
                     keywords: vec![(*label).into()],

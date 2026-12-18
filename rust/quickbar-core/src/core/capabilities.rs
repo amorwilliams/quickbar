@@ -262,28 +262,31 @@ fn core_capabilities() -> Vec<Capability> {
     ]
 }
 
-fn tool_action_capability(tool: &Tool, action_id: &str, label: &str, confirm: bool) -> Capability {
-    let id = format!("tool:{}:{}", tool.id, action_id);
-    let desc = tool
+fn tool_action_capability(tool: &Tool, action: &crate::core::registry::ToolAction) -> Capability {
+    let id = format!("tool:{}:{}", tool.id, action.id);
+    let desc = action
         .description
         .clone()
-        .unwrap_or_else(|| format!("运行 {}.{}", tool.id, action_id));
+        .or_else(|| tool.description.clone())
+        .unwrap_or_else(|| format!("运行 {}.{}", tool.id, action.id));
     Capability {
         id,
         kind: CapabilityKind::ToolAction,
-        name: format!("{} · {}", tool.name, label),
+        name: format!("{} · {}", tool.name, action.label),
         description: desc,
         tags: {
-            let mut t = vec![tool.id.clone(), action_id.to_string()];
+            let mut t = vec![tool.id.clone(), action.id.clone()];
             if let Some(g) = &tool.group {
                 t.push(g.clone());
             }
             t.extend(tool.keywords.iter().cloned());
             t.extend(tool.aliases.iter().cloned());
+            t.extend(action.keywords.iter().cloned());
+            t.extend(action.aliases.iter().cloned());
             t
         },
-        requires_confirmation: confirm,
-        readonly: false,
+        requires_confirmation: action.confirm,
+        readonly: action.readonly,
         input_schema: Some(json!({
             "type": "object",
             "properties": {
@@ -293,10 +296,10 @@ fn tool_action_capability(tool: &Tool, action_id: &str, label: &str, confirm: bo
         })),
         example: Some(format!(
             "quickbar run {} {} --json",
-            tool.id, action_id
+            tool.id, action.id
         )),
         tool_id: Some(tool.id.clone()),
-        action_id: Some(action_id.to_string()),
+        action_id: Some(action.id.clone()),
     }
 }
 
@@ -305,12 +308,7 @@ pub fn build_catalog(tools: &[Tool]) -> Vec<Capability> {
     let mut caps = core_capabilities();
     for tool in tools {
         for action in &tool.actions {
-            caps.push(tool_action_capability(
-                tool,
-                &action.id,
-                &action.label,
-                action.confirm,
-            ));
+            caps.push(tool_action_capability(tool, action));
         }
     }
     caps
@@ -528,6 +526,7 @@ mod tests {
                 model: None,
                 args: vec![],
                 confirm: false,
+            readonly: false,
                 timeout: None,
                 description: None,
                 keywords: vec![],
@@ -588,5 +587,51 @@ mod tests {
         assert!(summary.contains("start"));
         assert!(summary.contains("notify"));
         assert!(summary.contains("Core capabilities"));
+    }
+
+    #[test]
+    fn tool_action_readonly_flag_propagates() {
+        let mut tool = sample_tool();
+        tool.id = "us-time-notify".into();
+        tool.name = "美国时间通知".into();
+        tool.actions = vec![
+            ToolAction {
+                id: "notify-ny".into(),
+                label: "纽约时间".into(),
+                command: None,
+                path: None,
+                url: None,
+                app: None,
+                model: None,
+                args: vec![],
+                confirm: false,
+                readonly: true,
+                timeout: None,
+                description: Some("只读查询".into()),
+                keywords: vec![],
+                aliases: vec![],
+            },
+            ToolAction {
+                id: "notify".into(),
+                label: "显示美国时间".into(),
+                command: None,
+                path: None,
+                url: None,
+                app: None,
+                model: None,
+                args: vec![],
+                confirm: false,
+                readonly: false,
+                timeout: None,
+                description: None,
+                keywords: vec![],
+                aliases: vec![],
+            },
+        ];
+        let ny = show_capability(&[tool.clone()], "tool:us-time-notify:notify-ny").unwrap();
+        assert!(ny.readonly);
+        assert!(!ny.requires_confirmation);
+        let notify = show_capability(&[tool], "tool:us-time-notify:notify").unwrap();
+        assert!(!notify.readonly);
     }
 }

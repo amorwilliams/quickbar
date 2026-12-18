@@ -63,7 +63,13 @@ fn load_automation_file(path: &Path) -> Result<Automation, String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut a: Automation =
         serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?;
-    refresh_trigger(&mut a.trigger, None);
+    if a.enabled {
+        refresh_trigger(&mut a.trigger, None);
+    } else if matches!(a.trigger.kind, Some(super::model::ScheduleKind::Once)) {
+        a.trigger.next_run_at = None;
+    } else {
+        refresh_trigger(&mut a.trigger, None);
+    }
     Ok(a)
 }
 
@@ -74,7 +80,18 @@ pub fn save_automation(mut automation: Automation) -> Result<Automation, String>
     if automation.created_at == 0 {
         automation.created_at = automation.updated_at;
     }
-    refresh_trigger(&mut automation.trigger, None);
+    if automation.enabled {
+        refresh_trigger(&mut automation.trigger, None);
+    } else if matches!(
+        automation.trigger.kind,
+        Some(super::model::ScheduleKind::Once)
+    ) {
+        // Completed/disabled once must not be re-armed by refresh (e.g. when
+        // `at` is still in the future under an injected test clock).
+        automation.trigger.next_run_at = None;
+    } else {
+        refresh_trigger(&mut automation.trigger, None);
+    }
     let path = automation_path(&automation.id);
     let tmp = path.with_extension("json.tmp");
     let body = serde_json::to_string_pretty(&automation)

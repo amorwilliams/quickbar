@@ -587,6 +587,7 @@ mod tests {
             model: None,
             args: vec![],
             confirm: false,
+            readonly: false,
             timeout: None,
         
             description: None,
@@ -619,6 +620,7 @@ mod tests {
             model: None,
             args: vec![],
             confirm: false,
+            readonly: false,
             timeout: None,
         
             description: None,
@@ -649,6 +651,7 @@ mod tests {
             model: None,
             args: vec![],
             confirm: false,
+            readonly: false,
             timeout: Some(1),
         
             description: None,

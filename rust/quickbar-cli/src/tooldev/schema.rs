@@ -69,7 +69,14 @@ pub fn tool_json_schema() -> Value {
                             "type": "boolean",
                             "description": "Require user confirm (CLI needs --yes)."
                         },
+                        "readonly": {
+                            "type": "boolean",
+                            "description": "Read-only lookup with no side effects (passes AI ask mode)."
+                        },
                         "timeout": { "type": "integer", "minimum": 1 },
+                        "description": { "type": "string" },
+                        "keywords": { "type": "array", "items": { "type": "string" } },
+                        "aliases": { "type": "array", "items": { "type": "string" } },
                         "command": { "type": "string" },
                         "path": { "type": "string" },
                         "url": { "type": "string" },
@@ -101,7 +108,7 @@ pub fn field_docs_human() -> &'static str {
   entry       script path relative to YAML dir (no inline scripts in YAML)
   timeout     default seconds (default 30)
   permissions Deno only: allow_all, read[], write[], net[], env[], run[]
-  actions[]   id, label; optional args, confirm, timeout, command/path/url/app
+  actions[]   id, label; optional args, confirm, readonly, timeout, description, command/path/url/app
   status      optional { type: script, entry: ./status.sh }
 
 Script protocol

@@ -7,13 +7,15 @@ pub mod store;
 
 pub use executor::{
     build_run_context, invoke_capability, invoke_capability_with_provider, request_cancel_run,
-    run_automation, scheduler_tick, spawn_scheduler, InvokeResult,
+    run_automation, scheduler_tick, scheduler_tick_at, spawn_scheduler, InvokeResult,
 };
 pub use model::{
     now_ms, sanitize_id, Automation, AutomationAgent, AutomationRun, AutomationTrigger,
     CapabilityCallRecord, MissedRunPolicy, ResultsTo, RunStatus, ScheduleKind, TriggerType,
 };
-pub use schedule::{describe_schedule, refresh_trigger, should_catch_up, CronExpr};
+pub use schedule::{
+    describe_schedule, refresh_trigger, schedule_due_at, should_catch_up, CronExpr,
+};
 pub use store::{
     create_automation, delete_automation, latest_run, list_automations, list_runs, load_automation,
     load_run, save_automation, set_enabled, update_automation, CreateAutomationInput,
