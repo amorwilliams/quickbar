@@ -11,14 +11,20 @@ public enum SpotlightPanelLogic {
         queryIsEmpty ? "collapsed" : "results"
     }
 
-    /// Empty query must not paint a results/tools list (stale `full` mode included).
+    /// The tool list is painted whenever the mode asks for it — including an
+    /// empty query after ⌘1 expands the list.
     public static func shouldPaintToolsResultsList(queryIsEmpty: Bool) -> Bool {
-        !queryIsEmpty
+        _ = queryIsEmpty
+        return true
     }
 
-    /// If the query is empty, ignore any leftover expanded mode from a prior session.
+    /// The stored mode is the truth.
+    ///
+    /// Forcing `collapsed` whenever the query was empty also blocked ⌘1 from
+    /// expanding an empty tools tab, so the shortcut looked dead. Stale modes are
+    /// cleared by `resetToolsSessionForShow()` on every show instead.
     public static func effectiveToolsModeForPaint(queryIsEmpty: Bool, storedMode: String) -> String {
-        if queryIsEmpty { return "collapsed" }
+        _ = queryIsEmpty
         switch storedMode {
         case "collapsed", "results", "searchResults", "full", "allTools":
             return storedMode == "searchResults" ? "results"
