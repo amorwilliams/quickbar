@@ -7,8 +7,11 @@ final class AutomationExperienceTests: XCTestCase {
         XCTAssertEqual(AutomationRunStatusKind.from(status: "failed").label, "失败")
         XCTAssertEqual(AutomationRunStatusKind.from(status: "running").label, "运行中")
         XCTAssertEqual(AutomationRunStatusKind.from(status: "skipped_precheck").label, "跳过")
+        XCTAssertEqual(AutomationRunStatusKind.from(status: "needs_confirmation").label, "需要确认")
         XCTAssertTrue(AutomationRunStatusKind.from(status: "running").isBusy)
+        XCTAssertTrue(AutomationRunStatusKind.from(status: "needs_confirmation").isBusy)
         XCTAssertTrue(AutomationRunStatusKind.from(status: "failed").showsFailureDot)
+        XCTAssertTrue(AutomationRunStatusKind.from(status: "needs_confirmation").showsAttentionDot)
 
         let runs = [
             AutomationRunView(
@@ -38,6 +41,72 @@ final class AutomationExperienceTests: XCTestCase {
         XCTAssertTrue(AutomationLatestRuns.isRunDisabled(latest: map["a2"], globalBusy: false))
         XCTAssertTrue(AutomationLatestRuns.isRunDisabled(latest: map["a1"], globalBusy: true))
         XCTAssertFalse(AutomationLatestRuns.isRunDisabled(latest: map["a1"], globalBusy: false))
+    }
+
+    func testLastRunRowSubtitleFormat() {
+        var cal = Calendar(identifier: .gregorian)
+        let tz = TimeZone(identifier: "Asia/Shanghai")!
+        cal.timeZone = tz
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 18
+        comps.hour = 12
+        comps.minute = 34
+        let at = cal.date(from: comps)!
+        let ms = UInt64(at.timeIntervalSince1970 * 1000)
+
+        let ok = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r1",
+            status: "succeeded",
+            triggeredAt: ms,
+            error: nil,
+            outputSummary: "done",
+            startedAt: ms
+        )
+        XCTAssertEqual(
+            ok.rowSubtitle(now: at, calendar: cal, timeZone: tz),
+            "上次运行 · 12:34 · 成功"
+        )
+
+        let longReason = "权限被拒绝：需要确认屏幕录制权限才能继续执行自动化任务并写入结果"
+        let failed = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r2",
+            status: "failed",
+            triggeredAt: ms,
+            error: longReason,
+            outputSummary: nil,
+            startedAt: ms
+        )
+        let line = failed.rowSubtitle(now: at, calendar: cal, timeZone: tz)
+        XCTAssertEqual(
+            line,
+            "上次运行 · 12:34 · 失败 · \(String(longReason.prefix(24)))…"
+        )
+        XCTAssertTrue(failed.rowTooltip(now: at, calendar: cal, timeZone: tz).contains("屏幕录制"))
+
+        let confirm = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r3",
+            status: "needs_confirmation",
+            triggeredAt: ms,
+            error: nil,
+            outputSummary: nil,
+            startedAt: ms,
+            capabilityCalls: [
+                AutomationCapabilityCallView(
+                    capabilityId: "screen",
+                    outcome: "needs_confirmation",
+                    summary: "等待用户确认"
+                ),
+            ]
+        )
+        XCTAssertEqual(
+            confirm.rowSubtitle(now: at, calendar: cal, timeZone: tz),
+            "上次运行 · 12:34 · 需要确认 · 等待用户确认"
+        )
     }
 
     func testDraftEditValidationAndApply() {

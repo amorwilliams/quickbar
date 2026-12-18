@@ -1822,7 +1822,7 @@ public struct AutomationView: Decodable, Equatable, Identifiable {
     }
 }
 
-public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable {
+public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable, Sendable {
     public let capabilityId: String
     public let startedAt: UInt64
     public let endedAt: UInt64

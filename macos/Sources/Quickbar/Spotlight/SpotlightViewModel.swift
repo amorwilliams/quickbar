@@ -96,9 +96,15 @@ final class SpotlightViewModel {
     private(set) var automationBusy = false
     /// Shown in-tab when Enter on automation was not classified as create.
     private(set) var automationChatHint: String?
+    /// Event id paired with the current automation chat hint (for sticky dismissal).
+    private(set) var automationChatHintEventId: String?
+    /// Event id for the current inline draft (dismiss stays dismissed until a new draft).
+    private(set) var automationDraftEventId: String?
     private(set) var lastIntent: IntentRoute?
     /// Bumped on each natural-language automation submit to drop stale responses.
     private var automationSubmitGeneration: UInt64 = 0
+    /// Sticky dismissal for strips/panels/banners across tab switches and refresh.
+    private(set) var panelDismissal = PanelDismissalState()
 
     func setSelectedIndex(_ index: Int) {
         let count = toolSelectionCount()
@@ -116,12 +122,75 @@ final class SpotlightViewModel {
         case .searchResults: toolsMode = "results"
         case .allTools: toolsMode = "full"
         }
-        return SpotlightHeight.shouldShowToolsSelectionHint(
+        let base = SpotlightHeight.shouldShowToolsSelectionHint(
             tabIsTools: tab == .tools,
             toolsMode: toolsMode,
             searchHitCount: mode == .searchResults ? mergedHits.count : 0,
             selectedIndex: selectedIndex
         )
+        guard base else { return false }
+        let eventId = PanelDismissalState.toolsHintEventId(query: query, mode: toolsMode)
+        return panelDismissal.isVisible(kind: .toolsSelectionHint, eventId: eventId)
+    }
+
+    func dismissToolsSelectionHint() {
+        let toolsMode: String
+        switch mode {
+        case .collapsed: toolsMode = "collapsed"
+        case .searchResults: toolsMode = "results"
+        case .allTools: toolsMode = "full"
+        }
+        let eventId = PanelDismissalState.toolsHintEventId(query: query, mode: toolsMode)
+        panelDismissal.dismiss(.toolsSelectionHint, eventId: eventId)
+        notify()
+    }
+
+    /// Hint text after sticky dismissal is applied (nil when dismissed or absent).
+    var visibleAutomationChatHint: String? {
+        guard let hint = automationChatHint, let eventId = automationChatHintEventId else { return nil }
+        return panelDismissal.isVisible(kind: .automationChatHint, eventId: eventId) ? hint : nil
+    }
+
+    /// Draft summary after sticky dismissal (nil when dismissed or absent).
+    var visibleAutomationDraftSummary: AutomationDraftSummary? {
+        guard let draft = automationDraftSummary else { return nil }
+        let eventId = automationDraftEventId
+            ?? PanelDismissalState.automationDraftEventId(
+                editingId: automationEditingId,
+                name: draft.name,
+                prompt: draft.prompt
+            )
+        return panelDismissal.isVisible(kind: .automationDraft, eventId: eventId) ? draft : nil
+    }
+
+    /// Runs-detail automation id after sticky dismissal.
+    var visibleAutomationRunsDetailId: String? {
+        guard let id = automationRunsDetailId else { return nil }
+        let eventId = PanelDismissalState.automationRunsEventId(id)
+        return panelDismissal.isVisible(kind: .automationRunsDetail, eventId: eventId) ? id : nil
+    }
+
+    var visibleChatError: ChatErrorPresentation? {
+        guard let error = chatError else { return nil }
+        let eventId = PanelDismissalState.chatErrorEventId(title: error.title, detail: error.detail)
+        return panelDismissal.isVisible(kind: .chatErrorBanner, eventId: eventId) ? error : nil
+    }
+
+    var visibleCreatorError: String? {
+        guard let error = creatorError, !error.isEmpty else { return nil }
+        let eventId = PanelDismissalState.createErrorEventId(error)
+        return panelDismissal.isVisible(kind: .createErrorBanner, eventId: eventId) ? error : nil
+    }
+
+    func shouldShowChatSuggestions(for messageId: String) -> Bool {
+        let eventId = PanelDismissalState.chatSuggestionEventId(messageId: messageId)
+        return panelDismissal.isVisible(kind: .chatSuggestedActions, eventId: eventId)
+    }
+
+    func dismissChatSuggestions(messageId: String) {
+        let eventId = PanelDismissalState.chatSuggestionEventId(messageId: messageId)
+        panelDismissal.dismiss(.chatSuggestedActions, eventId: eventId)
+        notify()
     }
 
     func setHistorySelectedIndex(_ index: Int) {
@@ -228,12 +297,28 @@ final class SpotlightViewModel {
     func clearChatError() {
         guard chatError != nil else { return }
         chatError = nil
+        panelDismissal.clear(.chatErrorBanner)
+        notify()
+    }
+
+    func dismissChatErrorBanner() {
+        guard let error = chatError else { return }
+        let eventId = PanelDismissalState.chatErrorEventId(title: error.title, detail: error.detail)
+        panelDismissal.dismiss(.chatErrorBanner, eventId: eventId)
         notify()
     }
 
     func presentChatError(_ presentation: ChatErrorPresentation) {
         chatError = presentation
         chatStatus = presentation.title
+        // New error event replaces any prior dismissal for a different message.
+        notify()
+    }
+
+    func dismissCreateErrorBanner() {
+        guard let error = creatorError, !error.isEmpty else { return }
+        let eventId = PanelDismissalState.createErrorEventId(error)
+        panelDismissal.dismiss(.createErrorBanner, eventId: eventId)
         notify()
     }
 
@@ -908,8 +993,8 @@ final class SpotlightViewModel {
         case .automation:
             return SpotlightHeight.automationHeight(
                 rowCount: automations.count,
-                hasDraftConfirm: automationDraftSummary != nil,
-                hasChatHint: automationChatHint != nil,
+                hasDraftConfirm: visibleAutomationDraftSummary != nil,
+                hasChatHint: visibleAutomationChatHint != nil,
                 visibleHeight: visibleHeight
             )
         }
@@ -1098,6 +1183,7 @@ final class SpotlightViewModel {
         }
         creatorBusy = true
         creatorError = nil
+        panelDismissal.clear(.createErrorBanner)
         creatorDetailsExpanded = false
         liveEvents = []
         creatorChatLines = []
@@ -1142,6 +1228,7 @@ final class SpotlightViewModel {
             creatorChatLines = []
             creatorBusy = false
             creatorError = nil
+            panelDismissal.clear(.createErrorBanner)
             notify()
         } catch {
             toast(error.localizedDescription)
@@ -1752,6 +1839,8 @@ final class SpotlightViewModel {
     }
 
     func loadAutomationRuns(id: String) async {
+        // Explicit reopen clears sticky dismissal for this surface.
+        panelDismissal.clear(.automationRunsDetail)
         do {
             let runs: [AutomationRunView] = try await client.call(
                 "automation_runs",
@@ -1769,6 +1858,12 @@ final class SpotlightViewModel {
     }
 
     func dismissAutomationRunsDetail() {
+        if let id = automationRunsDetailId {
+            panelDismissal.dismiss(
+                .automationRunsDetail,
+                eventId: PanelDismissalState.automationRunsEventId(id)
+            )
+        }
         automationRunsDetailId = nil
         automationRunsDetail = []
         notify()
@@ -1798,8 +1893,15 @@ final class SpotlightViewModel {
         payload["source"] = "edit"
         automationEditingId = id
         automationDraftPayload = payload
-        automationDraftSummary = AutomationDraftSummary.from(payload: payload)
-        automationChatHint = nil
+        let summary = AutomationDraftSummary.from(payload: payload)
+        automationDraftSummary = summary
+        automationDraftEventId = PanelDismissalState.automationDraftEventId(
+            editingId: id,
+            name: summary.name,
+            prompt: summary.prompt
+        )
+        panelDismissal.clear(.automationDraft)
+        clearAutomationChatHint(recordDismissal: false)
         automationStatus = "编辑：\(item.name)"
         notify()
     }
@@ -1810,39 +1912,93 @@ final class SpotlightViewModel {
     }
 
     func discardAutomationDraft() {
+        if let draft = automationDraftSummary {
+            let eventId = automationDraftEventId
+                ?? PanelDismissalState.automationDraftEventId(
+                    editingId: automationEditingId,
+                    name: draft.name,
+                    prompt: draft.prompt
+                )
+            panelDismissal.dismiss(.automationDraft, eventId: eventId)
+        }
         automationDraftPayload = nil
         automationDraftJSON = nil
         automationDraftSummary = nil
+        automationDraftEventId = nil
         automationEditingId = nil
         automationStatus = "\(automations.count) 条自动化"
         notify()
     }
 
-    func clearAutomationChatHint() {
+    func clearAutomationChatHint(recordDismissal: Bool = true) {
         guard automationChatHint != nil else { return }
+        if recordDismissal, let eventId = automationChatHintEventId {
+            panelDismissal.dismiss(.automationChatHint, eventId: eventId)
+        }
         automationChatHint = nil
+        automationChatHintEventId = nil
         notify()
     }
 
+    func dismissAutomationChatHint() {
+        clearAutomationChatHint(recordDismissal: true)
+    }
+
     func showAutomationNotRecognizedHint() {
-        automationChatHint = AutomationDraftSummary.notAutomationHintMessage
-        automationStatus = AutomationDraftSummary.notAutomationHintMessage
+        let message = AutomationDraftSummary.notAutomationHintMessage
+        automationChatHint = message
+        automationChatHintEventId = PanelDismissalState.automationHintEventId(
+            generation: automationSubmitGeneration,
+            message: message
+        )
+        automationStatus = message
         notify()
     }
 
     func goToChatFromAutomationHint() {
-        clearAutomationChatHint()
+        clearAutomationChatHint(recordDismissal: true)
         selectTab(.chat)
     }
 
     func beginAutomationDraftThinking() {
-        automationChatHint = nil
+        clearAutomationChatHint(recordDismissal: false)
         automationDraftSummary = nil
         automationDraftPayload = nil
         automationDraftJSON = nil
+        automationDraftEventId = nil
         automationBusy = true
         automationStatus = AutomationDraftSummary.draftingBusyMessage
         notify()
+    }
+
+    private func setAutomationChatHint(_ message: String) {
+        automationChatHint = message
+        automationChatHintEventId = PanelDismissalState.automationHintEventId(
+            generation: automationSubmitGeneration,
+            message: message
+        )
+        automationStatus = message
+    }
+
+    private func adoptAutomationDraft(payload: [String: Any], jsonText: String? = nil) {
+        automationChatHint = nil
+        automationChatHintEventId = nil
+        automationDraftPayload = payload
+        let summary = AutomationDraftSummary.from(payload: payload)
+        automationDraftSummary = summary
+        automationDraftEventId = PanelDismissalState.automationDraftEventId(
+            editingId: automationEditingId,
+            name: summary.name,
+            prompt: summary.prompt
+        )
+        panelDismissal.clear(.automationDraft)
+        if let jsonText {
+            automationDraftJSON = jsonText
+        } else if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]),
+                  let text = String(data: data, encoding: .utf8)
+        {
+            automationDraftJSON = text
+        }
     }
 
     func draftAutomation(from query: String, generation: UInt64? = nil) async {
@@ -1871,23 +2027,17 @@ final class SpotlightViewModel {
                     automationDraftPayload = nil
                     automationDraftSummary = nil
                     automationDraftJSON = nil
-                    automationChatHint = message
-                    automationStatus = message
+                    automationDraftEventId = nil
+                    setAutomationChatHint(message)
                 case .error(let message):
                     automationDraftPayload = nil
                     automationDraftSummary = nil
                     automationDraftJSON = nil
-                    automationChatHint = message
-                    automationStatus = message
+                    automationDraftEventId = nil
+                    setAutomationChatHint(message)
                     toast(message)
                 case .draft:
-                    automationChatHint = nil
-                    automationDraftPayload = dict
-                    automationDraftSummary = AutomationDraftSummary.from(payload: dict)
-                    if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
-                       let text = String(data: data, encoding: .utf8) {
-                        automationDraftJSON = text
-                    }
+                    adoptAutomationDraft(payload: dict)
                     let name = automationDraftSummary?.name ?? "草稿"
                     let source = dict["source"] as? String ?? ""
                     if let warning = dict["warning"] as? String, !warning.isEmpty {
@@ -1906,8 +2056,8 @@ final class SpotlightViewModel {
             guard gen == automationSubmitGeneration else { return }
             automationDraftPayload = nil
             automationDraftSummary = nil
-            automationChatHint = error.localizedDescription
-            automationStatus = error.localizedDescription
+            automationDraftEventId = nil
+            setAutomationChatHint(error.localizedDescription)
             toast(error.localizedDescription)
         }
     }

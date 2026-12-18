@@ -301,6 +301,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
+    @objc private func dismissToolsSelectionHint() {
+        viewModel.dismissToolsSelectionHint()
+        render()
+    }
+
     /// True when focus moved to another Quickbar window (Settings/Wizard) rather
     /// than leaving the app entirely — do not restore the previous frontmost app.
     private func shouldDeferToInternalWindow() -> Bool {
@@ -357,6 +362,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         selectionHintLabel.textColor = SpotlightTokens.muted
         selectionHintLabel.alignment = .center
         selectionHintLabel.isHidden = true
+        selectionHintLabel.toolTip = "点击关闭此提示（当前搜索下切换 Tab 仍保持关闭）"
+        let hintClick = NSClickGestureRecognizer(target: self, action: #selector(dismissToolsSelectionHint))
+        selectionHintLabel.addGestureRecognizer(hintClick)
         toast.translatesAutoresizingMaskIntoConstraints = false
         loadingIndicator.style = .spinning
         loadingIndicator.controlSize = .small
@@ -472,6 +480,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         createTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
+        createTab.onDismissError = { [weak self] in
+            self?.viewModel.dismissCreateErrorBanner()
+            self?.render()
+        }
 
         historyTab.onQueryChange = { [weak self] q in
             self?.viewModel.setHistoryQuery(q)
@@ -535,6 +547,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         chatTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
+        chatTab.onDismissError = { [weak self] in
+            self?.viewModel.dismissChatErrorBanner()
+            self?.render()
+        }
+        chatTab.onDismissSuggestions = { [weak self] messageId in
+            self?.viewModel.dismissChatSuggestions(messageId: messageId)
+            self?.render()
+        }
 
         automationTab.onRefresh = { [weak self] in
             Task { await self?.viewModel.refreshAutomations() }
@@ -591,6 +611,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self.viewModel.goToChatFromAutomationHint()
             self.render()
             self.focusActiveTab()
+        }
+        automationTab.onDismissHint = { [weak self] in
+            self?.viewModel.dismissAutomationChatHint()
+            self?.render()
+        }
+        automationTab.onDismissRunsDetail = { [weak self] in
+            self?.viewModel.dismissAutomationRunsDetail()
+            self?.render()
         }
         automationTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
@@ -713,26 +741,29 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 streaming: viewModel.chatStreaming,
                 status: viewModel.chatStatus,
                 models: viewModel.chatModels,
-                error: viewModel.chatError,
+                error: viewModel.visibleChatError,
                 recoveryBusy: viewModel.chatRecoveryBusy,
                 focusModelPickerToken: viewModel.chatFocusModelPickerToken,
                 sessions: viewModel.chatSessions,
-                currentSessionId: viewModel.chatSessionId
+                currentSessionId: viewModel.chatSessionId,
+                suggestionVisibility: { [weak self] messageId in
+                    self?.viewModel.shouldShowChatSuggestions(for: messageId) ?? true
+                }
             )
         case .automation:
             selectionHintLabel.isHidden = true
             automationTab.render(
                 items: viewModel.automations,
                 selected: viewModel.automationSelectedIndex,
-                draft: viewModel.automationDraftSummary,
+                draft: viewModel.visibleAutomationDraftSummary,
                 draftPayload: viewModel.automationDraftPayload,
                 editingId: viewModel.automationEditingId,
                 latestRuns: viewModel.automationLatestRuns,
                 runsDetail: viewModel.automationRunsDetail,
-                runsDetailAutomationId: viewModel.automationRunsDetailId,
+                runsDetailAutomationId: viewModel.visibleAutomationRunsDetailId,
                 status: viewModel.automationStatus,
                 busy: viewModel.automationBusy,
-                chatHint: viewModel.automationChatHint
+                chatHint: viewModel.visibleAutomationChatHint
             )
         case .create:
             selectionHintLabel.isHidden = true
@@ -742,7 +773,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 providerId: viewModel.creatorProviderId,
                 draft: viewModel.creatorDraft,
                 lines: viewModel.creatorChatLines,
-                error: viewModel.creatorError,
+                error: viewModel.visibleCreatorError,
                 busy: viewModel.creatorBusy,
                 detailsExpanded: viewModel.creatorDetailsExpanded
             )

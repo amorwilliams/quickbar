@@ -45,6 +45,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     private let hintStrip = NSView()
     private let hintLabel = NSTextField(labelWithString: "")
     private let goChatButton = NSButton(title: "去聊天", target: nil, action: nil)
+    private let dismissHintButton = NSButton(title: "关闭", target: nil, action: nil)
 
     /// Run details overlay.
     private let detailsPanel = AutomationRunsPanelView()
@@ -70,6 +71,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onConfirmDraft: ((AutomationDraftEdit) -> Void)?
     var onCancelDraft: (() -> Void)?
     var onGoToChat: (() -> Void)?
+    var onDismissHint: (() -> Void)?
+    var onDismissRunsDetail: (() -> Void)?
     var onEscape: (() -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
@@ -199,6 +202,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
         hintStrip.addSubview(hintLabel)
         hintStrip.addSubview(goChatButton)
+        hintStrip.addSubview(dismissHintButton)
         hintStrip.isHidden = true
         hintStrip.wantsLayer = true
         hintStrip.layer?.cornerRadius = 8
@@ -212,6 +216,12 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         goChatButton.isBordered = false
         goChatButton.font = .systemFont(ofSize: 11, weight: .semibold)
         goChatButton.contentTintColor = SpotlightTokens.accent
+        dismissHintButton.target = self
+        dismissHintButton.action = #selector(dismissHint)
+        dismissHintButton.isBordered = false
+        dismissHintButton.font = .systemFont(ofSize: 11, weight: .medium)
+        dismissHintButton.contentTintColor = SpotlightTokens.muted
+        dismissHintButton.toolTip = "关闭此提示（切换 Tab 后仍保持关闭）"
 
         for v in [
             draftTitle, sourceLabel, nameCaption, nameField, cronCaption, cronField,
@@ -326,6 +336,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         detailsPanel.onClose = { [weak self] in
             self?.detailsPanel.isHidden = true
             self?.needsLayout = true
+            self?.onDismissRunsDetail?()
         }
         detailsPanel.onRerun = { [weak self] automationId in
             self?.onRerun?(automationId)
@@ -413,6 +424,11 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             if !detailsPanel.isHidden {
                 detailsPanel.isHidden = true
                 needsLayout = true
+                onDismissRunsDetail?()
+                return
+            }
+            if showingHint {
+                dismissHint()
                 return
             }
             if showingDraft {
@@ -556,7 +572,17 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     private func layoutHintStrip() {
         let w = hintStrip.bounds.width
         let h = hintStrip.bounds.height
-        goChatButton.frame = NSRect(x: w - 64, y: (h - 24) / 2, width: 56, height: 24)
+        dismissHintButton.sizeToFit()
+        goChatButton.sizeToFit()
+        let dismissW = max(40, dismissHintButton.frame.width + 8)
+        let chatW = max(48, goChatButton.frame.width + 8)
+        dismissHintButton.frame = NSRect(x: w - dismissW - 8, y: (h - 24) / 2, width: dismissW, height: 24)
+        goChatButton.frame = NSRect(
+            x: dismissHintButton.frame.minX - chatW - 4,
+            y: (h - 24) / 2,
+            width: chatW,
+            height: 24
+        )
         hintLabel.frame = NSRect(x: 10, y: 6, width: max(0, goChatButton.frame.minX - 16), height: h - 12)
     }
 
@@ -776,9 +802,14 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         onGoToChat?()
     }
 
+    @objc private func dismissHint() {
+        onDismissHint?()
+    }
+
     func dismissDetails() {
         detailsPanel.isHidden = true
         needsLayout = true
+        onDismissRunsDetail?()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -917,12 +948,19 @@ private final class AutomationRowView: NSView {
 
         if let latest {
             statusLabel.stringValue = latest.rowSubtitle()
+            statusLabel.toolTip = latest.rowTooltip()
             statusLabel.textColor = latest.kind.showsFailureDot
                 ? NSColor.systemRed
-                : (latest.kind.isBusy ? SpotlightTokens.accent : SpotlightTokens.muted)
-            failDot.isHidden = !latest.kind.showsFailureDot
+                : (latest.kind.isBusy || latest.kind == .needsConfirmation
+                    ? SpotlightTokens.accent
+                    : SpotlightTokens.muted)
+            failDot.isHidden = !latest.kind.showsAttentionDot
+            failDot.layer?.backgroundColor = (latest.kind == .needsConfirmation
+                ? NSColor.systemOrange
+                : NSColor.systemRed).cgColor
         } else {
             statusLabel.stringValue = "尚无运行记录"
+            statusLabel.toolTip = nil
             statusLabel.textColor = SpotlightTokens.muted
             failDot.isHidden = true
         }
