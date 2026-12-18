@@ -50,6 +50,7 @@ final class CreateTabView: NSView {
     private let relatedStack = NSStackView()
 
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    private let dismissErrorButton = NSButton(title: "关闭错误", target: nil, action: nil)
     private let buttonContainer = NSView()
     private let buttonRow = NSStackView()
 
@@ -76,6 +77,7 @@ final class CreateTabView: NSView {
     var onJumpTool: ((String) -> Void)?
     var onEscape: (() -> Void)?
     var onToggleDetails: (() -> Void)?
+    var onDismissError: (() -> Void)?
 
     // MARK: - Init
 
@@ -135,6 +137,7 @@ final class CreateTabView: NSView {
         }
         errorLabel.stringValue = banner
         errorLabel.isHidden = banner.isEmpty
+        dismissErrorButton.isHidden = banner.isEmpty
 
         // Draft details
         if let draft {
@@ -606,6 +609,13 @@ final class CreateTabView: NSView {
         errorLabel.textColor = .systemRed
         errorLabel.maximumNumberOfLines = 2
         errorLabel.preferredMaxLayoutWidth = 600
+        dismissErrorButton.isBordered = false
+        dismissErrorButton.font = .systemFont(ofSize: 11, weight: .medium)
+        dismissErrorButton.contentTintColor = SpotlightTokens.muted
+        dismissErrorButton.target = self
+        dismissErrorButton.action = #selector(dismissErrorClicked)
+        dismissErrorButton.isHidden = true
+        dismissErrorButton.toolTip = "关闭错误提示（切换 Tab 后仍保持关闭）"
 
         // Buttons
         styleButton(retryButton, primary: true)
@@ -640,7 +650,10 @@ final class CreateTabView: NSView {
         rootStack.spacing = 8
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
-        for view in [headerRow, promptCard, promptSummaryCard, guideCard, progressCard, chatCard, draftCard, relatedRow, errorLabel, buttonContainer] {
+        for view in [
+            headerRow, promptCard, promptSummaryCard, guideCard, progressCard, chatCard,
+            draftCard, relatedRow, errorLabel, dismissErrorButton, buttonContainer,
+        ] {
             view.translatesAutoresizingMaskIntoConstraints = false
             rootStack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
@@ -764,6 +777,7 @@ final class CreateTabView: NSView {
     @objc private func installClicked() { onInstall?() }
     @objc private func discardClicked() { onDiscard?() }
     @objc private func finishClicked() { onFinish?() }
+    @objc private func dismissErrorClicked() { onDismissError?() }
 
     @objc private func relatedClicked(_ sender: NSButton) {
         onJumpTool?(sender.identifier?.rawValue ?? "")

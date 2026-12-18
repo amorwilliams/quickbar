@@ -61,6 +61,16 @@ public enum TimeDisplay {
         return stamp.string(from: date)
     }
 
+    /// Clock-only stamp for last-run rows. Example: `12:34`.
+    public static func formatClock(
+        _ millis: UInt64,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard millis > 0 else { return "—" }
+        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
+        return makeClockFormatter(timeZone: timeZone).string(from: date)
+    }
+
     /// Relative/past time for last-run rows. Examples: `刚刚`, `3 分钟前`, `今天 09:00`.
     public static func formatRelativePast(
         _ millis: UInt64,

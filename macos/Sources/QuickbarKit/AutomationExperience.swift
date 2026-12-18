@@ -8,13 +8,14 @@ public enum AutomationRunStatusKind: Equatable, Sendable {
     case skipped
     case cancelled
     case queued
+    case needsConfirmation
     case unknown
 
     public static func from(status: String) -> AutomationRunStatusKind {
         switch status.lowercased() {
         case "succeeded", "success", "ok":
             return .succeeded
-        case "failed", "error":
+        case "failed", "error", "denied":
             return .failed
         case "running", "in_progress", "in-progress":
             return .running
@@ -22,8 +23,10 @@ public enum AutomationRunStatusKind: Equatable, Sendable {
             return .skipped
         case "cancelled", "canceled":
             return .cancelled
-        case "queued", "needs_confirmation":
+        case "queued":
             return .queued
+        case "needs_confirmation", "needs-confirmation", "awaiting_confirmation":
+            return .needsConfirmation
         default:
             return .unknown
         }
@@ -37,16 +40,21 @@ public enum AutomationRunStatusKind: Equatable, Sendable {
         case .skipped: return "跳过"
         case .cancelled: return "已取消"
         case .queued: return "排队"
+        case .needsConfirmation: return "需要确认"
         case .unknown: return "未知"
         }
     }
 
     public var isBusy: Bool {
-        self == .running || self == .queued
+        self == .running || self == .queued || self == .needsConfirmation
     }
 
     public var showsFailureDot: Bool {
         self == .failed
+    }
+
+    public var showsAttentionDot: Bool {
+        self == .failed || self == .needsConfirmation
     }
 }
 
@@ -56,8 +64,10 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
     public let status: String
     public let kind: AutomationRunStatusKind
     public let triggeredAt: UInt64?
+    public let startedAt: UInt64?
     public let error: String?
     public let outputSummary: String?
+    public let capabilityCalls: [AutomationCapabilityCallView]
 
     public init(
         automationId: String,
@@ -65,15 +75,19 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
         status: String,
         triggeredAt: UInt64?,
         error: String?,
-        outputSummary: String?
+        outputSummary: String?,
+        startedAt: UInt64? = nil,
+        capabilityCalls: [AutomationCapabilityCallView] = []
     ) {
         self.automationId = automationId
         self.runId = runId
         self.status = status
         self.kind = AutomationRunStatusKind.from(status: status)
         self.triggeredAt = triggeredAt
+        self.startedAt = startedAt
         self.error = error
         self.outputSummary = outputSummary
+        self.capabilityCalls = capabilityCalls
     }
 
     public init(run: AutomationRunView) {
@@ -83,24 +97,91 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
             status: run.status,
             triggeredAt: run.triggeredAt,
             error: run.error,
-            outputSummary: run.outputSummary
+            outputSummary: run.outputSummary,
+            startedAt: run.startedAt,
+            capabilityCalls: run.capabilityCalls
         )
     }
 
-    /// Compact subtitle fragment: `失败 · 3 分钟前` or `成功 · 今天 09:00`.
+    /// Prefer startedAt, then triggeredAt, for the clock stamp.
+    public var displayAt: UInt64? {
+        if let startedAt, startedAt > 0 { return startedAt }
+        if let triggeredAt, triggeredAt > 0 { return triggeredAt }
+        return nil
+    }
+
+    /// Reason text for failure / needs_confirmation (error → summary → capability).
+    public var reasonSummary: String? {
+        if let error, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return error.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let outputSummary, !outputSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return outputSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for call in capabilityCalls.reversed() {
+            let outcome = call.outcome.lowercased()
+            if outcome == "denied"
+                || outcome == "needs_confirmation"
+                || outcome == "failed"
+                || outcome == "error"
+            {
+                if let summary = call.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !summary.isEmpty
+                {
+                    return summary
+                }
+                if let err = call.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
+                    return err
+                }
+                return "\(call.capabilityId)：\(call.outcome)"
+            }
+        }
+        return nil
+    }
+
+    /// Compact row line: `上次运行 12:34 · 成功` / `上次运行 12:34 · 失败 · 原因…`.
     public func rowSubtitle(
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current,
+        reasonLimit: Int = 24
+    ) -> String {
+        var parts: [String] = ["上次运行"]
+        if let at = displayAt {
+            parts.append(TimeDisplay.formatClock(at, timeZone: timeZone))
+        } else {
+            parts.append("—")
+        }
+        parts.append(kind.label)
+        if kind == .failed || kind == .needsConfirmation,
+           let reason = reasonSummary, !reason.isEmpty
+        {
+            let short = reason.count > reasonLimit
+                ? String(reason.prefix(reasonLimit)) + "…"
+                : reason
+            parts.append(short)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Full tooltip (untruncated reason).
+    public func rowTooltip(
         now: Date = Date(),
         calendar: Calendar = .current,
         timeZone: TimeZone = .current
     ) -> String {
-        var parts: [String] = [kind.label]
-        if kind.showsFailureDot, let err = error, !err.isEmpty {
-            let short = err.count > 24 ? String(err.prefix(24)) + "…" : err
-            parts.append(short)
-        } else if let at = triggeredAt, at > 0 {
+        var parts: [String] = ["上次运行"]
+        if let at = displayAt {
             parts.append(
                 TimeDisplay.formatRelativePast(at, now: now, calendar: calendar, timeZone: timeZone)
             )
+            parts.append(TimeDisplay.formatClock(at, timeZone: timeZone))
+        }
+        parts.append(kind.label)
+        if let reason = reasonSummary, !reason.isEmpty {
+            parts.append(reason)
+        } else if let outputSummary, !outputSummary.isEmpty {
+            parts.append(outputSummary)
         }
         return parts.joined(separator: " · ")
     }

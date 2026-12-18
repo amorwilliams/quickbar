@@ -25,6 +25,7 @@ final class ChatTabView: NSView {
     private let errorTitle = NSTextField(labelWithString: "")
     private let errorDetail = NSTextField(labelWithString: "")
     private let errorActions = NSStackView()
+    private let dismissErrorButton = NSButton(title: "关闭", target: nil, action: nil)
 
     /// Inline sessions panel (replaces NSAlert list).
     private let sessionsPanel = ChatSessionsPanelView()
@@ -37,6 +38,7 @@ final class ChatTabView: NSView {
     private var observingScroll = false
     private var currentSessionId: String?
     private var sessions: [ChatSessionSummaryView] = []
+    private var suggestionVisibility: ((String) -> Bool)?
 
     var onStop: (() -> Void)?
     var onNewChat: (() -> Void)?
@@ -50,6 +52,8 @@ final class ChatTabView: NSView {
     var onEscape: (() -> Void)?
     var onCopyLastReply: (() -> Void)?
     var onSuggestedAction: ((ChatSuggestedActions.Action) -> Void)?
+    var onDismissError: (() -> Void)?
+    var onDismissSuggestions: ((String) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -74,13 +78,15 @@ final class ChatTabView: NSView {
         recoveryBusy: Bool,
         focusModelPickerToken: UInt64,
         sessions: [ChatSessionSummaryView] = [],
-        currentSessionId: String? = nil
+        currentSessionId: String? = nil,
+        suggestionVisibility: ((String) -> Bool)? = nil
     ) {
         let wasStreaming = self.streaming
         self.streaming = streaming
         self.messages = messages
         self.sessions = sessions
         self.currentSessionId = currentSessionId
+        self.suggestionVisibility = suggestionVisibility
         localityLabel.isHidden = true
         providerStatusLabel.stringValue = providerStatus.isEmpty ? locality : providerStatus
         statusLabel.stringValue = status ?? title
@@ -217,6 +223,7 @@ final class ChatTabView: NSView {
         errorStrip.addSubview(errorTitle)
         errorStrip.addSubview(errorDetail)
         errorStrip.addSubview(errorActions)
+        errorStrip.addSubview(dismissErrorButton)
         errorStrip.isHidden = true
         errorTitle.font = .systemFont(ofSize: 12, weight: .semibold)
         errorTitle.textColor = SpotlightTokens.text
@@ -228,6 +235,12 @@ final class ChatTabView: NSView {
         errorActions.spacing = 10
         errorActions.alignment = .centerY
         errorActions.distribution = .gravityAreas
+        dismissErrorButton.target = self
+        dismissErrorButton.action = #selector(dismissErrorTapped)
+        dismissErrorButton.isBordered = false
+        dismissErrorButton.font = .systemFont(ofSize: 11, weight: .medium)
+        dismissErrorButton.contentTintColor = SpotlightTokens.muted
+        dismissErrorButton.toolTip = "关闭错误提示"
 
         sessionsPanel.isHidden = true
         sessionsPanel.onSelect = { [weak self] id in
@@ -360,7 +373,10 @@ final class ChatTabView: NSView {
     private func layoutErrorStrip() {
         let w = errorStrip.bounds.width
         let h = errorStrip.bounds.height
-        errorTitle.frame = NSRect(x: 10, y: h - 22, width: w - 20, height: 16)
+        dismissErrorButton.sizeToFit()
+        let dismissW = max(40, dismissErrorButton.frame.width + 8)
+        dismissErrorButton.frame = NSRect(x: w - dismissW - 6, y: h - 24, width: dismissW, height: 20)
+        errorTitle.frame = NSRect(x: 10, y: h - 22, width: max(40, dismissErrorButton.frame.minX - 16), height: 16)
         if errorDetail.isHidden {
             errorDetail.frame = .zero
             errorActions.frame = NSRect(x: 8, y: 6, width: w - 16, height: 22)
@@ -385,7 +401,9 @@ final class ChatTabView: NSView {
                 isLast: isLast
             )
             let actions: [ChatSuggestedActions.Action]
-            if msg.role == "assistant", !(streaming && isLast) {
+            let messageKey = msg.messageId ?? msg.id
+            let suggestionsAllowed = suggestionVisibility?(messageKey) ?? true
+            if msg.role == "assistant", !(streaming && isLast), suggestionsAllowed {
                 actions = ChatSuggestedActions.actions(for: msg)
             } else {
                 actions = []
@@ -420,6 +438,9 @@ final class ChatTabView: NSView {
             messageRows[index].messageIndex = index
             messageRows[index].onAction = { [weak self] action in
                 self?.onSuggestedAction?(action)
+            }
+            messageRows[index].onDismissActions = { [weak self] in
+                self?.onDismissSuggestions?(messageKey)
             }
         }
         layoutTranscriptStack()
@@ -536,6 +557,10 @@ final class ChatTabView: NSView {
         }
     }
 
+    @objc private func dismissErrorTapped() {
+        onDismissError?()
+    }
+
     @objc private func recoveryTapped(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < currentActions.count else { return }
         onRecoveryAction?(currentActions[sender.tag])
@@ -642,6 +667,7 @@ private final class ChatMessageRowView: NSView {
     private var actions: [ChatSuggestedActions.Action] = []
     var messageIndex: Int = 0
     var onAction: ((ChatSuggestedActions.Action) -> Void)?
+    var onDismissActions: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -729,12 +755,22 @@ private final class ChatMessageRowView: NSView {
             btn.setButtonType(.momentaryPushIn)
             actionsStack.addArrangedSubview(btn)
         }
+        let dismiss = NSButton(title: "关闭建议", target: self, action: #selector(dismissActionsTapped))
+        dismiss.isBordered = false
+        dismiss.font = .systemFont(ofSize: 10, weight: .medium)
+        dismiss.contentTintColor = SpotlightTokens.muted
+        dismiss.toolTip = "关闭建议（切换 Tab 后仍保持关闭）"
+        actionsStack.addArrangedSubview(dismiss)
     }
 
     @objc private func actionTapped(_ sender: NSButton) {
         let idx = sender.tag
         guard idx >= 0, idx < actions.count else { return }
         onAction?(actions[idx])
+    }
+
+    @objc private func dismissActionsTapped() {
+        onDismissActions?()
     }
 
     private func applyAttributedText(_ text: String, color: NSColor, side: ChatBubbleSide) {
