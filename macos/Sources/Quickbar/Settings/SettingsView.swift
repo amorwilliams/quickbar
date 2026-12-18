@@ -243,7 +243,14 @@ struct SettingsRootView: View {
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
             SettingsSection(title: "外观") {
-                SettingsRow(icon: "circle.lefthalf.filled", style: .blueGray, title: "主题", showDivider: true) {
+                SettingsRow(
+                    icon: "circle.lefthalf.filled",
+                    style: .blueGray,
+                    title: "主题",
+                    showDivider: true,
+                    trailingKind: .picker,
+                    usableWidth: layoutStrategy.contentWidth
+                ) {
                     Picker("", selection: Binding(
                         get: { model.themePreference },
                         set: { pref in Task { await model.setTheme(pref) } }
@@ -262,7 +269,9 @@ struct SettingsRootView: View {
                     icon: "slider.horizontal.3",
                     style: .cyan,
                     title: "Spotlight 透明度",
-                    showDivider: false
+                    showDivider: false,
+                    trailingKind: .sliderCluster,
+                    usableWidth: layoutStrategy.contentWidth
                 ) {
                     HStack(spacing: 10) {
                         Slider(
@@ -296,7 +305,14 @@ struct SettingsRootView: View {
                     showDivider: true
                 )
 
-                SettingsRow(icon: "person.crop.circle", style: .indigo, title: "默认智能体", showDivider: true) {
+                SettingsRow(
+                    icon: "person.crop.circle",
+                    style: .indigo,
+                    title: "默认智能体",
+                    showDivider: true,
+                    trailingKind: .pickerNarrow,
+                    usableWidth: layoutStrategy.contentWidth
+                ) {
                     Picker("", selection: Binding(
                         get: { model.defaultAgentId },
                         set: { id in Task { await model.setDefaultAgentId(id) } }
@@ -312,7 +328,14 @@ struct SettingsRootView: View {
                     .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
                 }
 
-                SettingsRow(icon: "cpu", style: .purple, title: "默认模型", showDivider: true) {
+                SettingsRow(
+                    icon: "cpu",
+                    style: .purple,
+                    title: "默认模型",
+                    showDivider: true,
+                    trailingKind: .picker,
+                    usableWidth: layoutStrategy.contentWidth
+                ) {
                     VStack(alignment: .trailing, spacing: 4) {
                         Picker("", selection: Binding(
                             get: { model.defaultLlmModel },
@@ -342,7 +365,14 @@ struct SettingsRootView: View {
                     }
                 }
 
-                SettingsRow(icon: "flame", style: .orange, title: "推理强度", showDivider: true) {
+                SettingsRow(
+                    icon: "flame",
+                    style: .orange,
+                    title: "推理强度",
+                    showDivider: true,
+                    trailingKind: .pickerNarrow,
+                    usableWidth: layoutStrategy.contentWidth
+                ) {
                     Picker("", selection: Binding(
                         get: { model.defaultEffort },
                         set: { v in Task { await model.setDefaultEffortValue(v) } }
@@ -1353,7 +1383,13 @@ struct SettingsRootView: View {
         let subtitle = "\(tool.id) · \(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")"
         let description = tool.description.flatMap { $0.isEmpty ? nil : $0 }
         let metrics = SettingsLayoutLogic.rowMetrics(
-            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+            .init(
+                hasIcon: true,
+                hasTags: true,
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingKind: .buttonCluster
+            )
         )
         return SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
             SettingsIconTile(
@@ -1524,7 +1560,14 @@ struct SettingsRootView: View {
         let allowed = model.moduleAllowedProviders(module)
         let options = SettingsLogic.moduleModelOptions(models: model.llmModels, allowedProviders: allowed)
         let follow = SettingsLogic.globalFollowLabel(agent: model.defaultAgentId, model: model.defaultLlmModel)
-        return SettingsRow(icon: "arrow.triangle.branch", style: .teal, title: title, showDivider: showDivider) {
+        return SettingsRow(
+            icon: "arrow.triangle.branch",
+            style: .teal,
+            title: title,
+            showDivider: showDivider,
+            trailingKind: .picker,
+            usableWidth: layoutStrategy.contentWidth
+        ) {
             Picker("", selection: Binding(
                 get: { selection.wrappedValue },
                 set: { v in Task { await model.setModuleAgent(module: module, value: v) } }
@@ -1693,7 +1736,7 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } secondary: {
-                formField("推理强度", labelWidth: 64, fillControl: false) {
+                formField("推理强度", fillControl: false) {
                     Picker("", selection: $model.agentForm.defaultEffort) {
                         ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
                             Text(opt).tag(opt)
@@ -1950,7 +1993,14 @@ struct SettingsRootView: View {
                     ? AgentPermissionsLogic.ownModeEmphasis
                     : AgentPermissionsLogic.sectionFootnote
             ) {
-                SettingsRow(icon: "lock.shield", style: .indigo, title: "全局默认", showDivider: false) {
+                SettingsRow(
+                    icon: "lock.shield",
+                    style: .indigo,
+                    title: "全局默认",
+                    showDivider: false,
+                    trailingKind: .custom(SettingsLogic.trailingPickerNarrowWidth + 40),
+                    usableWidth: layoutStrategy.contentWidth
+                ) {
                     Picker("", selection: Binding(
                         get: { model.agentPermissionDefault },
                         set: { mode in

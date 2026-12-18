@@ -226,4 +226,86 @@ final class SettingsLayoutLogicTests: XCTestCase {
         XCTAssertEqual(metrics.dividerLeadingInset, SettingsLayoutLogic.rowHorizontalPadding)
         XCTAssertTrue(metrics.isSingleLine)
     }
+
+    func testTrailingKindReservesPickerAndButtonClusters() {
+        let usable = SettingsLayoutLogic.usableContentWidth(windowWidth: 820)
+        let picker = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: usable
+        )
+        let narrow = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .pickerNarrow),
+            usableWidth: usable
+        )
+        let buttons = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, trailingKind: .buttonCluster)
+        )
+        let wideButtons = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .buttonClusterWide)
+        )
+        let control = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .control)
+        )
+        XCTAssertEqual(
+            picker.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerWidth(usableWidth: usable)
+        )
+        XCTAssertEqual(
+            narrow.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerNarrowWidth(usableWidth: usable)
+        )
+        XCTAssertEqual(buttons.trailingColumnWidth, SettingsLayoutLogic.trailingButtonClusterWidth)
+        XCTAssertEqual(
+            wideButtons.trailingColumnWidth,
+            SettingsLayoutLogic.trailingButtonClusterWideWidth
+        )
+        XCTAssertEqual(control.trailingColumnWidth, SettingsLayoutLogic.trailingControlMinWidth)
+        XCTAssertGreaterThan(picker.trailingColumnWidth, control.trailingColumnWidth)
+        XCTAssertEqual(picker.textLeadingInset, control.textLeadingInset)
+        XCTAssertEqual(
+            SettingsLayoutLogic.sectionTitleHorizontalPadding,
+            SettingsLayoutLogic.rowHorizontalPadding
+        )
+    }
+
+    func testFormLabelWidthIsUniform() {
+        XCTAssertEqual(SettingsLayoutLogic.formLabelWidth, 80)
+        XCTAssertEqual(
+            SettingsLayoutLogic.formControlLeadingInset(),
+            80 + SettingsLayoutLogic.formLabelSpacing
+        )
+        XCTAssertEqual(
+            SettingsLayoutLogic.trailingColumnWidth(.custom(200)),
+            200
+        )
+        XCTAssertEqual(SettingsLayoutLogic.trailingColumnWidth(.none), 0)
+    }
+
+    func testClampedTrailingKeepsMinTextColumn() {
+        let tightUsable: CGFloat = 280
+        let requested = SettingsLayoutLogic.preferredTrailingPickerWidth
+        let clamped = SettingsLayoutLogic.clampedTrailingColumnWidth(
+            requested: requested,
+            hasIcon: true,
+            usableWidth: tightUsable,
+            minTextColumnWidth: 96
+        )
+        XCTAssertLessThan(clamped, requested)
+        XCTAssertGreaterThanOrEqual(clamped, SettingsLayoutLogic.trailingControlMinWidth)
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: tightUsable
+        )
+        XCTAssertEqual(metrics.trailingColumnWidth, clamped)
+        // Wide windows keep the full preferred picker width.
+        let wide = SettingsLayoutLogic.usableContentWidth(windowWidth: 1200)
+        let wideMetrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, trailingKind: .picker),
+            usableWidth: wide
+        )
+        XCTAssertEqual(
+            wideMetrics.trailingColumnWidth,
+            SettingsLayoutLogic.trailingPickerWidth(usableWidth: wide)
+        )
+    }
 }

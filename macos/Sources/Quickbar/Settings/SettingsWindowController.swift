@@ -46,6 +46,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        if let raw = ProcessInfo.processInfo.environment["QUICKBAR_SETTINGS_TAB"],
+           let tab = SettingsTabId(rawValue: raw) {
+            model.tab = tab
+        }
         Task { await model.boot() }
     }
 

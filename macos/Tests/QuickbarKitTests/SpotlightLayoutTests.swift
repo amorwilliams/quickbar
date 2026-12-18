@@ -124,6 +124,40 @@ final class SpotlightLayoutTests: XCTestCase {
         XCTAssertEqual(ResultBadge.history.label, "历史")
     }
 
+    func testListRowGridSharesTextLeadingEdge() {
+        let toolText = SpotlightLayout.listTextLeadingInset(hasChevron: true, hasIcon: true)
+        let actionText = SpotlightLayout.listTextLeadingInset(hasChevron: true, hasIcon: true)
+        let automationText = SpotlightLayout.listTextLeadingInset(hasChevron: false, hasIcon: true)
+        let chatText = SpotlightLayout.listRowHorizontalPadding
+        XCTAssertEqual(toolText, actionText, accuracy: 0.1)
+        XCTAssertEqual(
+            toolText,
+            SpotlightLayout.listRowHorizontalPadding
+                + SpotlightLayout.listChevronColumnWidth
+                + SpotlightLayout.listChevronSpacing
+                + SpotlightLayout.listIconColumnWidth
+                + SpotlightLayout.listIconSpacing,
+            accuracy: 0.1
+        )
+        XCTAssertEqual(
+            automationText,
+            SpotlightLayout.listRowHorizontalPadding
+                + SpotlightLayout.listIconColumnWidth
+                + SpotlightLayout.listIconSpacing,
+            accuracy: 0.1
+        )
+        XCTAssertEqual(SpotlightLayout.listIconColumnWidth, 28, accuracy: 0.1)
+        XCTAssertEqual(SpotlightLayout.listTextStackSpacing, 2, accuracy: 0.1)
+        XCTAssertEqual(SpotlightLayout.listTrailingPadding, 16, accuracy: 0.1)
+        XCTAssertEqual(chatText, SpotlightLayout.listRowHorizontalPadding, accuracy: 0.1)
+        XCTAssertLessThan(automationText, toolText)
+        XCTAssertEqual(
+            SpotlightLayout.listGroupLabelLeadingInset(),
+            SpotlightLayout.listRowHorizontalPadding + SpotlightLayout.listChevronColumnWidth + 6,
+            accuracy: 0.1
+        )
+    }
+
     func testLayoutTokenRanges() {
         // Capsule is a full pill: corner radius equals half the capsule height.
         XCTAssertEqual(

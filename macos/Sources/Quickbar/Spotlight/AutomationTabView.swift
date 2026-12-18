@@ -1030,7 +1030,7 @@ private final class AutomationRowView: NSView {
             + buttonWidth("编辑")
             + buttonWidth("删除")
             + spacing * 4
-        return total <= 168 ? candidate : fallback
+        return total <= SpotlightLayout.listActionsColumnWidth ? candidate : fallback
     }
 
     func setSelected(_ value: Bool) {
@@ -1041,14 +1041,23 @@ private final class AutomationRowView: NSView {
 
     override func layout() {
         super.layout()
-        flagLabel.frame = NSRect(x: 8, y: 22, width: 18, height: 20)
-        failDot.frame = NSRect(x: 26, y: 40, width: 6, height: 6)
-        let actionsW: CGFloat = actions.isHidden ? 0 : 168
-        let textW = max(40, bounds.width - 40 - actionsW)
-        titleLabel.frame = NSRect(x: 34, y: 36, width: textW, height: 18)
-        subtitleLabel.frame = NSRect(x: 34, y: 20, width: textW, height: 14)
-        statusLabel.frame = NSRect(x: 34, y: 4, width: textW, height: 14)
-        actions.frame = NSRect(x: bounds.width - actionsW - 4, y: 16, width: actionsW, height: 28)
+        // Flag sits in the icon column; title / subtitle / status share one text leading edge.
+        let iconX = SpotlightLayout.listRowHorizontalPadding
+        let textX = SpotlightLayout.listTextLeadingInset(hasChevron: false, hasIcon: true)
+        let actionsW: CGFloat = actions.isHidden ? 0 : SpotlightLayout.listActionsColumnWidth
+        let trailingPad = SpotlightLayout.listTrailingPadding
+        let textW = max(40, bounds.width - textX - (actionsW > 0 ? actionsW + 8 : trailingPad))
+        flagLabel.frame = NSRect(x: iconX, y: 22, width: SpotlightLayout.listIconColumnWidth, height: 20)
+        failDot.frame = NSRect(x: iconX + SpotlightLayout.listIconColumnWidth - 2, y: 40, width: 6, height: 6)
+        titleLabel.frame = NSRect(x: textX, y: 36, width: textW, height: 18)
+        subtitleLabel.frame = NSRect(x: textX, y: 20, width: textW, height: 14)
+        statusLabel.frame = NSRect(x: textX, y: 4, width: textW, height: 14)
+        actions.frame = NSRect(
+            x: bounds.width - actionsW - 4,
+            y: 16,
+            width: actionsW,
+            height: 28
+        )
     }
 
     override func mouseDown(with event: NSEvent) {
