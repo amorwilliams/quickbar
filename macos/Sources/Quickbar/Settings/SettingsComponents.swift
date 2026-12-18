@@ -1,3 +1,4 @@
+import QuickbarKit
 import SwiftUI
 
 struct SettingsIconTile: View {
@@ -296,14 +297,33 @@ struct SettingsMonoBlock: View {
     let text: String
     var maxHeight: CGFloat = 140
     var isError: Bool = false
+    /// When true, show only a capped tail so huge pull logs cannot freeze SwiftUI.
+    var compactLog: Bool = false
+
+    private var displayText: String {
+        if text.isEmpty { return "—" }
+        if compactLog {
+            return SettingsLogic.displayPullLog(text)
+        }
+        return text
+    }
 
     var body: some View {
         ScrollView {
-            Text(text.isEmpty ? "—" : text)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(isError ? Color.red : SettingsTheme.secondaryLabel)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            // Full textSelection on huge pull logs stalls AppKit layout; disable for compact logs.
+            if compactLog {
+                Text(displayText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(isError ? Color.red : SettingsTheme.secondaryLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.disabled)
+            } else {
+                Text(displayText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(isError ? Color.red : SettingsTheme.secondaryLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
         }
         .frame(maxHeight: maxHeight)
         .padding(10)

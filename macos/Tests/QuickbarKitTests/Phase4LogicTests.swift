@@ -77,6 +77,51 @@ final class Phase4LogicTests: XCTestCase {
         XCTAssertEqual(parsed.line, "pulling manifest")
     }
 
+    func testPullProgressParseReadsErrorField() {
+        let payload = AnyCodable([
+            "phase": "error",
+            "model": "bge-m3",
+            "error": "ollama pull 失败",
+        ] as [String: Any])
+        let parsed = SettingsLogic.parsePullProgress(payload)
+        XCTAssertEqual(parsed.phase, .error)
+        XCTAssertEqual(parsed.line, "ollama pull 失败")
+    }
+
+    func testAppendPullLogCapsLinesAndBytes() {
+        var log = ""
+        let many = (0..<200).map { "line-\($0)-\(String(repeating: "x", count: 80))" }
+        log = SettingsLogic.appendPullLog(log, lines: many, maxLines: 50, maxBytes: 8_000)
+        let lines = log.split(separator: "\n")
+        XCTAssertLessThanOrEqual(lines.count, 50)
+        XCTAssertLessThanOrEqual(log.utf8.count, 8_000)
+        XCTAssertTrue(log.contains("line-199"))
+        XCTAssertFalse(log.contains("line-0-"))
+    }
+
+    func testTruncateAndDisplayPullLog() {
+        let long = String(repeating: "a", count: 400)
+        XCTAssertTrue(SettingsLogic.truncatePullLine(long, maxChars: 40).hasSuffix("…"))
+        XCTAssertEqual(SettingsLogic.truncatePullLine(long, maxChars: 40).count, 41)
+        let blob = (0..<100).map { "row\($0)" }.joined(separator: "\n")
+        let shown = SettingsLogic.displayPullLog(blob, maxLines: 10, maxLineChars: 20)
+        XCTAssertEqual(shown.split(separator: "\n").count, 10)
+        XCTAssertTrue(shown.contains("row99"))
+        XCTAssertTrue(shown.hasPrefix("row90"))
+        XCTAssertFalse(shown.split(separator: "\n").contains("row0"))
+    }
+
+    /// Repro: flooding append without caps would grow without bound (pre-fix freeze path).
+    func testPullLogFloodStaysBounded() {
+        let flood = (0..<5_000).map { "Downloading \($0)% \(String(repeating: "#", count: 120))" }
+        let capped = SettingsLogic.appendPullLog("", lines: flood)
+        XCTAssertLessThanOrEqual(capped.split(separator: "\n").count, SettingsLogic.pullLogMaxLines)
+        XCTAssertLessThanOrEqual(capped.utf8.count, SettingsLogic.pullLogMaxBytes)
+        let display = SettingsLogic.displayPullLog(capped)
+        XCTAssertLessThan(display.utf8.count, capped.utf8.count + 1)
+        XCTAssertLessThanOrEqual(display.split(separator: "\n").count, 40)
+    }
+
     func testThemeAndSourceLabels() {
         XCTAssertEqual(SettingsLogic.themePreference(from: "dark"), .dark)
         XCTAssertEqual(SettingsLogic.themePreference(from: "nope"), .followSystem)

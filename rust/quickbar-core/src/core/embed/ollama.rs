@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -458,6 +458,40 @@ pub fn pull_argv(bin: &Path, model: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+/// Max chars kept for a single progress chunk (ollama status lines can be huge).
+pub const PULL_CHUNK_MAX_CHARS: usize = 512;
+
+/// Split buffered ollama pull output on `\n` and `\r` (progress rewrites).
+/// Leaves any incomplete trailing fragment in `buffer`.
+pub fn take_pull_chunks(buffer: &mut String) -> Vec<String> {
+    let mut out = Vec::new();
+    loop {
+        let Some(pos) = buffer.find(['\n', '\r']) else {
+            break;
+        };
+        let chunk = buffer[..pos].to_string();
+        let delim = buffer.as_bytes()[pos];
+        buffer.drain(..=pos);
+        // Treat `\r\n` as one separator.
+        if delim == b'\r' && buffer.starts_with('\n') {
+            buffer.remove(0);
+        }
+        if !chunk.is_empty() {
+            out.push(truncate_pull_chunk(&chunk));
+        }
+    }
+    out
+}
+
+fn truncate_pull_chunk(chunk: &str) -> String {
+    if chunk.chars().count() <= PULL_CHUNK_MAX_CHARS {
+        return chunk.to_string();
+    }
+    let mut out: String = chunk.chars().take(PULL_CHUNK_MAX_CHARS).collect();
+    out.push('…');
+    out
+}
+
 /// Run `ollama pull` after ensure; optional line callback for UI progress.
 pub fn pull_model(
     model: &str,
@@ -547,24 +581,51 @@ pub fn pull_model(
     }
 }
 
+/// Drain stdout/stderr, splitting on `\n` and `\r` so progress rewrites emit promptly.
 fn drain_pull_stream(
     stream: impl Read,
     is_err: bool,
     line_tx: Option<std::sync::mpsc::Sender<String>>,
 ) -> String {
     let mut log = String::new();
-    let reader = BufReader::new(stream);
-    for line in reader.lines().flatten() {
-        let prefix = if is_err { "[err] " } else { "" };
-        let row = format!("{prefix}{line}");
-        append_ollama_log(&row);
-        if let Some(ref tx) = line_tx {
-            let _ = tx.send(row.clone());
+    let mut reader = BufReader::new(stream);
+    let mut pending = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                pending.push_str(&String::from_utf8_lossy(&buf[..n]));
+                for chunk in take_pull_chunks(&mut pending) {
+                    emit_pull_chunk(&chunk, is_err, &line_tx, &mut log);
+                }
+            }
+            Err(_) => break,
         }
-        log.push_str(&row);
-        log.push('\n');
+    }
+    if !pending.is_empty() {
+        let chunk = truncate_pull_chunk(pending.trim_end_matches(['\r', '\n']));
+        if !chunk.is_empty() {
+            emit_pull_chunk(&chunk, is_err, &line_tx, &mut log);
+        }
     }
     log
+}
+
+fn emit_pull_chunk(
+    chunk: &str,
+    is_err: bool,
+    line_tx: &Option<std::sync::mpsc::Sender<String>>,
+    log: &mut String,
+) {
+    let prefix = if is_err { "[err] " } else { "" };
+    let row = format!("{prefix}{chunk}");
+    append_ollama_log(&row);
+    if let Some(tx) = line_tx {
+        let _ = tx.send(row.clone());
+    }
+    log.push_str(&row);
+    log.push('\n');
 }
 
 /// Build `/api/embed` JSON body including keep_alive.
@@ -683,5 +744,50 @@ mod tests {
         assert!(!r.running);
         assert!(r.binary_found);
         assert!(!r.auto_started);
+    }
+
+    #[test]
+    fn take_pull_chunks_splits_cr_and_lf() {
+        let mut buf = String::from("pulling manifest\nDownloading 10%\rDownloading 50%\rDownloading 100%\nverifying\n");
+        let chunks = take_pull_chunks(&mut buf);
+        assert_eq!(
+            chunks,
+            vec![
+                "pulling manifest".to_string(),
+                "Downloading 10%".to_string(),
+                "Downloading 50%".to_string(),
+                "Downloading 100%".to_string(),
+                "verifying".to_string(),
+            ]
+        );
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn take_pull_chunks_keeps_incomplete_tail() {
+        let mut buf = String::from("done\npartial");
+        let chunks = take_pull_chunks(&mut buf);
+        assert_eq!(chunks, vec!["done".to_string()]);
+        assert_eq!(buf, "partial");
+    }
+
+    #[test]
+    fn take_pull_chunks_truncates_giant_line() {
+        let mut buf = format!("{}\n", "x".repeat(PULL_CHUNK_MAX_CHARS + 40));
+        let chunks = take_pull_chunks(&mut buf);
+        assert_eq!(chunks.len(), 1);
+        assert!(chunks[0].ends_with('…'));
+        assert!(chunks[0].chars().count() <= PULL_CHUNK_MAX_CHARS + 1);
+    }
+
+    #[test]
+    fn drain_pull_stream_emits_cr_progress() {
+        use std::io::Cursor;
+        let raw = b"a\rb\rc\nfinal\n";
+        let (tx, rx) = std::sync::mpsc::channel();
+        let log = drain_pull_stream(Cursor::new(&raw[..]), false, Some(tx));
+        let rows: Vec<_> = rx.try_iter().collect();
+        assert_eq!(rows, vec!["a", "b", "c", "final"]);
+        assert!(log.contains("a\nb\nc\nfinal\n"));
     }
 }

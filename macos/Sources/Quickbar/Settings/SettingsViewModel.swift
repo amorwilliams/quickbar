@@ -36,6 +36,9 @@ final class SettingsViewModel: ObservableObject {
     @Published var pullBusy = false
     @Published var pullLog = ""
     @Published var pullError = ""
+    /// Buffered progress lines; flushed to `pullLog` at ~20Hz to avoid SwiftUI stalls.
+    private var pullLogPending: [String] = []
+    private var pullLogFlushTask: Task<Void, Never>?
 
     @Published var splashConfig: SplashConfigView?
     @Published var splashModels: [ModelListing] = []
@@ -192,12 +195,14 @@ final class SettingsViewModel: ObservableObject {
         case "ollama-pull-progress":
             let parsed = SettingsLogic.parsePullProgress(frame.payload)
             if !parsed.line.isEmpty {
-                pullLog += (pullLog.isEmpty ? "" : "\n") + parsed.line
+                enqueuePullLogLine(parsed.line)
             }
             if parsed.phase == .error {
+                flushPullLogNow()
                 pullError = parsed.line.isEmpty ? "下载失败" : parsed.line
                 pullBusy = false
             } else if parsed.phase == .done {
+                flushPullLogNow()
                 pullBusy = false
                 Task {
                     if let s = try? await client.refreshSemanticSettings() {
@@ -209,10 +214,30 @@ final class SettingsViewModel: ObservableObject {
             } else if parsed.phase == .start {
                 pullBusy = true
                 pullError = ""
+                pullLogPending.removeAll(keepingCapacity: true)
             }
         default:
             break
         }
+    }
+
+    private func enqueuePullLogLine(_ line: String) {
+        pullLogPending.append(line)
+        guard pullLogFlushTask == nil else { return }
+        pullLogFlushTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: SettingsLogic.pullLogFlushIntervalNs)
+            pullLogFlushTask = nil
+            flushPullLogNow()
+        }
+    }
+
+    private func flushPullLogNow() {
+        pullLogFlushTask?.cancel()
+        pullLogFlushTask = nil
+        guard !pullLogPending.isEmpty else { return }
+        let batch = pullLogPending
+        pullLogPending.removeAll(keepingCapacity: true)
+        pullLog = SettingsLogic.appendPullLog(pullLog, lines: batch)
     }
 
     private func refreshPrefsSlice() async {
@@ -409,10 +434,24 @@ final class SettingsViewModel: ObservableObject {
         pullBusy = true
         pullLog = ""
         pullError = ""
+        pullLogPending.removeAll(keepingCapacity: true)
+        pullLogFlushTask?.cancel()
+        pullLogFlushTask = nil
         setStatus("正在下载 \(model)…")
         do {
+            // IPC call runs off the main actor's cooperative pool; progress arrives via events.
             let result = try await client.pullEmbeddingModel(model)
-            pullLog = result.log
+            flushPullLogNow()
+            if !result.log.isEmpty {
+                let capped = SettingsLogic.appendPullLog(
+                    "",
+                    lines: result.log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                )
+                // Prefer live-event log when present; otherwise show capped final log.
+                if pullLog.isEmpty {
+                    pullLog = capped
+                }
+            }
             pullBusy = false
             if result.ok {
                 let s = try await client.refreshSemanticSettings()
@@ -431,6 +470,7 @@ final class SettingsViewModel: ObservableObject {
                 setStatus(pullError, error: true)
             }
         } catch {
+            flushPullLogNow()
             pullBusy = false
             pullError = error.localizedDescription
             setStatus(pullError, error: true)

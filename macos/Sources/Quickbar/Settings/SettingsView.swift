@@ -336,7 +336,8 @@ struct SettingsRootView: View {
                     SettingsMonoBlock(
                         text: model.pullError.isEmpty ? model.pullLog : model.pullError,
                         maxHeight: 100,
-                        isError: !model.pullError.isEmpty
+                        isError: !model.pullError.isEmpty,
+                        compactLog: true
                     )
                     .padding(12)
                 }

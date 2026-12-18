@@ -135,6 +135,13 @@ public enum SettingsLogic {
         case start, progress, done, error, unknown
     }
 
+    /// Keep pull UI logs bounded so SwiftUI TextSelection does not freeze.
+    public static let pullLogMaxLines = 80
+    public static let pullLogMaxBytes = 24_000
+    public static let pullLogMaxLineChars = 240
+    /// ~20Hz main-thread flush for progress events.
+    public static let pullLogFlushIntervalNs: UInt64 = 50_000_000
+
     public static func parsePullProgress(_ payload: AnyCodable?) -> (phase: PullPhase, model: String, line: String, ok: Bool?) {
         guard let dict = payload?.value as? [String: Any] else {
             return (.unknown, "", "", nil)
@@ -142,9 +149,69 @@ public enum SettingsLogic {
         let phaseRaw = (dict["phase"] as? String) ?? ""
         let phase = PullPhase(rawValue: phaseRaw) ?? .unknown
         let model = (dict["model"] as? String) ?? ""
-        let line = (dict["line"] as? String) ?? ""
+        let lineRaw = (dict["line"] as? String)
+            ?? (dict["error"] as? String)
+            ?? ""
+        let line = truncatePullLine(lineRaw)
         let ok = dict["ok"] as? Bool
         return (phase, model, line, ok)
+    }
+
+    public static func truncatePullLine(_ line: String, maxChars: Int = pullLogMaxLineChars) -> String {
+        guard maxChars > 0, line.count > maxChars else { return line }
+        let end = line.index(line.startIndex, offsetBy: maxChars)
+        return String(line[..<end]) + "…"
+    }
+
+    /// Append progress lines and drop from the head when over line/byte caps.
+    public static func appendPullLog(
+        _ existing: String,
+        lines: [String],
+        maxLines: Int = pullLogMaxLines,
+        maxBytes: Int = pullLogMaxBytes
+    ) -> String {
+        var parts: [String] = existing
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        if parts.count == 1, parts[0].isEmpty {
+            parts = []
+        }
+        for raw in lines {
+            let line = truncatePullLine(raw)
+            guard !line.isEmpty else { continue }
+            parts.append(line)
+        }
+        if maxLines > 0, parts.count > maxLines {
+            parts = Array(parts.suffix(maxLines))
+        }
+        var joined = parts.joined(separator: "\n")
+        if maxBytes > 0, joined.utf8.count > maxBytes {
+            // Drop whole lines from the head until under the byte budget.
+            while parts.count > 1, parts.joined(separator: "\n").utf8.count > maxBytes {
+                parts.removeFirst()
+            }
+            joined = parts.joined(separator: "\n")
+            if joined.utf8.count > maxBytes {
+                let bytes = Array(joined.utf8.suffix(maxBytes))
+                joined = String(decoding: bytes, as: UTF8.self)
+            }
+        }
+        return joined
+    }
+
+    /// Safe text for mono log views: last N lines + per-line truncation.
+    public static func displayPullLog(
+        _ text: String,
+        maxLines: Int = 40,
+        maxLineChars: Int = pullLogMaxLineChars
+    ) -> String {
+        let lines = text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { truncatePullLine(String($0), maxChars: maxLineChars) }
+        if maxLines > 0, lines.count > maxLines {
+            return lines.suffix(maxLines).joined(separator: "\n")
+        }
+        return lines.joined(separator: "\n")
     }
 
     public static func themePreference(from raw: String) -> ThemePreference {
