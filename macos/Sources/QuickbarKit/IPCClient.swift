@@ -69,6 +69,10 @@ public struct IPCClientConfiguration: Sendable {
             "set_default_agent": 20,
             "set_default_effort": 20,
             "set_module_agent": 20,
+            "chat_context": 15,
+            "automation_draft": 120,
+            "get_agent_permissions": 10,
+            "set_agent_permissions": 10,
         ]
     ) {
         self.socketPath = socketPath
@@ -255,6 +259,26 @@ public final class IPCClient: @unchecked Sendable {
 
     public func suggestCancel() async throws {
         let _: EmptyResult = try await call("suggest_cancel")
+    }
+
+    public func chatContext() async throws -> ChatContextView {
+        try await call("chat_context")
+    }
+
+    public func getAgentPermissions() async throws -> AgentPermissionsView {
+        try await call("get_agent_permissions")
+    }
+
+    public func setAgentPermissions(
+        defaultMode: AgentPermissionMode? = nil,
+        overrides: [String: AgentPermissionMode]? = nil
+    ) async throws -> AgentPermissionsView {
+        let params = AgentPermissionsView().setParams(defaultMode: defaultMode, overrides: overrides)
+        return try await call("set_agent_permissions", params: params)
+    }
+
+    public func setAgentPermissions(params: [String: Any]) async throws -> AgentPermissionsView {
+        try await call("set_agent_permissions", params: params)
     }
 
     public func run(

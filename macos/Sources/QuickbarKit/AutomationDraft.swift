@@ -190,17 +190,34 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         kind == "automation_create"
     }
 
-    /// Copy shown when automation-tab Enter is not classified as automation create.
+    /// Legacy copy (v0.9). Automation tab no longer classifies via route_intent.
     public static let notAutomationHintMessage =
         "这句话没识别为自动化任务，可补充时间/目标，或点聊天 Tab 提问"
 
-    /// What the automation tab should do for a routed intent kind.
-    /// Always stays on the automation tab — never auto-jumps to chat.
+    /// Automation Tab Always drafts (tab-mode); never routes away via intent.
     public static func automationTabSubmitAction(forIntentKind kind: String) -> AutomationTabSubmitAction {
-        if intentKindPrefersAutomationDraft(kind) {
-            return .draftAutomation
+        _ = kind
+        return .draftAutomation
+    }
+
+    /// Parse clarification / error fields from `automation_draft` without treating them as drafts.
+    public static func draftResponseKind(from payload: [String: Any]) -> AutomationDraftResponseKind {
+        if let err = stringField(payload["error"]), !err.isEmpty {
+            return .error(err)
         }
-        return .stayWithNotAutomationHint
+        if let clarify = stringField(payload["needsClarification"])
+            ?? stringField(payload["needs_clarification"]),
+           !clarify.isEmpty
+        {
+            return .needsClarification(clarify)
+        }
+        return .draft
+    }
+
+    private static func stringField(_ value: Any?) -> String? {
+        guard let s = value as? String else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 }
 
@@ -208,6 +225,12 @@ public struct AutomationDraftSummary: Equatable, Sendable {
 public enum AutomationTabSubmitAction: Equatable, Sendable {
     case draftAutomation
     case stayWithNotAutomationHint
+}
+
+public enum AutomationDraftResponseKind: Equatable, Sendable {
+    case draft
+    case needsClarification(String)
+    case error(String)
 }
 
 /// Instant UI feedback ordering for automation-tab natural-language Enter.
@@ -218,6 +241,7 @@ public enum AutomationSubmitFeedback {
         case notifyUI
         case routeIntent
         case draftOrHint
+        case automationDraft
     }
 
     public static let uiFirstSequence: [Step] = [
@@ -226,9 +250,9 @@ public enum AutomationSubmitFeedback {
         .notifyUI,
     ]
 
+    /// v0.10: skip route_intent; go straight to automation_draft.
     public static let networkSequence: [Step] = [
-        .routeIntent,
-        .draftOrHint,
+        .automationDraft,
     ]
 
     public static let fullSequence: [Step] = uiFirstSequence + networkSequence

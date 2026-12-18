@@ -40,7 +40,7 @@ final class AutomationDraftTests: XCTestCase {
         XCTAssertFalse(AutomationDraftSummary.intentKindPrefersAutomationDraft("tool_create"))
     }
 
-    func testAutomationTabSubmitActionNeverRoutesAwayForNonAutomation() {
+    func testAutomationTabSubmitActionAlwaysDraftsInTabMode() {
         XCTAssertEqual(
             AutomationDraftSummary.automationTabSubmitAction(forIntentKind: "automation_create"),
             .draftAutomation
@@ -48,12 +48,10 @@ final class AutomationDraftTests: XCTestCase {
         for kind in ["chat", "tool_run", "tool_create", "reminder", "unknown", ""] {
             XCTAssertEqual(
                 AutomationDraftSummary.automationTabSubmitAction(forIntentKind: kind),
-                .stayWithNotAutomationHint,
-                "kind \(kind) must stay on automation tab with hint"
+                .draftAutomation,
+                "kind \(kind) must draft on automation tab (no route_intent)"
             )
         }
-        XCTAssertFalse(AutomationDraftSummary.notAutomationHintMessage.isEmpty)
-        XCTAssertTrue(AutomationDraftSummary.notAutomationHintMessage.contains("自动化"))
     }
 
     func testSubmitNaturalLanguageVsToolSelection() {
@@ -86,7 +84,7 @@ final class AutomationDraftTests: XCTestCase {
         )
     }
 
-    func testAutomationSubmitFeedbackClearsInputBeforeRoute() {
+    func testAutomationSubmitFeedbackClearsInputBeforeDraft() {
         XCTAssertEqual(
             AutomationSubmitFeedback.uiFirstSequence,
             [.clearInput, .setBusyThinking, .notifyUI]
@@ -100,9 +98,10 @@ final class AutomationDraftTests: XCTestCase {
         let full = AutomationSubmitFeedback.fullSequence
         let clearIdx = full.firstIndex(of: .clearInput)!
         let busyIdx = full.firstIndex(of: .setBusyThinking)!
-        let routeIdx = full.firstIndex(of: .routeIntent)!
+        let draftIdx = full.firstIndex(of: .automationDraft)!
         XCTAssertLessThan(clearIdx, busyIdx)
-        XCTAssertLessThan(busyIdx, routeIdx)
+        XCTAssertLessThan(busyIdx, draftIdx)
+        XCTAssertFalse(full.contains(.routeIntent))
     }
 
     func testOnceDraftPayloadDisplayAndEdit() {

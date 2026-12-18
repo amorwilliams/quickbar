@@ -28,7 +28,8 @@ final class SpotlightViewModel {
     private(set) var tab: SpotlightTab = .tools
     private(set) var tools: [ToolView] = []
     private(set) var mergedHits: [ActionMatch] = []
-    private(set) var selectedIndex: Int = 0
+    /// Tools list selection; `-1` means none (search results default).
+    private(set) var selectedIndex: Int = -1
     private(set) var emptyPlaceholder: String = "输入以搜索动作"
     private(set) var lastMessage: String?
     private(set) var toastMessage: String?
@@ -76,6 +77,9 @@ final class SpotlightViewModel {
     private(set) var chatRecoveryBusy = false
     /// Bumped when the model popup should become first responder ("切换模型").
     private(set) var chatFocusModelPickerToken: UInt64 = 0
+    /// Cached `chat_context` system prompt for Pi `--append-system-prompt`.
+    private(set) var chatContextPrompt: String = ChatContextView.fallbackSystemPrompt
+    private var chatContextLoaded = false
 
     // Automation tab
     private(set) var automations: [AutomationView] = []
@@ -97,7 +101,27 @@ final class SpotlightViewModel {
     private var automationSubmitGeneration: UInt64 = 0
 
     func setSelectedIndex(_ index: Int) {
-        selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(toolSelectionCount(), 1))
+        let count = toolSelectionCount()
+        if mode == .searchResults {
+            selectedIndex = SpotlightKeyboard.clampSelectionAllowingNone(index, count: count)
+        } else {
+            selectedIndex = SpotlightKeyboard.clampSelection(index, count: max(count, 1))
+        }
+    }
+
+    func shouldShowToolsSelectionHint() -> Bool {
+        let toolsMode: String
+        switch mode {
+        case .collapsed: toolsMode = "collapsed"
+        case .searchResults: toolsMode = "results"
+        case .allTools: toolsMode = "full"
+        }
+        return SpotlightHeight.shouldShowToolsSelectionHint(
+            tabIsTools: tab == .tools,
+            toolsMode: toolsMode,
+            searchHitCount: mode == .searchResults ? mergedHits.count : 0,
+            selectedIndex: selectedIndex
+        )
     }
 
     func setHistorySelectedIndex(_ index: Int) {
@@ -410,7 +434,7 @@ final class SpotlightViewModel {
             mode = .collapsed
             mergedHits = []
             ghost = nil
-            selectedIndex = 0
+            selectedIndex = -1
             emptyPlaceholder = "输入以搜索动作"
             notify()
             return
@@ -453,7 +477,8 @@ final class SpotlightViewModel {
             }
         }
         mergedHits = merged
-        selectedIndex = SpotlightKeyboard.clampSelection(selectedIndex, count: merged.count)
+        // Search results never auto-select a row (local / AI suggest / create / automation).
+        selectedIndex = -1
         emptyPlaceholder = merged.isEmpty ? "无匹配结果" : ""
         let history = SearchHistoryStore.load(from: kvStore)
         ghost = GhostCompletion.suggest(query: q, history: history, matches: merged)
@@ -527,7 +552,15 @@ final class SpotlightViewModel {
         switch tab {
         case .tools:
             let count = toolSelectionCount()
-            selectedIndex = SpotlightKeyboard.moveSelection(current: selectedIndex, delta: delta, count: count)
+            if mode == .searchResults {
+                selectedIndex = SpotlightKeyboard.moveSelectionAllowingNone(
+                    current: selectedIndex, delta: delta, count: count
+                )
+            } else {
+                selectedIndex = SpotlightKeyboard.moveSelection(
+                    current: max(selectedIndex, 0), delta: delta, count: max(count, 1)
+                )
+            }
         case .history:
             let count = historyDisplayRows().count
             historySelectedIndex = SpotlightKeyboard.moveSelection(
@@ -592,7 +625,7 @@ final class SpotlightViewModel {
             mergedHits = []
             ghost = nil
             mode = .collapsed
-            selectedIndex = 0
+            selectedIndex = -1
             notify()
             return .clear
         }
@@ -842,11 +875,15 @@ final class SpotlightViewModel {
             case .searchResults: modeKey = "results"
             case .allTools: modeKey = "full"
             }
-            return SpotlightHeight.toolsHeight(
+            let base = SpotlightHeight.toolsHeight(
                 mode: modeKey,
                 listContentHeight: list,
                 visibleHeight: visibleHeight
             )
+            if shouldShowToolsSelectionHint() {
+                return base + SpotlightHeight.toolsSelectionHintHeight
+            }
+            return base
         case .create:
             let testLines = creatorDraft?.test?.message
                 .split(whereSeparator: { $0.isNewline }).count ?? 0
@@ -917,6 +954,16 @@ final class SpotlightViewModel {
         if match.kind == .aiCreate {
             transferQueryToCreator()
             selectTab(.create)
+            return
+        }
+        if match.kind == .automationCreate {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            selectTab(.automation)
+            guard !q.isEmpty else { return }
+            automationSubmitGeneration += 1
+            let gen = automationSubmitGeneration
+            beginAutomationDraftThinking()
+            await draftAutomation(from: q, generation: gen)
             return
         }
         var confirmed: Bool? = nil
@@ -1156,7 +1203,7 @@ final class SpotlightViewModel {
             mergedHits = []
             ghost = nil
             mode = .collapsed
-            selectedIndex = 0
+            selectedIndex = -1
             PromptDraftStore.save(creatorPrompt, into: kvStore)
         } else if creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             setCreatorPrompt(query)
@@ -1464,11 +1511,57 @@ final class SpotlightViewModel {
         query = ""
         mergedHits = []
         ghost = nil
-        selectedIndex = 0
+        selectedIndex = -1
         if tab == .tools {
             mode = .collapsed
         }
         notify()
+    }
+
+    func ensureChatContext(force: Bool = false) async {
+        if chatContextLoaded, !force { return }
+        do {
+            let ctx = try await client.chatContext()
+            let prompt = ctx.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            chatContextPrompt = prompt.isEmpty ? ChatContextView.fallbackSystemPrompt : prompt
+            chatContextLoaded = true
+        } catch {
+            if !chatContextLoaded {
+                chatContextPrompt = ChatContextView.fallbackSystemPrompt
+            }
+        }
+    }
+
+    /// Open automation tab and draft from an explicit prompt (chat suggestion / tools row).
+    func openAutomationDraft(from prompt: String) async {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        selectTab(.automation)
+        automationSubmitGeneration += 1
+        let gen = automationSubmitGeneration
+        beginAutomationDraftThinking()
+        await draftAutomation(from: trimmed, generation: gen)
+    }
+
+    /// Run a capability suggested by chat (`run_tool` card).
+    func runSuggestedTool(
+        toolId: String,
+        actionId: String,
+        label: String,
+        confirmHandler: @escaping (String) -> Bool
+    ) async {
+        let match = ActionMatch(
+            toolId: toolId,
+            toolName: toolId,
+            actionId: actionId,
+            label: label,
+            key: actionId,
+            kind: .action,
+            score: 1,
+            source: .aiSuggest,
+            requiresConfirm: true
+        )
+        await run(match: match, confirmHandler: confirmHandler)
     }
 
     /// Tools tab with a matched/selected row keeps Enter → run tool; otherwise chat.
@@ -1538,10 +1631,13 @@ final class SpotlightViewModel {
 
         let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
+        await ensureChatContext()
+        let systemPrompt = chatContextPrompt
         do {
             let full = try await chatClient.streamRoute(
                 route,
-                messages: Array(history)
+                messages: Array(history),
+                appendSystemPrompt: systemPrompt
             ) { [weak self] piece in
                 Task { @MainActor in
                     guard let self, !self.chatMessages.isEmpty else { return }
@@ -1765,30 +1861,52 @@ final class SpotlightViewModel {
         do {
             let raw: AnyCodable = try await client.call(
                 "automation_draft",
-                params: ["query": trimmed],
+                params: ["query": trimmed, "mode": "automation_tab"],
                 as: AnyCodable.self
             )
             guard gen == automationSubmitGeneration else { return }
             if let dict = raw.value as? [String: Any] {
-                automationDraftPayload = dict
-                automationDraftSummary = AutomationDraftSummary.from(payload: dict)
-                if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
-                   let text = String(data: data, encoding: .utf8) {
-                    automationDraftJSON = text
-                }
-                let name = automationDraftSummary?.name ?? "草稿"
-                let source = dict["source"] as? String ?? ""
-                if let warning = dict["warning"] as? String, !warning.isEmpty {
-                    automationStatus = "草稿：\(name)（\(warning)）"
-                    toast(warning)
-                } else if source == "ai" {
-                    automationStatus = "AI 草稿：\(name)"
-                } else {
-                    automationStatus = "规则草稿：\(name)"
+                switch AutomationDraftSummary.draftResponseKind(from: dict) {
+                case .needsClarification(let message):
+                    automationDraftPayload = nil
+                    automationDraftSummary = nil
+                    automationDraftJSON = nil
+                    automationChatHint = message
+                    automationStatus = message
+                case .error(let message):
+                    automationDraftPayload = nil
+                    automationDraftSummary = nil
+                    automationDraftJSON = nil
+                    automationChatHint = message
+                    automationStatus = message
+                    toast(message)
+                case .draft:
+                    automationChatHint = nil
+                    automationDraftPayload = dict
+                    automationDraftSummary = AutomationDraftSummary.from(payload: dict)
+                    if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted]),
+                       let text = String(data: data, encoding: .utf8) {
+                        automationDraftJSON = text
+                    }
+                    let name = automationDraftSummary?.name ?? "草稿"
+                    let source = dict["source"] as? String ?? ""
+                    if let warning = dict["warning"] as? String, !warning.isEmpty {
+                        automationStatus = "草稿：\(name)（\(warning)）"
+                        toast(warning)
+                    } else if source == "ai" {
+                        automationStatus = "AI 草稿：\(name)"
+                    } else if source == "none" {
+                        automationStatus = "草稿：\(name)"
+                    } else {
+                        automationStatus = "规则草稿：\(name)"
+                    }
                 }
             }
         } catch {
             guard gen == automationSubmitGeneration else { return }
+            automationDraftPayload = nil
+            automationDraftSummary = nil
+            automationChatHint = error.localizedDescription
             automationStatus = error.localizedDescription
             toast(error.localizedDescription)
         }
@@ -1858,9 +1976,8 @@ final class SpotlightViewModel {
         }
     }
 
-    /// Natural-language Enter when no tool is selected: intent → chat / automation draft / create…
-    /// When already on the automation tab, never auto-switch to chat — draft or show an in-tab hint.
-    /// When already on the chat tab, skip intent routing so the optimistic bubble paints immediately.
+    /// Natural-language Enter when no tool is selected.
+    /// Tools → chat; Automation → always `automation_draft` (no route_intent); Chat → send.
     func handleSpotlightNaturalLanguage(_ text: String) async {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
@@ -1869,74 +1986,21 @@ final class SpotlightViewModel {
             await sendChat(q)
             return
         }
-        let stayOnAutomation = tab == .automation
-        // Instant feedback before any daemon / model await (query already cleared by panel).
-        let generation: UInt64
-        if stayOnAutomation {
-            automationSubmitGeneration += 1
-            generation = automationSubmitGeneration
-            beginAutomationDraftThinking()
-        } else if tab == .tools {
-            // Tools tab natural-language path: show chat thinking ASAP after route.
-            generation = 0
-        } else {
-            generation = 0
-        }
-        do {
-            let route: IntentRoute = try await client.call(
-                "route_intent",
-                params: ["query": q],
-                as: IntentRoute.self
-            )
-            if stayOnAutomation, generation != automationSubmitGeneration {
-                return
-            }
-            lastIntent = route
-            if stayOnAutomation {
-                switch AutomationDraftSummary.automationTabSubmitAction(forIntentKind: route.kind) {
-                case .draftAutomation:
-                    await draftAutomation(from: q, generation: generation)
-                case .stayWithNotAutomationHint:
-                    automationBusy = false
-                    showAutomationNotRecognizedHint()
-                }
-                return
-            }
-            switch route.kind {
-            case "automation_create":
-                selectTab(.automation)
-                automationSubmitGeneration += 1
-                let gen = automationSubmitGeneration
-                beginAutomationDraftThinking()
-                await draftAutomation(from: q, generation: gen)
-            case "tool_create":
-                query = q
-                transferQueryToCreator()
-                selectTab(.create)
-            case "reminder":
-                toast("提醒：\(route.title ?? q)（需 EventKit 权限，确认卡后续完善）")
-            case "tool_run":
-                // No tool hit in the index — fall through to chat.
-                selectTab(.chat)
-                await sendChat(q)
-            case "chat":
-                selectTab(.chat)
-                await sendChat(q)
-            default:
-                selectTab(.chat)
-                await sendChat(q)
-            }
-        } catch {
-            if stayOnAutomation {
-                if generation == automationSubmitGeneration {
-                    automationBusy = false
-                    showAutomationNotRecognizedHint()
-                }
-                return
-            }
+        if tab == .tools {
             selectTab(.chat)
             await sendChat(q)
+            return
         }
+        if tab == .automation {
+            automationSubmitGeneration += 1
+            let generation = automationSubmitGeneration
+            beginAutomationDraftThinking()
+            await draftAutomation(from: q, generation: generation)
+            return
+        }
+        // Fallback (create / history): send to chat.
+        selectTab(.chat)
+        await sendChat(q)
     }
 
     func runAutomation(id: String) async {

@@ -101,7 +101,9 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
         let targetRow: Int? = {
             guard !selectable.isEmpty else { return nil }
-            let idx = min(max(0, selectedSelectableIndex), selectable.count - 1)
+            // `< 0` means no selection (search results default).
+            guard selectedSelectableIndex >= 0 else { return nil }
+            let idx = min(selectedSelectableIndex, selectable.count - 1)
             return selectable[idx]
         }()
 
@@ -113,6 +115,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             suppressSelectionNotify = false
             overlayScroller.refresh()
         }
+
+        lastNotifiedIndex = selectedSelectableIndex
 
         guard let targetRow else {
             if table.selectedRow != -1 {
@@ -291,9 +295,11 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
                 iconGlyph: match.iconGlyph,
                 fallbackIcon: nil
             ),
-            fallbackSymbol: match.kind == .aiCreate ? "sparkles" : "bolt.fill",
+            fallbackSymbol: (match.kind == .aiCreate || match.kind == .automationCreate)
+                ? "sparkles" : "bolt.fill",
             size: 32,
-            initialTitle: match.kind == .aiCreate ? nil : match.label,
+            initialTitle: (match.kind == .aiCreate || match.kind == .automationCreate)
+                ? nil : match.label,
             initialSeed: match.toolId.isEmpty ? match.label : match.toolId
         )
         icon.translatesAutoresizingMaskIntoConstraints = false

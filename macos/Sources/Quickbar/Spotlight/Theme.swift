@@ -158,6 +158,8 @@ enum SpotlightTokens {
             return NSColor(srgbRed: 93 / 255, green: 206 / 255, blue: 160 / 255, alpha: 1)
         case .aiCreate:
             return NSColor(srgbRed: 196 / 255, green: 160 / 255, blue: 255 / 255, alpha: 1)
+        case .aiAutomation:
+            return NSColor(srgbRed: 110 / 255, green: 180 / 255, blue: 220 / 255, alpha: 1)
         case .model:
             return NSColor(srgbRed: 232 / 255, green: 184 / 255, blue: 109 / 255, alpha: 1)
         case .history:

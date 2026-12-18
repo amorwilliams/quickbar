@@ -6,6 +6,7 @@ public enum ResultBadge: String, Equatable, Sendable {
     case localSemantic = "local_semantic"
     case aiSuggest = "ai_suggest"
     case aiCreate = "ai_create"
+    case aiAutomation = "ai_automation"
     case model
     case history
 
@@ -15,6 +16,7 @@ public enum ResultBadge: String, Equatable, Sendable {
         case .localSemantic: return "本地语义"
         case .aiSuggest: return "AI 建议"
         case .aiCreate: return "AI 新建"
+        case .aiAutomation: return "AI 建议 · 自动化"
         case .model: return "模型"
         case .history: return "历史"
         }
@@ -26,6 +28,7 @@ public enum ResultBadge: String, Equatable, Sendable {
         case .localSemantic: return .localSemantic
         case .aiSuggest: return .aiSuggest
         case .aiCreate: return .aiCreate
+        case .automationCreate: return .aiAutomation
         case .history: return .history
         case .model: return .model
         }
@@ -47,9 +50,26 @@ public struct SpotlightKeyboard {
         return (current + delta + count) % count
     }
 
+    /// Search-results mode: `current < 0` means none selected.
+    /// `↓` from none → 0; `↑` from none → last. Once selected, wraps within 0..<count.
+    public static func moveSelectionAllowingNone(current: Int, delta: Int, count: Int) -> Int {
+        guard count > 0 else { return -1 }
+        if current < 0 {
+            return delta >= 0 ? 0 : count - 1
+        }
+        return (current + delta + count) % count
+    }
+
     public static func clampSelection(_ index: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return min(max(0, index), count - 1)
+    }
+
+    /// Allow `-1` (no selection). Out-of-range positive indexes clamp to last.
+    public static func clampSelectionAllowingNone(_ index: Int, count: Int) -> Int {
+        guard count > 0 else { return -1 }
+        if index < 0 { return -1 }
+        return min(index, count - 1)
     }
 }
 
@@ -171,7 +191,8 @@ public enum SpotlightHeight {
     }
 
     /// Whether Enter on the Spotlight search field should send to chat instead of
-    /// running a tool. Tools tab with a selectable hit keeps tool execution.
+    /// running a tool. Tools tab with a selected hit keeps tool execution;
+    /// search results with no selection (`selectedIndex < 0`) always route to chat.
     public static func submitRoutesToChat(
         tabIsTools: Bool,
         toolsMode: String,
@@ -189,6 +210,25 @@ public enum SpotlightHeight {
         default:
             // allTools / full: keep Enter on the selected row (run / expand).
             return searchHitCount == 0
+        }
+    }
+
+    /// Light hint under search results when nothing is selected.
+    public static let toolsSelectionHint = "↓ 选择工具 · Enter 直接对话"
+    public static let toolsSelectionHintHeight: CGFloat = 22
+
+    public static func shouldShowToolsSelectionHint(
+        tabIsTools: Bool,
+        toolsMode: String,
+        searchHitCount: Int,
+        selectedIndex: Int
+    ) -> Bool {
+        guard tabIsTools else { return false }
+        switch toolsMode {
+        case "searchResults", "results":
+            return searchHitCount > 0 && selectedIndex < 0
+        default:
+            return false
         }
     }
 
@@ -260,7 +300,7 @@ public enum SuggestionValidator {
         tools: [ToolView]
     ) -> [ActionMatch] {
         suggestions.filter { s in
-            if s.kind == .aiCreate { return true }
+            if s.kind == .aiCreate || s.kind == .automationCreate { return true }
             guard tools.contains(where: { $0.id == s.toolId }) else { return false }
             if let tool = tools.first(where: { $0.id == s.toolId }) {
                 if s.actionId == "start" { return true }
