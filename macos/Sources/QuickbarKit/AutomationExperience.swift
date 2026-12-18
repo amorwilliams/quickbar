@@ -1,0 +1,352 @@
+import Foundation
+
+/// Last-run status presentation for automation list rows (item 17).
+public enum AutomationRunStatusKind: Equatable, Sendable {
+    case succeeded
+    case failed
+    case running
+    case skipped
+    case cancelled
+    case queued
+    case unknown
+
+    public static func from(status: String) -> AutomationRunStatusKind {
+        switch status.lowercased() {
+        case "succeeded", "success", "ok":
+            return .succeeded
+        case "failed", "error":
+            return .failed
+        case "running", "in_progress", "in-progress":
+            return .running
+        case "skipped_precheck", "skipped", "skip":
+            return .skipped
+        case "cancelled", "canceled":
+            return .cancelled
+        case "queued", "needs_confirmation":
+            return .queued
+        default:
+            return .unknown
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .succeeded: return "成功"
+        case .failed: return "失败"
+        case .running: return "运行中"
+        case .skipped: return "跳过"
+        case .cancelled: return "已取消"
+        case .queued: return "排队"
+        case .unknown: return "未知"
+        }
+    }
+
+    public var isBusy: Bool {
+        self == .running || self == .queued
+    }
+
+    public var showsFailureDot: Bool {
+        self == .failed
+    }
+}
+
+public struct AutomationLatestRunSummary: Equatable, Sendable {
+    public let automationId: String
+    public let runId: String
+    public let status: String
+    public let kind: AutomationRunStatusKind
+    public let triggeredAt: UInt64?
+    public let error: String?
+    public let outputSummary: String?
+
+    public init(
+        automationId: String,
+        runId: String,
+        status: String,
+        triggeredAt: UInt64?,
+        error: String?,
+        outputSummary: String?
+    ) {
+        self.automationId = automationId
+        self.runId = runId
+        self.status = status
+        self.kind = AutomationRunStatusKind.from(status: status)
+        self.triggeredAt = triggeredAt
+        self.error = error
+        self.outputSummary = outputSummary
+    }
+
+    public init(run: AutomationRunView) {
+        self.init(
+            automationId: run.automationId,
+            runId: run.runId,
+            status: run.status,
+            triggeredAt: run.triggeredAt,
+            error: run.error,
+            outputSummary: run.outputSummary
+        )
+    }
+
+    /// Compact subtitle fragment: `失败 · 3 分钟前` or `成功 · 今天 09:00`.
+    public func rowSubtitle(
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        var parts: [String] = [kind.label]
+        if kind.showsFailureDot, let err = error, !err.isEmpty {
+            let short = err.count > 24 ? String(err.prefix(24)) + "…" : err
+            parts.append(short)
+        } else if let at = triggeredAt, at > 0 {
+            parts.append(
+                TimeDisplay.formatRelativePast(at, now: now, calendar: calendar, timeZone: timeZone)
+            )
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+public enum AutomationLatestRuns {
+    /// Keep the newest run per automation id (by triggeredAt, then list order).
+    public static func indexLatest(from runs: [AutomationRunView]) -> [String: AutomationLatestRunSummary] {
+        var map: [String: AutomationLatestRunSummary] = [:]
+        for run in runs {
+            guard !run.automationId.isEmpty else { continue }
+            let summary = AutomationLatestRunSummary(run: run)
+            if let existing = map[run.automationId] {
+                let existingAt = existing.triggeredAt ?? 0
+                let nextAt = summary.triggeredAt ?? 0
+                if nextAt >= existingAt {
+                    map[run.automationId] = summary
+                }
+            } else {
+                map[run.automationId] = summary
+            }
+        }
+        return map
+    }
+
+    public static func isRunDisabled(latest: AutomationLatestRunSummary?, globalBusy: Bool) -> Bool {
+        if globalBusy { return true }
+        return latest?.kind.isBusy == true
+    }
+}
+
+/// Editable draft fields + validation for the automation inline editor (item 17).
+public struct AutomationDraftEdit: Equatable, Sendable {
+    public var name: String
+    public var prompt: String
+    public var cron: String
+    public var timezone: String
+    public var model: String
+    public var allowedCapabilities: [String]
+    public var resultsTo: String
+    public var scheduleSummary: String
+    public var nextRunsPreview: [String]
+    public var source: String
+
+    public static let commonCapabilities = [
+        "notify", "model-status", "context", "history", "audit.search", "tool:*", "reminder",
+    ]
+    public static let resultsToOptions = ["notification", "panel", "history", "none"]
+
+    public init(
+        name: String = "",
+        prompt: String = "",
+        cron: String = "",
+        timezone: String = "",
+        model: String = "",
+        allowedCapabilities: [String] = [],
+        resultsTo: String = "notification",
+        scheduleSummary: String = "",
+        nextRunsPreview: [String] = [],
+        source: String = ""
+    ) {
+        self.name = name
+        self.prompt = prompt
+        self.cron = cron
+        self.timezone = timezone
+        self.model = model
+        self.allowedCapabilities = allowedCapabilities
+        self.resultsTo = resultsTo
+        self.scheduleSummary = scheduleSummary
+        self.nextRunsPreview = nextRunsPreview
+        self.source = source
+    }
+
+    public static func from(summary: AutomationDraftSummary, payload: [String: Any]?) -> AutomationDraftEdit {
+        let source = (payload?["source"] as? String) ?? ""
+        let scheduleSummary = (payload?["scheduleSummary"] as? String)
+            ?? summary.scheduleDescription
+        let previewRaw = payload?["nextRunsPreview"]
+        let preview: [String]
+        if let arr = previewRaw as? [String] {
+            preview = arr
+        } else if let arr = previewRaw as? [Any] {
+            preview = arr.compactMap { value in
+                if let s = value as? String { return s }
+                if let n = value as? NSNumber { return n.stringValue }
+                if let u = value as? UInt64 { return TimeDisplay.formatNextRunAt(u) }
+                if let i = value as? Int, i > 0 { return TimeDisplay.formatNextRunAt(UInt64(i)) }
+                return nil
+            }
+        } else {
+            preview = []
+        }
+        let agent = payload?["agent"] as? [String: Any]
+        let model = (agent?["model"] as? String) ?? ""
+        return AutomationDraftEdit(
+            name: summary.name,
+            prompt: summary.prompt,
+            cron: summary.cron ?? "",
+            timezone: summary.timezone ?? TimeZone.current.identifier,
+            model: model,
+            allowedCapabilities: summary.allowedCapabilities,
+            resultsTo: summary.resultsTo,
+            scheduleSummary: scheduleSummary,
+            nextRunsPreview: preview,
+            source: source
+        )
+    }
+
+    public static func from(automation: AutomationView) -> AutomationDraftEdit {
+        AutomationDraftEdit(
+            name: automation.name,
+            prompt: automation.prompt,
+            cron: automation.trigger?.rrule ?? "",
+            timezone: automation.trigger?.timezone ?? TimeZone.current.identifier,
+            model: automation.agent?.model ?? "",
+            allowedCapabilities: automation.agent?.allowedCapabilities ?? [],
+            resultsTo: automation.resultsTo ?? "notification",
+            scheduleSummary: AutomationDraftSummary.describeSchedule(
+                cron: automation.trigger?.rrule,
+                timezone: automation.trigger?.timezone,
+                nextRunAt: automation.trigger?.nextRunAt
+            ),
+            nextRunsPreview: [],
+            source: "edit"
+        )
+    }
+
+    /// Inline validation errors; empty means ready to submit.
+    public func validationErrors() -> [String] {
+        var errors: [String] = []
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errors.append("名称不能为空")
+        }
+        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            errors.append("Prompt 不能为空")
+        }
+        let cronTrim = cron.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cronTrim.isEmpty, !Self.isValidCron(cronTrim) {
+            errors.append("Cron 表达式无效（需要 5 段：分 时 日 月 周）")
+        }
+        let tz = timezone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tz.isEmpty, TimeZone(identifier: tz) == nil {
+            errors.append("时区无效")
+        }
+        let results = resultsTo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !results.isEmpty, !Self.resultsToOptions.contains(results) {
+            errors.append("结果去向无效")
+        }
+        return errors
+    }
+
+    public var isValid: Bool { validationErrors().isEmpty }
+
+    public static func isValidCron(_ cron: String) -> Bool {
+        let fields = cron.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard fields.count == 5 else { return false }
+        // Allow *, ranges, lists, steps — reject empty tokens only.
+        return fields.allSatisfy { !$0.isEmpty }
+    }
+
+    /// Merge edits into an existing draft/create payload.
+    public func apply(to payload: [String: Any]) -> [String: Any] {
+        var draft = payload
+        draft["name"] = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft["prompt"] = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft["resultsTo"] = resultsTo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "notification"
+            : resultsTo.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var trigger = (draft["trigger"] as? [String: Any]) ?? [:]
+        let cronTrim = cron.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tz = timezone.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cronTrim.isEmpty {
+            trigger["type"] = "manual"
+            trigger["kind"] = "manual"
+            trigger.removeValue(forKey: "rrule")
+        } else {
+            trigger["type"] = "schedule"
+            trigger["kind"] = "cron"
+            trigger["rrule"] = cronTrim
+        }
+        if !tz.isEmpty {
+            trigger["timezone"] = tz
+        }
+        draft["trigger"] = trigger
+
+        var agent = (draft["agent"] as? [String: Any]) ?? ["provider": "pi"]
+        let modelTrim = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if modelTrim.isEmpty {
+            agent.removeValue(forKey: "model")
+        } else {
+            agent["model"] = modelTrim
+        }
+        agent["allowedCapabilities"] = allowedCapabilities
+        draft["agent"] = agent
+        return draft
+    }
+
+    public func toCreatePayload(existingId: String? = nil) -> [String: Any] {
+        var base: [String: Any] = [
+            "name": name,
+            "prompt": prompt,
+            "resultsTo": resultsTo,
+            "enabled": true,
+            "overwrite": true,
+        ]
+        if let existingId, !existingId.isEmpty {
+            base["id"] = existingId
+        }
+        return apply(to: base)
+    }
+
+    public var sourceLabel: String {
+        switch source.lowercased() {
+        case "ai": return "来源：AI"
+        case "edit": return "来源：编辑已有"
+        case "rule", "rules", "":
+            return source.isEmpty ? "来源：规则" : "来源：\(source)"
+        default:
+            return "来源：\(source)"
+        }
+    }
+}
+
+/// Run detail presentation helpers.
+public enum AutomationRunDetailFormatting {
+    public static func durationLabel(startedAt: UInt64?, endedAt: UInt64?) -> String {
+        guard let startedAt, let endedAt, endedAt >= startedAt else { return "—" }
+        let ms = endedAt - startedAt
+        if ms < 1000 { return "\(ms) ms" }
+        let secs = Double(ms) / 1000.0
+        if secs < 60 { return String(format: "%.1f s", secs) }
+        let mins = Int(secs) / 60
+        let rem = Int(secs) % 60
+        return "\(mins)m \(rem)s"
+    }
+
+    public static func triggerLabel(manual: Bool?) -> String {
+        (manual ?? false) ? "手动" : "调度"
+    }
+
+    public static func capabilityTrail(_ calls: [AutomationCapabilityCallView]) -> String {
+        guard !calls.isEmpty else { return "无能力调用" }
+        return calls.map { call in
+            let outcome = call.outcome.isEmpty ? "?" : call.outcome
+            return "\(call.capabilityId) (\(outcome))"
+        }.joined(separator: " → ")
+    }
+}

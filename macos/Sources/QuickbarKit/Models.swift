@@ -1234,6 +1234,60 @@ public struct AutomationView: Decodable, Equatable, Identifiable {
     }
 }
 
+public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable {
+    public let capabilityId: String
+    public let startedAt: UInt64
+    public let endedAt: UInt64
+    public let durationMs: UInt64
+    public let outcome: String
+    public let summary: String?
+    public let error: String?
+
+    public var id: String { "\(capabilityId)-\(startedAt)" }
+
+    enum CodingKeys: String, CodingKey {
+        case capabilityId, startedAt, endedAt, durationMs, outcome, summary, error
+        case capability_id, started_at, ended_at, duration_ms
+    }
+
+    public init(
+        capabilityId: String,
+        startedAt: UInt64 = 0,
+        endedAt: UInt64 = 0,
+        durationMs: UInt64 = 0,
+        outcome: String = "",
+        summary: String? = nil,
+        error: String? = nil
+    ) {
+        self.capabilityId = capabilityId
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.durationMs = durationMs
+        self.outcome = outcome
+        self.summary = summary
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        capabilityId = try c.decodeIfPresent(String.self, forKey: .capabilityId)
+            ?? c.decodeIfPresent(String.self, forKey: .capability_id)
+            ?? ""
+        startedAt = try c.decodeIfPresent(UInt64.self, forKey: .startedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .started_at)
+            ?? 0
+        endedAt = try c.decodeIfPresent(UInt64.self, forKey: .endedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .ended_at)
+            ?? 0
+        durationMs = try c.decodeIfPresent(UInt64.self, forKey: .durationMs)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .duration_ms)
+            ?? 0
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
 public struct AutomationRunView: Decodable, Equatable, Identifiable {
     public let runId: String
     public let automationId: String
@@ -1242,13 +1296,44 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
     public let outputSummary: String?
     public let error: String?
     public let triggeredAt: UInt64?
+    public let startedAt: UInt64?
+    public let endedAt: UInt64?
+    public let manual: Bool?
+    public let capabilityCalls: [AutomationCapabilityCallView]
 
     public var id: String { runId }
 
     enum CodingKeys: String, CodingKey {
-        case runId, automationId, status, prompt, error
-        case outputSummary, triggeredAt
+        case runId, automationId, status, prompt, error, manual
+        case outputSummary, triggeredAt, startedAt, endedAt, capabilityCalls
         case run_id, automation_id, output_summary, triggered_at
+        case started_at, ended_at, capability_calls
+    }
+
+    public init(
+        runId: String,
+        automationId: String,
+        status: String,
+        prompt: String? = nil,
+        outputSummary: String? = nil,
+        error: String? = nil,
+        triggeredAt: UInt64? = nil,
+        startedAt: UInt64? = nil,
+        endedAt: UInt64? = nil,
+        manual: Bool? = nil,
+        capabilityCalls: [AutomationCapabilityCallView] = []
+    ) {
+        self.runId = runId
+        self.automationId = automationId
+        self.status = status
+        self.prompt = prompt
+        self.outputSummary = outputSummary
+        self.error = error
+        self.triggeredAt = triggeredAt
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.manual = manual
+        self.capabilityCalls = capabilityCalls
     }
 
     public init(from decoder: Decoder) throws {
@@ -1266,6 +1351,14 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         triggeredAt = try c.decodeIfPresent(UInt64.self, forKey: .triggeredAt)
             ?? c.decodeIfPresent(UInt64.self, forKey: .triggered_at)
+        startedAt = try c.decodeIfPresent(UInt64.self, forKey: .startedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .started_at)
+        endedAt = try c.decodeIfPresent(UInt64.self, forKey: .endedAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .ended_at)
+        manual = try c.decodeIfPresent(Bool.self, forKey: .manual)
+        capabilityCalls = try c.decodeIfPresent([AutomationCapabilityCallView].self, forKey: .capabilityCalls)
+            ?? c.decodeIfPresent([AutomationCapabilityCallView].self, forKey: .capability_calls)
+            ?? []
     }
 }
 
@@ -1341,6 +1434,24 @@ public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
         case id, title, model, preview
         case createdAt, updatedAt, messageCount
         case created_at, updated_at, message_count
+    }
+
+    public init(
+        id: String,
+        title: String,
+        createdAt: UInt64 = 0,
+        updatedAt: UInt64 = 0,
+        model: String? = nil,
+        messageCount: Int = 0,
+        preview: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt == 0 ? createdAt : updatedAt
+        self.model = model
+        self.messageCount = messageCount
+        self.preview = preview
     }
 
     public init(from decoder: Decoder) throws {

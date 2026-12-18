@@ -83,6 +83,11 @@ final class SpotlightViewModel {
     private(set) var automationDraftJSON: String?
     private(set) var automationDraftPayload: [String: Any]?
     private(set) var automationDraftSummary: AutomationDraftSummary?
+    /// When editing an existing automation, its id (create uses overwrite).
+    private(set) var automationEditingId: String?
+    private(set) var automationLatestRuns: [String: AutomationLatestRunSummary] = [:]
+    private(set) var automationRunsDetail: [AutomationRunView] = []
+    private(set) var automationRunsDetailId: String?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
     /// Shown in-tab when Enter on automation was not classified as create.
@@ -1329,9 +1334,20 @@ final class SpotlightViewModel {
         }
     }
 
-    func refreshChatSessions() async {
+    func refreshChatSessions(query: String? = nil) async {
         do {
-            chatSessions = try await client.call("chat_list", params: [:], as: [ChatSessionSummaryView].self)
+            var params: [String: Any] = [:]
+            if let query {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    params["query"] = trimmed
+                }
+            }
+            chatSessions = try await client.call(
+                "chat_list",
+                params: params,
+                as: [ChatSessionSummaryView].self
+            )
         } catch {
             // best-effort
         }
@@ -1360,9 +1376,49 @@ final class SpotlightViewModel {
                 as: ChatSessionView.self
             )
             applyChatSession(session)
+            clearChatError()
         } catch {
             toast(error.localizedDescription)
         }
+    }
+
+    func renameChatSession(id: String, title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let session: ChatSessionView = try await client.call(
+                "chat_rename",
+                params: ["id": id, "title": trimmed],
+                as: ChatSessionView.self
+            )
+            if chatSessionId == id {
+                chatTitle = session.title
+                chatStatus = session.title
+            }
+            await refreshChatSessions()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func deleteChatSession(id: String) async {
+        do {
+            let _: [String: Bool] = try await client.call(
+                "chat_delete",
+                params: ["id": id],
+                as: [String: Bool].self
+            )
+        } catch {
+            _ = try? await client.call("chat_delete", params: ["id": id], as: AnyCodable.self)
+        }
+        if chatSessionId == id {
+            chatSessionId = nil
+            chatTitle = "新聊天"
+            chatMessages = []
+            chatStatus = "新聊天"
+            clearChatError()
+        }
+        await refreshChatSessions()
     }
 
     func setChatModel(_ model: String) {
@@ -1558,9 +1614,77 @@ final class SpotlightViewModel {
                 as: [AutomationView].self
             )
             automationStatus = "\(automations.count) 条自动化"
+            await refreshAutomationLatestRuns()
         } catch {
             automationStatus = error.localizedDescription
         }
+        notify()
+    }
+
+    func refreshAutomationLatestRuns() async {
+        do {
+            let runs: [AutomationRunView] = try await client.call(
+                "automation_runs",
+                params: ["limit": 100],
+                as: [AutomationRunView].self
+            )
+            automationLatestRuns = AutomationLatestRuns.indexLatest(from: runs)
+        } catch {
+            // best-effort
+        }
+        notify()
+    }
+
+    func loadAutomationRuns(id: String) async {
+        do {
+            let runs: [AutomationRunView] = try await client.call(
+                "automation_runs",
+                params: ["id": id, "limit": 30],
+                as: [AutomationRunView].self
+            )
+            automationRunsDetail = runs
+            automationRunsDetailId = id
+        } catch {
+            toast(error.localizedDescription)
+            automationRunsDetail = []
+            automationRunsDetailId = id
+        }
+        notify()
+    }
+
+    func dismissAutomationRunsDetail() {
+        automationRunsDetailId = nil
+        automationRunsDetail = []
+        notify()
+    }
+
+    func cancelAutomationRun(runId: String) async {
+        do {
+            _ = try await client.call(
+                "automation_cancel",
+                params: ["runId": runId],
+                as: AnyCodable.self
+            )
+            toast("已请求取消运行")
+            if let id = automationRunsDetailId {
+                await loadAutomationRuns(id: id)
+            }
+            await refreshAutomationLatestRuns()
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
+    func beginEditAutomation(id: String) {
+        guard let item = automations.first(where: { $0.id == id }) else { return }
+        let edit = AutomationDraftEdit.from(automation: item)
+        var payload = edit.toCreatePayload(existingId: id)
+        payload["source"] = "edit"
+        automationEditingId = id
+        automationDraftPayload = payload
+        automationDraftSummary = AutomationDraftSummary.from(payload: payload)
+        automationChatHint = nil
+        automationStatus = "编辑：\(item.name)"
         notify()
     }
 
@@ -1573,6 +1697,7 @@ final class SpotlightViewModel {
         automationDraftPayload = nil
         automationDraftJSON = nil
         automationDraftSummary = nil
+        automationEditingId = nil
         automationStatus = "\(automations.count) 条自动化"
         notify()
     }
@@ -1632,23 +1757,28 @@ final class SpotlightViewModel {
     }
 
     func confirmAutomationDraft(editedName: String? = nil, editedPrompt: String? = nil) async {
-        guard var draft = automationDraftPayload else {
+        var edit: AutomationDraftEdit
+        if let summary = automationDraftSummary {
+            edit = AutomationDraftEdit.from(summary: summary, payload: automationDraftPayload)
+        } else {
             toast("没有可确认的草稿")
             return
         }
+        if let editedName { edit.name = editedName }
+        if let editedPrompt { edit.prompt = editedPrompt }
+        await confirmAutomationDraft(edit)
+    }
+
+    func confirmAutomationDraft(_ edit: AutomationDraftEdit) async {
         guard !automationBusy else { return }
-        if let editedName {
-            let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                draft["name"] = trimmed
-            }
+        let errors = edit.validationErrors()
+        guard errors.isEmpty else {
+            toast(errors.joined(separator: "；"))
+            return
         }
-        if let editedPrompt {
-            let trimmed = editedPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                draft["prompt"] = trimmed
-            }
-        }
+        let existingId = automationEditingId
+            ?? (automationDraftPayload?["id"] as? String)
+        let draft = edit.toCreatePayload(existingId: existingId)
         automationDraftPayload = draft
         automationBusy = true
         notify()
@@ -1671,13 +1801,18 @@ final class SpotlightViewModel {
                 params: createParams,
                 as: AutomationView.self
             )
+            let wasEdit = automationEditingId != nil
             discardAutomationDraft()
-            toast("已添加到自动化列表")
+            toast(wasEdit ? "已保存自动化" : "已添加到自动化列表")
             await refreshAutomations()
             if let idx = automations.firstIndex(where: { $0.id == created.id }) {
                 automationSelectedIndex = idx
             } else if !automations.isEmpty {
                 automationSelectedIndex = 0
+            }
+            // Stay on automation tab (do not jump to chat).
+            if tab != .automation {
+                selectTab(.automation)
             }
             notify()
         } catch {
@@ -1740,7 +1875,20 @@ final class SpotlightViewModel {
     }
 
     func runAutomation(id: String) async {
+        if AutomationLatestRuns.isRunDisabled(latest: automationLatestRuns[id], globalBusy: automationBusy) {
+            toast("该自动化正在运行中")
+            return
+        }
         automationBusy = true
+        // Optimistic running marker so the row disables duplicate runs.
+        automationLatestRuns[id] = AutomationLatestRunSummary(
+            automationId: id,
+            runId: "pending",
+            status: "running",
+            triggeredAt: UInt64(Date().timeIntervalSince1970 * 1000),
+            error: nil,
+            outputSummary: nil
+        )
         notify()
         defer { automationBusy = false; notify() }
         do {
@@ -1749,10 +1897,19 @@ final class SpotlightViewModel {
                 params: ["id": id, "manual": true],
                 as: AutomationRunView.self
             )
-            toast("运行 \(run.status)：\(run.outputSummary ?? run.error ?? run.runId)")
+            let kind = AutomationRunStatusKind.from(status: run.status)
+            if kind == .failed {
+                toast("运行失败：\(run.error ?? run.outputSummary ?? run.runId)")
+            } else {
+                toast("运行 \(kind.label)：\(run.outputSummary ?? run.error ?? run.runId)")
+            }
             await refreshAutomations()
+            if automationRunsDetailId == id {
+                await loadAutomationRuns(id: id)
+            }
         } catch {
             toast(error.localizedDescription)
+            await refreshAutomationLatestRuns()
         }
     }
 
@@ -1778,6 +1935,12 @@ final class SpotlightViewModel {
             // Some envelopes return {ok:true}
             _ = try? await client.call("automation_delete", params: ["id": id], as: AnyCodable.self)
             await refreshAutomations()
+        }
+        if automationRunsDetailId == id {
+            dismissAutomationRunsDetail()
+        }
+        if automationEditingId == id {
+            discardAutomationDraft()
         }
     }
 

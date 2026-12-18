@@ -28,6 +28,41 @@ public enum TimeDisplay {
         return "下次 \(stamp.string(from: date))"
     }
 
+    /// Relative/past time for last-run rows. Examples: `刚刚`, `3 分钟前`, `今天 09:00`.
+    public static func formatRelativePast(
+        _ millis: UInt64,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard millis > 0 else { return "—" }
+        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
+        let delta = now.timeIntervalSince(date)
+        if delta < 45 {
+            return "刚刚"
+        }
+        if delta < 3600 {
+            let mins = max(1, Int(delta / 60))
+            return "\(mins) 分钟前"
+        }
+        if delta < 86_400 {
+            let hours = max(1, Int(delta / 3600))
+            return "\(hours) 小时前"
+        }
+        var cal = calendar
+        cal.timeZone = timeZone
+        let clock = Self.makeClockFormatter(timeZone: timeZone)
+        let stamp = Self.makeStampFormatter(timeZone: timeZone)
+        if cal.isDate(date, inSameDayAs: now) {
+            return "今天 \(clock.string(from: date))"
+        }
+        if let yesterday = cal.date(byAdding: .day, value: -1, to: now),
+           cal.isDate(date, inSameDayAs: yesterday) {
+            return "昨天 \(clock.string(from: date))"
+        }
+        return stamp.string(from: date)
+    }
+
     private static func makeClockFormatter(timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")

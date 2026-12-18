@@ -465,22 +465,25 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             guard let self else { return }
             Task {
                 await self.viewModel.refreshChatSessions()
-                let sessions = self.viewModel.chatSessions
-                guard !sessions.isEmpty else {
-                    self.viewModel.toast("暂无历史会话")
-                    return
-                }
-                let alert = NSAlert()
-                alert.messageText = "选择会话"
-                for s in sessions.prefix(12) {
-                    alert.addButton(withTitle: s.title)
-                }
-                alert.addButton(withTitle: "取消")
-                let response = alert.runModal()
-                let idx = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-                if idx >= 0, idx < min(sessions.count, 12) {
-                    await self.viewModel.openChatSession(sessions[idx].id)
-                }
+                self.render()
+            }
+        }
+        chatTab.onSelectSession = { [weak self] id in
+            Task {
+                await self?.viewModel.openChatSession(id)
+                self?.render()
+            }
+        }
+        chatTab.onRenameSession = { [weak self] id, title in
+            Task {
+                await self?.viewModel.renameChatSession(id: id, title: title)
+                self?.render()
+            }
+        }
+        chatTab.onDeleteSession = { [weak self] id in
+            Task {
+                await self?.viewModel.deleteChatSession(id: id)
+                self?.render()
             }
         }
         chatTab.onModelChange = { [weak self] model in
@@ -500,7 +503,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             Task { await self?.viewModel.refreshAutomations() }
         }
         automationTab.onRun = { [weak self] id in
-            Task { await self?.viewModel.runAutomation(id: id) }
+            Task {
+                await self?.viewModel.runAutomation(id: id)
+                self?.render()
+            }
         }
         automationTab.onToggle = { [weak self] id, enabled in
             Task { await self?.viewModel.toggleAutomation(id: id, enabled: enabled) }
@@ -508,20 +514,40 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onDelete = { [weak self] id in
             Task { await self?.viewModel.deleteAutomation(id: id) }
         }
+        automationTab.onEdit = { [weak self] id in
+            self?.viewModel.beginEditAutomation(id: id)
+            self?.render()
+        }
+        automationTab.onShowRuns = { [weak self] id in
+            Task {
+                await self?.viewModel.loadAutomationRuns(id: id)
+                self?.render()
+            }
+        }
         automationTab.onSelect = { [weak self] idx in
             self?.viewModel.setAutomationSelectedIndex(idx)
         }
-        automationTab.onConfirmDraft = { [weak self] name, prompt in
+        automationTab.onConfirmDraft = { [weak self] edit in
             Task {
-                await self?.viewModel.confirmAutomationDraft(
-                    editedName: name,
-                    editedPrompt: prompt
-                )
+                await self?.viewModel.confirmAutomationDraft(edit)
+                self?.render()
             }
         }
         automationTab.onCancelDraft = { [weak self] in
             self?.viewModel.discardAutomationDraft()
             self?.render()
+        }
+        automationTab.onRerun = { [weak self] id in
+            Task {
+                await self?.viewModel.runAutomation(id: id)
+                self?.render()
+            }
+        }
+        automationTab.onCancelRun = { [weak self] runId in
+            Task {
+                await self?.viewModel.cancelAutomationRun(runId: runId)
+                self?.render()
+            }
         }
         automationTab.onGoToChat = { [weak self] in
             guard let self else { return }
@@ -648,13 +674,20 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 models: viewModel.chatModels,
                 error: viewModel.chatError,
                 recoveryBusy: viewModel.chatRecoveryBusy,
-                focusModelPickerToken: viewModel.chatFocusModelPickerToken
+                focusModelPickerToken: viewModel.chatFocusModelPickerToken,
+                sessions: viewModel.chatSessions,
+                currentSessionId: viewModel.chatSessionId
             )
         case .automation:
             automationTab.render(
                 items: viewModel.automations,
                 selected: viewModel.automationSelectedIndex,
                 draft: viewModel.automationDraftSummary,
+                draftPayload: viewModel.automationDraftPayload,
+                editingId: viewModel.automationEditingId,
+                latestRuns: viewModel.automationLatestRuns,
+                runsDetail: viewModel.automationRunsDetail,
+                runsDetailAutomationId: viewModel.automationRunsDetailId,
                 status: viewModel.automationStatus,
                 busy: viewModel.automationBusy,
                 chatHint: viewModel.automationChatHint

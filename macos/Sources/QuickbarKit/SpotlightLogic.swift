@@ -194,10 +194,11 @@ public enum SpotlightHeight {
 
     /// Meta row above the automation list (input is the Spotlight search field).
     public static let automationChrome: CGFloat = 28
-    public static let automationRowHeight: CGFloat = 56
+    public static let automationRowHeight: CGFloat = 64
     public static let automationEmptyHeight: CGFloat = 72
     /// Inline draft strip height at the top of the automation list (not a modal).
-    public static let automationConfirmHeight: CGFloat = 210
+    /// Taller for full schedule/model/caps/results editing (item 17).
+    public static let automationConfirmHeight: CGFloat = 320
     /// Banner when Enter on automation tab did not produce a draft.
     public static let automationHintHeight: CGFloat = 48
 
