@@ -15,6 +15,7 @@ let package = Package(
             name: "QuickbarKit",
             path: "Sources/QuickbarKit",
             linkerSettings: [
+                .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),
             ]
         ),

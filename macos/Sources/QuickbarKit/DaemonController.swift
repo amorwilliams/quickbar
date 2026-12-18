@@ -109,7 +109,9 @@ public final class DaemonController: @unchecked Sendable {
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        publish(.failed("daemon did not become ready within \(configuration.readyTimeout)s"))
+        let reason =
+            "daemon did not become ready within \(configuration.readyTimeout)s（若模型目录在可移除卷上，请先授权「可移除卷」访问）"
+        publish(.failed(reason))
         throw IPCError.notRunning
     }
 
