@@ -73,6 +73,27 @@ final class SpotlightLayoutTests: XCTestCase {
         XCTAssertEqual(content.maxY, frames.tabs.minY - SpotlightLayout.tabBarGap, accuracy: 0.5)
     }
 
+
+    func testShortPanelKeepsContentClearOfTabs() {
+        // Regression: a short panel let the results view grow over the tab band,
+        // so clicking 工具/聊天/自动化 hit the results view instead of the tab.
+        let heights: [CGFloat] = [120, 160, 200, 240, 420]
+        for height in heights {
+            let bounds = CGRect(x: 0, y: 0, width: 680, height: height)
+            for chrome in [SpotlightLayout.ChromeMode.results, .full] {
+                let frames = SpotlightLayout.contentFrames(in: bounds, chrome: chrome)
+                let bodyBounds = CGRect(origin: .zero, size: frames.body.size)
+                let content = SpotlightLayout.bodyContentFrame(bodyBounds: bodyBounds, chrome: chrome)
+                guard frames.tabs.height > 0 else { continue }
+                XCTAssertLessThanOrEqual(
+                    content.maxY,
+                    frames.tabs.minY + 0.5,
+                    "content overlaps the tab band at height \(height) (\(chrome))"
+                )
+            }
+        }
+    }
+
     func testCapsuleGeometryStableAcrossChromeModes() {
         let bounds = CGRect(x: 0, y: 0, width: 680, height: 420)
         let modes: [SpotlightLayout.ChromeMode] = [.collapsed, .results, .full]

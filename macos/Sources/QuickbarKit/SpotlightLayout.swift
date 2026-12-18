@@ -183,10 +183,11 @@ public enum SpotlightLayout {
         }
         var inner = bodyBounds.insetBy(dx: pad, dy: pad)
         if showsTabs(chrome) {
+            // Always reserve the tab band, even in a short panel: a conditional
+            // reserve let the results view grow over the tab bar and swallow the
+            // tab clicks ("工具 tab 点不了了").
             let tabSpace = tabBarHeight + tabBarGap
-            if inner.height > tabSpace {
-                inner.size.height -= tabSpace
-            }
+            inner.size.height = max(0, inner.height - tabSpace)
         }
         return inner
     }
