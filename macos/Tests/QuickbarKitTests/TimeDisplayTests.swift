@@ -65,6 +65,26 @@ final class TimeDisplayTests: XCTestCase {
         XCTAssertEqual(TimeDisplay.formatNextRunAt(0), "手动")
     }
 
+    func testFormatOnceAtRelative() {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 18
+        comps.hour = 2
+        comps.minute = 30
+        let at = calendar.date(from: comps)!
+        let now = at.addingTimeInterval(-60)
+        let text = TimeDisplay.formatOnceAt(
+            UInt64(at.timeIntervalSince1970 * 1000),
+            now: now,
+            calendar: calendar,
+            timeZone: timeZone
+        )
+        XCTAssertTrue(text.contains("一次性"), text)
+        XCTAssertTrue(text.contains("今天 02:30"), text)
+        XCTAssertTrue(text.contains("1 分钟后"), text)
+    }
+
     func testFormatRelativePast() {
         var comps = DateComponents()
         comps.year = 2026

@@ -515,6 +515,18 @@ pub fn run_automation(
 
 fn advance_schedule_after_run(automation: &mut Automation) {
     let now = now_ms();
+    let is_once = matches!(
+        automation.trigger.kind,
+        Some(super::model::ScheduleKind::Once)
+    );
+    if is_once {
+        // One-shot: clear next fire and disable so it never repeats.
+        automation.trigger.next_run_at = None;
+        automation.enabled = false;
+        automation.updated_at = now;
+        let _ = save_automation(automation.clone());
+        return;
+    }
     // Move past the due slot then recompute.
     if let Some(due) = automation.trigger.next_run_at {
         if due <= now {

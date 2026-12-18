@@ -11,21 +11,54 @@ public enum TimeDisplay {
         timeZone: TimeZone = .current
     ) -> String {
         guard millis > 0 else { return "手动" }
+        return "下次 \(formatDayClock(millis, now: now, calendar: calendar, timeZone: timeZone))"
+    }
+
+    /// One-shot schedule label. Examples: `一次性 · 今天 02:30（1 分钟后）`.
+    public static func formatOnceAt(
+        _ millis: UInt64,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard millis > 0 else { return "一次性" }
+        let dayClock = formatDayClock(millis, now: now, calendar: calendar, timeZone: timeZone)
+        let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
+        let delta = date.timeIntervalSince(now)
+        let relative: String
+        if delta >= 45 && delta < 90 {
+            relative = "（1 分钟后）"
+        } else if delta >= 90 && delta < 3600 {
+            relative = "（\(max(1, Int((delta + 30) / 60))) 分钟后）"
+        } else if delta >= 5 && delta < 45 {
+            relative = "（\(max(1, Int(delta))) 秒后）"
+        } else if delta >= 3600 {
+            relative = "（\(max(1, Int((delta + 1800) / 3600))) 小时后）"
+        } else {
+            relative = ""
+        }
+        return "一次性 · \(dayClock)\(relative)"
+    }
+
+    private static func formatDayClock(
+        _ millis: UInt64,
+        now: Date,
+        calendar: Calendar,
+        timeZone: TimeZone
+    ) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(millis) / 1000.0)
         var cal = calendar
         cal.timeZone = timeZone
-
         let clock = Self.makeClockFormatter(timeZone: timeZone)
         let stamp = Self.makeStampFormatter(timeZone: timeZone)
-
         if cal.isDate(date, inSameDayAs: now) {
-            return "下次 今天 \(clock.string(from: date))"
+            return "今天 \(clock.string(from: date))"
         }
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: now),
            cal.isDate(date, inSameDayAs: tomorrow) {
-            return "下次 明天 \(clock.string(from: date))"
+            return "明天 \(clock.string(from: date))"
         }
-        return "下次 \(stamp.string(from: date))"
+        return stamp.string(from: date)
     }
 
     /// Relative/past time for last-run rows. Examples: `刚刚`, `3 分钟前`, `今天 09:00`.

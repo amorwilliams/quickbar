@@ -61,6 +61,11 @@ fn contains_any(hay: &str, needles: &[&str]) -> bool {
 
 /// Rule-based intent router (local, no network).
 pub fn route_intent(query: &str) -> IntentRoute {
+    route_intent_with_tools(query, None)
+}
+
+/// Rule-based router with optional installed-tools digest for capability matching.
+pub fn route_intent_with_tools(query: &str, tools_catalog: Option<&str>) -> IntentRoute {
     let q = query.trim();
     let lower = q.to_ascii_lowercase();
 
@@ -98,7 +103,21 @@ pub fn route_intent(query: &str) -> IntentRoute {
         };
     }
 
+    // One-shot relative delay ("一分钟后告诉我…") → once automation, not chat/tool_run.
+    if let Some(delay_ms) = parse_relative_delay_ms(q) {
+        let at = crate::core::automation::now_ms().saturating_add(delay_ms);
+        return IntentRoute {
+            kind: IntentKind::AutomationCreate,
+            confidence: 0.9,
+            reason: "matches relative once schedule".into(),
+            title: Some(concise_automation_title(q)),
+            schedule_hint: Some(format!("once:{at}")),
+            prompt_draft: Some(expand_automation_prompt_with_tools(q, tools_catalog)),
+        };
+    }
+
     // Automation: schedule words + action intent, or explicit automation phrases.
+    // Note: 明天/今晚 alone stay on Reminder unless relative once ("N分钟后") already matched.
     let schedule_word = contains_any(
         &lower,
         &[
@@ -131,6 +150,7 @@ pub fn route_intent(query: &str) -> IntentRoute {
             "检查",
             "通知",
             "提醒我检查",
+            "告诉我",
         ],
     );
     if (schedule_word && create_word)
@@ -139,13 +159,16 @@ pub fn route_intent(query: &str) -> IntentRoute {
             &["创建自动化", "新建自动化", "定时任务", "定时执行", "自动检查"],
         )
     {
+        let schedule = infer_once_at_ms(q)
+            .map(|at| format!("once:{at}"))
+            .unwrap_or_else(|| infer_cron(q));
         return IntentRoute {
             kind: IntentKind::AutomationCreate,
             confidence: 0.88,
             reason: "matches automation-create phrases".into(),
             title: Some(concise_automation_title(q)),
-            schedule_hint: Some(infer_cron(q)),
-            prompt_draft: Some(expand_automation_prompt(q)),
+            schedule_hint: Some(schedule),
+            prompt_draft: Some(expand_automation_prompt_with_tools(q, tools_catalog)),
         };
     }
 
@@ -161,6 +184,7 @@ pub fn route_intent(query: &str) -> IntentRoute {
             "闹钟",
         ],
     ) {
+        // Relative once reminders are already handled above; absolute hints stay Reminder.
         return IntentRoute {
             kind: IntentKind::Reminder,
             confidence: 0.85,
@@ -243,6 +267,32 @@ pub fn concise_automation_title(q: &str) -> String {
     if lower.contains("splash") {
         return "Splash 环境检查".into();
     }
+    if contains_any(&lower, &["纽约时间", "纽约", "new york", "nyc"])
+        && contains_any(&lower, &["告诉", "通知", "提醒", "时间"])
+    {
+        return "纽约时间提醒".into();
+    }
+    if contains_any(&lower, &["洛杉矶时间", "洛杉矶", "los angeles"])
+        && contains_any(&lower, &["告诉", "通知", "提醒", "时间"])
+    {
+        return "洛杉矶时间提醒".into();
+    }
+    if contains_any(&lower, &["美国时间"]) && contains_any(&lower, &["告诉", "通知", "提醒"]) {
+        return "美国时间提醒".into();
+    }
+    // Strip relative delay prefixes for shorter titles.
+    for prefix in [
+        "一分钟后",
+        "两分钟后",
+        "二分钟后",
+        "半小时后",
+        "一小时后",
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            t = rest.trim().to_string();
+            break;
+        }
+    }
     if t.contains("检查") && t.contains("通知") {
         let core = t
             .replace("每天", "")
@@ -323,10 +373,220 @@ fn extract_time_hint(q: &str) -> Option<String> {
     None
 }
 
+fn chinese_numeral_to_u64(s: &str) -> Option<u64> {
+    match s.trim() {
+        "半" => Some(0), // special: half unit handled by caller
+        "一" | "1" => Some(1),
+        "两" | "二" | "2" => Some(2),
+        "三" | "3" => Some(3),
+        "四" | "4" => Some(4),
+        "五" | "5" => Some(5),
+        "六" | "6" => Some(6),
+        "七" | "7" => Some(7),
+        "八" | "8" => Some(8),
+        "九" | "9" => Some(9),
+        "十" | "10" => Some(10),
+        "十五" | "15" => Some(15),
+        "二十" | "20" => Some(20),
+        "三十" | "30" => Some(30),
+        "四十" | "40" => Some(40),
+        "五十" | "50" => Some(50),
+        "六十" | "60" => Some(60),
+        other => other.parse().ok(),
+    }
+}
+
+/// Parse relative delays like「一分钟后」「30 秒后」「2小时后」「in 5 minutes」。
+pub fn parse_relative_delay_ms(query: &str) -> Option<u64> {
+    let q = query.trim();
+    let lower = q.to_ascii_lowercase();
+
+    // English: in/after N seconds|minutes|hours
+    for (pat_unit, mult) in [
+        ("second", 1_000u64),
+        ("seconds", 1_000),
+        ("minute", 60_000),
+        ("minutes", 60_000),
+        ("hour", 3_600_000),
+        ("hours", 3_600_000),
+    ] {
+        for prefix in ["in ", "after "] {
+            if let Some(rest) = lower.strip_prefix(prefix) {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() {
+                    let after_num = rest[digits.len()..].trim_start();
+                    if after_num.starts_with(pat_unit) {
+                        if let Ok(n) = digits.parse::<u64>() {
+                            return Some(n.saturating_mul(mult));
+                        }
+                    }
+                }
+            }
+        }
+        // "N minutes later/from now"
+        if let Some(idx) = lower.find(pat_unit) {
+            let before = &lower[..idx];
+            let digits: String = before
+                .chars()
+                .rev()
+                .skip_while(|c| c.is_whitespace())
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if !digits.is_empty() && (lower.contains("later") || lower.contains("from now")) {
+                if let Ok(n) = digits.parse::<u64>() {
+                    return Some(n.saturating_mul(mult));
+                }
+            }
+        }
+    }
+
+    // Chinese: N秒/分钟/分/小时后
+    let units: &[(&str, u64)] = &[
+        ("秒钟后", 1_000),
+        ("秒后", 1_000),
+        ("分钟后", 60_000),
+        ("分后", 60_000),
+        ("个小时后", 3_600_000),
+        ("小时后", 3_600_000),
+        ("钟头后", 3_600_000),
+    ];
+    for (unit, mult) in units {
+        if let Some(idx) = q.find(unit) {
+            let before = q[..idx].trim_end();
+            // Take trailing numeral token.
+            let token: String = before
+                .chars()
+                .rev()
+                .take_while(|c| {
+                    c.is_ascii_digit()
+                        || matches!(
+                            *c,
+                            '一' | '二'
+                                | '两'
+                                | '三'
+                                | '四'
+                                | '五'
+                                | '六'
+                                | '七'
+                                | '八'
+                                | '九'
+                                | '十'
+                                | '半'
+                        )
+                })
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if token == "半" {
+                return Some(mult / 2);
+            }
+            if let Some(n) = chinese_numeral_to_u64(&token) {
+                if n > 0 {
+                    return Some(n.saturating_mul(*mult));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Absolute once timestamp when relative delay is present; `None` otherwise.
+pub fn infer_once_at_ms(query: &str) -> Option<u64> {
+    parse_relative_delay_ms(query).map(|d| crate::core::automation::now_ms().saturating_add(d))
+}
+
+fn parse_once_hint(hint: &str) -> Option<u64> {
+    let h = hint.trim();
+    if let Some(rest) = h.strip_prefix("once:") {
+        return rest.parse().ok();
+    }
+    None
+}
+
+/// Match query against known tool phrases / catalog text → capability ids.
+pub fn match_tool_capabilities(query: &str, tools_catalog: Option<&str>) -> Vec<String> {
+    let lower = query.to_ascii_lowercase();
+    let mut caps = Vec::new();
+    let push = |caps: &mut Vec<String>, id: &str| {
+        if !caps.iter().any(|c| c == id) {
+            caps.push(id.to_string());
+        }
+    };
+
+    if contains_any(&lower, &["纽约时间", "纽约", "new york", "nyc"]) {
+        push(&mut caps, "tool:us-time-notify:notify-ny");
+    } else if contains_any(&lower, &["洛杉矶时间", "洛杉矶", "los angeles"]) {
+        push(&mut caps, "tool:us-time-notify:notify-la");
+    } else if contains_any(&lower, &["美国时间", "美西时间", "美东时间"]) {
+        push(&mut caps, "tool:us-time-notify:notify");
+    }
+
+    if lower.contains("splash") {
+        push(&mut caps, "model-status");
+        push(&mut caps, "notify");
+    }
+
+    if let Some(catalog) = tools_catalog {
+        let catalog_lower = catalog.to_ascii_lowercase();
+        // If catalog mentions us-time-notify and query talks about time notify, prefer tool wildcards.
+        if catalog_lower.contains("us-time-notify")
+            && contains_any(&lower, &["时间", "time", "通知", "告诉"])
+            && caps.iter().all(|c| !c.starts_with("tool:us-time-notify"))
+        {
+            push(&mut caps, "tool:us-time-notify:*");
+        }
+    }
+
+    if caps.is_empty() {
+        caps.push("tool:*".into());
+        caps.push("notify".into());
+        caps.push("model-status".into());
+        caps.push("context".into());
+        caps.push("history".into());
+        caps.push("audit.search".into());
+    } else if !caps.iter().any(|c| c == "notify") {
+        // Delivery fallback when resultsTo is notification/reminder.
+        caps.push("notify".into());
+    }
+    caps
+}
+
 pub fn expand_automation_prompt(user: &str) -> String {
+    expand_automation_prompt_with_tools(user, None)
+}
+
+pub fn expand_automation_prompt_with_tools(user: &str, tools_catalog: Option<&str>) -> String {
     let goal = user.trim();
     let lower = goal.to_ascii_lowercase();
-    // Rules fallback: rewrite into a short executable brief (not a fixed 4-step template).
+    let matched = match_tool_capabilities(goal, tools_catalog);
+    let tool_hint = matched
+        .iter()
+        .filter(|c| c.starts_with("tool:"))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    if contains_any(&lower, &["纽约时间", "纽约"]) && !tool_hint.is_empty() {
+        return format!(
+            "调用已有能力 {} 获取纽约时间，并通过通知告知用户。不要重新造工具；仅使用 allowedCapabilities。",
+            tool_hint.join(" / ")
+        );
+    }
+    if contains_any(&lower, &["洛杉矶时间", "洛杉矶"]) && !tool_hint.is_empty() {
+        return format!(
+            "调用已有能力 {} 获取洛杉矶时间，并通过通知告知用户。不要重新造工具；仅使用 allowedCapabilities。",
+            tool_hint.join(" / ")
+        );
+    }
+    if contains_any(&lower, &["美国时间"]) && !tool_hint.is_empty() {
+        return format!(
+            "调用已有能力 {} 显示美国时间，并通过通知告知用户。不要重新造工具；仅使用 allowedCapabilities。",
+            tool_hint.join(" / ")
+        );
+    }
     if lower.contains("splash") {
         let notify = lower.contains("通知") || lower.contains("notify");
         return if notify {
@@ -337,23 +597,44 @@ pub fn expand_automation_prompt(user: &str) -> String {
                 .into()
         };
     }
+    if !tool_hint.is_empty() {
+        return format!(
+            "按意图执行：{goal}\n优先调用已有能力 {}；完成后用 notify 汇报；仅使用 allowedCapabilities；危险操作只提示。",
+            tool_hint.join(", ")
+        );
+    }
     format!(
         "按意图执行：{goal}\n完成后用 notify 汇报；仅使用 allowedCapabilities；危险操作只提示。"
     )
 }
 
-const DRAFT_SYSTEM: &str = r#"你是 Quickbar 自动化草稿助手。根据用户一句话，判断意图并在需要时生成自动化 JSON。
+fn draft_system_prompt(tools_catalog: Option<&str>, now_ms: u64) -> String {
+    let catalog = tools_catalog.unwrap_or(
+        "## Core capabilities\n- notify, reminder, model-status, context, history, audit.search, tool:*",
+    );
+    format!(
+        r#"你是 Quickbar 自动化草稿助手。根据用户一句话，判断意图并在需要时生成自动化 JSON。
 只输出一个 JSON 对象，不要 Markdown，不要解释。
+当前时间 unix ms = {now_ms}，默认时区 Asia/Shanghai。
 字段：
 - kind: automation_create | chat | tool_create | reminder | tool_run
-- name: 简洁中文名（≤16字），不要整句用户原话；例如「早间 Splash 环境检查」
-- id: 英文短 slug（小写字母数字与连字符），例如 morning-splash-check
-- cron: 5 段 cron（分 时 日 月 周），默认 Asia/Shanghai
+- name: 简洁中文名（≤16字），不要整句用户原话；例如「早间 Splash 环境检查」「纽约时间提醒」
+- id: 英文短 slug（小写字母数字与连字符），例如 morning-splash-check / ny-time-remind
+- trigger: 对象，二选一：
+  - 周期：{{"kind":"cron","cron":"5段cron","timezone":"Asia/Shanghai"}}（也可用顶层 cron 字段）
+  - 一次性：{{"kind":"once","at":<unix ms>}} 或顶层 at / atMs / delaySeconds（相对秒，相对当前时间）
+  「一分钟后」「30秒后」「今晚9点一次」必须用 once，不要用 cron。
 - timezone: 默认 Asia/Shanghai
-- prompt: 给执行 agent 的可执行说明（改写用户意图，含检查/通知要求，不要复制固定四条模板套话除非必要）
-- allowedCapabilities: 字符串数组，从 tool:* / notify / model-status / context / history / audit.search / reminder 中选
-- resultsTo: notification | panel | reminder | history | none
-若不是创建自动化，kind 设为 chat/tool_create/reminder/tool_run，其它字段可省略。"#;
+- prompt: 给执行 agent 的可执行说明；必须引用下方已有工具能力 id（如 tool:us-time-notify:notify-ny），不要发明不存在的工具
+- allowedCapabilities: 字符串数组，优先写具体 tool:<id>:<action> / tool:<id>:*，也可含 notify / model-status / context / history / audit.search / reminder
+- resultsTo: notification | panel | reminder | history | none（reminder/EventKit 不可用时宿主会回退到 notification）
+若不是创建自动化，kind 设为 chat/tool_create/reminder/tool_run，其它字段可省略。
+
+已安装工具与核心能力目录：
+{catalog}
+"#
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct DraftResult {
@@ -368,8 +649,16 @@ pub fn draft_automation(query: &str) -> Value {
 }
 
 pub fn draft_automation_with_model(query: &str, preferred_model: Option<&str>) -> Value {
-    let route = route_intent(query);
-    draft_from_route(query, &route, "rules", preferred_model)
+    draft_automation_with_model_and_tools(query, preferred_model, None)
+}
+
+pub fn draft_automation_with_model_and_tools(
+    query: &str,
+    preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
+) -> Value {
+    let route = route_intent_with_tools(query, tools_catalog);
+    draft_from_route(query, &route, "rules", preferred_model, tools_catalog)
 }
 
 fn draft_from_route(
@@ -377,11 +666,8 @@ fn draft_from_route(
     route: &IntentRoute,
     source: &str,
     preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
 ) -> Value {
-    let schedule = route
-        .schedule_hint
-        .clone()
-        .unwrap_or_else(|| infer_cron(query));
     let name = route
         .title
         .clone()
@@ -389,27 +675,51 @@ fn draft_from_route(
     let prompt = route
         .prompt_draft
         .clone()
-        .unwrap_or_else(|| expand_automation_prompt(query));
-    let id_hint = crate::core::automation::sanitize_id(&format!(
-        "{}-{}",
-        name,
-        schedule.replace(' ', "")
-    ));
+        .unwrap_or_else(|| expand_automation_prompt_with_tools(query, tools_catalog));
+    let caps = match_tool_capabilities(query, tools_catalog);
+    let once_at = route
+        .schedule_hint
+        .as_deref()
+        .and_then(parse_once_hint)
+        .or_else(|| infer_once_at_ms(query));
     let agent_model = effective_model_label(preferred_model);
+    let (trigger, id_seed) = if let Some(at) = once_at {
+        (
+            json!({
+                "type": "schedule",
+                "kind": "once",
+                "at": at,
+                "timezone": "Asia/Shanghai",
+                "nextRunAt": at
+            }),
+            format!("{name}-once-{at}"),
+        )
+    } else {
+        let schedule = route
+            .schedule_hint
+            .clone()
+            .filter(|s| parse_once_hint(s).is_none())
+            .unwrap_or_else(|| infer_cron(query));
+        (
+            json!({
+                "type": "schedule",
+                "kind": "cron",
+                "rrule": schedule,
+                "timezone": "Asia/Shanghai"
+            }),
+            format!("{}-{}", name, schedule.replace(' ', "")),
+        )
+    };
+    let id_hint = crate::core::automation::sanitize_id(&id_seed);
     json!({
         "name": name,
         "id": id_hint,
         "prompt": prompt,
-        "trigger": {
-            "type": "schedule",
-            "kind": "cron",
-            "rrule": schedule,
-            "timezone": "Asia/Shanghai"
-        },
+        "trigger": trigger,
         "agent": {
             "provider": "pi",
             "model": agent_model,
-            "allowedCapabilities": ["tool:*", "notify", "model-status", "context", "history", "audit.search"]
+            "allowedCapabilities": caps
         },
         "resultsTo": "notification",
         "missedRunPolicy": "run_once_within_grace",
@@ -420,11 +730,53 @@ fn draft_from_route(
     })
 }
 
+fn extract_ai_once_at(obj: &Value, query: &str, now_ms: u64) -> Option<u64> {
+    let trigger = obj.get("trigger");
+    let kind = trigger
+        .and_then(|t| t.get("kind"))
+        .and_then(|v| v.as_str())
+        .or_else(|| obj.get("scheduleKind").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let at = trigger
+        .and_then(|t| t.get("at").or_else(|| t.get("atMs")))
+        .or_else(|| obj.get("at"))
+        .or_else(|| obj.get("atMs"))
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i as u64)));
+    if kind.eq_ignore_ascii_case("once") {
+        if let Some(at) = at {
+            if at > 0 {
+                return Some(at);
+            }
+        }
+    } else if let Some(at) = at {
+        // Explicit absolute once even without kind.
+        if at > now_ms && at < now_ms.saturating_add(86_400_000 * 30) {
+            return Some(at);
+        }
+    }
+    let delay_secs = trigger
+        .and_then(|t| t.get("delaySeconds").or_else(|| t.get("delay_seconds")))
+        .or_else(|| obj.get("delaySeconds"))
+        .or_else(|| obj.get("delay_seconds"))
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i.max(0) as u64)));
+    if let Some(secs) = delay_secs {
+        if secs > 0 {
+            return Some(now_ms.saturating_add(secs.saturating_mul(1000)));
+        }
+    }
+    if kind.eq_ignore_ascii_case("once") || at.is_some() || delay_secs.is_some() {
+        return infer_once_at_ms(query);
+    }
+    // Relative phrasing in the user query wins over a bad cron guess.
+    infer_once_at_ms(query)
+}
+
 fn apply_ai_object(
     query: &str,
     obj: &Value,
     source: &str,
     preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
 ) -> Result<DraftResult, String> {
     let kind_str = obj
         .get("kind")
@@ -451,21 +803,15 @@ fn apply_ai_object(
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| expand_automation_prompt(query));
-    let cron = obj
-        .get("cron")
-        .or_else(|| obj.get("rrule"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let cron = if cron.split_whitespace().count() >= 5 {
-        cron
-    } else {
-        infer_cron(query)
-    };
+        .unwrap_or_else(|| expand_automation_prompt_with_tools(query, tools_catalog));
+    let now = crate::core::automation::now_ms();
+    let once_at = extract_ai_once_at(obj, query, now);
     let timezone = obj
         .get("timezone")
+        .or_else(|| {
+            obj.get("trigger")
+                .and_then(|t| t.get("timezone"))
+        })
         .and_then(|v| v.as_str())
         .unwrap_or("Asia/Shanghai");
     let caps = obj
@@ -478,35 +824,73 @@ fn apply_ai_object(
                 .collect::<Vec<_>>()
         })
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| {
-            vec![
-                "tool:*".into(),
-                "notify".into(),
-                "model-status".into(),
-                "context".into(),
-                "history".into(),
-                "audit.search".into(),
-            ]
-        });
+        .unwrap_or_else(|| match_tool_capabilities(query, tools_catalog));
     let results_to = obj
         .get("resultsTo")
         .or_else(|| obj.get("results_to"))
         .and_then(|v| v.as_str())
         .unwrap_or("notification");
+    // EventKit reminder delivery falls back to notification in the executor.
+    let results_to = if results_to.eq_ignore_ascii_case("reminder") {
+        "notification"
+    } else {
+        results_to
+    };
     let id = obj
         .get("id")
         .and_then(|v| v.as_str())
         .map(|s| crate::core::automation::sanitize_id(s))
         .filter(|s| s.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 3)
         .unwrap_or_else(|| {
-            crate::core::automation::sanitize_id(&format!("auto-{}", name.chars().take(24).collect::<String>()))
+            crate::core::automation::sanitize_id(&format!(
+                "auto-{}",
+                name.chars().take(24).collect::<String>()
+            ))
         });
+    let (trigger, schedule_hint) = if let Some(at) = once_at {
+        (
+            json!({
+                "type": "schedule",
+                "kind": "once",
+                "at": at,
+                "timezone": timezone,
+                "nextRunAt": at
+            }),
+            format!("once:{at}"),
+        )
+    } else {
+        let cron = obj
+            .get("cron")
+            .or_else(|| obj.get("rrule"))
+            .or_else(|| {
+                obj.get("trigger")
+                    .and_then(|t| t.get("cron").or_else(|| t.get("rrule")))
+            })
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cron = if cron.split_whitespace().count() >= 5 {
+            cron
+        } else {
+            infer_cron(query)
+        };
+        (
+            json!({
+                "type": "schedule",
+                "kind": "cron",
+                "rrule": cron,
+                "timezone": timezone
+            }),
+            cron,
+        )
+    };
     let route = IntentRoute {
         kind: IntentKind::AutomationCreate,
         confidence: 0.92,
         reason: format!("llm:{source}"),
         title: Some(name.clone()),
-        schedule_hint: Some(cron.clone()),
+        schedule_hint: Some(schedule_hint),
         prompt_draft: Some(prompt.clone()),
     };
     Ok(DraftResult {
@@ -514,12 +898,7 @@ fn apply_ai_object(
             "name": name,
             "id": id,
             "prompt": prompt,
-            "trigger": {
-                "type": "schedule",
-                "kind": "cron",
-                "rrule": cron,
-                "timezone": timezone
-            },
+            "trigger": trigger,
             "agent": {
                 "provider": "pi",
                 "model": effective_model_label(preferred_model),
@@ -540,15 +919,25 @@ fn apply_ai_object(
 /// Try local LLM draft; on any failure return rules draft (+ optional warning).
 /// `preferred_model` comes from prefs (`default_llm_model`); unavailable → discovery.
 pub fn draft_automation_with_ai(query: &str, preferred_model: Option<&str>) -> DraftResult {
+    draft_automation_with_ai_and_tools(query, preferred_model, None)
+}
+
+pub fn draft_automation_with_ai_and_tools(
+    query: &str,
+    preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
+) -> DraftResult {
     let q = query.trim();
     if q.is_empty() {
         return DraftResult {
-            value: draft_automation_with_model(q, preferred_model),
+            value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
             source: "rules",
             warning: Some("empty query".into()),
         };
     }
-    match chat_completion_first(preferred_model, DRAFT_SYSTEM, q) {
+    let now = crate::core::automation::now_ms();
+    let system = draft_system_prompt(tools_catalog, now);
+    match chat_completion_first(preferred_model, &system, q) {
         Ok((content, label)) => match extract_json_object(&content).and_then(|obj| {
             let kind = obj
                 .get("kind")
@@ -557,20 +946,20 @@ pub fn draft_automation_with_ai(query: &str, preferred_model: Option<&str>) -> D
             if IntentKind::parse(kind) != IntentKind::AutomationCreate {
                 return Err(format!("not automation ({kind})"));
             }
-            apply_ai_object(q, &obj, &label, preferred_model)
+            apply_ai_object(q, &obj, &label, preferred_model, tools_catalog)
         }) {
             Ok(mut d) => {
                 d.source = "ai";
                 d
             }
             Err(e) => DraftResult {
-                value: draft_automation_with_model(q, preferred_model),
+                value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
                 source: "rules",
                 warning: Some(format!("AI 草稿解析失败，已用规则：{e}")),
             },
         },
         Err(e) => DraftResult {
-            value: draft_automation_with_model(q, preferred_model),
+            value: draft_automation_with_model_and_tools(q, preferred_model, tools_catalog),
             source: "rules",
             warning: Some(format!("本地模型不可用，已用规则：{e}")),
         },
@@ -579,7 +968,26 @@ pub fn draft_automation_with_ai(query: &str, preferred_model: Option<&str>) -> D
 
 /// Route with optional LLM refinement. Falls back to rules immediately on failure.
 pub fn route_intent_with_ai(query: &str, preferred_model: Option<&str>) -> IntentRoute {
-    let rules = route_intent(query);
+    route_intent_with_ai_and_tools(query, preferred_model, None)
+}
+
+pub fn route_intent_with_ai_and_tools(
+    query: &str,
+    preferred_model: Option<&str>,
+    tools_catalog: Option<&str>,
+) -> IntentRoute {
+    let rules = route_intent_with_tools(query, tools_catalog);
+    // Strong rule hits for relative once schedules skip the model.
+    if rules.kind == IntentKind::AutomationCreate
+        && rules
+            .schedule_hint
+            .as_deref()
+            .and_then(parse_once_hint)
+            .is_some()
+        && rules.confidence >= 0.88
+    {
+        return rules;
+    }
     // Only ask the model when rules are uncertain or automation-ish — keep latency low.
     let should_ask = matches!(
         rules.kind,
@@ -588,8 +996,15 @@ pub fn route_intent_with_ai(query: &str, preferred_model: Option<&str>) -> Inten
     if !should_ask {
         return rules;
     }
-    let system = r#"判断用户一句话的意图。只输出 JSON：{"kind":"automation_create|chat|tool_create|reminder|tool_run","title":"可选短标题","cron":"可选5段cron","reason":"短原因"}。不要 Markdown。"#;
-    match chat_completion_first(preferred_model, system, query.trim()) {
+    let catalog = tools_catalog.unwrap_or("");
+    let system = format!(
+        r#"判断用户一句话的意图。只输出 JSON：{{"kind":"automation_create|chat|tool_create|reminder|tool_run","title":"可选短标题","cron":"可选5段cron","at":可选unix毫秒一次性时间,"delaySeconds":可选相对秒,"reason":"短原因"}}。
+「N分钟/秒/小时后」类请求应 kind=automation_create 并用 at 或 delaySeconds。
+已安装工具摘要（引用具体 tool:id:action，不要说不知道）：
+{catalog}
+不要 Markdown。"#
+    );
+    match chat_completion_first(preferred_model, &system, query.trim()) {
         Ok((content, label)) => {
             if let Ok(obj) = extract_json_object(&content) {
                 let kind = IntentKind::parse(obj.get("kind").and_then(|v| v.as_str()).unwrap_or(""));
@@ -608,11 +1023,17 @@ pub fn route_intent_with_ai(query: &str, preferred_model: Option<&str>) -> Inten
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty() && s.chars().count() <= 22);
+                let now = crate::core::automation::now_ms();
+                let once_at = extract_ai_once_at(&obj, query, now);
                 let cron = obj
                     .get("cron")
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim().to_string())
                     .filter(|s| s.split_whitespace().count() >= 5);
+                let schedule_hint = once_at
+                    .map(|at| format!("once:{at}"))
+                    .or(cron)
+                    .or(rules.schedule_hint.clone());
                 return IntentRoute {
                     kind: kind.clone(),
                     confidence: 0.9,
@@ -629,9 +1050,9 @@ pub fn route_intent_with_ai(query: &str, preferred_model: Option<&str>) -> Inten
                             rules.title.clone()
                         }
                     }),
-                    schedule_hint: cron.or(rules.schedule_hint),
+                    schedule_hint,
                     prompt_draft: if kind == IntentKind::AutomationCreate {
-                        Some(expand_automation_prompt(query))
+                        Some(expand_automation_prompt_with_tools(query, tools_catalog))
                     } else {
                         rules.prompt_draft.clone()
                     },
@@ -720,7 +1141,7 @@ mod tests {
             "allowedCapabilities": ["notify", "model-status"],
             "resultsTo": "notification"
         });
-        let d = apply_ai_object("帮我每天检查 Splash", &obj, "test", None).unwrap();
+        let d = apply_ai_object("帮我每天检查 Splash", &obj, "test", None, None).unwrap();
         assert_eq!(d.value["name"], "早间 Splash 环境检查");
         assert_eq!(d.value["id"], "morning-splash-check");
         assert_eq!(d.value["trigger"]["rrule"], "0 9 * * *");
@@ -730,7 +1151,77 @@ mod tests {
     #[test]
     fn apply_ai_rejects_non_automation_kind() {
         let obj = json!({"kind": "chat", "name": "x"});
-        assert!(apply_ai_object("hi", &obj, "test", None).is_err());
+        assert!(apply_ai_object("hi", &obj, "test", None, None).is_err());
+    }
+
+    #[test]
+    fn apply_ai_object_once_trigger() {
+        let now = crate::core::automation::now_ms();
+        let at = now + 60_000;
+        let obj = json!({
+            "kind": "automation_create",
+            "name": "纽约时间提醒",
+            "id": "ny-time-remind",
+            "trigger": { "kind": "once", "at": at },
+            "timezone": "Asia/Shanghai",
+            "prompt": "调用 tool:us-time-notify:notify-ny 告知纽约时间",
+            "allowedCapabilities": ["tool:us-time-notify:notify-ny", "notify"],
+            "resultsTo": "notification"
+        });
+        let d = apply_ai_object("一分钟后告诉我纽约时间", &obj, "test", None, None).unwrap();
+        assert_eq!(d.value["trigger"]["kind"], "once");
+        assert_eq!(d.value["trigger"]["at"], at);
+        assert!(d.value["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("tool:us-time-notify:notify-ny"));
+    }
+
+    #[test]
+    fn parse_relative_delay_chinese() {
+        assert_eq!(parse_relative_delay_ms("一分钟后告诉我"), Some(60_000));
+        assert_eq!(parse_relative_delay_ms("30秒后提醒我"), Some(30_000));
+        assert_eq!(parse_relative_delay_ms("2小时后检查"), Some(7_200_000));
+        assert_eq!(parse_relative_delay_ms("半小时后"), Some(1_800_000));
+        assert_eq!(parse_relative_delay_ms("in 5 minutes"), Some(300_000));
+    }
+
+    #[test]
+    fn routes_once_relative_ny_time() {
+        let catalog = "- us-time-notify「美国时间通知」: notify-ny(纽约时间)";
+        let r = route_intent_with_tools("一分钟后告诉我纽约时间", Some(catalog));
+        assert_eq!(r.kind, IntentKind::AutomationCreate);
+        let hint = r.schedule_hint.as_deref().unwrap_or("");
+        assert!(hint.starts_with("once:"), "hint={hint}");
+        let title = r.title.as_deref().unwrap_or("");
+        assert!(title.contains("纽约"), "title={title}");
+        let draft = draft_from_route(
+            "一分钟后告诉我纽约时间",
+            &r,
+            "rules",
+            None,
+            Some(catalog),
+        );
+        assert_eq!(draft["trigger"]["kind"], "once");
+        assert!(draft["trigger"]["at"].as_u64().unwrap() > 0);
+        let caps = draft["agent"]["allowedCapabilities"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(caps.iter().any(|c| c.as_str().unwrap_or("").contains("us-time-notify")));
+        let prompt = draft["prompt"].as_str().unwrap_or("");
+        assert!(
+            prompt.contains("us-time-notify") || prompt.contains("notify-ny"),
+            "prompt={prompt}"
+        );
+    }
+
+    #[test]
+    fn draft_system_prompt_includes_tools() {
+        let p = draft_system_prompt(Some("us-time-notify notify-ny"), 1_700_000_000_000);
+        assert!(p.contains("us-time-notify"));
+        assert!(p.contains("once"));
+        assert!(p.contains("1700000000000"));
     }
 
     #[test]
