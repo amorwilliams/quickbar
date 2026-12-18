@@ -8,6 +8,9 @@
 //! it. Chat, intent, automation, suggestions, and creator already call
 //! [`resolve::resolve_agent_model`] + registry complete.
 
+mod cli_adapter;
+mod config;
+mod descriptor;
 mod feature;
 mod pi;
 mod provider;
@@ -15,17 +18,27 @@ mod registry;
 mod resolve;
 mod types;
 
+pub use cli_adapter::{CliAgentAdapter, PlaceholderCliProvider};
+pub use config::{
+    apply_provider_config, effort_options_for_model, migrate_agents_prefs,
+    provider_config_from_prefs, AgentsConfig, AgentsDefault, ModuleAgentOverride, ProviderConfig,
+    ProviderConfigPatch,
+};
+pub use descriptor::{
+    AgentCapabilities, AgentCatalog, AgentConfigField, AgentConfigFieldKind, AgentDescriptor,
+    DetectStatus,
+};
 pub use feature::{
     is_follow_override, module_agent_prefs_json, normalize_module_override, resolve_feature_agent,
     resolve_feature_agent_with, AiFeature,
 };
 pub use pi::{pi_enabled_in_prefs, PiAgentProvider};
-pub use provider::AgentProvider;
+pub use provider::{AgentProvider, ProviderProbe, ProviderTestResult};
 pub use registry::{agents_status_json, default_registry, future_agent_placeholders, AgentRegistry};
 pub use resolve::{
-    match_label_in_catalog, no_agent_model_error, normalize_storage_label,
-    resolve_agent_model, resolve_agent_model_soft, resolve_agent_model_soft_with,
-    resolve_agent_model_with, unavailable_override_error,
+    match_label_in_catalog, no_agent_model_error, normalize_storage_label, resolve_agent_model,
+    resolve_agent_model_soft, resolve_agent_model_soft_with, resolve_agent_model_with,
+    unavailable_override_error,
 };
 pub use types::{
     is_placeholder_model, parse_pi_model_ref, pi_storage_label, title_case_provider, AgentModel,

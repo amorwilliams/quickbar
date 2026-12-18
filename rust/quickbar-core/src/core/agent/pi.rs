@@ -3,7 +3,10 @@
 //! Quickbar does not store cloud API keys; Pi uses its own config
 //! (`~/.pi/agent/models.json`, env vars such as `DASHSCOPE_API_KEY`).
 
-use super::provider::AgentProvider;
+use super::cli_adapter::CliAgentAdapter;
+use super::config::{effort_options_for_model, provider_config_from_prefs, ProviderConfig};
+use super::descriptor::{AgentCatalog, AgentDescriptor, DetectStatus};
+use super::provider::{AgentProvider, ProviderProbe, ProviderTestResult};
 use super::types::{
     pi_storage_label, title_case_provider, AgentModel, AgentProviderMeta, ModelLocality,
 };
@@ -22,7 +25,7 @@ const COMPLETE_TIMEOUT_SECS: u64 = 120;
 
 /// Whether the Pi agent is enabled in prefs (default: true when unset).
 pub fn pi_enabled_in_prefs(prefs: &Prefs) -> bool {
-    prefs.agent_pi_enabled.unwrap_or(true)
+    provider_config_from_prefs(prefs, "pi").is_enabled()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -31,6 +34,14 @@ pub struct PiAgentProvider;
 impl PiAgentProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    fn adapter() -> CliAgentAdapter {
+        CliAgentAdapter::new("pi")
+    }
+
+    fn prefs_config() -> ProviderConfig {
+        provider_config_from_prefs(&Prefs::load(), "pi")
     }
 
     /// Parse `pi --list-models` table stdout into [`AgentModel`] rows.
@@ -283,43 +294,92 @@ impl AgentProvider for PiAgentProvider {
         "pi"
     }
 
+    fn descriptor(&self) -> AgentDescriptor {
+        AgentCatalog::get("pi").expect("pi descriptor")
+    }
+
     fn meta(&self) -> AgentProviderMeta {
-        let prefs = Prefs::load();
-        let enabled = pi_enabled_in_prefs(&prefs);
-        let probe = probe_pi();
-        let installed = probe.found;
-        let available = installed && enabled;
+        let cfg = Self::prefs_config();
+        let probe = self.probe(&cfg);
+        let desc = self.descriptor();
         AgentProviderMeta {
             id: "pi".into(),
             name: "Pi".into(),
-            installed,
-            available,
-            enabled,
-            command_path: probe.path,
+            installed: probe.installed,
+            available: probe.available,
+            enabled: cfg.is_enabled(),
+            command_path: probe.command_path,
             version: probe.version,
-            detail: if !installed {
-                Some("未安装：npm i -g @mariozechner/pi-coding-agent".into())
-            } else if !enabled {
-                Some("已禁用（设置 → 智能体）".into())
-            } else {
+            detail: probe.detail.or_else(|| {
                 Some("通过 pi CLI；密钥由 pi 自身配置，Quickbar 不保存 API key".into())
-            },
+            }),
             placeholder: false,
+            detect_status: Some(probe.status.as_str().into()),
+            capabilities: Some(desc.capabilities_json()),
+            config_fields: Some(desc.config_fields_json()),
+            docs_url: desc.docs_url,
+            icon: Some(desc.icon),
+            badges: Some(
+                desc.capabilities
+                    .badge_labels()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            ),
         }
     }
 
-    fn list_models(&self) -> Result<Vec<AgentModel>, String> {
-        let meta = self.meta();
-        if !meta.enabled {
+    fn probe(&self, cfg: &ProviderConfig) -> ProviderProbe {
+        // Prefer shared CLI adapter (honors command override + fixtures), but
+        // fall back to legacy probe_pi when command is default "pi".
+        let mut probe = Self::adapter().probe_with_config(cfg);
+        if cfg.command.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none() {
+            let legacy = probe_pi();
+            if legacy.found {
+                probe.installed = true;
+                probe.command_path = legacy.path.or(probe.command_path);
+                probe.version = legacy.version.or(probe.version);
+            } else if !probe.installed {
+                // keep adapter result
+            }
+            let enabled = cfg.is_enabled();
+            if !probe.installed {
+                probe.status = DetectStatus::NotInstalled;
+                probe.available = false;
+                probe.detail = Some("未安装：npm i -g @mariozechner/pi-coding-agent".into());
+            } else if !enabled {
+                probe.status = DetectStatus::Disabled;
+                probe.available = false;
+                probe.detail = Some("已禁用（设置 → 智能体）".into());
+            } else {
+                probe.status = DetectStatus::Available;
+                probe.available = true;
+                probe.detail =
+                    Some("通过 pi CLI；密钥由 pi 自身配置，Quickbar 不保存 API key".into());
+            }
+        }
+        probe
+    }
+
+    fn list_models(&self, cfg: &ProviderConfig) -> Result<Vec<AgentModel>, String> {
+        if !cfg.is_enabled() {
             return Err("Pi 智能体已禁用".into());
         }
-        // Fixture path works without a real pi binary (CI / unit tests).
+        let probe = self.probe(cfg);
         let using_fixture = std::env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE").is_some();
-        if !meta.installed && !using_fixture {
+        if !probe.installed && !using_fixture {
             return Err("未找到 pi（请安装 pi 或检查 PATH / nvm）".into());
         }
         let stdout = Self::run_list_models_cli()?;
         Ok(Self::parse_list_models_output(&stdout))
+    }
+
+    fn effort_options(&self, model: &str) -> Vec<String> {
+        effort_options_for_model("pi", model)
+    }
+
+    fn test_connection(&self, cfg: &ProviderConfig) -> ProviderTestResult {
+        Self::adapter().test_connection(cfg)
     }
 
     fn complete(
@@ -330,12 +390,13 @@ impl AgentProvider for PiAgentProvider {
         user: &str,
         cancel: Option<&Arc<AtomicBool>>,
     ) -> Result<String, String> {
-        let meta = self.meta();
-        if !meta.enabled {
+        let cfg = Self::prefs_config();
+        if !cfg.is_enabled() {
             return Err("Pi 智能体已禁用".into());
         }
         let using_fixture = std::env::var_os("QUICKBAR_PI_CHAT_FIXTURE").is_some();
-        if !meta.installed && !using_fixture {
+        let probe = self.probe(&cfg);
+        if !probe.installed && !using_fixture {
             return Err("未找到 pi（请安装 pi 或检查 PATH / nvm）".into());
         }
         let snapshot = Self::write_system_snapshot(system)?;
@@ -396,7 +457,9 @@ splash    local/qwen3.8-27b-q8  262.1K   32.8K    yes       yes
         )
         .unwrap();
         std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
-        let opts = PiAgentProvider.list_models().unwrap();
+        let opts = PiAgentProvider
+            .list_models(&ProviderConfig::default())
+            .unwrap();
         std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
         let _ = fs::remove_dir_all(&dir);
         assert!(opts.iter().any(|o| o.id == "pi:deepseek/deepseek-flash"));

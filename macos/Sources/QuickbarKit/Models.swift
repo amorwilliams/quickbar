@@ -891,6 +891,11 @@ public struct AgentProviderView: Decodable, Equatable, Identifiable {
     public let version: String?
     public let detail: String?
     public let placeholder: Bool
+    public let detectStatus: String?
+    public let docsUrl: String?
+    public let icon: String?
+    public let badges: [String]
+    public let configFields: [AgentConfigFieldView]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -903,52 +908,199 @@ public struct AgentProviderView: Decodable, Equatable, Identifiable {
         version = try c.decodeIfPresent(String.self, forKey: .version)
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
         placeholder = try c.decodeIfPresent(Bool.self, forKey: .placeholder) ?? false
+        detectStatus = try c.decodeIfPresent(String.self, forKey: .detectStatus)
+        docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        badges = try c.decodeIfPresent([String].self, forKey: .badges) ?? []
+        configFields = try c.decodeIfPresent([AgentConfigFieldView].self, forKey: .configFields) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, installed, available, enabled, commandPath, version, detail, placeholder
+        case detectStatus, docsUrl, icon, badges, configFields
+    }
+}
+
+public struct AgentConfigFieldView: Decodable, Equatable, Identifiable {
+    public let kind: String
+    public let key: String
+    public let label: String
+    public let placeholder: String?
+    public let required: Bool
+
+    public var id: String { key }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? kind
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? key
+        placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder)
+        required = try c.decodeIfPresent(Bool.self, forKey: .required) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, key, label, placeholder, required
+    }
+}
+
+public struct AgentProviderConfigView: Decodable, Equatable {
+    public let enabled: Bool?
+    public let command: String?
+    public let extraArgs: [String]
+    public let env: [String: String]
+    public let defaultModel: String?
+    public let defaultEffort: String?
+    public let timeoutSecs: Int?
+    public let permissions: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        extraArgs = try c.decodeIfPresent([String].self, forKey: .extraArgs) ?? []
+        env = try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+        timeoutSecs = try c.decodeIfPresent(Int.self, forKey: .timeoutSecs)
+        permissions = try c.decodeIfPresent(String.self, forKey: .permissions)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, command, extraArgs, env, defaultModel, defaultEffort, timeoutSecs, permissions
     }
 }
 
 public struct AgentModulesView: Decodable, Equatable {
     public let defaultAgent: String
     public let defaultModel: String
+    public let defaultEffort: String
     public let suggest: String
     public let chat: String
     public let automation: String
     public let creator: String
+    public let providersByModule: [String: [String]]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         defaultAgent = try c.decodeIfPresent(String.self, forKey: .defaultAgent) ?? "pi"
         defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? ""
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort) ?? "default"
         suggest = try c.decodeIfPresent(String.self, forKey: .suggest) ?? "follow"
         chat = try c.decodeIfPresent(String.self, forKey: .chat) ?? "follow"
         automation = try c.decodeIfPresent(String.self, forKey: .automation) ?? "follow"
         creator = try c.decodeIfPresent(String.self, forKey: .creator) ?? "follow"
+        providersByModule = try c.decodeIfPresent([String: [String]].self, forKey: .providersByModule) ?? [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case defaultAgent, defaultModel, suggest, chat, automation, creator
+        case defaultAgent, defaultModel, defaultEffort, suggest, chat, automation, creator, providersByModule
     }
 }
 
 public struct AgentsStatusView: Decodable, Equatable {
     public let agents: [AgentProviderView]
     public let defaultAgent: String
+    public let defaultEffort: String
+    public let detectedCount: Int
     public let extensionPoint: String?
     public let modules: AgentModulesView?
+    public let providersConfig: [String: AgentProviderConfigView]
+    public let catalog: [AgentCatalogEntryView]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         agents = try c.decodeIfPresent([AgentProviderView].self, forKey: .agents) ?? []
         defaultAgent = try c.decodeIfPresent(String.self, forKey: .defaultAgent) ?? "pi"
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort) ?? "default"
+        detectedCount = try c.decodeIfPresent(Int.self, forKey: .detectedCount) ?? 0
         extensionPoint = try c.decodeIfPresent(String.self, forKey: .extensionPoint)
         modules = try c.decodeIfPresent(AgentModulesView.self, forKey: .modules)
+        providersConfig = try c.decodeIfPresent([String: AgentProviderConfigView].self, forKey: .providersConfig) ?? [:]
+        catalog = try c.decodeIfPresent([AgentCatalogEntryView].self, forKey: .catalog) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agents, defaultAgent, extensionPoint, modules
+        case agents, defaultAgent, defaultEffort, detectedCount, extensionPoint, modules, providersConfig, catalog
+    }
+}
+
+public struct AgentCatalogEntryView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let icon: String?
+    public let executable: String?
+    public let docsUrl: String?
+    public let placeholder: Bool
+    public let installHint: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        executable = try c.decodeIfPresent(String.self, forKey: .executable)
+        docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+        placeholder = try c.decodeIfPresent(Bool.self, forKey: .placeholder) ?? true
+        installHint = try c.decodeIfPresent(String.self, forKey: .installHint)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, icon, executable, docsUrl, placeholder, installHint
+    }
+}
+
+public struct AgentProbeResultView: Decodable, Equatable {
+    public let providerId: String
+    public let probe: AgentProbeView
+}
+
+public struct AgentProbeView: Decodable, Equatable {
+    public let status: String
+    public let statusLabel: String?
+    public let installed: Bool
+    public let available: Bool
+    public let commandPath: String?
+    public let version: String?
+    public let detail: String?
+    public let diagnostics: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
+        statusLabel = try c.decodeIfPresent(String.self, forKey: .statusLabel)
+        installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? false
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        commandPath = try c.decodeIfPresent(String.self, forKey: .commandPath)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        diagnostics = try c.decodeIfPresent(String.self, forKey: .diagnostics)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case status, statusLabel, installed, available, commandPath, version, detail, diagnostics
+    }
+}
+
+public struct AgentTestResultView: Decodable, Equatable {
+    public let providerId: String
+    public let result: AgentTestInnerView
+}
+
+public struct AgentTestInnerView: Decodable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let diagnostics: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        diagnostics = try c.decodeIfPresent(String.self, forKey: .diagnostics)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, message, diagnostics
     }
 }
 

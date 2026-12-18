@@ -387,16 +387,53 @@ public final class IPCClient: @unchecked Sendable {
         try await call("get_agents")
     }
 
+    public func refreshAgents() async throws -> AgentsStatusView {
+        try await call("refresh_agents")
+    }
+
     public func setDefaultAgent(_ agent: String) async throws -> AgentsStatusView {
         try await call("set_default_agent", params: ["agent": agent])
+    }
+
+    public func setDefaultEffort(_ effort: String) async throws -> AgentsStatusView {
+        try await call("set_default_effort", params: ["effort": effort])
     }
 
     public func setAgentPiEnabled(_ enabled: Bool) async throws -> AgentsStatusView {
         try await call("set_agent_pi_enabled", params: ["enabled": enabled])
     }
 
+    public func setAgentEnabled(agent: String, enabled: Bool) async throws -> AgentsStatusView {
+        try await call("set_agent_enabled", params: ["agent": agent, "enabled": enabled])
+    }
+
     public func setModuleAgent(module: String, value: String) async throws -> AgentsStatusView {
         try await call("set_module_agent", params: ["module": module, "value": value])
+    }
+
+    public func probeAgent(_ agent: String) async throws -> AgentProbeResultView {
+        try await call("probe_agent", params: ["agent": agent])
+    }
+
+    public func testAgentConnection(_ agent: String) async throws -> AgentTestResultView {
+        try await call("test_agent_connection", params: ["agent": agent])
+    }
+
+    public func updateAgentProviderConfig(agent: String, params: [String: Any]) async throws -> AgentsStatusView {
+        var merged = params
+        merged["agent"] = agent
+        return try await call("update_agent_provider_config", params: merged)
+    }
+
+    public func agentEffortOptions(agent: String, model: String) async throws -> [String] {
+        struct EffortOpts: Decodable {
+            let options: [String]
+        }
+        let view: EffortOpts = try await call(
+            "agent_effort_options",
+            params: ["agent": agent, "model": model]
+        )
+        return view.options
     }
 
     public func getSemanticSettings() async throws -> SemanticSettingsView {

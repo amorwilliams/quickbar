@@ -423,7 +423,10 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("");
             ser(daemon.set_default_llm_model(model)?)
         }
-        "get_agents" | "agents_status" | "list_agents" => ser(daemon.get_agents_status()),
+        "get_agents" | "agents_status" | "list_agents" | "refresh_agents" => {
+            ser(daemon.refresh_agents())
+        }
+        "get_agent_catalog" | "agent_catalog" => ser(daemon.get_agent_catalog()),
         "set_default_agent" | "default_agent_set" => {
             let agent = params
                 .get("agent")
@@ -433,12 +436,33 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("pi");
             ser(daemon.set_default_agent(agent)?)
         }
+        "set_default_effort" | "default_effort_set" => {
+            let effort = params
+                .get("effort")
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("default");
+            ser(daemon.set_default_effort(effort)?)
+        }
         "set_agent_pi_enabled" | "agent_pi_enabled_set" => {
             let enabled = params
                 .get("enabled")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
             ser(daemon.set_agent_pi_enabled(enabled)?)
+        }
+        "set_agent_enabled" | "agent_enabled_set" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pi");
+            let enabled = params
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.set_agent_enabled(agent, enabled)?)
         }
         "set_module_agent" | "module_agent_set" => {
             let module = params
@@ -453,6 +477,54 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .and_then(|v| v.as_str())
                 .unwrap_or("follow");
             ser(daemon.set_module_agent(module, value)?)
+        }
+        "probe_agent" | "agent_probe" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.probe_agent(agent)?)
+        }
+        "list_agent_models" | "agent_models" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pi");
+            ser(daemon.list_agent_models(agent)?)
+        }
+        "agent_effort_options" | "effort_options" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pi");
+            let model = params
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.agent_effort_options(agent, model))
+        }
+        "test_agent_connection" | "agent_test" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.test_agent_connection(agent)?)
+        }
+        "update_agent_provider_config" | "agent_provider_config_set" | "set_agent_provider_config" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("providerId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.update_agent_provider_config(agent, &params)?)
         }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),

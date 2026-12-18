@@ -200,15 +200,32 @@ fn first_for_agent<'a>(catalog: &'a [AgentModel], agent_id: &str) -> Option<&'a 
         .or_else(|| catalog.iter().find(|m| m.available))
 }
 
+/// Providers that support a module, for Settings pickers.
+pub fn providers_for_module(module: &str) -> Vec<String> {
+    use super::descriptor::AgentCatalog;
+    AgentCatalog::all()
+        .into_iter()
+        .filter(|d| !d.placeholder && d.capabilities.supports_module(module))
+        .map(|d| d.id)
+        .collect()
+}
+
 /// Snapshot for Settings / IPC.
 pub fn module_agent_prefs_json(prefs: &Prefs) -> serde_json::Value {
     serde_json::json!({
         "defaultAgent": prefs.default_agent.clone().unwrap_or_else(|| "pi".into()),
         "defaultModel": prefs.default_llm_model.clone().unwrap_or_default(),
+        "defaultEffort": prefs.default_effort.clone().unwrap_or_else(|| "default".into()),
         "suggest": prefs.agent_suggest.clone().unwrap_or_else(|| "follow".into()),
         "chat": prefs.agent_chat.clone().unwrap_or_else(|| "follow".into()),
         "automation": prefs.agent_automation.clone().unwrap_or_else(|| "follow".into()),
         "creator": prefs.agent_creator.clone().unwrap_or_else(|| "follow".into()),
+        "providersByModule": {
+            "suggest": providers_for_module("suggest"),
+            "chat": providers_for_module("chat"),
+            "automation": providers_for_module("automation"),
+            "creator": providers_for_module("creator"),
+        },
         "resolved": {
             "suggest": resolve_feature_agent(AiFeature::Suggest, None, prefs).map(|r| r.label),
             "chat": resolve_feature_agent(AiFeature::Chat, None, prefs).map(|r| r.label),

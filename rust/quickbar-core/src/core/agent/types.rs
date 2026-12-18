@@ -84,6 +84,19 @@ pub struct AgentProviderMeta {
     /// True when this adapter is a stub / not yet implemented.
     #[serde(default)]
     pub placeholder: bool,
+    /// Detect status id (`available` / `not_installed` / …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_fields: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badges: Option<Vec<String>>,
 }
 
 /// A model exposed by an agent provider (`list_models`).
