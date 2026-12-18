@@ -1155,8 +1155,11 @@ private final class AutomationRunsPanelView: NSView {
                 )
                 let trigger = AutomationRunDetailFormatting.triggerLabel(manual: run.manual)
                 lines.append("• \(kind.label) · \(when) · \(dur) · \(trigger)")
-                if let summary = run.outputSummary, !summary.isEmpty {
-                    lines.append("  输出：\(summary)")
+                if let out = AutomationRunDetailFormatting.outputLine(
+                    calls: run.capabilityCalls,
+                    outputSummary: run.outputSummary
+                ) {
+                    lines.append("  输出：\(out)")
                 }
                 if let err = run.error, !err.isEmpty {
                     lines.append("  错误：\(err)")

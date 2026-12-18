@@ -586,11 +586,13 @@ pub fn run_automation(
             .find(|c| c.outcome == "error" || c.outcome == "denied")
             .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
             .unwrap_or_else(|| "one or more capability calls failed".into());
+        let _ = deliver_results(&automation, &format!("自动化失败：{reason}"));
         run.error = Some(reason);
-        let _ = deliver_results(&automation, &format!("自动化失败：{summary}"));
     } else {
         mark_run_status(&mut run, RunStatus::Succeeded);
-        let _ = deliver_results(&automation, &summary);
+        // Deliver the real tool output, not the agent's plan text.
+        let delivered = result_summary(&run).unwrap_or_else(|| summary.clone());
+        let _ = deliver_results(&automation, &delivered);
     }
 
     save_run(&run)?;
@@ -646,6 +648,22 @@ fn advance_schedule_after_run(automation: &mut Automation) {
     }
     refresh_trigger(&mut automation.trigger, Some(now));
     let _ = save_automation(automation.clone());
+}
+
+/// Real output of the run: the last successful capability call's summary.
+///
+/// The agent's `output_summary` describes what it intends to do ("调用只读纽约
+/// 时间工具获取当前纽约时间…"), so pushing that as the result reads like
+/// process text. Prefer the actual tool output; fall back only when no call
+/// produced one.
+fn result_summary(run: &AutomationRun) -> Option<String> {
+    run.capability_calls
+        .iter()
+        .rev()
+        .filter(|c| matches!(c.outcome.as_str(), "ok" | "success" | "succeeded"))
+        .filter_map(|c| c.summary.as_ref())
+        .map(|s| s.trim().to_string())
+        .find(|s| !s.is_empty())
 }
 
 fn deliver_results(automation: &Automation, summary: &str) -> Result<(), String> {
@@ -1003,6 +1021,56 @@ mod tests {
     use crate::core::paths::{ToolsPaths, TEST_ENV_LOCK};
     use std::env;
     use std::fs;
+
+
+    #[test]
+    fn delivered_summary_prefers_capability_output() {
+        let mut run = AutomationRun {
+            run_id: "run-test".into(),
+            automation_id: "a-test".into(),
+            status: RunStatus::Running,
+            prompt: "p".into(),
+            model: None,
+            triggered_at: 1,
+            started_at: Some(1),
+            ended_at: None,
+            capability_calls: vec![],
+            output_summary: Some("调用只读纽约时间工具获取当前纽约时间，然后用系统通知把结果告知用户。".into()),
+            error: None,
+            manual: true,
+            previous_run_summary: None,
+        };
+        // No capability calls yet: nothing better than the plan text.
+        assert_eq!(result_summary(&run), None);
+
+        run.capability_calls.push(CapabilityCallRecord {
+            capability_id: "tool:us-time-notify:notify-ny".into(),
+            started_at: 1,
+            ended_at: 2,
+            duration_ms: 1,
+            outcome: "error".into(),
+            summary: Some("failed".into()),
+            error: Some("boom".into()),
+            result: None,
+        });
+        assert_eq!(result_summary(&run), None);
+
+        run.capability_calls.push(CapabilityCallRecord {
+            capability_id: "tool:us-time-notify:notify-ny".into(),
+            started_at: 2,
+            ended_at: 3,
+            duration_ms: 1,
+            outcome: "ok".into(),
+            summary: Some("纽约 (美东) 2026-12-18 15:00:53".into()),
+            error: None,
+            result: None,
+        });
+        // The real tool output wins over the agent plan text.
+        assert_eq!(
+            result_summary(&run).as_deref(),
+            Some("纽约 (美东) 2026-12-18 15:00:53")
+        );
+    }
 
     #[test]
     fn permission_gate_denies_outside_allow_list() {

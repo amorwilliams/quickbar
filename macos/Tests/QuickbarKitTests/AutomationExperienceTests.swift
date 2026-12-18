@@ -107,6 +107,47 @@ final class AutomationExperienceTests: XCTestCase {
             confirm.rowSubtitle(now: at, calendar: cal, timeZone: tz),
             "上次运行 · 12:34 · 需要确认 · 等待用户确认"
         )
+
+        // Success rows show the real tool output, never the agent's plan text.
+        let planText = "调用只读纽约时间工具获取当前纽约时间，然后用系统通知把结果告知用户。"
+        let result = "纽约 (美东) 2026-12-18 15:00:53（纽约 15:00 / 芝加哥 14:00 / 洛杉矶 12:00）"
+        let ran = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r4",
+            status: "succeeded",
+            triggeredAt: ms,
+            error: nil,
+            outputSummary: planText,
+            startedAt: ms,
+            capabilityCalls: [
+                AutomationCapabilityCallView(
+                    capabilityId: "tool:us-time-notify:notify-ny",
+                    outcome: "ok",
+                    summary: result
+                ),
+            ]
+        )
+        let ranLine = ran.rowSubtitle(now: at, calendar: cal, timeZone: tz, resultLimit: 12)
+        XCTAssertEqual(ranLine, "上次运行 · 12:34 · 成功 · \(String(result.prefix(12)))…")
+        XCTAssertFalse(ranLine.contains("调用"))
+        XCTAssertEqual(ran.rowTooltip(now: at, calendar: cal, timeZone: tz).contains(planText), false)
+        XCTAssertTrue(ran.rowTooltip(now: at, calendar: cal, timeZone: tz).contains("纽约"))
+        XCTAssertEqual(ran.capabilityResultText, result)
+
+        // No capability call: keep the row clean instead of echoing the plan text.
+        let noCalls = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r5",
+            status: "succeeded",
+            triggeredAt: ms,
+            error: nil,
+            outputSummary: planText,
+            startedAt: ms
+        )
+        XCTAssertEqual(
+            noCalls.rowSubtitle(now: at, calendar: cal, timeZone: tz),
+            "上次运行 · 12:34 · 成功"
+        )
     }
 
     func testDraftEditValidationAndApply() {
