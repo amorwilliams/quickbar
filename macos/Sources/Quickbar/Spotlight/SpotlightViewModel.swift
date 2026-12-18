@@ -1320,7 +1320,7 @@ final class SpotlightViewModel {
 
     // MARK: - Chat
 
-    func ensureChatSession() async {
+    func ensureChatSession(preserveMessages: Bool = false) async {
         if chatModels.isEmpty || chatModel.isEmpty || ChatClient.isPlaceholderModel(chatModel) {
             await refreshChatModels()
         }
@@ -1345,7 +1345,7 @@ final class SpotlightViewModel {
                 params: ["model": chatModel],
                 as: ChatSessionView.self
             )
-            applyChatSession(session)
+            applyChatSession(session, replaceMessages: !preserveMessages)
             await refreshChatSessions()
         } catch {
             let provider = ChatClient.resolve(model: chatModel).0
@@ -1499,10 +1499,20 @@ final class SpotlightViewModel {
         guard !trimmed.isEmpty else { return }
         guard !chatStreaming else { return }
         clearChatError()
+
+        // Optimistic first paint: user bubble + thinking placeholder before any daemon/model I/O.
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        ChatOptimisticSend.applyOptimisticMessages(to: &chatMessages, text: trimmed, now: now)
+        chatStreaming = true
+        chatStatus = "生成中…"
+        notify()
+
         if chatSessionId == nil {
-            await ensureChatSession()
+            await ensureChatSession(preserveMessages: true)
         }
         guard let sessionId = chatSessionId else {
+            ChatOptimisticSend.retainUserDropEmptyAssistant(messages: &chatMessages)
+            chatStreaming = false
             if chatError == nil {
                 let provider = ChatClient.resolve(model: chatModel).0
                 presentChatError(
@@ -1513,30 +1523,16 @@ final class SpotlightViewModel {
                     )
                 )
             }
+            notify()
             return
         }
 
-        let userMsg = ChatMessageView(
-            role: "user",
-            content: trimmed,
-            createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
-        )
-        chatMessages.append(userMsg)
+        // Persist after first paint; await keeps JSONL ordered without blocking the optimistic UI frame.
         _ = try? await client.call(
             "chat_append",
             params: ["id": sessionId, "role": "user", "content": trimmed],
             as: ChatMessageView.self
         )
-
-        let placeholder = ChatMessageView(
-            role: "assistant",
-            content: "",
-            createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
-        )
-        chatMessages.append(placeholder)
-        chatStreaming = true
-        chatStatus = "生成中…"
-        notify()
 
         let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
@@ -1609,16 +1605,20 @@ final class SpotlightViewModel {
         await sendChat(lastUser.content)
     }
 
-    private func applyChatSession(_ session: ChatSessionView) {
+    private func applyChatSession(_ session: ChatSessionView, replaceMessages: Bool = true) {
         chatSessionId = session.id
         chatTitle = session.title
         if let model = session.model, !ChatClient.isPlaceholderModel(model) {
             chatModel = model
         }
-        chatMessages = session.messages
+        if replaceMessages {
+            chatMessages = session.messages
+            chatStatus = session.title
+        } else if !chatStreaming {
+            chatStatus = session.title
+        }
         let route = ChatClient.resolveRoute(model: chatModel)
         chatLocality = route.locality
-        chatStatus = session.title
         notify()
     }
 
@@ -1840,10 +1840,15 @@ final class SpotlightViewModel {
 
     /// Natural-language Enter when no tool is selected: intent → chat / automation draft / create…
     /// When already on the automation tab, never auto-switch to chat — draft or show an in-tab hint.
+    /// When already on the chat tab, skip intent routing so the optimistic bubble paints immediately.
     func handleSpotlightNaturalLanguage(_ text: String) async {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         guard !chatStreaming, !automationBusy else { return }
+        if tab == .chat {
+            await sendChat(q)
+            return
+        }
         let stayOnAutomation = tab == .automation
         do {
             let route: IntentRoute = try await client.call(
