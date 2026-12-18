@@ -33,7 +33,7 @@ struct SettingsOverlayScrollConfigurator: NSViewRepresentable {
 struct SettingsIconTile: View {
     let systemName: String
     var style: SettingsIconStyle = .blue
-    var size: CGFloat = 28
+    var size: CGFloat = SettingsLayoutLogic.iconColumnWidth
     var symbolSize: CGFloat = 13
 
     var body: some View {
@@ -43,6 +43,69 @@ struct SettingsIconTile: View {
             .frame(width: size, height: size)
             .background(style.gradient)
             .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.cornerIcon, style: .continuous))
+    }
+}
+
+/// Tint glyph in the same fixed icon column as `SettingsIconTile` (agent / engine rows).
+struct SettingsGlyphIcon: View {
+    let systemName: String
+    var size: CGFloat = SettingsLayoutLogic.iconColumnWidth
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13))
+            .foregroundStyle(SettingsTheme.switchTint)
+            .frame(width: size, height: size)
+    }
+}
+
+/// Shared list-row chrome: icon centered on the title band, trailing controls
+/// vertically centered on the full row, text column sharing one leading edge.
+struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
+    var metrics: SettingsLayoutLogic.RowMetrics
+    var showDivider: Bool = true
+    @ViewBuilder var icon: () -> Icon
+    @ViewBuilder var textColumn: () -> TextColumn
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                HStack(alignment: .top, spacing: metrics.iconSpacing) {
+                    if metrics.iconColumnWidth > 0 {
+                        icon()
+                            .frame(width: metrics.iconColumnWidth, height: metrics.iconColumnWidth)
+                            .padding(.top, metrics.iconTitleCenterOffset)
+                            .layoutPriority(2)
+                    }
+                    textColumn()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(
+                            .trailing,
+                            metrics.trailingColumnWidth > 0
+                                ? metrics.trailingColumnWidth + metrics.iconSpacing
+                                : 0
+                        )
+                        .layoutPriority(0)
+                }
+                if metrics.trailingColumnWidth > 0 {
+                    trailing()
+                        .frame(
+                            minWidth: metrics.trailingColumnWidth,
+                            maxWidth: .infinity,
+                            maxHeight: .infinity,
+                            alignment: .trailing
+                        )
+                        .layoutPriority(2)
+                }
+            }
+            .padding(.horizontal, metrics.horizontalPadding)
+            .padding(.vertical, metrics.verticalPadding)
+            .frame(minHeight: metrics.minHeight, alignment: .topLeading)
+            if showDivider {
+                SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
+            }
+        }
     }
 }
 
@@ -60,11 +123,13 @@ struct SettingsCard<Content: View>: View {
 }
 
 struct SettingsRowDivider: View {
+    var leadingInset: CGFloat = SettingsLayoutLogic.dividerLeadingInset(hasIcon: true)
+
     var body: some View {
         Rectangle()
             .fill(SettingsTheme.divider)
             .frame(height: 1)
-            .padding(.leading, 44)
+            .padding(.leading, leadingInset)
     }
 }
 
@@ -97,40 +162,43 @@ struct SettingsRow<Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
     var showDivider: Bool = true
+    /// When false, no trailing column is reserved (e.g. status-only rows).
+    var hasTrailing: Bool = true
     @ViewBuilder var trailing: () -> Trailing
 
+    private var metrics: SettingsLayoutLogic.RowMetrics {
+        SettingsLayoutLogic.rowMetrics(
+            .init(
+                hasIcon: true,
+                hasTags: false,
+                hasSubtitle: !(subtitle?.isEmpty ?? true),
+                hasTrailing: hasTrailing
+            )
+        )
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                SettingsIconTile(systemName: icon, style: style)
-                    .layoutPriority(2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
+        SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
+            SettingsIconTile(systemName: icon, style: style)
+        } textColumn: {
+            VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(title)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .lineLimit(2)
                         .truncationMode(.tail)
-                        .help(title)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                            .lineLimit(2)
-                            .truncationMode(.tail)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .help(subtitle)
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(subtitle)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
-                trailing()
-                    .layoutPriority(2)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .frame(minHeight: SettingsTheme.rowMinHeight)
-            if showDivider {
-                SettingsRowDivider()
-            }
+        } trailing: {
+            trailing()
         }
     }
 }
@@ -299,56 +367,52 @@ struct SettingsPathRow: View {
     var onClear: (() -> Void)? = nil
     var onOpen: (() -> Void)? = nil
 
+    private var metrics: SettingsLayoutLogic.RowMetrics {
+        SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: false, hasSubtitle: true, hasTrailing: true)
+        )
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                SettingsIconTile(systemName: icon, style: style)
-                    .layoutPriority(2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if let source, !source.isEmpty {
-                        Text(source)
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Text(path)
-                        .font(.system(size: 11, design: .monospaced))
+        SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
+            SettingsIconTile(systemName: icon, style: style)
+        } textColumn: {
+            VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let source, !source.isEmpty {
+                    Text(source)
+                        .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(path)
+                        .truncationMode(.tail)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
-                HStack(spacing: 6) {
-                    if let onOpen, let openTitle {
-                        Button(openTitle, action: onOpen)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                    if let onPick {
-                        Button(pickTitle, action: onPick)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                    if showClear, let onClear {
-                        Button(clearTitle, action: onClear)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
-                }
-                .layoutPriority(2)
+                Text(path)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: SettingsTheme.rowMinHeight)
-            if showDivider {
-                SettingsRowDivider()
+        } trailing: {
+            HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
+                if let onOpen, let openTitle {
+                    Button(openTitle, action: onOpen)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                if let onPick {
+                    Button(pickTitle, action: onPick)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                if showClear, let onClear {
+                    Button(clearTitle, action: onClear)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
             }
         }
     }

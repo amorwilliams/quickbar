@@ -66,4 +66,164 @@ final class SettingsLayoutLogicTests: XCTestCase {
         XCTAssertLessThan(tight, SettingsLayoutLogic.preferredTrailingPickerWidth)
         XCTAssertGreaterThanOrEqual(tight, SettingsLayoutLogic.minTrailingPickerWidth)
     }
+
+    // MARK: - Row alignment grid
+
+    func testTextLeadingInsetMatchesIconGrid() {
+        let withIcon = SettingsLayoutLogic.textLeadingInset(hasIcon: true)
+        XCTAssertEqual(
+            withIcon,
+            SettingsLayoutLogic.rowHorizontalPadding
+                + SettingsLayoutLogic.iconColumnWidth
+                + SettingsLayoutLogic.iconSpacing
+        )
+        XCTAssertEqual(
+            SettingsLayoutLogic.textLeadingInset(hasIcon: false),
+            SettingsLayoutLogic.rowHorizontalPadding
+        )
+        XCTAssertEqual(
+            SettingsLayoutLogic.dividerLeadingInset(hasIcon: true),
+            withIcon
+        )
+    }
+
+    func testTitleTagsSubtitleShareOneLeadingEdge() {
+        let base = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: false, hasSubtitle: false, hasTrailing: true)
+        )
+        let withTags = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: false, hasTrailing: true)
+        )
+        let withSubtitle = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: false, hasSubtitle: true, hasTrailing: true)
+        )
+        let full = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true, hasTrailingMore: true)
+        )
+        XCTAssertEqual(base.textLeadingInset, withTags.textLeadingInset)
+        XCTAssertEqual(base.textLeadingInset, withSubtitle.textLeadingInset)
+        XCTAssertEqual(base.textLeadingInset, full.textLeadingInset)
+        XCTAssertEqual(base.textStackSpacing, SettingsLayoutLogic.textStackSpacing)
+        XCTAssertEqual(withTags.textStackSpacing, base.textStackSpacing)
+        XCTAssertEqual(full.dividerLeadingInset, full.textLeadingInset)
+    }
+
+    func testRowMinHeightGrowsWithTagsAndSubtitle() {
+        let plain = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: false, hasSubtitle: false, hasTrailing: true)
+        )
+        let tagged = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: false, hasTrailing: true)
+        )
+        let full = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+        )
+        XCTAssertTrue(plain.isSingleLine)
+        XCTAssertFalse(tagged.isSingleLine)
+        XCTAssertFalse(full.isSingleLine)
+        XCTAssertEqual(plain.minHeight, SettingsLayoutLogic.rowMinHeight)
+        XCTAssertGreaterThan(tagged.minHeight, plain.minHeight)
+        XCTAssertGreaterThan(full.minHeight, tagged.minHeight)
+        XCTAssertEqual(
+            SettingsLayoutLogic.textStackHeight(hasTags: true, hasSubtitle: true),
+            SettingsLayoutLogic.titleLineHeight
+                + SettingsLayoutLogic.textStackSpacing
+                + SettingsLayoutLogic.tagRowHeight
+                + SettingsLayoutLogic.textStackSpacing
+                + SettingsLayoutLogic.subtitleLineHeight
+        )
+    }
+
+    func testTrailingColumnReservesSwitchAndMore() {
+        let switchOnly = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true, hasTrailingMore: false)
+        )
+        let withMore = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true, hasTrailingMore: true)
+        )
+        let noTrailing = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: false, hasTrailing: false)
+        )
+        XCTAssertEqual(switchOnly.trailingColumnWidth, SettingsLayoutLogic.trailingControlMinWidth)
+        XCTAssertEqual(
+            withMore.trailingColumnWidth,
+            SettingsLayoutLogic.trailingControlMinWidth
+                + SettingsLayoutLogic.trailingControlSpacing
+                + SettingsLayoutLogic.trailingMoreButtonWidth
+        )
+        XCTAssertEqual(noTrailing.trailingColumnWidth, 0)
+        XCTAssertGreaterThan(withMore.trailingColumnWidth, switchOnly.trailingColumnWidth)
+    }
+
+    func testIconTitleCenterOffsetCentersIconOnTitleBand() {
+        let offset = SettingsLayoutLogic.iconTitleCenterOffset()
+        XCTAssertEqual(
+            offset,
+            (SettingsLayoutLogic.titleLineHeight - SettingsLayoutLogic.iconColumnWidth) / 2
+        )
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true)
+        )
+        XCTAssertEqual(metrics.iconTitleCenterOffset, offset)
+        let noIcon = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
+        )
+        XCTAssertEqual(noIcon.iconColumnWidth, 0)
+        XCTAssertEqual(noIcon.iconSpacing, 0)
+        XCTAssertEqual(noIcon.iconTitleCenterOffset, 0)
+    }
+
+    func testFormLabelGridIsTrailingAligned() {
+        XCTAssertEqual(SettingsLayoutLogic.formLabelAlignment, .trailing)
+        XCTAssertEqual(SettingsLayoutLogic.formLabelWidth, SettingsLogic.formLabelWidth)
+        XCTAssertEqual(
+            SettingsLayoutLogic.formControlLeadingInset(),
+            SettingsLayoutLogic.formLabelWidth + SettingsLayoutLogic.formLabelSpacing
+        )
+    }
+
+    func testTrailingFitsAtNarrowAndWideWindows() {
+        let narrow = SettingsLayoutLogic.usableContentWidth(windowWidth: SettingsLayoutLogic.windowMinWidth)
+        let wide = SettingsLayoutLogic.usableContentWidth(windowWidth: 1200)
+        let content = SettingsLayoutLogic.RowContent(
+            hasIcon: true,
+            hasTags: true,
+            hasSubtitle: true,
+            hasTrailing: true,
+            hasTrailingMore: true
+        )
+        let narrowPicker = SettingsLayoutLogic.trailingPickerWidth(usableWidth: narrow)
+        let widePicker = SettingsLayoutLogic.trailingPickerWidth(usableWidth: wide)
+        XCTAssertTrue(
+            SettingsLayoutLogic.trailingFits(
+                usableWidth: narrow,
+                pickerWidth: narrowPicker,
+                content: content
+            )
+        )
+        XCTAssertTrue(
+            SettingsLayoutLogic.trailingFits(
+                usableWidth: wide,
+                pickerWidth: widePicker,
+                content: content
+            )
+        )
+        XCTAssertFalse(
+            SettingsLayoutLogic.trailingFits(
+                usableWidth: 200,
+                pickerWidth: 180,
+                content: content,
+                minTextColumnWidth: 120
+            )
+        )
+    }
+
+    func testShortcutRowWithoutIconUsesPaddingLeading() {
+        let metrics = SettingsLayoutLogic.rowMetrics(
+            .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
+        )
+        XCTAssertEqual(metrics.textLeadingInset, SettingsLayoutLogic.rowHorizontalPadding)
+        XCTAssertEqual(metrics.dividerLeadingInset, SettingsLayoutLogic.rowHorizontalPadding)
+        XCTAssertTrue(metrics.isSingleLine)
+    }
 }

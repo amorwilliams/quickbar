@@ -5,6 +5,10 @@ import Foundation
 ///
 /// Given a window or content-area width, returns column count, field widths,
 /// and truncation flags so the UI can adapt from the minimum size up to fullscreen.
+///
+/// Also encodes the shared **vertical alignment grid** for settings list rows:
+/// fixed icon column, shared text leading edge (title / tags / subtitle),
+/// uniform text-stack spacing, and a reserved trailing control column.
 public enum SettingsLayoutLogic {
     public static let sidebarWidth: CGFloat = 224
     public static let sidebarDividerWidth: CGFloat = 1
@@ -28,9 +32,53 @@ public enum SettingsLayoutLogic {
     public static let preferredSliderWidth: CGFloat = 160
     public static let minSliderWidth: CGFloat = 96
 
+    // MARK: - Row alignment grid
+
+    /// Card-internal horizontal inset for every settings list row.
+    public static let rowHorizontalPadding: CGFloat = 14
+    /// Fixed width for the leading icon / glyph column (tiles and SF Symbols share this).
+    public static let iconColumnWidth: CGFloat = 28
+    /// Gap between the icon column and the text column.
+    public static let iconSpacing: CGFloat = 12
+    /// Uniform spacing between title, tag row, and subtitle inside a row.
+    public static let textStackSpacing: CGFloat = 2
+    /// Vertical padding above/below row content.
+    public static let rowVerticalPadding: CGFloat = 8
+    /// Minimum row height for single-line title + trailing control.
+    public static let rowMinHeight: CGFloat = 48
+    /// Nominal height of one title line (13pt medium).
+    public static let titleLineHeight: CGFloat = 18
+    /// Nominal height of one subtitle / detail line (11pt).
+    public static let subtitleLineHeight: CGFloat = 14
+    /// Nominal height of a single tag chip row.
+    public static let tagRowHeight: CGFloat = 20
+    /// Horizontal gap between chips in a tag flow.
+    public static let tagRowSpacing: CGFloat = 4
+    /// Spacing between SettingsSection cards.
+    public static let sectionSpacing: CGFloat = 14
+    /// Minimum width reserved for a trailing switch / button cluster.
+    public static let trailingControlMinWidth: CGFloat = 52
+    /// Extra width for the 「⋯」 more control beside a switch.
+    public static let trailingMoreButtonWidth: CGFloat = 28
+    /// Gap between switch and more button.
+    public static let trailingControlSpacing: CGFloat = 6
+
+    /// Form label column (Agent / Engine expanded forms). Right-aligned for a neat value grid.
+    public static let formLabelWidth: CGFloat = 80
+    public static let formLabelSpacing: CGFloat = 10
+    public static let formLabelAlignment: FormLabelAlignment = .trailing
+    public static let formRowSpacing: CGFloat = 7
+    public static let formGroupSpacing: CGFloat = 10
+
     public enum FormColumns: Int, Equatable, Sendable {
         case one = 1
         case two = 2
+    }
+
+    public enum FormLabelAlignment: String, Equatable, Sendable {
+        /// Labels flush-right against the value column (chosen grid).
+        case trailing
+        case leading
     }
 
     public struct FieldWidthStrategy: Equatable, Sendable {
@@ -55,6 +103,75 @@ public enum SettingsLayoutLogic {
             self.sliderWidth = sliderWidth
             self.truncateTitles = truncateTitles
             self.contentWidth = contentWidth
+        }
+    }
+
+    /// Flags describing what a settings list row contains.
+    public struct RowContent: Equatable, Sendable {
+        public var hasIcon: Bool
+        public var hasTags: Bool
+        public var hasSubtitle: Bool
+        public var hasTrailing: Bool
+        /// When true, trailing includes switch + more (⋯); otherwise a single control.
+        public var hasTrailingMore: Bool
+
+        public init(
+            hasIcon: Bool = true,
+            hasTags: Bool = false,
+            hasSubtitle: Bool = false,
+            hasTrailing: Bool = true,
+            hasTrailingMore: Bool = false
+        ) {
+            self.hasIcon = hasIcon
+            self.hasTags = hasTags
+            self.hasSubtitle = hasSubtitle
+            self.hasTrailing = hasTrailing
+            self.hasTrailingMore = hasTrailingMore
+        }
+    }
+
+    /// Measured layout constants for one settings list row.
+    public struct RowMetrics: Equatable, Sendable {
+        public var horizontalPadding: CGFloat
+        public var iconColumnWidth: CGFloat
+        public var iconSpacing: CGFloat
+        /// Left edge of title / tags / subtitle (same vertical grid line).
+        public var textLeadingInset: CGFloat
+        public var textStackSpacing: CGFloat
+        public var verticalPadding: CGFloat
+        public var minHeight: CGFloat
+        /// Reserved trailing column width so tags wrap instead of shoving controls.
+        public var trailingColumnWidth: CGFloat
+        /// Divider starts under the text column (matches title leading when icon present).
+        public var dividerLeadingInset: CGFloat
+        /// Vertical offset applied to the icon so its center matches the title band.
+        public var iconTitleCenterOffset: CGFloat
+        public var isSingleLine: Bool
+
+        public init(
+            horizontalPadding: CGFloat,
+            iconColumnWidth: CGFloat,
+            iconSpacing: CGFloat,
+            textLeadingInset: CGFloat,
+            textStackSpacing: CGFloat,
+            verticalPadding: CGFloat,
+            minHeight: CGFloat,
+            trailingColumnWidth: CGFloat,
+            dividerLeadingInset: CGFloat,
+            iconTitleCenterOffset: CGFloat,
+            isSingleLine: Bool
+        ) {
+            self.horizontalPadding = horizontalPadding
+            self.iconColumnWidth = iconColumnWidth
+            self.iconSpacing = iconSpacing
+            self.textLeadingInset = textLeadingInset
+            self.textStackSpacing = textStackSpacing
+            self.verticalPadding = verticalPadding
+            self.minHeight = minHeight
+            self.trailingColumnWidth = trailingColumnWidth
+            self.dividerLeadingInset = dividerLeadingInset
+            self.iconTitleCenterOffset = iconTitleCenterOffset
+            self.isSingleLine = isSingleLine
         }
     }
 
@@ -114,5 +231,95 @@ public enum SettingsLayoutLogic {
     /// Convenience: strategy from content-area width (already excluding sidebar).
     public static func strategy(contentAreaWidth: CGFloat) -> FieldWidthStrategy {
         strategy(windowWidth: contentAreaWidth + sidebarWidth + sidebarDividerWidth)
+    }
+
+    // MARK: - Row metrics
+
+    /// Left edge shared by title, tag row, and subtitle.
+    public static func textLeadingInset(hasIcon: Bool) -> CGFloat {
+        if hasIcon {
+            return rowHorizontalPadding + iconColumnWidth + iconSpacing
+        }
+        return rowHorizontalPadding
+    }
+
+    /// Divider inset matching the text column leading edge.
+    public static func dividerLeadingInset(hasIcon: Bool) -> CGFloat {
+        textLeadingInset(hasIcon: hasIcon)
+    }
+
+    /// Width reserved for trailing controls so the text/tag column wraps first.
+    public static func trailingColumnWidth(hasTrailing: Bool, hasTrailingMore: Bool) -> CGFloat {
+        guard hasTrailing else { return 0 }
+        if hasTrailingMore {
+            return trailingControlMinWidth + trailingControlSpacing + trailingMoreButtonWidth
+        }
+        return trailingControlMinWidth
+    }
+
+    /// Content height of the text stack (title ± tags ± subtitle) before vertical padding.
+    public static func textStackHeight(hasTags: Bool, hasSubtitle: Bool) -> CGFloat {
+        var height = titleLineHeight
+        if hasTags {
+            height += textStackSpacing + tagRowHeight
+        }
+        if hasSubtitle {
+            height += textStackSpacing + subtitleLineHeight
+        }
+        return height
+    }
+
+    /// Offset that centers a fixed icon column on the title band (not the full multi-line stack).
+    public static func iconTitleCenterOffset(iconHeight: CGFloat = iconColumnWidth) -> CGFloat {
+        (titleLineHeight - iconHeight) / 2
+    }
+
+    /// Leading inset for controls indented under a form label column.
+    public static func formControlLeadingInset(
+        labelWidth: CGFloat = formLabelWidth,
+        spacing: CGFloat = formLabelSpacing
+    ) -> CGFloat {
+        labelWidth + spacing
+    }
+
+    /// Row metrics for the given content flags (independent of window width except trailing reserve).
+    public static func rowMetrics(_ content: RowContent) -> RowMetrics {
+        let hasMultiLine = content.hasTags || content.hasSubtitle
+        let stackHeight = textStackHeight(hasTags: content.hasTags, hasSubtitle: content.hasSubtitle)
+        let minHeight = max(rowMinHeight, stackHeight + rowVerticalPadding * 2)
+        let trailing = trailingColumnWidth(
+            hasTrailing: content.hasTrailing,
+            hasTrailingMore: content.hasTrailingMore
+        )
+        let textLeading = textLeadingInset(hasIcon: content.hasIcon)
+        return RowMetrics(
+            horizontalPadding: rowHorizontalPadding,
+            iconColumnWidth: content.hasIcon ? iconColumnWidth : 0,
+            iconSpacing: content.hasIcon ? iconSpacing : 0,
+            textLeadingInset: textLeading,
+            textStackSpacing: textStackSpacing,
+            verticalPadding: rowVerticalPadding,
+            minHeight: minHeight,
+            trailingColumnWidth: trailing,
+            dividerLeadingInset: dividerLeadingInset(hasIcon: content.hasIcon),
+            iconTitleCenterOffset: content.hasIcon ? iconTitleCenterOffset() : 0,
+            isSingleLine: !hasMultiLine
+        )
+    }
+
+    /// Whether a trailing picker of `pickerWidth` fits beside the text column at `usableWidth`
+    /// without overlapping tags (text column keeps at least `minTextColumnWidth`).
+    public static func trailingFits(
+        usableWidth: CGFloat,
+        pickerWidth: CGFloat,
+        content: RowContent = RowContent(hasIcon: true, hasTags: true, hasSubtitle: true, hasTrailing: true),
+        minTextColumnWidth: CGFloat = 120
+    ) -> Bool {
+        let metrics = rowMetrics(content)
+        let reserved = metrics.horizontalPadding * 2
+            + metrics.iconColumnWidth
+            + metrics.iconSpacing
+            + max(metrics.trailingColumnWidth, pickerWidth)
+        return usableWidth - reserved >= minTextColumnWidth
     }
 }
