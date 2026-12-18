@@ -453,6 +453,50 @@ public final class IPCClient: @unchecked Sendable {
         return view.options
     }
 
+    public func getEnginesStatus() async throws -> EnginesStatusView {
+        try await call("get_engines")
+    }
+
+    public func refreshEngines() async throws -> EnginesStatusView {
+        try await call("refresh_engines")
+    }
+
+    public func setEngineEnabled(engine: String, enabled: Bool) async throws -> EnginesStatusView {
+        try await call("set_engine_enabled", params: ["engine": engine, "enabled": enabled])
+    }
+
+    public func setEngineAutoStart(engine: String, autoStart: Bool) async throws -> EnginesStatusView {
+        try await call("set_engine_auto_start", params: ["engine": engine, "autoStart": autoStart])
+    }
+
+    public func updateEngineConfig(engine: String, params: [String: Any]) async throws -> EnginesStatusView {
+        var merged = params
+        merged["engine"] = engine
+        return try await call("update_engine_config", params: merged)
+    }
+
+    public func engineAction(engine: String, action: String, model: String? = nil) async throws -> EngineActionResponseView {
+        var params: [String: Any] = ["engine": engine, "action": action]
+        if let model { params["model"] = model }
+        return try await call("engine_action", params: params)
+    }
+
+    public func listEngineModels(engine: String) async throws -> [EngineModelView] {
+        struct ModelsPayload: Decodable {
+            let models: [EngineModelView]
+        }
+        let view: ModelsPayload = try await call("list_engine_models", params: ["engine": engine])
+        return view.models
+    }
+
+    public func engineLogsPath(engine: String) async throws -> String? {
+        struct LogsPayload: Decodable {
+            let path: String?
+        }
+        let view: LogsPayload = try await call("engine_logs", params: ["engine": engine])
+        return view.path
+    }
+
     public func getSemanticSettings() async throws -> SemanticSettingsView {
         try await call("get_semantic_settings")
     }

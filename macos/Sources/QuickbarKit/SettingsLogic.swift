@@ -2,11 +2,11 @@ import Foundation
 
 public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
     case general
+    case agents
+    case engines
     case shortcuts
-    case splash
     case tools
     case deps
-    case agents
     case maintain
 
     public var id: String { rawValue }
@@ -14,14 +14,17 @@ public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .general: return "通用"
+        case .agents: return "智能体"
+        case .engines: return "模型引擎"
         case .shortcuts: return "快捷键"
-        case .splash: return "Splash"
         case .tools: return "工具与目录"
         case .deps: return "依赖"
-        case .agents: return "智能体"
         case .maintain: return "维护"
         }
     }
+
+    /// Sidebar order: 通用 → 智能体 → 模型引擎 → …
+    public static let sidebarOrder: [SettingsTabId] = Array(SettingsTabId.allCases)
 }
 
 public enum WizardStepId: String, CaseIterable, Identifiable, Sendable {
@@ -596,6 +599,139 @@ public enum SettingsLogic {
             timeoutSecs: cfg?.timeoutSecs ?? 120,
             permissions: cfg?.permissions ?? ""
         )
+    }
+
+    // MARK: - Engine settings
+
+    public static func runStateLabel(_ state: String?) -> String {
+        switch state?.lowercased() {
+        case "running": return "运行中"
+        case "stopped": return "已停止"
+        case "starting": return "启动中"
+        case "error": return "错误"
+        default: return state?.isEmpty == false ? state! : "未知"
+        }
+    }
+
+    public static func installedEngines(from engines: [EngineProviderView]) -> [EngineProviderView] {
+        engines.filter { !$0.placeholder }
+    }
+
+    public static func addableEngines(from engines: [EngineProviderView]) -> [EngineProviderView] {
+        engines.filter(\.placeholder)
+    }
+
+    public static func addableEngines(
+        from engines: [EngineProviderView],
+        catalog: [EngineCatalogEntryView]
+    ) -> [EngineProviderView] {
+        let live = addableEngines(from: engines)
+        if !live.isEmpty { return live }
+        let installedIds = Set(engines.filter { !$0.placeholder }.map(\.id))
+        return catalog
+            .filter { $0.placeholder && !installedIds.contains($0.id) }
+            .map { entry in
+                EngineProviderView(
+                    id: entry.id,
+                    name: entry.name,
+                    detectStatus: "placeholder",
+                    port: entry.defaultPort ?? 0,
+                    detail: entry.installHint ?? "可添加引擎",
+                    placeholder: true,
+                    icon: entry.icon,
+                    docsUrl: entry.docsUrl
+                )
+            }
+    }
+
+    public static let builtinAddableEngineCatalog: [EngineCatalogEntryView] = [
+        EngineCatalogEntryView(id: "llama_cpp", name: "llama.cpp", icon: "terminal", executable: "llama-server", defaultPort: 8080, installHint: "安装 llama-server 后可启用"),
+        EngineCatalogEntryView(id: "mlx", name: "MLX", icon: "cpu", executable: "mlx_lm.server", defaultPort: 8080, installHint: "安装 mlx-lm 后可启用"),
+        EngineCatalogEntryView(id: "lmstudio", name: "LM Studio", icon: "laptopcomputer", executable: "lms", defaultPort: 1234, installHint: "安装 LM Studio 后可启用"),
+        EngineCatalogEntryView(id: "vllm", name: "vLLM", icon: "server.rack", executable: "vllm", defaultPort: 8000, installHint: "安装 vLLM 后可启用"),
+        EngineCatalogEntryView(id: "custom", name: "自定义引擎…", icon: "plus.app", executable: "", installHint: "添加自定义本地模型服务"),
+    ]
+
+    public static func engineConfigDraft(
+        engineId: String,
+        from status: EnginesStatusView?,
+        engine: EngineProviderView?
+    ) -> EngineProviderFormState {
+        let cfg = status?.providersConfig[engineId]
+        return EngineProviderFormState(
+            command: cfg?.command ?? engine?.commandPath ?? engineId,
+            port: cfg?.port ?? engine?.port ?? 0,
+            baseUrl: cfg?.baseUrl ?? engine?.baseUrl ?? "",
+            modelsRoot: cfg?.modelsRoot ?? "",
+            draftRoot: cfg?.draftRoot ?? "",
+            extraArgs: extraArgsToText(cfg?.extraArgs ?? []),
+            envText: envMapToText(cfg?.env ?? [:]),
+            autoStart: cfg?.autoStart ?? engine?.autoStart ?? false,
+            preferredModel: cfg?.preferredModel ?? engine?.currentModel ?? ""
+        )
+    }
+}
+
+public struct EngineProviderFormState: Equatable {
+    public var command: String
+    public var port: Int
+    public var baseUrl: String
+    public var modelsRoot: String
+    public var draftRoot: String
+    public var extraArgs: String
+    public var envText: String
+    public var autoStart: Bool
+    public var preferredModel: String
+
+    public init(
+        command: String = "",
+        port: Int = 0,
+        baseUrl: String = "",
+        modelsRoot: String = "",
+        draftRoot: String = "",
+        extraArgs: String = "",
+        envText: String = "",
+        autoStart: Bool = false,
+        preferredModel: String = ""
+    ) {
+        self.command = command
+        self.port = port
+        self.baseUrl = baseUrl
+        self.modelsRoot = modelsRoot
+        self.draftRoot = draftRoot
+        self.extraArgs = extraArgs
+        self.envText = envText
+        self.autoStart = autoStart
+        self.preferredModel = preferredModel
+    }
+
+    public func ipcParams(clearModelsRoot: Bool = false, clearDraftRoot: Bool = false) -> Result<[String: Any], AgentFormError> {
+        switch SettingsLogic.parseEnvText(envText) {
+        case .failure(let err):
+            return .failure(err)
+        case .success:
+            break
+        }
+        var params: [String: Any] = [
+            "command": command,
+            "port": port,
+            "baseUrl": baseUrl,
+            "extraArgs": SettingsLogic.parseExtraArgs(extraArgs),
+            "envText": envText,
+            "autoStart": autoStart,
+            "preferredModel": preferredModel,
+        ]
+        if clearModelsRoot {
+            params["clearModelsRoot"] = true
+        } else if !modelsRoot.isEmpty {
+            params["modelsRoot"] = modelsRoot
+        }
+        if clearDraftRoot {
+            params["clearDraftRoot"] = true
+        } else if !draftRoot.isEmpty {
+            params["draftRoot"] = draftRoot
+        }
+        return .success(params)
     }
 }
 

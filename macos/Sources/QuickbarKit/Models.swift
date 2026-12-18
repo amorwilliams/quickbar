@@ -1105,6 +1105,271 @@ public struct AgentCatalogEntryView: Decodable, Equatable, Identifiable {
     }
 }
 
+// MARK: - Model Engines
+
+public struct EngineProviderView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let installed: Bool
+    public let available: Bool
+    public let enabled: Bool
+    public let autoStart: Bool
+    public let runState: String
+    public let detectStatus: String
+    public let commandPath: String?
+    public let version: String?
+    public let port: Int
+    public let baseUrl: String?
+    public let currentModel: String?
+    public let modelCount: Int?
+    public let detail: String?
+    public let placeholder: Bool
+    public let logsPath: String?
+    public let icon: String?
+    public let docsUrl: String?
+    public let badges: [String]
+    public let diagnostics: String?
+
+    public init(
+        id: String,
+        name: String,
+        installed: Bool = false,
+        available: Bool = false,
+        enabled: Bool = true,
+        autoStart: Bool = false,
+        runState: String = "unknown",
+        detectStatus: String = "unknown",
+        commandPath: String? = nil,
+        version: String? = nil,
+        port: Int = 0,
+        baseUrl: String? = nil,
+        currentModel: String? = nil,
+        modelCount: Int? = nil,
+        detail: String? = nil,
+        placeholder: Bool = false,
+        logsPath: String? = nil,
+        icon: String? = nil,
+        docsUrl: String? = nil,
+        badges: [String] = [],
+        diagnostics: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.installed = installed
+        self.available = available
+        self.enabled = enabled
+        self.autoStart = autoStart
+        self.runState = runState
+        self.detectStatus = detectStatus
+        self.commandPath = commandPath
+        self.version = version
+        self.port = port
+        self.baseUrl = baseUrl
+        self.currentModel = currentModel
+        self.modelCount = modelCount
+        self.detail = detail
+        self.placeholder = placeholder
+        self.logsPath = logsPath
+        self.icon = icon
+        self.docsUrl = docsUrl
+        self.badges = badges
+        self.diagnostics = diagnostics
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? false
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
+        runState = try c.decodeIfPresent(String.self, forKey: .runState) ?? "unknown"
+        detectStatus = try c.decodeIfPresent(String.self, forKey: .detectStatus) ?? "unknown"
+        commandPath = try c.decodeIfPresent(String.self, forKey: .commandPath)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 0
+        baseUrl = try c.decodeIfPresent(String.self, forKey: .baseUrl)
+        currentModel = try c.decodeIfPresent(String.self, forKey: .currentModel)
+        modelCount = try c.decodeIfPresent(Int.self, forKey: .modelCount)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        placeholder = try c.decodeIfPresent(Bool.self, forKey: .placeholder) ?? false
+        logsPath = try c.decodeIfPresent(String.self, forKey: .logsPath)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+        badges = try c.decodeIfPresent([String].self, forKey: .badges) ?? []
+        diagnostics = try c.decodeIfPresent(String.self, forKey: .diagnostics)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, installed, available, enabled, autoStart, runState, detectStatus
+        case commandPath, version, port, baseUrl, currentModel, modelCount, detail
+        case placeholder, logsPath, icon, docsUrl, badges, diagnostics
+    }
+}
+
+public struct EngineModelView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let engineId: String
+    public let kind: String
+    public let available: Bool
+    public let active: Bool
+    public let detail: String?
+    public let sizeHint: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? id
+        engineId = try c.decodeIfPresent(String.self, forKey: .engineId) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "chat"
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? true
+        active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        sizeHint = try c.decodeIfPresent(String.self, forKey: .sizeHint)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, engineId, kind, available, active, detail, sizeHint
+    }
+}
+
+public struct EngineCatalogEntryView: Decodable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let icon: String?
+    public let executable: String?
+    public let defaultPort: Int?
+    public let docsUrl: String?
+    public let placeholder: Bool
+    public let installHint: String?
+
+    public init(
+        id: String,
+        name: String,
+        icon: String? = nil,
+        executable: String? = nil,
+        defaultPort: Int? = nil,
+        docsUrl: String? = nil,
+        placeholder: Bool = true,
+        installHint: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.executable = executable
+        self.defaultPort = defaultPort
+        self.docsUrl = docsUrl
+        self.placeholder = placeholder
+        self.installHint = installHint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        executable = try c.decodeIfPresent(String.self, forKey: .executable)
+        defaultPort = try c.decodeIfPresent(Int.self, forKey: .defaultPort)
+        docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
+        placeholder = try c.decodeIfPresent(Bool.self, forKey: .placeholder) ?? true
+        installHint = try c.decodeIfPresent(String.self, forKey: .installHint)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, icon, executable, defaultPort, docsUrl, placeholder, installHint
+    }
+}
+
+public struct EngineProviderConfigView: Decodable, Equatable {
+    public let enabled: Bool?
+    public let autoStart: Bool?
+    public let command: String?
+    public let port: Int?
+    public let baseUrl: String?
+    public let modelsRoot: String?
+    public let draftRoot: String?
+    public let extraArgs: [String]
+    public let env: [String: String]
+    public let preferredModel: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
+        autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        port = try c.decodeIfPresent(Int.self, forKey: .port)
+        baseUrl = try c.decodeIfPresent(String.self, forKey: .baseUrl)
+        modelsRoot = try c.decodeIfPresent(String.self, forKey: .modelsRoot)
+        draftRoot = try c.decodeIfPresent(String.self, forKey: .draftRoot)
+        extraArgs = try c.decodeIfPresent([String].self, forKey: .extraArgs) ?? []
+        env = try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
+        preferredModel = try c.decodeIfPresent(String.self, forKey: .preferredModel)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, autoStart, command, port, baseUrl, modelsRoot, draftRoot
+        case extraArgs, env, preferredModel
+    }
+}
+
+public struct EnginesStatusView: Decodable, Equatable {
+    public let engines: [EngineProviderView]
+    public let detectedCount: Int
+    public let catalog: [EngineCatalogEntryView]
+    public let providersConfig: [String: EngineProviderConfigView]
+    public let models: [String: [EngineModelView]]
+    public let embeddingModel: String
+    public let semanticRerank: Bool
+    public let refreshing: Bool
+    public let error: String?
+    public let extensionPoint: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        engines = try c.decodeIfPresent([EngineProviderView].self, forKey: .engines) ?? []
+        detectedCount = try c.decodeIfPresent(Int.self, forKey: .detectedCount) ?? 0
+        catalog = try c.decodeIfPresent([EngineCatalogEntryView].self, forKey: .catalog) ?? []
+        providersConfig = try c.decodeIfPresent([String: EngineProviderConfigView].self, forKey: .providersConfig) ?? [:]
+        models = try c.decodeIfPresent([String: [EngineModelView]].self, forKey: .models) ?? [:]
+        embeddingModel = try c.decodeIfPresent(String.self, forKey: .embeddingModel) ?? ""
+        semanticRerank = try c.decodeIfPresent(Bool.self, forKey: .semanticRerank) ?? true
+        refreshing = try c.decodeIfPresent(Bool.self, forKey: .refreshing) ?? false
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        extensionPoint = try c.decodeIfPresent(String.self, forKey: .extensionPoint)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case engines, detectedCount, catalog, providersConfig, models
+        case embeddingModel, semanticRerank, refreshing, error, extensionPoint
+    }
+}
+
+public struct EngineActionResultView: Decodable, Equatable {
+    public let ok: Bool
+    public let action: String
+    public let engineId: String
+    public let message: String?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
+        engineId = try c.decodeIfPresent(String.self, forKey: .engineId) ?? ""
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ok, action, engineId, message
+    }
+}
+
+public struct EngineActionResponseView: Decodable, Equatable {
+    public let result: EngineActionResultView?
+    public let engines: EnginesStatusView?
+}
+
 public struct AgentProbeResultView: Decodable, Equatable {
     public let providerId: String
     public let probe: AgentProbeView

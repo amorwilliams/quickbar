@@ -101,6 +101,10 @@ pub struct Prefs {
     /// fields above via [`crate::core::agent::migrate_agents_prefs`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<crate::core::agent::AgentsConfig>,
+    /// Nested engines config (Splash / Ollama / …). Synced with flat `splash_*`
+    /// via [`crate::core::engine::migrate_engines_prefs`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engines: Option<crate::core::engine::EnginesConfig>,
     /// Local semantic rerank before LLM (default true when missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_rerank: Option<bool>,
@@ -450,6 +454,7 @@ fn load_unlocked() -> Prefs {
                 prefs.pinned.retain(|id| !id.trim().is_empty());
                 let mut migrated = migrate_ai_model_prefs(&mut prefs);
                 migrated |= crate::core::agent::migrate_agents_prefs(&mut prefs);
+                migrated |= crate::core::engine::migrate_engines_prefs(&mut prefs);
                 if migrated {
                     // Persist migration idempotently so next load is a no-op.
                     if let Err(e) = save_unlocked(&prefs) {
@@ -481,6 +486,7 @@ fn save_unlocked(prefs: &Prefs) -> Result<(), PrefsError> {
     let mut normalized = prefs.clone();
     let _ = migrate_ai_model_prefs(&mut normalized);
     let _ = crate::core::agent::migrate_agents_prefs(&mut normalized);
+    let _ = crate::core::engine::migrate_engines_prefs(&mut normalized);
     let dir = resolve_data_dir();
     fs::create_dir_all(&dir).map_err(|e| {
         PrefsError::Message(format!("create data dir {}: {e}", dir.display()))

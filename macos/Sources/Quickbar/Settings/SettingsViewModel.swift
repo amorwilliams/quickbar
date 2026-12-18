@@ -93,6 +93,30 @@ final class SettingsViewModel: ObservableObject {
     @Published var agentActionBusy = false
     @Published var agentActionMessage = ""
 
+    @Published var engines: EnginesStatusView?
+    @Published var expandedEngineId: String?
+    @Published var engineForm = EngineProviderFormState()
+    @Published var engineActionBusy = false
+    @Published var engineActionMessage = ""
+    @Published var engineModels: [String: [EngineModelView]] = [:]
+
+    var installedEngines: [EngineProviderView] {
+        SettingsLogic.installedEngines(from: engines?.engines ?? [])
+    }
+
+    var addableEngines: [EngineProviderView] {
+        SettingsLogic.addableEngines(
+            from: engines?.engines ?? [],
+            catalog: engines?.catalog.isEmpty == false
+                ? (engines?.catalog ?? [])
+                : SettingsLogic.builtinAddableEngineCatalog
+        )
+    }
+
+    var detectedEnginesCount: Int {
+        engines?.detectedCount ?? installedEngines.filter(\.installed).count
+    }
+
     var agentPiSubtitle: String {
         if let piAgent = agents?.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
             if !piAgent.installed {
@@ -208,6 +232,7 @@ final class SettingsViewModel: ObservableObject {
         async let depsTask = client.getDepsStatus()
         async let piTask = client.getPiStatus()
         async let agentsTask = client.getAgentsStatus()
+        async let enginesTask = client.getEnginesStatus()
         async let metrics = client.getMetrics()
         async let perms = client.getPermissionsReport()
         async let audit = client.getAuditTail(limit: 40)
@@ -262,6 +287,19 @@ final class SettingsViewModel: ObservableObject {
             agentActionMessage = error.localizedDescription
             setStatus("智能体检测失败：\(error.localizedDescription)", error: true)
         }
+        do {
+            let e = try await enginesTask
+            applyEngines(e)
+            if let err = e.error, !err.isEmpty {
+                engineActionMessage = err
+            }
+            if e.refreshing {
+                Task { await self.pullEnginesAfterDiscovery() }
+            }
+        } catch {
+            engineActionMessage = error.localizedDescription
+            setStatus("模型引擎检测失败：\(error.localizedDescription)", error: true)
+        }
         if let m = try? await metrics {
             metricsText = SettingsLogic.metricsSummary(m)
         }
@@ -287,6 +325,9 @@ final class SettingsViewModel: ObservableObject {
                 splashStatus = try? await client.status(tool: "splash")
                 splashModels = (try? await client.models(tool: "splash")) ?? splashModels
                 splashConfig = try? await client.splashConfigGet()
+                if let e = try? await client.getEnginesStatus() {
+                    applyEngines(e)
+                }
             }
         case "ollama-pull-progress":
             let parsed = SettingsLogic.parsePullProgress(frame.payload)
@@ -934,6 +975,229 @@ final class SettingsViewModel: ObservableObject {
 
     func moduleAllowedProviders(_ module: String) -> [String] {
         agents?.modules?.providersByModule[module] ?? ["pi"]
+    }
+
+    // MARK: - Engines
+
+    func applyEngines(_ view: EnginesStatusView) {
+        engines = view
+        engineModels = view.models
+        if let expanded = expandedEngineId {
+            let eng = view.engines.first(where: { $0.id == expanded })
+            engineForm = SettingsLogic.engineConfigDraft(engineId: expanded, from: view, engine: eng)
+        }
+    }
+
+    private func pullEnginesAfterDiscovery() async {
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        if let refreshed = try? await client.getEnginesStatus() {
+            applyEngines(refreshed)
+        }
+    }
+
+    func toggleExpandEngine(_ id: String) {
+        if expandedEngineId == id {
+            expandedEngineId = nil
+        } else {
+            expandedEngineId = id
+            let eng = engines?.engines.first(where: { $0.id == id })
+            engineForm = SettingsLogic.engineConfigDraft(engineId: id, from: engines, engine: eng)
+            Task { await refreshEngineModels(id) }
+        }
+    }
+
+    func refreshEnginesList() async {
+        engineActionBusy = true
+        engineActionMessage = ""
+        defer { engineActionBusy = false }
+        do {
+            let view = try await client.refreshEngines()
+            applyEngines(view)
+            if let err = view.error, !err.isEmpty {
+                engineActionMessage = err
+                setStatus("检测完成（部分失败，可重试）：\(err)", error: true)
+            } else {
+                setStatus("已刷新模型引擎检测（已检测 \(view.detectedCount)）")
+            }
+        } catch {
+            engineActionMessage = error.localizedDescription
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func refreshEngineModels(_ id: String) async {
+        do {
+            let models = try await client.listEngineModels(engine: id)
+            engineModels[id] = models
+        } catch {
+            engineActionMessage = error.localizedDescription
+        }
+    }
+
+    func setEngineEnabled(id: String, enabled: Bool) async {
+        do {
+            let view = try await client.setEngineEnabled(engine: id, enabled: enabled)
+            applyEngines(view)
+            setStatus(enabled ? "已启用 \(id)" : "已禁用 \(id)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setEngineAutoStart(id: String, autoStart: Bool) async {
+        do {
+            let view = try await client.setEngineAutoStart(engine: id, autoStart: autoStart)
+            applyEngines(view)
+            setStatus(autoStart ? "已开启 \(id) 自动启动" : "已关闭 \(id) 自动启动")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func runEngineAction(id: String, action: String, model: String? = nil) async {
+        engineActionBusy = true
+        defer { engineActionBusy = false }
+        do {
+            let resp = try await client.engineAction(engine: id, action: action, model: model)
+            if let engines = resp.engines {
+                applyEngines(engines)
+            } else if let refreshed = try? await client.getEnginesStatus() {
+                applyEngines(refreshed)
+            }
+            await refreshEngineModels(id)
+            let msg = resp.result?.message ?? action
+            engineActionMessage = msg
+            setStatus(msg, error: !(resp.result?.ok ?? true))
+        } catch {
+            engineActionMessage = error.localizedDescription
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func saveExpandedEngineForm() async {
+        guard let id = expandedEngineId else { return }
+        switch engineForm.ipcParams() {
+        case .failure(let err):
+            setStatus(err.message, error: true)
+        case .success(let params):
+            engineActionBusy = true
+            defer { engineActionBusy = false }
+            do {
+                let view = try await client.updateEngineConfig(engine: id, params: params)
+                applyEngines(view)
+                if id == "splash" {
+                    splashConfig = try? await client.splashConfigGet()
+                }
+                setStatus("已保存 \(id) 配置")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    func pickEngineModelsDir() async {
+        guard let id = expandedEngineId, id == "splash" else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "选择"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        engineForm.modelsRoot = url.path
+        await saveExpandedEngineForm()
+    }
+
+    func pickEngineDraftDir() async {
+        guard let id = expandedEngineId, id == "splash" else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "选择"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        engineForm.draftRoot = url.path
+        await saveExpandedEngineForm()
+    }
+
+    func clearEngineModelsDir() async {
+        guard let id = expandedEngineId else { return }
+        switch engineForm.ipcParams(clearModelsRoot: true) {
+        case .failure(let err):
+            setStatus(err.message, error: true)
+        case .success(let params):
+            do {
+                let view = try await client.updateEngineConfig(engine: id, params: params)
+                applyEngines(view)
+                engineForm.modelsRoot = ""
+                splashConfig = try? await client.splashConfigGet()
+                setStatus("已清除模型目录")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    func clearEngineDraftDir() async {
+        guard let id = expandedEngineId else { return }
+        switch engineForm.ipcParams(clearDraftRoot: true) {
+        case .failure(let err):
+            setStatus(err.message, error: true)
+        case .success(let params):
+            do {
+                let view = try await client.updateEngineConfig(engine: id, params: params)
+                applyEngines(view)
+                engineForm.draftRoot = ""
+                splashConfig = try? await client.splashConfigGet()
+                setStatus("已清除 Draft 目录")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    func openEngineLogs(_ engine: EngineProviderView) {
+        if let path = engine.logsPath, !path.isEmpty {
+            openPath(path)
+            return
+        }
+        Task {
+            do {
+                if let path = try await client.engineLogsPath(engine: engine.id), !path.isEmpty {
+                    openPath(path)
+                } else {
+                    setStatus("未找到 \(engine.name) 日志", error: true)
+                }
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    func openEngineDocs(_ engine: EngineProviderView) {
+        guard let raw = engine.docsUrl, let url = URL(string: raw) else {
+            setStatus("无文档链接", error: true)
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func copyEngineDiagnostics(_ engine: EngineProviderView) {
+        var lines: [String] = [
+            "id=\(engine.id)",
+            "name=\(engine.name)",
+            "installed=\(engine.installed)",
+            "enabled=\(engine.enabled)",
+            "runState=\(engine.runState)",
+            "port=\(engine.port)",
+        ]
+        if let path = engine.commandPath { lines.append("command=\(path)") }
+        if let version = engine.version { lines.append("version=\(version)") }
+        if let model = engine.currentModel { lines.append("model=\(model)") }
+        if let detail = engine.detail { lines.append("detail=\(detail)") }
+        if let diag = engine.diagnostics { lines.append("diagnostics=\(diag)") }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        setStatus("已复制 \(engine.id) 诊断")
     }
 
     func configurePi() async {

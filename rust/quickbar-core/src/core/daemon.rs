@@ -937,6 +937,7 @@ impl Daemon {
                 prefs.splash_draft_root = splash::expand_user_path(value);
             }
         }
+        let _ = crate::core::engine::migrate_engines_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
         self.bump();
@@ -953,6 +954,7 @@ impl Daemon {
                 prefs.splash_draft_root = None;
             }
         }
+        let _ = crate::core::engine::migrate_engines_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
         splash::invalidate_discover_cache();
         self.bump();
@@ -1449,6 +1451,7 @@ impl Daemon {
             agent_automation: None,
             agent_creator: None,
             agents: None,
+            engines: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -2161,6 +2164,235 @@ impl Daemon {
             );
         }
         v
+    }
+
+    // ── Model engines (Splash / Ollama / …) ──────────────────────────────
+
+    pub fn get_engines_status(&self) -> serde_json::Value {
+        crate::core::engine::engines_status_json()
+    }
+
+    pub fn refresh_engines(&self) -> serde_json::Value {
+        crate::core::engine::refresh_engines_status_json()
+    }
+
+    pub fn get_engine_catalog(&self) -> serde_json::Value {
+        crate::core::engine::EngineCatalog::catalog_json()
+    }
+
+    pub fn probe_engine(&self, engine_id: &str) -> Result<serde_json::Value, String> {
+        let id = engine_id.trim();
+        if id.is_empty() {
+            return Err("engine id required".into());
+        }
+        let status = crate::core::engine::default_registry()
+            .probe(id)
+            .ok_or_else(|| format!("unknown engine `{id}`"))?;
+        Ok(json!({
+            "engineId": id,
+            "status": status.to_json(),
+            "engines": self.get_engines_status(),
+        }))
+    }
+
+    pub fn list_engine_models(&self, engine_id: &str) -> Result<serde_json::Value, String> {
+        let id = engine_id.trim();
+        if id.is_empty() {
+            return Err("engine id required".into());
+        }
+        let models = crate::core::engine::default_registry().list_models_for(id)?;
+        Ok(json!({
+            "engineId": id,
+            "models": models,
+        }))
+    }
+
+    pub fn engine_action(
+        &self,
+        engine_id: &str,
+        action: &str,
+        model: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let id = engine_id.trim();
+        if id.is_empty() {
+            return Err("engine id required".into());
+        }
+        // Persist preferred model on switch.
+        if action.trim().eq_ignore_ascii_case("switch") {
+            if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+                let mut prefs = Prefs::load();
+                crate::core::engine::apply_engine_config(
+                    &mut prefs,
+                    id,
+                    crate::core::engine::EngineConfigPatch {
+                        preferred_model: Some(m.to_string()),
+                        ..Default::default()
+                    },
+                )?;
+                // Embedding selection also updates semantic prefs when on ollama.
+                if id == "ollama"
+                    && crate::core::embed::ollama::is_embedding_model_name(m)
+                {
+                    prefs.embedding_model = Some(m.to_string());
+                }
+                prefs.save().map_err(|e| e.to_string())?;
+            }
+        }
+        let result = crate::core::engine::default_registry().action(id, action, model)?;
+        if id == "splash" {
+            splash::invalidate_discover_cache();
+            self.bump();
+        }
+        Ok(json!({
+            "result": result.to_json(),
+            "engines": self.get_engines_status(),
+        }))
+    }
+
+    pub fn set_engine_enabled(
+        &self,
+        engine_id: &str,
+        enabled: bool,
+    ) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        crate::core::engine::apply_engine_config(
+            &mut prefs,
+            engine_id.trim(),
+            crate::core::engine::EngineConfigPatch {
+                enabled: Some(enabled),
+                ..Default::default()
+            },
+        )?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["engineEnabled"]);
+        Ok(self.get_engines_status())
+    }
+
+    pub fn set_engine_auto_start(
+        &self,
+        engine_id: &str,
+        auto_start: bool,
+    ) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        crate::core::engine::apply_engine_config(
+            &mut prefs,
+            engine_id.trim(),
+            crate::core::engine::EngineConfigPatch {
+                auto_start: Some(auto_start),
+                ..Default::default()
+            },
+        )?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["engineAutoStart"]);
+        Ok(self.get_engines_status())
+    }
+
+    pub fn update_engine_config(
+        &self,
+        engine_id: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let id = engine_id.trim();
+        if id.is_empty() {
+            return Err("engine id required".into());
+        }
+        let extra_args = params
+            .get("extraArgs")
+            .or_else(|| params.get("extra_args"))
+            .and_then(|v| {
+                if let Some(arr) = v.as_array() {
+                    Some(
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    v.as_str().map(|s| {
+                        s.split_whitespace()
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                }
+            });
+        let port = params
+            .get("port")
+            .and_then(|v| v.as_u64())
+            .and_then(|n| u16::try_from(n).ok());
+        let models_root = if params
+            .get("clearModelsRoot")
+            .or_else(|| params.get("clear_models_root"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            Some(None)
+        } else {
+            params
+                .get("modelsRoot")
+                .or_else(|| params.get("models_root"))
+                .and_then(|v| v.as_str())
+                .map(|s| splash::expand_user_path(s))
+        };
+        let draft_root = if params
+            .get("clearDraftRoot")
+            .or_else(|| params.get("clear_draft_root"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            Some(None)
+        } else {
+            params
+                .get("draftRoot")
+                .or_else(|| params.get("draft_root"))
+                .and_then(|v| v.as_str())
+                .map(|s| splash::expand_user_path(s))
+        };
+        let patch = crate::core::engine::EngineConfigPatch {
+            enabled: params.get("enabled").and_then(|v| v.as_bool()),
+            auto_start: params
+                .get("autoStart")
+                .or_else(|| params.get("auto_start"))
+                .and_then(|v| v.as_bool()),
+            command: params
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            port,
+            base_url: params
+                .get("baseUrl")
+                .or_else(|| params.get("base_url"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            models_root,
+            draft_root,
+            extra_args,
+            env_text: params
+                .get("envText")
+                .or_else(|| params.get("env_text"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            preferred_model: params
+                .get("preferredModel")
+                .or_else(|| params.get("preferred_model"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            env: None,
+        };
+        let mut prefs = Prefs::load();
+        crate::core::engine::apply_engine_config(&mut prefs, id, patch)?;
+        prefs.save().map_err(|e| e.to_string())?;
+        if id == "splash" {
+            splash::invalidate_discover_cache();
+            self.bump();
+        }
+        self.emit_prefs_changed(&["engineConfig"]);
+        Ok(self.get_engines_status())
+    }
+
+    pub fn engine_logs_path(&self, engine_id: &str) -> serde_json::Value {
+        let path = crate::core::engine::default_registry()
+            .logs_path(engine_id.trim())
+            .map(|p| p.to_string_lossy().into_owned());
+        json!({ "engineId": engine_id, "path": path })
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
