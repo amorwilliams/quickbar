@@ -139,12 +139,19 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
         return nil
     }
 
-    /// Compact row line: `上次运行 12:34 · 成功` / `上次运行 12:34 · 失败 · 原因…`.
+    /// Real output produced by a capability call (e.g. the New York time).
+    /// Never the agent's plan text (`outputSummary`), which reads like an intent.
+    public var capabilityResultText: String? {
+        AutomationRunDetailFormatting.capabilityResultText(capabilityCalls)
+    }
+
+    /// Compact row line: `上次运行 12:34 · 成功 · 输出…` / `上次运行 12:34 · 失败 · 原因…`.
     public func rowSubtitle(
         now: Date = Date(),
         calendar: Calendar = .current,
         timeZone: TimeZone = .current,
-        reasonLimit: Int = 24
+        reasonLimit: Int = 24,
+        resultLimit: Int = 32
     ) -> String {
         var parts: [String] = ["上次运行"]
         if let at = displayAt {
@@ -159,6 +166,11 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
             let short = reason.count > reasonLimit
                 ? String(reason.prefix(reasonLimit)) + "…"
                 : reason
+            parts.append(short)
+        } else if kind == .succeeded, let result = capabilityResultText {
+            let short = result.count > resultLimit
+                ? String(result.prefix(resultLimit)) + "…"
+                : result
             parts.append(short)
         }
         return parts.joined(separator: " · ")
@@ -178,7 +190,9 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
             parts.append(TimeDisplay.formatClock(at, timeZone: timeZone))
         }
         parts.append(kind.label)
-        if let reason = reasonSummary, !reason.isEmpty {
+        if let result = capabilityResultText {
+            parts.append(result)
+        } else if let reason = reasonSummary, !reason.isEmpty {
             parts.append(reason)
         } else if let outputSummary, !outputSummary.isEmpty {
             parts.append(outputSummary)
@@ -468,6 +482,37 @@ public enum AutomationRunDetailFormatting {
 
     public static func triggerLabel(manual: Bool?) -> String {
         (manual ?? false) ? "手动" : "调度"
+    }
+
+    /// True when a capability call finished without error.
+    public static func isSuccessOutcome(_ outcome: String) -> Bool {
+        switch outcome.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ok", "success", "succeeded": return true
+        default: return false
+        }
+    }
+
+    private static func trimmed(_ value: String?) -> String? {
+        guard let t = value?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else {
+            return nil
+        }
+        return t
+    }
+
+    /// Last successful capability output — the real result, not the agent plan.
+    public static func capabilityResultText(_ calls: [AutomationCapabilityCallView]) -> String? {
+        for call in calls.reversed() where isSuccessOutcome(call.outcome) {
+            if let text = trimmed(call.summary) { return text }
+        }
+        return nil
+    }
+
+    /// Output line for the run detail: real tool output first, plan text only as fallback.
+    public static func outputLine(
+        calls: [AutomationCapabilityCallView],
+        outputSummary: String?
+    ) -> String? {
+        capabilityResultText(calls) ?? trimmed(outputSummary)
     }
 
     public static func capabilityTrail(_ calls: [AutomationCapabilityCallView]) -> String {

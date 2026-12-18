@@ -2229,10 +2229,14 @@ final class SpotlightViewModel {
                 as: AutomationRunView.self
             )
             let kind = AutomationRunStatusKind.from(status: run.status)
+            let out = AutomationRunDetailFormatting.outputLine(
+                calls: run.capabilityCalls,
+                outputSummary: run.outputSummary
+            )
             if kind == .failed {
-                toast("运行失败：\(run.error ?? run.outputSummary ?? run.runId)")
+                toast("运行失败：\(run.error ?? out ?? run.runId)")
             } else {
-                toast("运行 \(kind.label)：\(run.outputSummary ?? run.error ?? run.runId)")
+                toast("运行 \(kind.label)：\(out ?? run.error ?? run.runId)")
             }
             await refreshAutomations()
             if automationRunsDetailId == id {
