@@ -722,6 +722,17 @@ final class SpotlightViewModel {
     }
 
     func selectTab(_ tab: SpotlightTab) {
+        // Leaving automation: sticky-close the runs/log panel so it does not revive on return.
+        let remainingRunsId = PanelDismissalState.applyRunsDetailDismissOnTabChange(
+            fromAutomation: self.tab == .automation,
+            toAutomation: tab == .automation,
+            openRunsDetailId: automationRunsDetailId,
+            state: &panelDismissal
+        )
+        if remainingRunsId == nil, automationRunsDetailId != nil {
+            automationRunsDetailId = nil
+            automationRunsDetail = []
+        }
         self.tab = tab
         if tab == .history {
             Task { await refreshAuditTail() }

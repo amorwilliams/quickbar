@@ -91,4 +91,78 @@ final class PanelDismissalStateTests: XCTestCase {
         XCTAssertFalse(state.isVisible(kind: .chatSuggestedActions, eventId: a))
         XCTAssertTrue(state.isVisible(kind: .chatSuggestedActions, eventId: b))
     }
+
+    func testLeavingAutomationTabStickyDismissesOpenRunsLogPanel() {
+        var state = PanelDismissalState()
+        let openId = "auto-logs-1"
+        let eventId = PanelDismissalState.automationRunsEventId(openId)
+
+        XCTAssertTrue(
+            PanelDismissalState.shouldStickyDismissRunsDetailOnTabChange(
+                fromAutomation: true,
+                toAutomation: false,
+                openRunsDetailId: openId
+            )
+        )
+
+        let afterLeave = PanelDismissalState.applyRunsDetailDismissOnTabChange(
+            fromAutomation: true,
+            toAutomation: false,
+            openRunsDetailId: openId,
+            state: &state
+        )
+        XCTAssertNil(afterLeave)
+        XCTAssertFalse(state.isVisible(kind: .automationRunsDetail, eventId: eventId))
+        XCTAssertTrue(state.isDismissed(kind: .automationRunsDetail, eventId: eventId))
+
+        // Returning to automation must not revive the panel.
+        XCTAssertFalse(
+            PanelDismissalState.shouldStickyDismissRunsDetailOnTabChange(
+                fromAutomation: false,
+                toAutomation: true,
+                openRunsDetailId: nil
+            )
+        )
+        XCTAssertFalse(state.isVisible(kind: .automationRunsDetail, eventId: eventId))
+
+        // User manually opens 日志 again → clear sticky dismissal → visible.
+        state.clear(.automationRunsDetail)
+        XCTAssertTrue(state.isVisible(kind: .automationRunsDetail, eventId: eventId))
+    }
+
+    func testTabChangeDoesNotDismissWhenStayingOnAutomationOrPanelClosed() {
+        var state = PanelDismissalState()
+        let openId = "auto-2"
+
+        XCTAssertFalse(
+            PanelDismissalState.shouldStickyDismissRunsDetailOnTabChange(
+                fromAutomation: true,
+                toAutomation: true,
+                openRunsDetailId: openId
+            )
+        )
+        XCTAssertFalse(
+            PanelDismissalState.shouldStickyDismissRunsDetailOnTabChange(
+                fromAutomation: true,
+                toAutomation: false,
+                openRunsDetailId: nil
+            )
+        )
+        XCTAssertFalse(
+            PanelDismissalState.shouldStickyDismissRunsDetailOnTabChange(
+                fromAutomation: false,
+                toAutomation: false,
+                openRunsDetailId: openId
+            )
+        )
+
+        let kept = PanelDismissalState.applyRunsDetailDismissOnTabChange(
+            fromAutomation: true,
+            toAutomation: true,
+            openRunsDetailId: openId,
+            state: &state
+        )
+        XCTAssertEqual(kept, openId)
+        XCTAssertTrue(state.dismissedKinds.isEmpty)
+    }
 }

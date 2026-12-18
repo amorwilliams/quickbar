@@ -96,6 +96,39 @@ public struct PanelDismissalState: Equatable, Sendable {
         "runs:\(normalize(automationId))"
     }
 
+    /// Leaving the automation tab with the runs/log panel open should sticky-dismiss it
+    /// so returning to automation does not revive the panel until the user opens 日志 again.
+    public static func shouldStickyDismissRunsDetailOnTabChange(
+        fromAutomation: Bool,
+        toAutomation: Bool,
+        openRunsDetailId: String?
+    ) -> Bool {
+        guard fromAutomation, !toAutomation else { return false }
+        guard let id = openRunsDetailId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Sticky-dismiss the open runs/log panel. Returns `nil` open id after dismiss.
+    /// No-op (returns the same open id) when the policy says not to dismiss.
+    public static func applyRunsDetailDismissOnTabChange(
+        fromAutomation: Bool,
+        toAutomation: Bool,
+        openRunsDetailId: String?,
+        state: inout PanelDismissalState
+    ) -> String? {
+        guard shouldStickyDismissRunsDetailOnTabChange(
+            fromAutomation: fromAutomation,
+            toAutomation: toAutomation,
+            openRunsDetailId: openRunsDetailId
+        ), let id = openRunsDetailId else {
+            return openRunsDetailId
+        }
+        state.dismiss(.automationRunsDetail, eventId: automationRunsEventId(id))
+        return nil
+    }
+
     public static func toolsHintEventId(query: String, mode: String) -> String {
         "tools:\(normalize(query))|\(normalize(mode))"
     }
