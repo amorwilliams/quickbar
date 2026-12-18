@@ -96,7 +96,7 @@ public enum ChatMessageActions {
     }
 }
 
-/// Left/right bubble alignment for the chat transcript (V0.8-M1).
+/// Left/right message alignment for the chat transcript (V0.8).
 public enum ChatBubbleSide: String, Equatable, Sendable {
     /// Assistant / system — left-aligned.
     case leading
@@ -104,13 +104,64 @@ public enum ChatBubbleSide: String, Equatable, Sendable {
     case trailing
 }
 
+/// Flat transcript layout flags shared by ChatTabView and tests (item 24).
+public struct ChatTranscriptLayoutAttributes: Equatable, Sendable {
+    public let side: ChatBubbleSide
+    /// Whether rows draw bubble fill / corner radius / border.
+    public let usesBubbleChrome: Bool
+    /// Whether the text column shrinks to glyph width (causes short-text clipping).
+    public let shrinksWidthToFitContent: Bool
+    /// Fraction of transcript width available for message text.
+    public let maxWidthFraction: CGFloat
+
+    public init(
+        side: ChatBubbleSide,
+        usesBubbleChrome: Bool,
+        shrinksWidthToFitContent: Bool,
+        maxWidthFraction: CGFloat
+    ) {
+        self.side = side
+        self.usesBubbleChrome = usesBubbleChrome
+        self.shrinksWidthToFitContent = shrinksWidthToFitContent
+        self.maxWidthFraction = maxWidthFraction
+    }
+}
+
 public enum ChatBubbleLayout {
     public static let thinkingPlaceholder = "正在思考…"
-    /// Max bubble width as a fraction of the transcript width.
-    public static let maxWidthFraction: CGFloat = 0.78
+    /// Flat rows span the full transcript width (no fixed-width bubble card).
+    public static let maxWidthFraction: CGFloat = 1.0
+    /// Bubble chrome (fill / corner radius / border) is off for the flat style.
+    public static let usesBubbleChrome = false
+    /// Never shrink the text column to measured glyph width (avoids truncating short CJK).
+    public static let shrinksWidthToFitContent = false
+    /// Horizontal inset inside each row.
+    public static let horizontalInset: CGFloat = 2
+    /// Vertical padding around message text.
+    public static let verticalPadding: CGFloat = 4
 
     public static func side(forRole role: String) -> ChatBubbleSide {
         role == "user" ? .trailing : .leading
+    }
+
+    public static func layoutAttributes(forRole role: String) -> ChatTranscriptLayoutAttributes {
+        ChatTranscriptLayoutAttributes(
+            side: side(forRole: role),
+            usesBubbleChrome: usesBubbleChrome,
+            shrinksWidthToFitContent: shrinksWidthToFitContent,
+            maxWidthFraction: maxWidthFraction
+        )
+    }
+
+    /// Text column width for a transcript row — full usable width, independent of content length.
+    public static func rowContentWidth(transcriptWidth: CGFloat) -> CGFloat {
+        let fractioned = max(1, transcriptWidth * maxWidthFraction)
+        return max(1, fractioned - horizontalInset * 2)
+    }
+
+    /// Row height from a measured text-used height (layoutManager.usedRect).
+    public static func rowHeight(forTextHeight textHeight: CGFloat) -> CGFloat {
+        max(28, textHeight + verticalPadding * 2)
     }
 
     public static func isErrorContent(_ content: String) -> Bool {

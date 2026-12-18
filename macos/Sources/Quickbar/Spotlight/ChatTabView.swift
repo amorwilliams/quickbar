@@ -15,7 +15,7 @@ final class ChatTabView: NSView {
     private let retryButton = NSButton(title: "重试", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let transcriptRoot = ChatTranscriptRootView()
-    private var bubbleRows: [ChatBubbleRowView] = []
+    private var messageRows: [ChatMessageRowView] = []
     private let statusLabel = NSTextField(labelWithString: "")
     private let emptyLabel = NSTextField(labelWithString: "在上方输入，按 Enter 发送")
     private let jumpBottomButton = NSButton(title: "回到底部", target: nil, action: nil)
@@ -370,8 +370,8 @@ final class ChatTabView: NSView {
     }
 
     private func rebuildTranscript() {
-        while bubbleRows.count > messages.count {
-            let row = bubbleRows.removeLast()
+        while messageRows.count > messages.count {
+            let row = messageRows.removeLast()
             row.removeFromSuperview()
         }
         let menu = makeTranscriptMenu()
@@ -387,8 +387,8 @@ final class ChatTabView: NSView {
                 && streaming
                 && index == messages.count - 1
             let isError = ChatBubbleLayout.isErrorContent(msg.content)
-            if index < bubbleRows.count {
-                bubbleRows[index].configure(
+            if index < messageRows.count {
+                messageRows[index].configure(
                     text: display,
                     side: side,
                     isError: isError,
@@ -396,7 +396,7 @@ final class ChatTabView: NSView {
                     menu: menu
                 )
             } else {
-                let row = ChatBubbleRowView()
+                let row = ChatMessageRowView()
                 row.configure(
                     text: display,
                     side: side,
@@ -404,10 +404,10 @@ final class ChatTabView: NSView {
                     isThinking: isThinking,
                     menu: menu
                 )
-                bubbleRows.append(row)
+                messageRows.append(row)
                 transcriptRoot.addSubview(row)
             }
-            bubbleRows[index].messageIndex = index
+            messageRows[index].messageIndex = index
         }
         layoutTranscriptStack()
         if ChatScrollPolicy.shouldAutoFollow(userScrolledAway: userScrolledAway) {
@@ -419,16 +419,21 @@ final class ChatTabView: NSView {
         let width = max(1, scroll.contentSize.width)
         let padTop: CGFloat = 8
         let padBottom: CGFloat = 8
-        let spacing: CGFloat = 8
+        let spacing: CGFloat = 10
         var y = padTop
-        for row in bubbleRows {
+        for row in messageRows {
             let rowHeight = row.preferredHeight(forWidth: width)
             row.frame = NSRect(x: 0, y: y, width: width, height: rowHeight)
             row.needsLayout = true
             row.layoutSubtreeIfNeeded()
-            y += rowHeight + spacing
+            // Prefer the post-layout height so documentView sizing matches wrapped text.
+            let laidOut = max(rowHeight, row.bounds.height)
+            if abs(laidOut - rowHeight) > 0.5 {
+                row.frame.size.height = laidOut
+            }
+            y += row.frame.height + spacing
         }
-        if !bubbleRows.isEmpty {
+        if !messageRows.isEmpty {
             y -= spacing
         }
         y += padBottom
@@ -572,7 +577,7 @@ final class ChatTabView: NSView {
     }
 
     private func selectedTranscriptText() -> String? {
-        for row in bubbleRows {
+        for row in messageRows {
             if let text = row.selectedText(), !text.isEmpty {
                 return text
             }
@@ -582,7 +587,7 @@ final class ChatTabView: NSView {
 
     private func messageIndexAtCaret() -> Int {
         if let fr = window?.firstResponder as? NSView {
-            for row in bubbleRows {
+            for row in messageRows {
                 if fr === row.textView || fr.isDescendant(of: row) {
                     return row.messageIndex
                 }
@@ -613,12 +618,11 @@ private final class ChatTranscriptRootView: NSView {
     override var isFlipped: Bool { true }
 }
 
-// MARK: - Bubble row
+// MARK: - Flat message row (no bubble chrome)
 
 @MainActor
-private final class ChatBubbleRowView: NSView {
+private final class ChatMessageRowView: NSView {
     let textView = NSTextView()
-    private let bubble = NSView()
     private var side: ChatBubbleSide = .leading
     private var cachedText = ""
     var messageIndex: Int = 0
@@ -626,23 +630,27 @@ private final class ChatBubbleRowView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        bubble.wantsLayer = true
-        bubble.layer?.cornerRadius = 12
-        addSubview(bubble)
-        bubble.addSubview(textView)
+        addSubview(textView)
 
         textView.isEditable = false
         textView.isSelectable = true
-        textView.isRichText = false
+        textView.isRichText = true
         textView.drawsBackground = false
         textView.font = .systemFont(ofSize: 13)
-        textView.textContainerInset = NSSize(width: 10, height: 8)
+        textView.textContainerInset = NSSize(
+            width: 0,
+            height: ChatBubbleLayout.verticalPadding
+        )
         textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.widthTracksTextView = false
+        textView.textContainer?.lineBreakMode = .byWordWrapping
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.minSize = .zero
     }
 
     required init?(coder: NSCoder) {
@@ -658,22 +666,38 @@ private final class ChatBubbleRowView: NSView {
     ) {
         self.side = side
         cachedText = text
-        textView.string = text
         textView.menu = menu
-        textView.textColor = isThinking
-            ? SpotlightTokens.muted
-            : (side == .trailing ? SpotlightTokens.text : SpotlightTokens.text)
-        if isError {
-            bubble.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.12).cgColor
-            textView.textColor = SpotlightTokens.text
+        let color: NSColor
+        if isThinking {
+            color = SpotlightTokens.muted
+        } else if isError {
+            color = SpotlightTokens.text
         } else if side == .trailing {
-            bubble.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(
-                SpotlightTokens.isDark ? 0.28 : 0.18
-            ).cgColor
+            // Slight accent tint distinguishes user lines without a bubble.
+            color = SpotlightTokens.isDark
+                ? SpotlightTokens.accent.blended(withFraction: 0.35, of: SpotlightTokens.text)
+                    ?? SpotlightTokens.text
+                : SpotlightTokens.accent.blended(withFraction: 0.45, of: SpotlightTokens.text)
+                    ?? SpotlightTokens.text
         } else {
-            bubble.layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 88).cgColor
+            color = SpotlightTokens.text
         }
+        applyAttributedText(text, color: color, side: side)
         needsLayout = true
+    }
+
+    private func applyAttributedText(_ text: String, color: NSColor, side: ChatBubbleSide) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = side == .trailing ? .right : .left
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.allowsDefaultTighteningForTruncation = false
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13),
+            .foregroundColor: color,
+            .paragraphStyle: paragraph,
+        ]
+        textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
+        textView.alignment = side == .trailing ? .right : .left
     }
 
     func selectedText() -> String? {
@@ -685,31 +709,33 @@ private final class ChatBubbleRowView: NSView {
     }
 
     func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        let maxBubble = max(80, width * ChatBubbleLayout.maxWidthFraction)
-        let textWidth = max(40, maxBubble - 20)
+        let textWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: width)
         guard let container = textView.textContainer, let layout = textView.layoutManager else {
-            return 36
+            return ChatBubbleLayout.rowHeight(forTextHeight: 18)
         }
+        // Measure against the full usable column — never shrink-to-fit glyph width.
         container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container).height
-        return max(36, used + 16)
+        let inset = textView.textContainerInset.height * 2
+        return ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
     }
 
     override func layout() {
         super.layout()
-        let maxBubble = max(80, bounds.width * ChatBubbleLayout.maxWidthFraction)
-        let textWidth = max(40, maxBubble - 20)
+        let insetX = ChatBubbleLayout.horizontalInset
+        let textWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: bounds.width)
         guard let container = textView.textContainer, let layout = textView.layoutManager else { return }
         container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
-        let bubbleW = min(maxBubble, max(56, used.width + 20))
-        let bubbleH = max(32, used.height + 16)
-        let x: CGFloat = side == .trailing ? bounds.width - bubbleW : 0
-        bubble.frame = NSRect(x: x, y: 0, width: bubbleW, height: bubbleH)
-        textView.frame = bubble.bounds
-        frame.size.height = bubbleH
+        let inset = textView.textContainerInset.height * 2
+        let rowH = ChatBubbleLayout.rowHeight(forTextHeight: used.height + inset)
+        // Full-width text column; alignment comes from paragraph style (right for user).
+        textView.frame = NSRect(x: insetX, y: 0, width: textWidth, height: rowH)
+        if abs(frame.size.height - rowH) > 0.5 {
+            frame.size.height = rowH
+        }
     }
 }
 
