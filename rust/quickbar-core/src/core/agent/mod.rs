@@ -8,11 +8,13 @@
 //! it. Chat, intent, automation, suggestions, and creator already call
 //! [`resolve::resolve_agent_model`] + registry complete.
 
+mod cache;
 mod cli_adapter;
 mod config;
 mod descriptor;
 mod feature;
 mod pi;
+mod process;
 mod provider;
 mod registry;
 mod resolve;
@@ -34,7 +36,11 @@ pub use feature::{
 };
 pub use pi::{pi_enabled_in_prefs, PiAgentProvider};
 pub use provider::{AgentProvider, ProviderProbe, ProviderTestResult};
-pub use registry::{agents_status_json, default_registry, future_agent_placeholders, AgentRegistry};
+pub use process::{run_command_with_timeout, DETECT_TIMEOUT, LIST_MODELS_TIMEOUT};
+pub use registry::{
+    agents_status_json, default_registry, future_agent_placeholders, refresh_agents_status_json,
+    AgentRegistry,
+};
 pub use resolve::{
     match_label_in_catalog, no_agent_model_error, normalize_storage_label, resolve_agent_model,
     resolve_agent_model_soft, resolve_agent_model_soft_with, resolve_agent_model_with,

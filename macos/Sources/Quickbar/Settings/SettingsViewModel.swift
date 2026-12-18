@@ -115,7 +115,12 @@ final class SettingsViewModel: ObservableObject {
     }
 
     var addableAgents: [AgentProviderView] {
-        SettingsLogic.addableAgents(from: agents?.agents ?? [])
+        SettingsLogic.addableAgents(
+            from: agents?.agents ?? [],
+            catalog: agents?.catalog.isEmpty == false
+                ? (agents?.catalog ?? [])
+                : SettingsLogic.builtinAddableCatalog
+        )
     }
 
     var detectedAgentsCount: Int {
@@ -242,8 +247,20 @@ final class SettingsViewModel: ObservableObject {
         toolsDirs = try? await dirs
         deps = try? await depsTask
         pi = try? await piTask
-        if let a = try? await agentsTask {
+        do {
+            let a = try await agentsTask
             applyAgents(a)
+            if let err = a.modelsError, !err.isEmpty {
+                agentActionMessage = err
+            }
+            // Model discovery runs in the daemon background; re-pull shortly so
+            // the通用 default-model picker fills without blocking first paint.
+            if a.modelsRefreshing || llmModels.filter({ !$0.id.isEmpty }).isEmpty {
+                Task { await self.pullAgentModelsAfterDiscovery() }
+            }
+        } catch {
+            agentActionMessage = error.localizedDescription
+            setStatus("智能体检测失败：\(error.localizedDescription)", error: true)
         }
         if let m = try? await metrics {
             metricsText = SettingsLogic.metricsSummary(m)
@@ -747,6 +764,25 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
+    private func pullAgentModelsAfterDiscovery() async {
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        if let refreshed = try? await client.getAgentsStatus() {
+            applyAgents(refreshed)
+        }
+        if let d = try? await client.getDefaultLlmModel() {
+            applyDefaultLlm(d)
+        }
+        // If still empty, one bounded refresh (timeout-protected on daemon + IPC).
+        if llmModels.filter({ !$0.id.isEmpty }).isEmpty {
+            if let refreshed = try? await client.refreshAgents() {
+                applyAgents(refreshed)
+            }
+            if let d = try? await client.getDefaultLlmModel() {
+                applyDefaultLlm(d)
+            }
+        }
+    }
+
     func toggleExpandAgent(_ id: String) {
         if expandedAgentId == id {
             expandedAgentId = nil
@@ -758,6 +794,7 @@ final class SettingsViewModel: ObservableObject {
 
     func refreshAgentsList() async {
         agentActionBusy = true
+        agentActionMessage = ""
         defer { agentActionBusy = false }
         do {
             let view = try await client.refreshAgents()
@@ -765,8 +802,14 @@ final class SettingsViewModel: ObservableObject {
             if let d = try? await client.getDefaultLlmModel() {
                 applyDefaultLlm(d)
             }
-            setStatus("已刷新智能体检测")
+            if let err = view.modelsError, !err.isEmpty {
+                agentActionMessage = err
+                setStatus("检测完成（模型发现失败，可重试）：\(err)", error: true)
+            } else {
+                setStatus("已刷新智能体检测（已检测 \(view.detectedCount)）")
+            }
         } catch {
+            agentActionMessage = error.localizedDescription
             setStatus(error.localizedDescription, error: true)
         }
     }

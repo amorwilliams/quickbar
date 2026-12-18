@@ -1896,7 +1896,8 @@ impl Daemon {
     }
 
     pub fn list_llm_models(&self) -> Vec<crate::core::intent::LlmModelOption> {
-        crate::core::intent::list_llm_model_options()
+        // IPC listing stays cache-first so Settings never hangs on discovery.
+        crate::core::intent::list_llm_model_options_cached()
     }
 
     pub fn get_default_llm_model(&self) -> serde_json::Value {
@@ -2152,7 +2153,14 @@ impl Daemon {
     }
 
     pub fn refresh_agents(&self) -> serde_json::Value {
-        self.get_agents_status()
+        let mut v = crate::core::agent::refresh_agents_status_json();
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(
+                "modules".into(),
+                crate::core::agent::module_agent_prefs_json(&Prefs::load()),
+            );
+        }
+        v
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {

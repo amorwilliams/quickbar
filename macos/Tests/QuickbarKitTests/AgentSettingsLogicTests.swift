@@ -140,6 +140,23 @@ final class AgentSettingsLogicTests: XCTestCase {
         XCTAssertEqual(view.catalog.first?.id, "gemini")
         XCTAssertEqual(SettingsLogic.installedAgents(from: view.agents).count, 1)
         XCTAssertEqual(SettingsLogic.addableAgents(from: view.agents).count, 1)
+        XCTAssertEqual(
+            SettingsLogic.addableAgents(from: view.agents, catalog: view.catalog).count,
+            1
+        )
+    }
+
+    func testAddableAgentsFallsBackToCatalog() {
+        let catalog = SettingsLogic.builtinAddableCatalog
+        let addable = SettingsLogic.addableAgents(from: [], catalog: catalog)
+        XCTAssertEqual(addable.map(\.id), ["claude", "codex", "gemini", "custom"])
+        XCTAssertTrue(addable.allSatisfy(\.placeholder))
+        XCTAssertEqual(SettingsLogic.detectStatusLabel("placeholder"), "可添加")
+    }
+
+    func testTrailingPickerWidths() {
+        XCTAssertEqual(SettingsLogic.trailingPickerWidth, 280)
+        XCTAssertEqual(SettingsLogic.trailingPickerNarrowWidth, 160)
     }
 }
 

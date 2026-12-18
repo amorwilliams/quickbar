@@ -210,7 +210,7 @@ struct SettingsRootView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(maxWidth: 280)
+                    .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
                 }
 
                 SettingsRow(
@@ -242,7 +242,7 @@ struct SettingsRootView: View {
                     style: .purple,
                     title: "AI 建议",
                     subtitle: model.aiSuggestionsEnabled
-                        ? "跟随智能体默认模型（设置 → 智能体）"
+                        ? "跟随下方默认模型（AgentProvider）"
                         : "关闭后仍可用搜索与本地语义重排",
                     isOn: Binding(
                         get: { model.aiSuggestionsEnabled },
@@ -250,6 +250,22 @@ struct SettingsRootView: View {
                     ),
                     showDivider: true
                 )
+
+                SettingsRow(icon: "person.crop.circle", style: .indigo, title: "默认智能体", showDivider: true) {
+                    Picker("", selection: Binding(
+                        get: { model.defaultAgentId },
+                        set: { id in Task { await model.setDefaultAgentId(id) } }
+                    )) {
+                        ForEach(model.installedAgents.filter(\.enabled)) { agent in
+                            Text(agent.name).tag(agent.id)
+                        }
+                        if model.installedAgents.filter(\.enabled).isEmpty {
+                            Text("Pi").tag("pi")
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
+                }
 
                 SettingsRow(icon: "cpu", style: .purple, title: "默认模型", showDivider: true) {
                     VStack(alignment: .trailing, spacing: 4) {
@@ -265,7 +281,7 @@ struct SettingsRootView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(maxWidth: 280)
+                        .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
                         if let effective = model.defaultLlmEffective, !effective.isEmpty {
                             Text(model.defaultLlmSourceCaption.map { "当前：\(effective)（\($0)）" } ?? "当前：\(effective)")
                                 .font(.system(size: 10))
@@ -276,6 +292,19 @@ struct SettingsRootView: View {
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                         }
                     }
+                }
+
+                SettingsRow(icon: "flame", style: .orange, title: "推理强度", showDivider: true) {
+                    Picker("", selection: Binding(
+                        get: { model.defaultEffort },
+                        set: { v in Task { await model.setDefaultEffortValue(v) } }
+                    )) {
+                        ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
                 }
 
                 SettingsToggleRow(
@@ -302,7 +331,7 @@ struct SettingsRootView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(maxWidth: 180)
+                        .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
                         Button(model.semantic.detectBusy ? "检测中…" : "重新检测") {
                             Task { await model.refreshSemantic() }
                         }
@@ -346,6 +375,13 @@ struct SettingsRootView: View {
                     )
                     .padding(12)
                 }
+            }
+
+            SettingsSection(title: "模块默认模型", footnote: "各模块可跟随全局默认，或单独覆盖 AgentProvider + 模型") {
+                moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, showDivider: true)
+                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, showDivider: true)
+                moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, showDivider: true)
+                moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, showDivider: false)
             }
 
             SettingsSection(title: "命令行工具") {
@@ -1065,7 +1101,7 @@ struct SettingsRootView: View {
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 280)
+            .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
         }
     }
 
@@ -1096,8 +1132,23 @@ struct SettingsRootView: View {
         }
     }
 
-    private func agentMenu(_ agent: AgentProviderView) -> some View {
-        Menu {
+    private func agentMoreButton(_ agent: AgentProviderView) -> some View {
+        Button {
+            model.toggleExpandAgent(agent.id)
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: model.expandedAgentId == agent.id ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 14))
+            }
+            .foregroundStyle(SettingsTheme.secondaryLabel)
+            .frame(minWidth: 28, minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(model.expandedAgentId == agent.id ? "收起参数配置" : "展开参数配置")
+        .contextMenu {
             Button("设为默认智能体") {
                 Task { await model.setDefaultAgentId(agent.id) }
             }
@@ -1116,12 +1167,7 @@ struct SettingsRootView: View {
                     model.openAgentDocs(agent)
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .foregroundStyle(SettingsTheme.secondaryLabel)
         }
-        .menuStyle(.borderlessButton)
-        .frame(width: 24)
     }
 
     private func agentExpandedForm(_ agent: AgentProviderView) -> some View {
@@ -1141,7 +1187,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 280)
+                .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
             }
             formField("推理强度") {
                 Picker("", selection: $model.agentForm.defaultEffort) {
@@ -1150,7 +1196,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 160)
+                .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
             }
             formField("额外参数") {
                 TextField("空格分隔", text: $model.agentForm.extraArgs)
@@ -1185,11 +1231,42 @@ struct SettingsRootView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.agentActionBusy)
-                if let url = agent.docsUrl, !url.isEmpty {
+                Button("重新检测") {
+                    Task { await model.probeAgent(agent.id) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.agentActionBusy)
+                if agent.docsUrl != nil {
                     Button("文档") {
                         model.openAgentDocs(agent)
                     }
                     .buttonStyle(.bordered)
+                }
+                Button("设为默认") {
+                    Task { await model.setDefaultAgentId(agent.id) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(agent.placeholder || !agent.enabled)
+            }
+            if agent.id == "pi", let pi = model.pi {
+                let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
+                let configLine = pi.splashConfigured
+                    ? "已配置 Splash · \(pi.splashModelCount) 模型"
+                    : (pi.modelsExists ? "models.json 存在但未配置 splash" : "尚未创建 models.json")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(probe.text) · \(configLine)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    Button(model.piBusy ? "配置中…" : "配置 Pi Splash provider") {
+                        Task { await model.configurePi() }
+                    }
+                    .buttonStyle(SettingsSecondaryButtonStyle())
+                    .disabled(model.piBusy)
+                    if !model.piMessage.isEmpty {
+                        Text(model.piMessage)
+                            .font(.system(size: 10))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                    }
                 }
             }
         }
@@ -1211,26 +1288,22 @@ struct SettingsRootView: View {
     private func agentRow(_ agent: AgentProviderView, showDivider: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Button {
-                    model.toggleExpandAgent(agent.id)
-                } label: {
-                    Image(systemName: model.expandedAgentId == agent.id ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .frame(width: 14)
-                }
-                .buttonStyle(.plain)
-
                 Image(systemName: agent.icon ?? "cpu")
                     .font(.system(size: 14))
-                                .foregroundStyle(SettingsTheme.switchTint)
+                    .foregroundStyle(SettingsTheme.switchTint)
                     .frame(width: 22)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(agent.name)
                             .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
                         agentStatusBadge(agent)
+                        if !agent.enabled && !agent.placeholder {
+                            Text("已禁用")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
                         if model.defaultAgentId == agent.id {
                             Text("默认")
                                 .font(.system(size: 9, weight: .semibold))
@@ -1256,14 +1329,18 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .disabled(agent.placeholder)
 
-                agentMenu(agent)
+                agentMoreButton(agent)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
-            if model.expandedAgentId == agent.id && !agent.placeholder {
+            if model.expandedAgentId == agent.id {
                 SettingsRowDivider()
-                agentExpandedForm(agent)
+                if agent.placeholder {
+                    addableAgentExpanded(agent)
+                } else {
+                    agentExpandedForm(agent)
+                }
             }
 
             if showDivider {
@@ -1272,56 +1349,40 @@ struct SettingsRootView: View {
         }
     }
 
-    private var agentsTab: some View {
-        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
-            SettingsSection(title: "默认设置") {
-                SettingsRow(icon: "cpu", style: .indigo, title: "默认智能体", showDivider: true) {
-                    Picker("", selection: Binding(
-                        get: { model.defaultAgentId },
-                        set: { id in Task { await model.setDefaultAgentId(id) } }
-                    )) {
-                        ForEach(model.installedAgents.filter(\.enabled)) { agent in
-                            Text(agent.name).tag(agent.id)
-                        }
-                        if model.installedAgents.filter(\.enabled).isEmpty {
-                            Text("Pi").tag("pi")
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 200)
+    private func addableAgentExpanded(_ agent: AgentProviderView) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(agent.detail ?? "尚未接入完整适配器；检测到命令后可启用。")
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("检测") {
+                    Task { await model.probeAgent(agent.id) }
                 }
-                SettingsRow(icon: "slider.horizontal.3", style: .purple, title: "默认模型", showDivider: true) {
-                    Picker("", selection: Binding(
-                        get: { model.defaultLlmModel },
-                        set: { id in Task { await model.setDefaultLlm(id) } }
-                    )) {
-                        if model.llmModels.isEmpty {
-                            Text("自动（发现）").tag("")
-                        }
-                        ForEach(model.llmModels) { m in
-                            Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
-                        }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .disabled(model.agentActionBusy || agent.id == "custom")
+                if agent.docsUrl != nil {
+                    Button("文档 / 说明") {
+                        model.openAgentDocs(agent)
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 280)
+                    .buttonStyle(.bordered)
                 }
-                SettingsRow(icon: "flame", style: .orange, title: "推理强度", showDivider: false) {
-                    Picker("", selection: Binding(
-                        get: { model.defaultEffort },
-                        set: { v in Task { await model.setDefaultEffortValue(v) } }
-                    )) {
-                        ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
-                            Text(opt).tag(opt)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 160)
+                if agent.id == "custom" {
+                    Text("自定义 CLI：展开后在未来版本填写命令；当前请先使用已检测的智能体。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
                 }
             }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+    }
 
+    private var agentsTab: some View {
+        VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
             SettingsSection(
                 title: "已安装 \(model.detectedAgentsCount) 已检测",
-                footnote: model.agentActionMessage.isEmpty ? nil : model.agentActionMessage
+                footnote: model.agentActionMessage.isEmpty ? "默认模型与模块覆盖请在「通用」中配置；此处只管理智能体 Provider。" : model.agentActionMessage
             ) {
                 SettingsRow(icon: "arrow.clockwise", style: .blue, title: "刷新检测", showDivider: !model.installedAgents.isEmpty) {
                     Button(model.agentActionBusy ? "检测中…" : "刷新") {
@@ -1330,76 +1391,20 @@ struct SettingsRootView: View {
                     .buttonStyle(SettingsPrimaryButtonStyle())
                     .disabled(model.agentActionBusy)
                 }
+                if model.installedAgents.isEmpty && !model.agentActionBusy {
+                    Text(model.agentActionMessage.isEmpty ? "尚未检测到已安装智能体，可点击刷新或从下方添加。" : model.agentActionMessage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
+                }
                 ForEach(Array(model.installedAgents.enumerated()), id: \.element.id) { index, agent in
                     agentRow(agent, showDivider: index < model.installedAgents.count - 1)
                 }
             }
 
             SettingsSection(title: "可添加 / 其他智能体") {
-                if model.addableAgents.isEmpty {
-                    Text("暂无占位智能体")
-                        .font(.system(size: 12))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .padding(14)
-                } else {
-                    ForEach(Array(model.addableAgents.enumerated()), id: \.element.id) { index, agent in
-                        SettingsRow(
-                            icon: agent.icon ?? "plus.app",
-                            style: .blueGray,
-                            title: agent.name,
-                            subtitle: agent.detail ?? "尚未接入",
-                            showDivider: index < model.addableAgents.count - 1
-                        ) {
-                            HStack(spacing: 8) {
-                                Text(SettingsLogic.detectStatusLabel(agent.detectStatus))
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(SettingsTheme.secondaryLabel)
-                                Button("检测") {
-                                    Task { await model.probeAgent(agent.id) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                agentMenu(agent)
-                            }
-                        }
-                    }
-                }
-            }
-
-            SettingsSection(title: "模块默认模型") {
-                moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, showDivider: true)
-                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, showDivider: true)
-                moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, showDivider: true)
-                moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, showDivider: false)
-            }
-
-            SettingsSection(title: "Pi 配置") {
-                if let pi = model.pi {
-                    let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
-                    let configLine = pi.splashConfigured
-                        ? "已配置 Splash · \(pi.splashModelCount) 模型"
-                        : (pi.modelsExists ? "models.json 存在但未配置 splash" : "尚未创建 models.json")
-                    SettingsRow(
-                        icon: "cpu",
-                        style: .indigo,
-                        title: "安装状态",
-                        subtitle: "\(probe.text)\n\(pi.modelsPath)\n\(configLine)",
-                        showDivider: true
-                    ) {
-                        SettingsStatusDot(ok: probe.ok)
-                    }
-                    SettingsRow(icon: "gearshape.2.fill", style: .blue, title: "Splash provider", subtitle: model.piMessage.isEmpty ? nil : model.piMessage, showDivider: false) {
-                        Button(model.piBusy ? "配置中…" : "配置 Pi Splash provider") {
-                            Task { await model.configurePi() }
-                        }
-                        .buttonStyle(SettingsPrimaryButtonStyle())
-                        .disabled(model.piBusy)
-                    }
-                } else {
-                    Text("正在检测…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .padding(14)
+                ForEach(Array(model.addableAgents.enumerated()), id: \.element.id) { index, agent in
+                    agentRow(agent, showDivider: index < model.addableAgents.count - 1)
                 }
             }
         }
