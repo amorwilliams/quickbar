@@ -36,6 +36,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var lastRenderedChrome: SpotlightLayout.ChromeMode?
     private var lastRenderedTab: SpotlightTab?
     private var collapsingToCapsule = false
+    /// When true, `setContentHeight` snaps with no tween (reveal / prepare frame).
+    private var suppressHeightAnimation = false
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -75,12 +77,38 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         collapsingToCapsule = false
         bodyView.alphaValue = 1
         let gen = generation
-        viewModel.selectTab(tab)
+        // Snap height while preparing; keep pop opacity/scale animation after reveal.
+        suppressHeightAnimation = true
         previousApp = NSWorkspace.shared.frontmostApplication
+
+        // Drop chrome-transition memory so the reveal frame is not treated as a collapse.
+        lastRenderedChrome = nil
+        lastRenderedTab = nil
+        bodyView.isHidden = true
+        divider.isHidden = true
+        results.isHidden = true
 
         let screen = screenForMouse()
         viewModel.setVisibleHeight(screen.visibleFrame.height)
-        let frame = SpotlightGeometry.initialFrame(visibleFrame: screen.visibleFrame)
+        // Reset query/mode before first paint so empty show never uses a stale list height.
+        viewModel.prepareForShow(tab: tab)
+        searchField.stringValue = viewModel.query
+
+        let queryEmpty = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let settledHeight: CGFloat
+        if tab == .tools {
+            settledHeight = SpotlightPanelLogic.firstShowHeight(
+                queryIsEmpty: queryEmpty,
+                resultRowCount: queryEmpty ? 0 : viewModel.mergedHits.count,
+                visibleHeight: screen.visibleFrame.height
+            )
+        } else {
+            settledHeight = viewModel.contentHeight()
+        }
+        let frame = SpotlightGeometry.initialFrame(
+            visibleFrame: screen.visibleFrame,
+            height: settledHeight
+        )
         panel.setFrame(frame, display: false)
         panel.alphaValue = 0
         panel.setSurfaceOpacity(opacityPercent)
@@ -94,6 +122,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         focusActiveTab()
+        suppressHeightAnimation = false
 
         guard gen == generation else { return }
         animateShow()
@@ -119,10 +148,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         PromptDraftStore.save(viewModel.creatorPrompt, into: UserDefaults.standard)
         contentHost.layer?.removeAnimation(forKey: "pop")
+        // Reset tools session immediately (not only after fade) so a rapid re-show
+        // never paints a stale results list, then shrinks.
+        searchField.stringValue = ""
+        viewModel.resetToolsSessionForShow()
+        let dismissGen = generation
         let shouldRestore = restorePreviousApp
         let reduce = SpotlightChrome.reduceMotion()
         let finish = { [weak self] in
             guard let self else { return }
+            guard self.generation == dismissGen else { return }
             self.collapsingToCapsule = false
             self.bodyView.isHidden = true
             self.divider.isHidden = true
@@ -133,7 +168,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             let collapsed = SpotlightGeometry.initialFrame(visibleFrame: screen.visibleFrame)
             self.panel.setFrame(collapsed, display: false)
             self.searchField.stringValue = ""
-            self.viewModel.setQuery("")
+            self.viewModel.resetToolsSessionForShow()
             if shouldRestore {
                 self.previousApp?.activate(options: [])
             }
@@ -674,12 +709,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     private func currentChrome() -> SpotlightLayout.ChromeMode {
-        let toolsMode: String
-        switch viewModel.mode {
-        case .collapsed: toolsMode = "collapsed"
-        case .searchResults: toolsMode = "results"
-        case .allTools: toolsMode = "full"
-        }
+        let toolsMode = viewModel.effectiveToolsModeKey()
         return SpotlightLayout.chromeMode(tabIsTools: viewModel.tab == .tools, toolsMode: toolsMode)
     }
 
@@ -1016,7 +1046,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
 
         let reduce = SpotlightChrome.reduceMotion()
-        if reduce || !panel.isVisible {
+        let snap = reduce
+            || !panel.isVisible
+            || !SpotlightPanelLogic.shouldAnimateHeightDuringReveal(suppressHeightAnimation)
+        if snap {
             applyFrame(newFrame)
             animationTargetTop = nil
             finishCollapseIfNeeded()
