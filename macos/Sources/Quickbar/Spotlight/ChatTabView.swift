@@ -3,19 +3,21 @@ import QuickbarKit
 
 /// Chat transcript + controls. Input is the Spotlight search field (Enter to send).
 @MainActor
-final class ChatTabView: NSView {
+final class ChatTabView: NSView, NSTextViewDelegate {
     private let header = NSView()
     private let modelButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let localityLabel = NSTextField(labelWithString: "")
     private let providerStatusLabel = NSTextField(labelWithString: "")
     private let newButton = NSButton(title: "新聊天", target: nil, action: nil)
     private let sessionsButton = NSButton(title: "会话", target: nil, action: nil)
+    private let copyLastButton = NSButton(title: "复制回复", target: nil, action: nil)
     private let stopButton = NSButton(title: "停止", target: nil, action: nil)
     private let retryButton = NSButton(title: "重试", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let doc = NSTextView()
     private let statusLabel = NSTextField(labelWithString: "")
     private let emptyLabel = NSTextField(labelWithString: "在上方输入，按 Enter 发送")
+    private let jumpBottomButton = NSButton(title: "回到底部", target: nil, action: nil)
 
     /// Inline actionable error strip inside the chat body (item 14).
     private let errorStrip = NSView()
@@ -23,18 +25,29 @@ final class ChatTabView: NSView {
     private let errorDetail = NSTextField(labelWithString: "")
     private let errorActions = NSStackView()
 
+    /// Inline sessions panel (replaces NSAlert list).
+    private let sessionsPanel = ChatSessionsPanelView()
+
     private var messages: [ChatMessageView] = []
     private var streaming = false
     private var lastFocusToken: UInt64 = 0
     private var currentActions: [ChatRecoveryAction] = []
+    private var userScrolledAway = false
+    private var observingScroll = false
+    private var currentSessionId: String?
+    private var sessions: [ChatSessionSummaryView] = []
 
     var onStop: (() -> Void)?
     var onNewChat: (() -> Void)?
     var onShowSessions: (() -> Void)?
+    var onSelectSession: ((String) -> Void)?
+    var onRenameSession: ((String, String) -> Void)?
+    var onDeleteSession: ((String) -> Void)?
     var onModelChange: ((String) -> Void)?
     var onRetry: (() -> Void)?
     var onRecoveryAction: ((ChatRecoveryAction) -> Void)?
     var onEscape: (() -> Void)?
+    var onCopyLastReply: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -57,17 +70,22 @@ final class ChatTabView: NSView {
         models: [String],
         error: ChatErrorPresentation?,
         recoveryBusy: Bool,
-        focusModelPickerToken: UInt64
+        focusModelPickerToken: UInt64,
+        sessions: [ChatSessionSummaryView] = [],
+        currentSessionId: String? = nil
     ) {
+        let wasStreaming = self.streaming
         self.streaming = streaming
         self.messages = messages
-        // Prefer live provider/model status over the static "本地" locality label.
+        self.sessions = sessions
+        self.currentSessionId = currentSessionId
         localityLabel.isHidden = true
         providerStatusLabel.stringValue = providerStatus.isEmpty ? locality : providerStatus
         statusLabel.stringValue = status ?? title
         stopButton.isHidden = !streaming
         let hasUser = messages.last(where: { $0.role == "user" }) != nil
         retryButton.isHidden = streaming || (!hasUser && error == nil)
+        copyLastButton.isHidden = ChatMessageActions.lastAssistantContent(in: messages) == nil
         emptyLabel.isHidden = !messages.isEmpty || error != nil
 
         modelButton.removeAllItems()
@@ -84,6 +102,22 @@ final class ChatTabView: NSView {
 
         renderError(error, busy: recoveryBusy)
         rebuildTranscript()
+
+        if sessionsPanel.isHidden == false {
+            sessionsPanel.render(
+                sessions: sessions,
+                currentSessionId: currentSessionId,
+                busy: recoveryBusy || streaming
+            )
+        }
+
+        // Reset stickiness when a fresh stream starts from the bottom.
+        if streaming, !wasStreaming, !userScrolledAway {
+            scrollToBottom(animated: false)
+        } else if ChatScrollPolicy.shouldAutoFollow(userScrolledAway: userScrolledAway) {
+            scrollToBottom(animated: false)
+        }
+        updateJumpButton()
 
         if focusModelPickerToken != lastFocusToken {
             lastFocusToken = focusModelPickerToken
@@ -120,7 +154,7 @@ final class ChatTabView: NSView {
     }
 
     private func setup() {
-        for v in [header, scroll, errorStrip, statusLabel, emptyLabel] {
+        for v in [header, scroll, errorStrip, statusLabel, emptyLabel, jumpBottomButton, sessionsPanel] {
             addSubview(v)
         }
         header.addSubview(modelButton)
@@ -128,6 +162,7 @@ final class ChatTabView: NSView {
         header.addSubview(providerStatusLabel)
         header.addSubview(newButton)
         header.addSubview(sessionsButton)
+        header.addSubview(copyLastButton)
         header.addSubview(stopButton)
         header.addSubview(retryButton)
 
@@ -143,10 +178,22 @@ final class ChatTabView: NSView {
 
         styleButton(newButton, action: #selector(newChat))
         styleButton(sessionsButton, action: #selector(showSessions))
+        styleButton(copyLastButton, action: #selector(copyLastReply))
         styleButton(stopButton, action: #selector(stop))
         styleButton(retryButton, action: #selector(retry))
         stopButton.isHidden = true
         retryButton.isHidden = true
+        copyLastButton.isHidden = true
+
+        jumpBottomButton.target = self
+        jumpBottomButton.action = #selector(jumpToBottom)
+        jumpBottomButton.isBordered = false
+        jumpBottomButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        jumpBottomButton.contentTintColor = SpotlightTokens.accent
+        jumpBottomButton.wantsLayer = true
+        jumpBottomButton.layer?.cornerRadius = 10
+        jumpBottomButton.layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
+        jumpBottomButton.isHidden = true
 
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -158,6 +205,8 @@ final class ChatTabView: NSView {
         doc.drawsBackground = false
         doc.textContainerInset = NSSize(width: 8, height: 8)
         doc.font = .systemFont(ofSize: 13)
+        doc.delegate = self
+        doc.menu = makeTranscriptMenu()
 
         emptyLabel.font = .systemFont(ofSize: 12)
         emptyLabel.textColor = SpotlightTokens.muted
@@ -183,6 +232,41 @@ final class ChatTabView: NSView {
         errorActions.spacing = 10
         errorActions.alignment = .centerY
         errorActions.distribution = .gravityAreas
+
+        sessionsPanel.isHidden = true
+        sessionsPanel.onSelect = { [weak self] id in
+            self?.sessionsPanel.isHidden = true
+            self?.onSelectSession?(id)
+        }
+        sessionsPanel.onRename = { [weak self] id, title in
+            self?.onRenameSession?(id, title)
+        }
+        sessionsPanel.onDelete = { [weak self] id in
+            self?.onDeleteSession?(id)
+        }
+        sessionsPanel.onNewChat = { [weak self] in
+            self?.sessionsPanel.isHidden = true
+            self?.onNewChat?()
+        }
+        sessionsPanel.onDismiss = { [weak self] in
+            self?.sessionsPanel.isHidden = true
+            self?.needsLayout = true
+        }
+
+        if !observingScroll {
+            observingScroll = true
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(scrollBoundsChanged(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: scroll.contentView
+            )
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     private func styleButton(_ btn: NSButton, action: Selector) {
@@ -193,27 +277,44 @@ final class ChatTabView: NSView {
         btn.contentTintColor = SpotlightTokens.text
     }
 
+    private func makeTranscriptMenu() -> NSMenu {
+        let menu = NSMenu()
+        for (title, action) in [
+            ("复制选中", #selector(copyTranscriptSelection)),
+            ("复制本条消息", #selector(copyNearestMessage)),
+            ("复制代码块", #selector(copyNearestCodeBlock)),
+            ("复制最后回复", #selector(copyLastReply)),
+        ] as [(String, Selector)] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
     override func layout() {
         super.layout()
         let pad: CGFloat = 8
         header.frame = NSRect(x: pad, y: bounds.height - 34, width: bounds.width - pad * 2, height: 28)
-        modelButton.frame = NSRect(x: 0, y: 0, width: min(160, header.bounds.width * 0.34), height: 24)
+        modelButton.frame = NSRect(x: 0, y: 0, width: min(140, header.bounds.width * 0.30), height: 24)
         let providerX = modelButton.frame.maxX + 8
-        let trailingReserve: CGFloat = 200
+        let trailingReserve: CGFloat = 260
         providerStatusLabel.frame = NSRect(
             x: providerX,
             y: 4,
-            width: max(60, header.bounds.width - providerX - trailingReserve),
+            width: max(40, header.bounds.width - providerX - trailingReserve),
             height: 16
         )
 
         var trailingX = header.bounds.width
-        sessionsButton.frame = NSRect(x: trailingX - 48, y: 0, width: 48, height: 24)
+        sessionsButton.frame = NSRect(x: trailingX - 40, y: 0, width: 40, height: 24)
         trailingX = sessionsButton.frame.minX
-        newButton.frame = NSRect(x: trailingX - 56, y: 0, width: 52, height: 24)
+        newButton.frame = NSRect(x: trailingX - 52, y: 0, width: 50, height: 24)
         trailingX = newButton.frame.minX
-        stopButton.frame = NSRect(x: trailingX - 48, y: 0, width: 44, height: 24)
-        retryButton.frame = NSRect(x: trailingX - 48, y: 0, width: 44, height: 24)
+        copyLastButton.frame = NSRect(x: trailingX - 64, y: 0, width: 62, height: 24)
+        trailingX = copyLastButton.isHidden ? trailingX : copyLastButton.frame.minX
+        stopButton.frame = NSRect(x: trailingX - 44, y: 0, width: 42, height: 24)
+        retryButton.frame = NSRect(x: trailingX - 44, y: 0, width: 42, height: 24)
 
         statusLabel.frame = NSRect(x: pad, y: pad, width: bounds.width - pad * 2, height: 14)
 
@@ -237,6 +338,27 @@ final class ChatTabView: NSView {
         scroll.frame = NSRect(x: pad, y: contentBottom, width: bounds.width - pad * 2, height: max(40, top - contentBottom))
         doc.frame = NSRect(origin: .zero, size: scroll.contentSize)
         emptyLabel.frame = scroll.frame.insetBy(dx: 24, dy: 40)
+
+        jumpBottomButton.sizeToFit()
+        let jumpW = max(72, jumpBottomButton.fittingSize.width + 16)
+        jumpBottomButton.frame = NSRect(
+            x: scroll.frame.midX - jumpW / 2,
+            y: scroll.frame.minY + 8,
+            width: jumpW,
+            height: 24
+        )
+
+        if !sessionsPanel.isHidden {
+            let panelW = min(320, bounds.width - pad * 2)
+            let panelH = min(280, max(180, bounds.height - 48))
+            sessionsPanel.frame = NSRect(
+                x: bounds.width - pad - panelW,
+                y: header.frame.minY - panelH - 4,
+                width: panelW,
+                height: panelH
+            )
+            sessionsPanel.layoutSubtreeIfNeeded()
+        }
     }
 
     private func layoutErrorStrip() {
@@ -277,8 +399,53 @@ final class ChatTabView: NSView {
             out.append(head)
             out.append(body)
         }
+        let selected = doc.selectedRange()
         doc.textStorage?.setAttributedString(out)
+        if selected.length > 0, selected.location + selected.length <= out.length {
+            doc.setSelectedRange(selected)
+        }
+        if ChatScrollPolicy.shouldAutoFollow(userScrolledAway: userScrolledAway) {
+            scrollToBottom(animated: false)
+        }
+    }
+
+    private func scrollToBottom(animated: Bool) {
         doc.scrollToEndOfDocument(nil)
+        if !animated {
+            // Ensure clip view settles before measuring.
+            scroll.layoutSubtreeIfNeeded()
+        }
+        updateJumpButton()
+    }
+
+    private func updateJumpButton() {
+        let near = isNearBottomNow()
+        jumpBottomButton.isHidden = !ChatScrollPolicy.shouldShowJumpToBottom(
+            userScrolledAway: userScrolledAway,
+            nearBottom: near
+        )
+    }
+
+    private func isNearBottomNow() -> Bool {
+        let clip = scroll.contentView
+        let visibleMaxY = clip.bounds.maxY
+        let contentHeight = max(doc.bounds.height, scroll.documentView?.bounds.height ?? 0)
+        return ChatScrollPolicy.isNearBottom(visibleMaxY: visibleMaxY, contentHeight: contentHeight)
+    }
+
+    @objc private func scrollBoundsChanged(_ note: Notification) {
+        let near = isNearBottomNow()
+        if near {
+            userScrolledAway = false
+        } else if streaming || !messages.isEmpty {
+            userScrolledAway = ChatScrollPolicy.userScrolledAwayAfterScroll(nearBottom: near)
+        }
+        updateJumpButton()
+    }
+
+    @objc private func jumpToBottom() {
+        userScrolledAway = false
+        scrollToBottom(animated: true)
     }
 
     @objc private func stop() { onStop?() }
@@ -289,8 +456,24 @@ final class ChatTabView: NSView {
             onRetry?()
         }
     }
-    @objc private func newChat() { onNewChat?() }
-    @objc private func showSessions() { onShowSessions?() }
+    @objc private func newChat() {
+        sessionsPanel.isHidden = true
+        onNewChat?()
+    }
+    @objc private func showSessions() {
+        if sessionsPanel.isHidden {
+            onShowSessions?()
+            sessionsPanel.render(
+                sessions: sessions,
+                currentSessionId: currentSessionId,
+                busy: streaming
+            )
+            sessionsPanel.isHidden = false
+        } else {
+            sessionsPanel.isHidden = true
+        }
+        needsLayout = true
+    }
     @objc private func modelChanged() {
         if let title = modelButton.titleOfSelectedItem {
             onModelChange?(title)
@@ -301,4 +484,313 @@ final class ChatTabView: NSView {
         guard sender.tag >= 0, sender.tag < currentActions.count else { return }
         onRecoveryAction?(currentActions[sender.tag])
     }
+
+    @objc func copyTranscriptSelection() {
+        let range = doc.selectedRange()
+        guard range.length > 0,
+              let text = doc.string as NSString?,
+              range.location + range.length <= text.length
+        else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text.substring(with: range), forType: .string)
+    }
+
+    @objc private func copyLastReply() {
+        if let content = ChatMessageActions.lastAssistantContent(in: messages) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(content, forType: .string)
+        }
+        onCopyLastReply?()
+    }
+
+    @objc private func copyNearestMessage() {
+        let idx = messageIndexAtCaret()
+        guard idx >= 0, idx < messages.count else {
+            copyLastReply()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(messages[idx].content, forType: .string)
+    }
+
+    @objc private func copyNearestCodeBlock() {
+        let idx = messageIndexAtCaret()
+        let content: String
+        if idx >= 0, idx < messages.count {
+            content = messages[idx].content
+        } else {
+            content = ChatMessageActions.lastAssistantContent(in: messages) ?? ""
+        }
+        let payload = ChatMessageActions.preferredCopyPayload(for: content)
+        guard !payload.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
+    }
+
+    private func messageIndexAtCaret() -> Int {
+        let loc = doc.selectedRange().location
+        guard loc != NSNotFound else { return messages.count - 1 }
+        var offset = 0
+        for (i, msg) in messages.enumerated() {
+            let isUser = msg.role == "user"
+            let isError = msg.content.hasPrefix("⚠️")
+            let prefix = isUser ? "你  " : (isError ? "系统  " : "AI  ")
+            let chunk = prefix.count + msg.content.count + 2
+            if loc < offset + chunk { return i }
+            offset += chunk
+        }
+        return messages.count - 1
+    }
+
+    /// Allow controller to push an updated sessions list into an open panel.
+    func updateSessionsList(_ sessions: [ChatSessionSummaryView], currentId: String?) {
+        self.sessions = sessions
+        self.currentSessionId = currentId
+        if !sessionsPanel.isHidden {
+            sessionsPanel.render(sessions: sessions, currentSessionId: currentId, busy: streaming)
+        }
+    }
+
+    func dismissSessionsPanel() {
+        sessionsPanel.isHidden = true
+        needsLayout = true
+    }
+}
+
+// MARK: - Sessions panel
+
+@MainActor
+private final class ChatSessionsPanelView: NSView {
+    private let searchField = NSTextField()
+    private let scroll = NSScrollView()
+    private let stack = NSStackView()
+    private let emptyLabel = NSTextField(labelWithString: "暂无会话")
+    private let newButton = NSButton(title: "新聊天", target: nil, action: nil)
+    private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
+
+    private var allSessions: [ChatSessionSummaryView] = []
+    private var currentSessionId: String?
+    private var busy = false
+
+    var onSelect: ((String) -> Void)?
+    var onRename: ((String, String) -> Void)?
+    var onDelete: ((String) -> Void)?
+    var onNewChat: (() -> Void)?
+    var onDismiss: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = SpotlightTokens.lineStrong.cgColor
+
+        addSubview(searchField)
+        addSubview(scroll)
+        addSubview(emptyLabel)
+        addSubview(newButton)
+        addSubview(closeButton)
+
+        searchField.placeholderString = "搜索会话"
+        searchField.isBordered = true
+        searchField.bezelStyle = .roundedBezel
+        searchField.font = .systemFont(ofSize: 12)
+        searchField.target = self
+        searchField.action = #selector(queryChanged)
+
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.documentView = stack
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+
+        emptyLabel.font = .systemFont(ofSize: 11)
+        emptyLabel.textColor = SpotlightTokens.muted
+        emptyLabel.alignment = .center
+
+        newButton.target = self
+        newButton.action = #selector(newChat)
+        newButton.isBordered = false
+        newButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        newButton.contentTintColor = SpotlightTokens.accent
+
+        closeButton.target = self
+        closeButton.action = #selector(dismiss)
+        closeButton.isBordered = false
+        closeButton.font = .systemFont(ofSize: 11)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func render(sessions: [ChatSessionSummaryView], currentSessionId: String?, busy: Bool) {
+        allSessions = sessions
+        self.currentSessionId = currentSessionId
+        self.busy = busy
+        rebuildRows()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let pad: CGFloat = 8
+        searchField.frame = NSRect(x: pad, y: bounds.height - 30, width: bounds.width - pad * 2, height: 22)
+        newButton.frame = NSRect(x: pad, y: 6, width: 56, height: 22)
+        closeButton.frame = NSRect(x: bounds.width - pad - 40, y: 6, width: 40, height: 22)
+        let listTop = searchField.frame.minY - 6
+        let listBottom: CGFloat = 32
+        scroll.frame = NSRect(
+            x: pad,
+            y: listBottom,
+            width: bounds.width - pad * 2,
+            height: max(40, listTop - listBottom)
+        )
+        emptyLabel.frame = scroll.frame
+        let rowW = scroll.contentSize.width
+        stack.frame = NSRect(x: 0, y: 0, width: rowW, height: max(scroll.contentSize.height, CGFloat(stack.arrangedSubviews.count) * 44))
+        for view in stack.arrangedSubviews {
+            view.frame.size.width = rowW
+        }
+    }
+
+    @objc private func queryChanged() {
+        rebuildRows()
+    }
+
+    private func rebuildRows() {
+        for v in stack.arrangedSubviews {
+            stack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        let filtered = ChatSessionFiltering.filter(allSessions, query: searchField.stringValue)
+        emptyLabel.isHidden = !filtered.isEmpty
+        scroll.isHidden = filtered.isEmpty
+        for session in filtered {
+            let row = ChatSessionRowView()
+            row.configure(
+                session: session,
+                selected: session.id == currentSessionId,
+                busy: busy
+            )
+            row.onOpen = { [weak self] in self?.onSelect?(session.id) }
+            row.onRename = { [weak self] in self?.promptRename(session) }
+            row.onDelete = { [weak self] in self?.confirmDelete(session) }
+            stack.addArrangedSubview(row)
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 42).isActive = true
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        needsLayout = true
+    }
+
+    private func promptRename(_ session: ChatSessionSummaryView) {
+        let alert = NSAlert()
+        alert.messageText = "重命名会话"
+        alert.informativeText = session.title
+        let field = NSTextField(string: session.title)
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty {
+                onRename?(session.id, title)
+            }
+        }
+    }
+
+    private func confirmDelete(_ session: ChatSessionSummaryView) {
+        let alert = NSAlert()
+        alert.messageText = "删除会话？"
+        alert.informativeText = "将删除「\(session.title)」，此操作不可撤销。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            onDelete?(session.id)
+        }
+    }
+
+    @objc private func newChat() { onNewChat?() }
+    @objc private func dismiss() { onDismiss?() }
+}
+
+@MainActor
+private final class ChatSessionRowView: NSView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let metaLabel = NSTextField(labelWithString: "")
+    private let renameButton = NSButton(title: "改名", target: nil, action: nil)
+    private let deleteButton = NSButton(title: "删除", target: nil, action: nil)
+
+    var onOpen: (() -> Void)?
+    var onRename: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        for v in [titleLabel, metaLabel, renameButton, deleteButton] {
+            addSubview(v)
+        }
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = SpotlightTokens.text
+        titleLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.font = .systemFont(ofSize: 10)
+        metaLabel.textColor = SpotlightTokens.muted
+        metaLabel.lineBreakMode = .byTruncatingTail
+
+        renameButton.target = self
+        renameButton.action = #selector(rename)
+        renameButton.isBordered = false
+        renameButton.font = .systemFont(ofSize: 10)
+        renameButton.contentTintColor = SpotlightTokens.muted
+
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteSession)
+        deleteButton.isBordered = false
+        deleteButton.font = .systemFont(ofSize: 10)
+        deleteButton.contentTintColor = SpotlightTokens.muted
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(session: ChatSessionSummaryView, selected: Bool, busy: Bool) {
+        titleLabel.stringValue = session.title
+        let when = session.updatedAt > 0
+            ? TimeDisplay.formatRelativePast(session.updatedAt)
+            : ""
+        metaLabel.stringValue = [when, session.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        layer?.backgroundColor = selected
+            ? SpotlightTokens.accent.withAlphaComponent(0.14).cgColor
+            : NSColor.clear.cgColor
+        renameButton.isEnabled = !busy
+        deleteButton.isEnabled = !busy
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        deleteButton.frame = NSRect(x: bounds.width - 40, y: 10, width: 36, height: 20)
+        renameButton.frame = NSRect(x: deleteButton.frame.minX - 40, y: 10, width: 36, height: 20)
+        let textW = max(40, renameButton.frame.minX - 12)
+        titleLabel.frame = NSRect(x: 8, y: 20, width: textW, height: 16)
+        metaLabel.frame = NSRect(x: 8, y: 4, width: textW, height: 14)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onOpen?()
+    }
+
+    @objc private func rename() { onRename?() }
+    @objc private func deleteSession() { onDelete?() }
 }

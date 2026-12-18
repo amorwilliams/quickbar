@@ -254,8 +254,141 @@ final class Phase3LogicTests: XCTestCase {
         XCTAssertTrue(validated.contains(where: { $0.kind == .aiCreate }))
     }
 
-    private func sampleTool() throws -> ToolView {
-        let data = try fixture("tool_view")
+    func testToolListSelectionPreservedAcrossGroupCollapse() throws {
+        let a1 = try sampleTool(id: "a1", name: "A1")
+        let a2 = try sampleTool(id: "a2", name: "A2")
+        let b1 = try sampleTool(id: "b1", name: "B1")
+        let expanded: [SpotlightRowKind] = [
+            .groupHeader(name: "A", collapsed: false, count: 2),
+            .toolHeader(tool: a1, expanded: false),
+            .toolHeader(tool: a2, expanded: false),
+            .groupHeader(name: "B", collapsed: false, count: 1),
+            .toolHeader(tool: b1, expanded: false),
+        ]
+        let collapsed: [SpotlightRowKind] = [
+            .groupHeader(name: "A", collapsed: true, count: 2),
+            .groupHeader(name: "B", collapsed: false, count: 1),
+            .toolHeader(tool: b1, expanded: false),
+        ]
+
+        // Selected group header stays on that header after collapse.
+        XCTAssertEqual(
+            ToolListSelectionPreservation.selectionAfterGroupToggle(
+                beforeRows: expanded,
+                afterRows: collapsed,
+                selectedIndex: 0,
+                toggledGroup: "A"
+            ),
+            0
+        )
+
+        // Selected inside collapsed group → group header.
+        XCTAssertEqual(
+            ToolListSelectionPreservation.selectionAfterGroupToggle(
+                beforeRows: expanded,
+                afterRows: collapsed,
+                selectedIndex: 2,
+                toggledGroup: "A"
+            ),
+            0
+        )
+
+        // Selected after the group → same tool identity (not clamped upward wrongly).
+        let afterIdx = ToolListSelectionPreservation.selectionAfterGroupToggle(
+            beforeRows: expanded,
+            afterRows: collapsed,
+            selectedIndex: 4,
+            toggledGroup: "A"
+        )
+        XCTAssertEqual(afterIdx, 2)
+        if case .toolHeader(let tool, _) = collapsed[afterIdx] {
+            XCTAssertEqual(tool.id, "b1")
+        } else {
+            XCTFail("expected tool b1")
+        }
+
+        // Expanding again while group header selected keeps the header.
+        XCTAssertEqual(
+            ToolListSelectionPreservation.selectionAfterGroupToggle(
+                beforeRows: collapsed,
+                afterRows: expanded,
+                selectedIndex: 0,
+                toggledGroup: "A"
+            ),
+            0
+        )
+    }
+
+    func testToolListSelectionPreservedAcrossToolCollapse() throws {
+        let tool = try sampleTool(id: "splash", name: "Splash")
+        let other = try sampleTool(id: "other", name: "Other")
+        let stop = ActionMatch(
+            toolId: "splash",
+            toolName: "Splash",
+            actionId: "stop",
+            label: "停止",
+            key: "stop",
+            kind: .action,
+            score: 1
+        )
+        let expanded: [SpotlightRowKind] = [
+            .groupHeader(name: "AI", collapsed: false, count: 2),
+            .toolHeader(tool: tool, expanded: true),
+            .action(match: stop),
+            .toolHeader(tool: other, expanded: false),
+        ]
+        let collapsed: [SpotlightRowKind] = [
+            .groupHeader(name: "AI", collapsed: false, count: 2),
+            .toolHeader(tool: tool, expanded: false),
+            .toolHeader(tool: other, expanded: false),
+        ]
+
+        // Tool header stays selected.
+        XCTAssertEqual(
+            ToolListSelectionPreservation.selectionAfterToolToggle(
+                beforeRows: expanded,
+                afterRows: collapsed,
+                selectedIndex: 1,
+                toggledToolId: "splash"
+            ),
+            1
+        )
+
+        // Action inside collapsed tool → tool header.
+        XCTAssertEqual(
+            ToolListSelectionPreservation.selectionAfterToolToggle(
+                beforeRows: expanded,
+                afterRows: collapsed,
+                selectedIndex: 2,
+                toggledToolId: "splash"
+            ),
+            1
+        )
+
+        // Item after the tool keeps identity.
+        let afterIdx = ToolListSelectionPreservation.selectionAfterToolToggle(
+            beforeRows: expanded,
+            afterRows: collapsed,
+            selectedIndex: 3,
+            toggledToolId: "splash"
+        )
+        XCTAssertEqual(afterIdx, 2)
+        if case .toolHeader(let t, _) = collapsed[afterIdx] {
+            XCTAssertEqual(t.id, "other")
+        } else {
+            XCTFail("expected other tool")
+        }
+    }
+
+    private func sampleTool(id: String = "splash", name: String = "Splash 本地 AI") throws -> ToolView {
+        var obj = try JSONSerialization.jsonObject(with: fixture("tool_view")) as! [String: Any]
+        obj["id"] = id
+        obj["name"] = name
+        if var status = obj["status"] as? [String: Any] {
+            status["tool_id"] = id
+            obj["status"] = status
+        }
+        let data = try JSONSerialization.data(withJSONObject: obj)
         return try JSONDecoder().decode(ToolView.self, from: data)
     }
 

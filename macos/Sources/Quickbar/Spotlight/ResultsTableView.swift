@@ -51,8 +51,11 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             let data = self.rows[row]
             switch data.kind {
             case .group(let name, _, _):
+                // Select the group header before toggle so keyboard/mouse paths agree.
+                self.selectSelectableRow(atTableRow: row)
                 self.onToggleGroup?(name)
             case .tool(let tool, _):
+                self.selectSelectableRow(atTableRow: row)
                 self.onToggleTool?(tool.id)
             case .action:
                 if clicks >= 2 { self.onActivate?(data) }
@@ -78,6 +81,20 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         scroll.frame = bounds
         overlayScroller.frame = bounds
         overlayScroller.refresh()
+    }
+
+    private func selectSelectableRow(atTableRow row: Int) {
+        let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
+        guard let idx = selectable.firstIndex(of: row) else { return }
+        if lastNotifiedIndex != idx {
+            lastNotifiedIndex = idx
+            onSelectionChange?(idx)
+        }
+        if table.selectedRow != row {
+            suppressSelectionNotify = true
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            suppressSelectionNotify = false
+        }
     }
 
     func setRows(_ rows: [DisplayRow], selectedSelectableIndex: Int) {

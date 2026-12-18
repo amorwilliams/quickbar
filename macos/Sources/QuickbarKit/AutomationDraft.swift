@@ -9,6 +9,10 @@ public struct AutomationDraftSummary: Equatable, Sendable {
     public let timezone: String?
     public let allowedCapabilities: [String]
     public let resultsTo: String
+    public let scheduleSummary: String?
+    public let nextRunsPreview: [String]
+    public let source: String?
+    public let model: String?
 
     public init(
         name: String,
@@ -17,7 +21,11 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         cron: String?,
         timezone: String?,
         allowedCapabilities: [String],
-        resultsTo: String
+        resultsTo: String,
+        scheduleSummary: String? = nil,
+        nextRunsPreview: [String] = [],
+        source: String? = nil,
+        model: String? = nil
     ) {
         self.name = name
         self.prompt = prompt
@@ -26,6 +34,10 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         self.timezone = timezone
         self.allowedCapabilities = allowedCapabilities
         self.resultsTo = resultsTo
+        self.scheduleSummary = scheduleSummary
+        self.nextRunsPreview = nextRunsPreview
+        self.source = source
+        self.model = model
     }
 
     public static func from(payload: [String: Any]) -> AutomationDraftSummary {
@@ -45,14 +57,40 @@ public struct AutomationDraftSummary: Equatable, Sendable {
         let caps = (agent?["allowedCapabilities"] as? [String])
             ?? (agent?["allowed_capabilities"] as? [String])
             ?? []
+        let model = agent?["model"] as? String
+        let scheduleSummary = payload["scheduleSummary"] as? String
+        let previewRaw = payload["nextRunsPreview"]
+        let nextRuns: [String]
+        if let arr = previewRaw as? [String] {
+            nextRuns = arr
+        } else if let arr = previewRaw as? [Any] {
+            nextRuns = arr.compactMap { value -> String? in
+                if let s = value as? String { return s }
+                if let u = value as? UInt64 { return TimeDisplay.formatNextRunAt(u) }
+                if let i = value as? Int, i > 0 { return TimeDisplay.formatNextRunAt(UInt64(i)) }
+                if let n = value as? NSNumber {
+                    let v = n.uint64Value
+                    return v > 0 ? TimeDisplay.formatNextRunAt(v) : n.stringValue
+                }
+                return nil
+            }
+        } else {
+            nextRuns = []
+        }
+        let described = scheduleSummary
+            ?? describeSchedule(cron: cron, timezone: timezone, nextRunAt: nextMs)
         return AutomationDraftSummary(
             name: (name?.isEmpty == false) ? name! : "自动化",
             prompt: prompt,
-            scheduleDescription: describeSchedule(cron: cron, timezone: timezone, nextRunAt: nextMs),
+            scheduleDescription: described,
             cron: cron,
             timezone: timezone,
             allowedCapabilities: caps,
-            resultsTo: resultsTo
+            resultsTo: resultsTo,
+            scheduleSummary: scheduleSummary,
+            nextRunsPreview: nextRuns,
+            source: payload["source"] as? String,
+            model: model
         )
     }
 

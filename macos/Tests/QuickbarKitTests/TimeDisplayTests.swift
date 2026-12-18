@@ -64,4 +64,60 @@ final class TimeDisplayTests: XCTestCase {
     func testZeroMillisIsManual() {
         XCTAssertEqual(TimeDisplay.formatNextRunAt(0), "手动")
     }
+
+    func testFormatRelativePast() {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 18
+        comps.hour = 12
+        comps.minute = 0
+        let now = calendar.date(from: comps)!
+
+        let justNow = now.addingTimeInterval(-10)
+        XCTAssertEqual(
+            TimeDisplay.formatRelativePast(
+                UInt64(justNow.timeIntervalSince1970 * 1000),
+                now: now,
+                calendar: calendar,
+                timeZone: timeZone
+            ),
+            "刚刚"
+        )
+
+        let minsAgo = now.addingTimeInterval(-180)
+        XCTAssertEqual(
+            TimeDisplay.formatRelativePast(
+                UInt64(minsAgo.timeIntervalSince1970 * 1000),
+                now: now,
+                calendar: calendar,
+                timeZone: timeZone
+            ),
+            "3 分钟前"
+        )
+
+        let hoursAgo = now.addingTimeInterval(-3 * 3600)
+        XCTAssertEqual(
+            TimeDisplay.formatRelativePast(
+                UInt64(hoursAgo.timeIntervalSince1970 * 1000),
+                now: now,
+                calendar: calendar,
+                timeZone: timeZone
+            ),
+            "3 小时前"
+        )
+
+        comps.day = 17
+        comps.hour = 9
+        let yesterday = calendar.date(from: comps)!
+        XCTAssertEqual(
+            TimeDisplay.formatRelativePast(
+                UInt64(yesterday.timeIntervalSince1970 * 1000),
+                now: now,
+                calendar: calendar,
+                timeZone: timeZone
+            ),
+            "昨天 09:00"
+        )
+    }
 }
