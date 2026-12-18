@@ -1442,11 +1442,13 @@ impl Daemon {
             ai_suggestions: None,
             default_llm_model: None,
             default_agent: None,
+            default_effort: None,
             agent_pi_enabled: None,
             agent_suggest: None,
             agent_chat: None,
             agent_automation: None,
             agent_creator: None,
+            agents: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1964,6 +1966,7 @@ impl Daemon {
             "creator" | "create" => prefs.agent_creator = stored,
             other => return Err(format!("unknown module `{other}` (suggest|chat|automation|creator)")),
         }
+        let _ = crate::core::agent::migrate_agents_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
         self.emit_prefs_changed(&["agentModules"]);
         Ok(self.get_agents_status())
@@ -1978,17 +1981,178 @@ impl Daemon {
         };
         let mut prefs = Prefs::load();
         prefs.default_agent = stored;
+        let _ = crate::core::agent::migrate_agents_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
         self.emit_prefs_changed(&["defaultAgent"]);
         Ok(self.get_agents_status())
     }
 
-    pub fn set_agent_pi_enabled(&self, enabled: bool) -> Result<serde_json::Value, String> {
+    pub fn set_default_effort(&self, effort: &str) -> Result<serde_json::Value, String> {
+        let t = effort.trim();
+        let stored = if t.is_empty() || t.eq_ignore_ascii_case("default") {
+            None
+        } else {
+            Some(t.to_string())
+        };
         let mut prefs = Prefs::load();
-        prefs.agent_pi_enabled = Some(enabled);
+        prefs.default_effort = stored;
+        let _ = crate::core::agent::migrate_agents_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
-        self.emit_prefs_changed(&["agentPiEnabled"]);
+        self.emit_prefs_changed(&["defaultEffort"]);
         Ok(self.get_agents_status())
+    }
+
+    pub fn set_agent_pi_enabled(&self, enabled: bool) -> Result<serde_json::Value, String> {
+        self.set_agent_enabled("pi", enabled)
+    }
+
+    pub fn set_agent_enabled(
+        &self,
+        provider_id: &str,
+        enabled: bool,
+    ) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        crate::core::agent::apply_provider_config(
+            &mut prefs,
+            provider_id.trim(),
+            crate::core::agent::ProviderConfigPatch {
+                enabled: Some(enabled),
+                ..Default::default()
+            },
+        )?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentEnabled", "agentPiEnabled"]);
+        Ok(self.get_agents_status())
+    }
+
+    pub fn get_agent_catalog(&self) -> serde_json::Value {
+        crate::core::agent::AgentCatalog::catalog_json()
+    }
+
+    pub fn probe_agent(&self, provider_id: &str) -> Result<serde_json::Value, String> {
+        let id = provider_id.trim();
+        if id.is_empty() {
+            return Err("provider id required".into());
+        }
+        let probe = crate::core::agent::default_registry()
+            .probe(id)
+            .ok_or_else(|| format!("unknown agent `{id}`"))?;
+        Ok(json!({
+            "providerId": id,
+            "probe": probe.to_json(),
+            "agents": self.get_agents_status(),
+        }))
+    }
+
+    pub fn list_agent_models(&self, provider_id: &str) -> Result<serde_json::Value, String> {
+        let id = provider_id.trim();
+        if id.is_empty() {
+            return Err("provider id required".into());
+        }
+        let models = crate::core::agent::default_registry().list_models_for(id)?;
+        Ok(json!({
+            "providerId": id,
+            "models": models,
+        }))
+    }
+
+    pub fn agent_effort_options(
+        &self,
+        provider_id: &str,
+        model: &str,
+    ) -> serde_json::Value {
+        let options = crate::core::agent::default_registry()
+            .effort_options_for(provider_id.trim(), model.trim());
+        json!({
+            "providerId": provider_id,
+            "model": model,
+            "options": options,
+        })
+    }
+
+    pub fn test_agent_connection(&self, provider_id: &str) -> Result<serde_json::Value, String> {
+        let id = provider_id.trim();
+        if id.is_empty() {
+            return Err("provider id required".into());
+        }
+        let result = crate::core::agent::default_registry()
+            .test_connection(id)
+            .ok_or_else(|| format!("unknown agent `{id}`"))?;
+        Ok(json!({
+            "providerId": id,
+            "result": result.to_json(),
+        }))
+    }
+
+    pub fn update_agent_provider_config(
+        &self,
+        provider_id: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let id = provider_id.trim();
+        if id.is_empty() {
+            return Err("provider id required".into());
+        }
+        let extra_args = params
+            .get("extraArgs")
+            .or_else(|| params.get("extra_args"))
+            .and_then(|v| {
+                if let Some(arr) = v.as_array() {
+                    Some(
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    v.as_str().map(|s| {
+                        s.split_whitespace()
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                }
+            });
+        let timeout_secs = params
+            .get("timeoutSecs")
+            .or_else(|| params.get("timeout_secs"))
+            .and_then(|v| v.as_u64());
+        let patch = crate::core::agent::ProviderConfigPatch {
+            enabled: params.get("enabled").and_then(|v| v.as_bool()),
+            command: params
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            extra_args,
+            env_text: params
+                .get("envText")
+                .or_else(|| params.get("env_text"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            default_model: params
+                .get("defaultModel")
+                .or_else(|| params.get("default_model"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            default_effort: params
+                .get("defaultEffort")
+                .or_else(|| params.get("default_effort"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            timeout_secs,
+            permissions: params
+                .get("permissions")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            env: None,
+        };
+        let mut prefs = Prefs::load();
+        crate::core::agent::apply_provider_config(&mut prefs, id, patch)?;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentProviderConfig"]);
+        Ok(self.get_agents_status())
+    }
+
+    pub fn refresh_agents(&self) -> serde_json::Value {
+        self.get_agents_status()
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {

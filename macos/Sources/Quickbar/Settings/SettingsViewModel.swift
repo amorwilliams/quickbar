@@ -82,10 +82,16 @@ final class SettingsViewModel: ObservableObject {
     @Published var piMessage = ""
     @Published var agents: AgentsStatusView?
     @Published var agentPiEnabled = true
+    @Published var defaultAgentId = "pi"
+    @Published var defaultEffort = "default"
     @Published var moduleSuggest = "follow"
     @Published var moduleChat = "follow"
     @Published var moduleAutomation = "follow"
     @Published var moduleCreator = "follow"
+    @Published var expandedAgentId: String?
+    @Published var agentForm = AgentProviderFormState()
+    @Published var agentActionBusy = false
+    @Published var agentActionMessage = ""
 
     var agentPiSubtitle: String {
         if let piAgent = agents?.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
@@ -102,6 +108,18 @@ final class SettingsViewModel: ObservableObject {
             return probe.text
         }
         return "检测中…"
+    }
+
+    var installedAgents: [AgentProviderView] {
+        SettingsLogic.installedAgents(from: agents?.agents ?? [])
+    }
+
+    var addableAgents: [AgentProviderView] {
+        SettingsLogic.addableAgents(from: agents?.agents ?? [])
+    }
+
+    var detectedAgentsCount: Int {
+        agents?.detectedCount ?? installedAgents.filter(\.installed).count
     }
 
     @Published var cliStatus = CLIInstaller.status()
@@ -710,6 +728,8 @@ final class SettingsViewModel: ObservableObject {
 
     func applyAgents(_ view: AgentsStatusView) {
         agents = view
+        defaultAgentId = view.defaultAgent
+        defaultEffort = view.defaultEffort.isEmpty ? "default" : view.defaultEffort
         if let piAgent = view.agents.first(where: { $0.id == "pi" && !$0.placeholder }) {
             agentPiEnabled = piAgent.enabled
         }
@@ -718,19 +738,144 @@ final class SettingsViewModel: ObservableObject {
             moduleChat = m.chat
             moduleAutomation = m.automation
             moduleCreator = m.creator
+            if !m.defaultEffort.isEmpty {
+                defaultEffort = m.defaultEffort
+            }
+        }
+        if let expanded = expandedAgentId {
+            agentForm = SettingsLogic.providerConfigDraft(agentId: expanded, from: view)
         }
     }
 
-    func setAgentPiEnabled(_ enabled: Bool) async {
+    func toggleExpandAgent(_ id: String) {
+        if expandedAgentId == id {
+            expandedAgentId = nil
+        } else {
+            expandedAgentId = id
+            agentForm = SettingsLogic.providerConfigDraft(agentId: id, from: agents)
+        }
+    }
+
+    func refreshAgentsList() async {
+        agentActionBusy = true
+        defer { agentActionBusy = false }
         do {
-            let view = try await client.setAgentPiEnabled(enabled)
+            let view = try await client.refreshAgents()
             applyAgents(view)
             if let d = try? await client.getDefaultLlmModel() {
                 applyDefaultLlm(d)
             }
-            setStatus(enabled ? "已启用 Pi 智能体" : "已禁用 Pi 智能体")
+            setStatus("已刷新智能体检测")
         } catch {
             setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setDefaultAgentId(_ agent: String) async {
+        do {
+            let view = try await client.setDefaultAgent(agent)
+            applyAgents(view)
+            setStatus("默认智能体：\(agent)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setDefaultEffortValue(_ effort: String) async {
+        do {
+            let view = try await client.setDefaultEffort(effort)
+            applyAgents(view)
+            setStatus("默认推理强度：\(effort)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setAgentEnabled(id: String, enabled: Bool) async {
+        do {
+            let view = try await client.setAgentEnabled(agent: id, enabled: enabled)
+            applyAgents(view)
+            if let d = try? await client.getDefaultLlmModel() {
+                applyDefaultLlm(d)
+            }
+            setStatus(enabled ? "已启用 \(id)" : "已禁用 \(id)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setAgentPiEnabled(_ enabled: Bool) async {
+        await setAgentEnabled(id: "pi", enabled: enabled)
+    }
+
+    func probeAgent(_ id: String) async {
+        agentActionBusy = true
+        defer { agentActionBusy = false }
+        do {
+            let result = try await client.probeAgent(id)
+            agentActionMessage = result.probe.statusLabel
+                ?? SettingsLogic.detectStatusLabel(result.probe.status)
+            if let refreshed = try? await client.getAgentsStatus() {
+                applyAgents(refreshed)
+            }
+            setStatus("\(id)：\(agentActionMessage)")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func testAgent(_ id: String) async {
+        agentActionBusy = true
+        defer { agentActionBusy = false }
+        do {
+            let result = try await client.testAgentConnection(id)
+            agentActionMessage = result.result.message
+            setStatus(result.result.message, error: !result.result.ok)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func copyAgentDiagnostics(_ agent: AgentProviderView) {
+        var lines: [String] = [
+            "id=\(agent.id)",
+            "name=\(agent.name)",
+            "installed=\(agent.installed)",
+            "enabled=\(agent.enabled)",
+            "status=\(agent.detectStatus ?? "-")",
+        ]
+        if let path = agent.commandPath { lines.append("command=\(path)") }
+        if let version = agent.version { lines.append("version=\(version)") }
+        if let detail = agent.detail { lines.append("detail=\(detail)") }
+        let text = lines.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        setStatus("已复制 \(agent.id) 诊断")
+    }
+
+    func openAgentDocs(_ agent: AgentProviderView) {
+        guard let raw = agent.docsUrl, let url = URL(string: raw) else {
+            setStatus("无文档链接", error: true)
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func saveExpandedAgentForm() async {
+        guard let id = expandedAgentId else { return }
+        switch agentForm.ipcParams() {
+        case .failure(let err):
+            setStatus(err.message, error: true)
+        case .success(let params):
+            agentActionBusy = true
+            defer { agentActionBusy = false }
+            do {
+                let view = try await client.updateAgentProviderConfig(agent: id, params: params)
+                applyAgents(view)
+                setStatus("已保存 \(id) 配置")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
         }
     }
 
@@ -742,6 +887,10 @@ final class SettingsViewModel: ObservableObject {
         } catch {
             setStatus(error.localizedDescription, error: true)
         }
+    }
+
+    func moduleAllowedProviders(_ module: String) -> [String] {
+        agents?.modules?.providersByModule[module] ?? ["pi"]
     }
 
     func configurePi() async {

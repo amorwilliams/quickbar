@@ -419,4 +419,164 @@ public enum SettingsLogic {
             return "\(row.name) (\(row.toolId))\(danger): \(perms)"
         }.joined(separator: "\n")
     }
+
+    // MARK: - Agent settings
+
+    public static let effortOptions = ["default", "low", "medium", "high", "xhigh"]
+
+    public static func detectStatusLabel(_ status: String?) -> String {
+        switch status?.lowercased() {
+        case "available": return "可用"
+        case "not_installed": return "未安装"
+        case "needs_login": return "需登录"
+        case "version_low": return "版本过低"
+        case "disabled": return "已禁用"
+        case "placeholder": return "可添加"
+        default: return status?.isEmpty == false ? status! : "未知"
+        }
+    }
+
+    public static func installedAgents(from agents: [AgentProviderView]) -> [AgentProviderView] {
+        agents.filter { !$0.placeholder }
+    }
+
+    public static func addableAgents(from agents: [AgentProviderView]) -> [AgentProviderView] {
+        agents.filter(\.placeholder)
+    }
+
+    public static func envMapToText(_ env: [String: String]) -> String {
+        env.keys.sorted().map { key in
+            let value = env[key] ?? ""
+            if value.hasPrefix("$") { return value }
+            if value == "$\(key)" { return "$\(key)" }
+            return "\(key)=\(value)"
+        }.joined(separator: "\n")
+    }
+
+    public static func parseEnvText(_ raw: String) -> Result<[String: String], AgentFormError> {
+        var out: [String: String] = [:]
+        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty || t.hasPrefix("#") { continue }
+            if t.hasPrefix("$") {
+                let key = String(t.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if key.isEmpty || key.contains("=") {
+                    return .failure(AgentFormError("无效环境引用: \(t)"))
+                }
+                out[key] = "$\(key)"
+                continue
+            }
+            guard let eq = t.firstIndex(of: "=") else {
+                return .failure(AgentFormError("环境变量需为 KEY=VALUE 或 $ENV_REF: \(t)"))
+            }
+            let key = String(t[..<eq]).trimmingCharacters(in: .whitespaces)
+            let value = String(t[t.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if key.isEmpty { return .failure(AgentFormError("环境变量 KEY 不能为空")) }
+            let lower = value.lowercased()
+            if (lower.hasPrefix("sk-") || lower.hasPrefix("sk_")) && value.count > 12 {
+                return .failure(AgentFormError("请勿将密钥写入配置；请使用 $\(key) 引用环境变量"))
+            }
+            out[key] = value
+        }
+        return .success(out)
+    }
+
+    public static func extraArgsToText(_ args: [String]) -> String {
+        args.joined(separator: " ")
+    }
+
+    public static func parseExtraArgs(_ raw: String) -> [String] {
+        raw.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// Module override picker: follow, or model ids filtered by capability-aware provider list.
+    public static func moduleModelOptions(
+        models: [LlmModelOption],
+        allowedProviders: [String]
+    ) -> [LlmModelOption] {
+        if allowedProviders.isEmpty { return models }
+        let allowed = Set(allowedProviders.map { $0.lowercased() })
+        return models.filter { model in
+            if model.id.isEmpty { return true }
+            let agent = model.id.split(separator: ":", maxSplits: 1).first.map(String.init)?.lowercased()
+                ?? model.kind.lowercased()
+            return allowed.contains(agent)
+        }
+    }
+
+    public static func globalFollowLabel(agent: String, model: String) -> String {
+        let a = agent.isEmpty ? "pi" : agent
+        if model.isEmpty { return "跟随全局（\(a) · 自动）" }
+        return "跟随全局（\(a) · \(model)）"
+    }
+
+    public static func providerConfigDraft(
+        agentId: String,
+        from status: AgentsStatusView?
+    ) -> AgentProviderFormState {
+        let cfg = status?.providersConfig[agentId]
+        let agent = status?.agents.first(where: { $0.id == agentId })
+        return AgentProviderFormState(
+            command: cfg?.command ?? agent?.commandPath ?? agentId,
+            defaultModel: cfg?.defaultModel ?? "",
+            defaultEffort: cfg?.defaultEffort ?? "default",
+            extraArgs: extraArgsToText(cfg?.extraArgs ?? []),
+            envText: envMapToText(cfg?.env ?? [:]),
+            timeoutSecs: cfg?.timeoutSecs ?? 120,
+            permissions: cfg?.permissions ?? ""
+        )
+    }
+}
+
+public struct AgentProviderFormState: Equatable {
+    public var command: String
+    public var defaultModel: String
+    public var defaultEffort: String
+    public var extraArgs: String
+    public var envText: String
+    public var timeoutSecs: Int
+    public var permissions: String
+
+    public init(
+        command: String = "",
+        defaultModel: String = "",
+        defaultEffort: String = "default",
+        extraArgs: String = "",
+        envText: String = "",
+        timeoutSecs: Int = 120,
+        permissions: String = ""
+    ) {
+        self.command = command
+        self.defaultModel = defaultModel
+        self.defaultEffort = defaultEffort
+        self.extraArgs = extraArgs
+        self.envText = envText
+        self.timeoutSecs = timeoutSecs
+        self.permissions = permissions
+    }
+
+    public func ipcParams() -> Result<[String: Any], AgentFormError> {
+        switch SettingsLogic.parseEnvText(envText) {
+        case .failure(let err):
+            return .failure(err)
+        case .success:
+            break
+        }
+        return .success([
+            "command": command,
+            "defaultModel": defaultModel,
+            "defaultEffort": defaultEffort,
+            "extraArgs": SettingsLogic.parseExtraArgs(extraArgs),
+            "envText": envText,
+            "timeoutSecs": timeoutSecs,
+            "permissions": permissions,
+        ])
+    }
+}
+
+public struct AgentFormError: Error, Equatable, CustomStringConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+    public var localizedDescription: String { message }
 }
