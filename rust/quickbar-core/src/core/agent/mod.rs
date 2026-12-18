@@ -13,6 +13,7 @@ mod cli_adapter;
 mod config;
 mod descriptor;
 mod feature;
+mod permissions;
 mod pi;
 mod process;
 mod provider;
@@ -33,6 +34,11 @@ pub use descriptor::{
 pub use feature::{
     is_follow_override, module_agent_prefs_json, normalize_module_override, resolve_feature_agent,
     resolve_feature_agent_with, AiFeature,
+};
+pub use permissions::{
+    apply_agent_permissions, decide_capability_permission, effective_permission_mode,
+    global_permission_mode, migrate_permission_prefs, provider_permission_override,
+    resolve_effective_for_provider, AgentPermissionMode, AgentPermissionsView, PermissionDecision,
 };
 pub use pi::{pi_enabled_in_prefs, PiAgentProvider};
 pub use provider::{AgentProvider, ProviderProbe, ProviderTestResult};

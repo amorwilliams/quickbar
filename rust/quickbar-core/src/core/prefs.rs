@@ -117,6 +117,17 @@ pub struct Prefs {
     /// Spotlight surface opacity percent (55–100). Missing → [`DEFAULT_SPOTLIGHT_OPACITY`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight_opacity: Option<u8>,
+    /// Global AI agent permission default: `ask` | `auto` | `full-access` | `own` (default ask).
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "agentPermissionDefault")]
+    pub agent_permission_default: Option<String>,
+    /// Per-provider permission overrides (providerId → ask|auto|full-access|own).
+    /// Synced with [`crate::core::agent::ProviderConfig::permissions`].
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "agentPermissionOverrides"
+    )]
+    pub agent_permission_overrides: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// Default Spotlight fill opacity (near-opaque, slight translucency).
@@ -455,6 +466,7 @@ fn load_unlocked() -> Prefs {
                 let mut migrated = migrate_ai_model_prefs(&mut prefs);
                 migrated |= crate::core::agent::migrate_agents_prefs(&mut prefs);
                 migrated |= crate::core::engine::migrate_engines_prefs(&mut prefs);
+                migrated |= crate::core::agent::migrate_permission_prefs(&mut prefs);
                 if migrated {
                     // Persist migration idempotently so next load is a no-op.
                     if let Err(e) = save_unlocked(&prefs) {
@@ -487,6 +499,7 @@ fn save_unlocked(prefs: &Prefs) -> Result<(), PrefsError> {
     let _ = migrate_ai_model_prefs(&mut normalized);
     let _ = crate::core::agent::migrate_agents_prefs(&mut normalized);
     let _ = crate::core::engine::migrate_engines_prefs(&mut normalized);
+    let _ = crate::core::agent::migrate_permission_prefs(&mut normalized);
     let dir = resolve_data_dir();
     fs::create_dir_all(&dir).map_err(|e| {
         PrefsError::Message(format!("create data dir {}: {e}", dir.display()))

@@ -79,4 +79,16 @@ mod tests {
             .unwrap();
         assert_eq!(v2[0].tool_id.as_deref(), Some("a"));
     }
+
+    #[test]
+    fn parse_automation_create() {
+        let v = parse_candidates(
+            r#"[{"kind":"automation_create","tool_id":"","action_id":"automation_create","label":"创建自动化：提醒","reason":"定时","confidence":0.9}]"#,
+        )
+        .unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, "automation_create");
+        assert_eq!(v[0].action_id.as_deref(), Some("automation_create"));
+        assert_eq!(v[0].label, "创建自动化：提醒");
+    }
 }

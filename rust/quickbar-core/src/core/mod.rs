@@ -6,6 +6,7 @@ pub mod automation;
 pub mod autostart;
 pub mod capabilities;
 pub mod chat;
+pub mod chat_context;
 pub mod creator;
 pub mod daemon;
 pub mod deps;
