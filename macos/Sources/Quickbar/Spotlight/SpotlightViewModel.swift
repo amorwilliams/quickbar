@@ -223,6 +223,26 @@ final class SpotlightViewModel {
         visibleHeight = max(h, 400)
     }
 
+    /// Clear tools search UI to the settled empty/collapsed state used for hide + fresh show.
+    /// Does not touch creator prompt draft. Silent: no `onChange` (caller renders once).
+    func resetToolsSessionForShow() {
+        searchTask?.cancel()
+        suggestTask?.cancel()
+        suggestDebounce.cancel()
+        query = ""
+        mergedHits = []
+        ghost = nil
+        selectedIndex = -1
+        mode = .collapsed
+        emptyPlaceholder = "输入以搜索动作"
+    }
+
+    /// Prepare tab + empty tools session before the panel is ordered front.
+    func prepareForShow(tab: SpotlightTab) {
+        resetToolsSessionForShow()
+        selectTab(tab)
+    }
+
     func bootstrap() async {
         await refreshAll()
         await refreshCreatorBootstrap()
@@ -852,7 +872,28 @@ final class SpotlightViewModel {
 
     // MARK: - Rows
 
+    /// Tools chrome key after empty-query override (stale expanded mode must not paint).
+    func effectiveToolsModeKey() -> String {
+        let stored: String
+        switch mode {
+        case .collapsed: stored = "collapsed"
+        case .searchResults: stored = "results"
+        case .allTools: stored = "full"
+        }
+        let queryEmpty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return SpotlightPanelLogic.effectiveToolsModeForPaint(
+            queryIsEmpty: queryEmpty,
+            storedMode: stored
+        )
+    }
+
     func toolDisplayRows() -> [SpotlightRowKind] {
+        // Empty query → never paint a results/tools list (even if mode was left expanded).
+        if !SpotlightPanelLogic.shouldPaintToolsResultsList(
+            queryIsEmpty: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ) {
+            return []
+        }
         switch mode {
         case .collapsed:
             return []
@@ -963,13 +1004,13 @@ final class SpotlightViewModel {
     func contentHeight() -> CGFloat {
         switch tab {
         case .tools:
+            let modeKey = effectiveToolsModeKey()
             let rows = toolDisplayRows()
-            let list = SpotlightHeight.listContentHeight(rows: rows)
-            let modeKey: String
-            switch mode {
-            case .collapsed: modeKey = "collapsed"
-            case .searchResults: modeKey = "results"
-            case .allTools: modeKey = "full"
+            let list: CGFloat
+            if modeKey == "collapsed" {
+                list = 0
+            } else {
+                list = SpotlightHeight.listContentHeight(rows: rows)
             }
             let base = SpotlightHeight.toolsHeight(
                 mode: modeKey,
