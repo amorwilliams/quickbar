@@ -11,6 +11,9 @@ final class SpotlightPanel: NSPanel {
     let overlayView = NSView()
     /// Invoked when Escape is pressed while focus is outside the text editors.
     var onEscapeKey: (() -> Void)?
+    /// Invoked for ⌘1…⌘5 regardless of which control holds focus.
+    /// Returns true when the shortcut was consumed.
+    var onTabShortcut: ((Int) -> Bool)?
 
     init() {
         super.init(
@@ -55,6 +58,21 @@ final class SpotlightPanel: NSPanel {
             return
         }
         super.keyDown(with: event)
+    }
+
+    /// ⌘1…⌘5 switch tabs even when the search field is not the first responder
+    /// (results table, chat transcript, automation rows, create/history panes).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command),
+           !event.modifierFlags.contains(.shift),
+           let chars = event.charactersIgnoringModifiers,
+           chars.count == 1,
+           let digit = Int(chars),
+           digit >= 1, digit <= 5
+        {
+            if onTabShortcut?(digit - 1) == true { return true }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {

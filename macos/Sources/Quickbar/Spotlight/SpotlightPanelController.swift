@@ -393,6 +393,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.onEscapeKey = { [weak self] in
             self?.searchFieldDidCancel()
         }
+        panel.onTabShortcut = { [weak self] index in
+            guard let self, self.panel.isVisible else { return false }
+            self.searchFieldSelectTab(index)
+            return true
+        }
         // Host all content in a layer-backed container anchored at its center
         // so the show animation can spring-scale around the panel midpoint.
         contentHost.translatesAutoresizingMaskIntoConstraints = true
