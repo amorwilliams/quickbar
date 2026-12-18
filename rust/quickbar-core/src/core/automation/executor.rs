@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn permission_modes_ask_auto_full_and_override() {
-        use crate::core::agent::{apply_agent_permissions, AgentPermissionMode};
+        use crate::core::agent::apply_agent_permissions;
         use crate::core::prefs::Prefs;
 
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -932,9 +932,16 @@ mod tests {
         env::set_var("QUICKBAR_DATA", &tmp);
 
         let daemon = Daemon::new(ToolsPaths::resolve());
-        let allowed = ["notify".into(), "model-status".into(), "reminder".into()];
+        // context is readonly+safe (cross-platform). notify is non-readonly (gate only;
+        // osascript may fail on Linux — assert permission_* / needs_confirmation, not outcome).
+        let allowed = [
+            "notify".into(),
+            "model-status".into(),
+            "reminder".into(),
+            "context".into(),
+        ];
 
-        // ask: readonly model-status ok; notify (write) needs confirm
+        // ask: readonly model-status / context ok; notify (write) needs confirm
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
@@ -948,6 +955,7 @@ mod tests {
                 false,
             );
             assert_eq!(ro.outcome.as_deref(), Some("ok"), "{ro:?}");
+            assert_eq!(ro.permission_decision.as_deref(), Some("allow"));
             let write = invoke_capability(
                 &daemon,
                 "notify",
@@ -958,9 +966,12 @@ mod tests {
             );
             assert_eq!(write.needs_confirmation, Some(true));
             assert_eq!(write.permission_mode.as_deref(), Some("ask"));
+            assert_eq!(write.permission_decision.as_deref(), Some("needs_confirmation"));
+            assert_eq!(write.outcome.as_deref(), Some("needs_confirmation"));
         }
 
-        // auto: notify allowed; reminder still needs confirm
+        // auto: notify permission-allowed (execution may error without osascript);
+        // reminder still needs confirm; context executes ok cross-platform
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("auto"), None).unwrap();
@@ -973,7 +984,22 @@ mod tests {
                 true,
                 false,
             );
-            assert_eq!(write.outcome.as_deref(), Some("ok"), "{write:?}");
+            assert_ne!(write.needs_confirmation, Some(true), "{write:?}");
+            assert_eq!(write.permission_mode.as_deref(), Some("auto"));
+            assert_eq!(write.permission_decision.as_deref(), Some("allow"));
+            assert!(
+                matches!(write.outcome.as_deref(), Some("ok") | Some("error")),
+                "auto notify must pass the gate; outcome platform-dependent: {write:?}"
+            );
+            let ctx = invoke_capability(
+                &daemon,
+                "context",
+                json!({}),
+                Some(&allowed),
+                true,
+                false,
+            );
+            assert_eq!(ctx.outcome.as_deref(), Some("ok"), "{ctx:?}");
             let danger = invoke_capability(
                 &daemon,
                 "reminder",
@@ -986,7 +1012,7 @@ mod tests {
             assert_eq!(danger.permission_mode.as_deref(), Some("auto"));
         }
 
-        // full-access: reminder allowed (still audited; may error on host EventKit)
+        // full-access: reminder allowed past gate (host EventKit may still error)
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("full-access"), None).unwrap();
@@ -1001,6 +1027,7 @@ mod tests {
             );
             assert_ne!(danger.needs_confirmation, Some(true));
             assert_eq!(danger.permission_mode.as_deref(), Some("full-access"));
+            assert_eq!(danger.permission_decision.as_deref(), Some("allow"));
         }
 
         // own + provider override auto
@@ -1022,8 +1049,9 @@ mod tests {
                 false,
                 Some("pi"),
             );
-            assert_eq!(write.outcome.as_deref(), Some("ok"), "{write:?}");
+            assert_ne!(write.needs_confirmation, Some(true), "{write:?}");
             assert_eq!(write.permission_mode.as_deref(), Some("auto"));
+            assert_eq!(write.permission_decision.as_deref(), Some("allow"));
 
             // missing override → ask
             let other = invoke_capability_with_provider(
@@ -1037,9 +1065,10 @@ mod tests {
             );
             assert_eq!(other.needs_confirmation, Some(true));
             assert_eq!(other.permission_mode.as_deref(), Some("ask"));
+            assert_eq!(other.permission_decision.as_deref(), Some("needs_confirmation"));
         }
 
-        // Manual (unattended=false) skips AI permission gate for notify
+        // Manual (unattended=false) skips AI permission gate; may still fail without osascript
         {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
@@ -1052,11 +1081,24 @@ mod tests {
                 false,
                 false,
             );
-            assert_eq!(manual.outcome.as_deref(), Some("ok"), "{manual:?}");
             assert!(manual.permission_mode.is_none());
+            assert!(manual.permission_decision.is_none());
+            assert_ne!(manual.needs_confirmation, Some(true));
+            assert!(
+                matches!(manual.outcome.as_deref(), Some("ok") | Some("error")),
+                "manual notify skips AI gate: {manual:?}"
+            );
+            let manual_ctx = invoke_capability(
+                &daemon,
+                "context",
+                json!({}),
+                Some(&allowed),
+                false,
+                false,
+            );
+            assert_eq!(manual_ctx.outcome.as_deref(), Some("ok"), "{manual_ctx:?}");
+            assert!(manual_ctx.permission_mode.is_none());
         }
-
-        let _ = AgentPermissionMode::Ask;
 
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
