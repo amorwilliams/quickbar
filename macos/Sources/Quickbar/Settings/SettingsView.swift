@@ -780,14 +780,24 @@ struct SettingsRootView: View {
                     ? "管理本地模型服务（Splash / Ollama）；App AI 仍通过「智能体」调用。"
                     : model.engineActionMessage
             ) {
-                SettingsRow(icon: "arrow.clockwise", style: .blue, title: "刷新检测", showDivider: !model.installedEngines.isEmpty) {
-                    Button(model.engineActionBusy ? "检测中…" : "刷新") {
-                        Task { await model.refreshEnginesList() }
+                SettingsRow(
+                    icon: "arrow.clockwise",
+                    style: .blue,
+                    title: "刷新检测",
+                    showDivider: !model.installedEngines.isEmpty || model.showEngineDetecting
+                ) {
+                    Button(model.showEngineDetecting ? "检测中…" : "刷新") {
+                        Task { await model.refreshEnginesList(explicit: true) }
                     }
                     .buttonStyle(SettingsPrimaryButtonStyle())
                     .disabled(model.engineActionBusy)
                 }
-                if model.installedEngines.isEmpty && !model.engineActionBusy {
+                if model.showEngineDetecting && model.installedEngines.isEmpty {
+                    Text("检测中…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
+                } else if model.engineProbePresentation == .empty {
                     Text("尚未检测到已安装引擎，可点击刷新或从下方添加。")
                         .font(.system(size: 12))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
@@ -822,18 +832,15 @@ struct SettingsRootView: View {
                 }
             }
         }
+        .onAppear { model.onEnginesTabAppear() }
     }
 
     private func engineStatusBadge(_ engine: EngineProviderView) -> some View {
-        Text(SettingsLogic.runStateLabel(engine.runState))
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(engine.runState == "running" ? Color.green : SettingsTheme.secondaryLabel)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(SettingsTheme.cardFill)
-            )
+        settingsTag(
+            EngineSettingsLogic.singleLineTag(SettingsLogic.runStateLabel(engine.runState)),
+            foreground: engine.runState == "running" ? Color.green : SettingsTheme.secondaryLabel,
+            filled: true
+        )
     }
 
     private func engineMoreButton(_ engine: EngineProviderView) -> some View {
@@ -882,29 +889,38 @@ struct SettingsRootView: View {
                         Text(engine.name)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
                         engineStatusBadge(engine)
                         if let version = engine.version, !version.isEmpty {
-                            Text(version)
+                            Text(EngineSettingsLogic.singleLineTag(version))
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         if engine.port > 0 {
                             Text("端口 \(engine.port)")
                                 .font(.system(size: 10))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
+                                .lineLimit(1)
                         }
                         if !engine.badges.isEmpty {
                             agentBadges(engine.badges)
                         }
                     }
-                    Text(engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id)
+                    Text(EngineSettingsLogic.singleLineTag(
+                        engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id,
+                        maxChars: 72
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id)
                 }
-
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
 
                 Toggle("", isOn: Binding(
                     get: { engine.enabled },
@@ -914,8 +930,10 @@ struct SettingsRootView: View {
                 .controlSize(.small)
                 .labelsHidden()
                 .disabled(engine.placeholder)
+                .layoutPriority(2)
 
                 engineMoreButton(engine)
+                    .layoutPriority(2)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
@@ -1148,19 +1166,22 @@ struct SettingsRootView: View {
         let action = EngineModelActionLogic.rowAction(for: entry, isPulling: model.pullBusy)
         let controlsBusy = model.pullBusy || model.engineActionBusy
         HStack(spacing: 8) {
-            Text(entry.label)
+            Text(EngineSettingsLogic.singleLineTag(entry.label, maxChars: 64))
                 .font(.system(size: 12))
                 .lineLimit(1)
-            Text(entry.kind)
-                .font(.system(size: 9))
-                .foregroundStyle(SettingsTheme.secondaryLabel)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5))
+                .truncationMode(.tail)
+                .layoutPriority(1)
+                .help(entry.label)
+            settingsTag(
+                EngineSettingsLogic.singleLineTag(entry.kind),
+                foreground: SettingsTheme.secondaryLabel,
+                filled: false
+            )
             if entry.active {
                 Text("当前")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(SettingsTheme.switchTint)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             switch action {
@@ -1463,30 +1484,49 @@ struct SettingsRootView: View {
     }
 
     private func agentStatusBadge(_ agent: AgentProviderView) -> some View {
-        Text(SettingsLogic.detectStatusLabel(agent.detectStatus))
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(agent.available ? Color.green : SettingsTheme.secondaryLabel)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(SettingsTheme.cardFill)
-            )
+        settingsTag(
+            EngineSettingsLogic.singleLineTag(SettingsLogic.detectStatusLabel(agent.detectStatus)),
+            foreground: agent.available ? Color.green : SettingsTheme.secondaryLabel,
+            filled: true
+        )
     }
 
     private func agentBadges(_ badges: [String]) -> some View {
         HStack(spacing: 4) {
             ForEach(badges, id: \.self) { badge in
-                Text(badge)
-                    .font(.system(size: 9))
-                    .foregroundStyle(SettingsTheme.secondaryLabel)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(
-                        Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5)
-                    )
+                settingsTag(
+                    EngineSettingsLogic.singleLineTag(badge),
+                    foreground: SettingsTheme.secondaryLabel,
+                    filled: false
+                )
+                .help(badge)
             }
         }
+        .layoutPriority(0)
+    }
+
+    /// Status / kind chips: always one line; truncate instead of wrapping.
+    private func settingsTag(
+        _ text: String,
+        foreground: Color,
+        filled: Bool
+    ) -> some View {
+        Text(text)
+            .font(.system(size: filled ? 10 : 9, weight: filled ? .medium : .regular))
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, filled ? 6 : 5)
+            .padding(.vertical, filled ? 2 : 1)
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(SettingsTheme.cardFill)
+                } else {
+                    Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5)
+                }
+            }
+            .accessibilityLabel(text)
     }
 
     private func agentMoreButton(_ agent: AgentProviderView) -> some View {
@@ -1717,28 +1757,37 @@ struct SettingsRootView: View {
                         Text(agent.name)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
                         agentStatusBadge(agent)
                         if !agent.enabled && !agent.placeholder {
                             Text("已禁用")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
+                                .lineLimit(1)
                         }
                         if model.defaultAgentId == agent.id {
                             Text("默认")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(SettingsTheme.switchTint)
+                                .lineLimit(1)
                         }
                         if !agent.badges.isEmpty {
                             agentBadges(agent.badges)
                         }
                     }
-                    Text(agent.commandPath ?? agent.detail ?? agent.id)
+                    Text(EngineSettingsLogic.singleLineTag(
+                        agent.commandPath ?? agent.detail ?? agent.id,
+                        maxChars: 72
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(agent.commandPath ?? agent.detail ?? agent.id)
                 }
-
-                Spacer(minLength: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
 
                 Toggle("", isOn: Binding(
                     get: { agent.enabled },
@@ -1748,8 +1797,10 @@ struct SettingsRootView: View {
                 .controlSize(.small)
                 .labelsHidden()
                 .disabled(agent.placeholder)
+                .layoutPriority(2)
 
                 agentMoreButton(agent)
+                    .layoutPriority(2)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, SettingsTheme.agentRowVerticalPadding)

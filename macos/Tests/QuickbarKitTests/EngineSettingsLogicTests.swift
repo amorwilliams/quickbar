@@ -143,4 +143,150 @@ final class EngineSettingsLogicTests: XCTestCase {
         XCTAssertEqual(SettingsLogic.chevronRotationDegrees(expanded: false), 0)
         XCTAssertEqual(SettingsLogic.chevronRotationDegrees(expanded: true), 180)
     }
+
+    // MARK: - Cache-first enter / silent refresh
+
+    func testProbePresentationShowsCachedWhenDataExists() {
+        XCTAssertEqual(
+            EngineSettingsLogic.probePresentation(
+                hasCachedEngines: true,
+                installedCount: 2,
+                isExplicitRefresh: false,
+                lastProbeFailed: false
+            ),
+            .showCached
+        )
+        XCTAssertFalse(
+            EngineSettingsLogic.shouldShowDetecting(
+                hasCachedEngines: true,
+                isExplicitRefresh: false,
+                lastProbeFailed: false
+            )
+        )
+    }
+
+    func testProbePresentationDetectingOnlyWhenNeeded() {
+        XCTAssertEqual(
+            EngineSettingsLogic.probePresentation(
+                hasCachedEngines: false,
+                installedCount: 0,
+                isExplicitRefresh: false,
+                lastProbeFailed: false
+            ),
+            .detecting
+        )
+        XCTAssertEqual(
+            EngineSettingsLogic.probePresentation(
+                hasCachedEngines: true,
+                installedCount: 1,
+                isExplicitRefresh: true,
+                lastProbeFailed: false
+            ),
+            .detecting
+        )
+        XCTAssertEqual(
+            EngineSettingsLogic.probePresentation(
+                hasCachedEngines: false,
+                installedCount: 0,
+                isExplicitRefresh: false,
+                lastProbeFailed: true
+            ),
+            .detecting
+        )
+        XCTAssertEqual(
+            EngineSettingsLogic.probePresentation(
+                hasCachedEngines: true,
+                installedCount: 0,
+                isExplicitRefresh: false,
+                lastProbeFailed: false
+            ),
+            .empty
+        )
+    }
+
+    func testSilentRefreshOnEnterRequiresCache() {
+        XCTAssertTrue(
+            EngineSettingsLogic.shouldSilentRefreshOnEnter(
+                hasCachedEngines: true,
+                isExplicitRefresh: false,
+                isAlreadyRefreshing: false
+            )
+        )
+        XCTAssertFalse(
+            EngineSettingsLogic.shouldSilentRefreshOnEnter(
+                hasCachedEngines: false,
+                isExplicitRefresh: false,
+                isAlreadyRefreshing: false
+            )
+        )
+        XCTAssertFalse(
+            EngineSettingsLogic.shouldSilentRefreshOnEnter(
+                hasCachedEngines: true,
+                isExplicitRefresh: true,
+                isAlreadyRefreshing: false
+            )
+        )
+        XCTAssertFalse(
+            EngineSettingsLogic.shouldSilentRefreshOnEnter(
+                hasCachedEngines: true,
+                isExplicitRefresh: false,
+                isAlreadyRefreshing: true
+            )
+        )
+        XCTAssertTrue(
+            EngineSettingsLogic.shouldVisibleProbeOnEnter(
+                hasCachedEngines: false,
+                isAlreadyRefreshing: false
+            )
+        )
+        XCTAssertFalse(
+            EngineSettingsLogic.shouldVisibleProbeOnEnter(
+                hasCachedEngines: true,
+                isAlreadyRefreshing: false
+            )
+        )
+    }
+
+    func testShouldReplaceStatusOnlyWhenChanged() {
+        let a = EnginesStatusView(
+            engines: [EngineProviderView(id: "splash", name: "Splash", installed: true)],
+            detectedCount: 1
+        )
+        let b = EnginesStatusView(
+            engines: [EngineProviderView(id: "splash", name: "Splash", installed: true)],
+            detectedCount: 1
+        )
+        let c = EnginesStatusView(
+            engines: [EngineProviderView(id: "splash", name: "Splash", installed: true, runState: "running")],
+            detectedCount: 1
+        )
+        XCTAssertFalse(EngineSettingsLogic.shouldReplaceStatus(previous: a, next: b))
+        XCTAssertTrue(EngineSettingsLogic.shouldReplaceStatus(previous: a, next: c))
+        XCTAssertTrue(EngineSettingsLogic.shouldReplaceStatus(previous: nil, next: a))
+    }
+
+    func testMergeEngineModelsKeepsExistingWhenIncomingEmpty() {
+        let existing: [String: [EngineModelView]] = [
+            "ollama": [EngineModelView(id: "qwen", engineId: "ollama")],
+        ]
+        let mergedEmpty = EngineSettingsLogic.mergeEngineModels(existing: existing, incoming: [:])
+        XCTAssertEqual(mergedEmpty["ollama"]?.map(\.id), ["qwen"])
+
+        let incoming: [String: [EngineModelView]] = [
+            "splash": [EngineModelView(id: "local-a", engineId: "splash")],
+            "ollama": [],
+        ]
+        let merged = EngineSettingsLogic.mergeEngineModels(existing: existing, incoming: incoming)
+        XCTAssertEqual(merged["splash"]?.map(\.id), ["local-a"])
+        XCTAssertEqual(merged["ollama"] ?? [], [])
+    }
+
+    func testSingleLineTagDoesNotWrapLongIds() {
+        let long = String(repeating: "m", count: 80)
+        let tag = EngineSettingsLogic.singleLineTag(long)
+        XCTAssertLessThanOrEqual(tag.count, EngineSettingsLogic.tagMaxChars + 1)
+        XCTAssertTrue(tag.hasSuffix("…"))
+        XCTAssertEqual(EngineSettingsLogic.singleLineTag("  chat  "), "chat")
+        XCTAssertFalse(EngineSettingsLogic.tagUsesVerticalFixedSize)
+    }
 }
