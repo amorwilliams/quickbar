@@ -23,6 +23,8 @@ public enum ChatRecoveryAction: String, Equatable, CaseIterable, Sendable {
 public enum ChatErrorKind: Equatable, Sendable {
     case splashNotRunning
     case ollamaNotRunning
+    case piMissing
+    case piKeyMissing
     case modelUnavailable
     case timeout
     case network
@@ -34,12 +36,16 @@ public enum ChatErrorKind: Equatable, Sendable {
             return "Splash 未启动"
         case .ollamaNotRunning:
             return "Ollama 未启动"
+        case .piMissing:
+            return "未找到 Pi 智能体"
+        case .piKeyMissing:
+            return "Pi 模型缺少有效密钥"
         case .modelUnavailable:
             return "模型不可用"
         case .timeout:
-            return "请求超时，请检查本地模型服务后重试"
+            return "请求超时，请检查 Pi / 本地模型服务后重试"
         case .network:
-            return "网络错误，请检查本机 Splash/Ollama 连接"
+            return "网络错误，请检查 Pi provider 凭证或本机模型服务"
         case .unknown(let raw):
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? "聊天失败" : trimmed
@@ -53,6 +59,8 @@ public enum ChatErrorKind: Equatable, Sendable {
             return [.startSplash, .redetect, .switchModel, .retry]
         case .ollamaNotRunning:
             return [.startOllama, .redetect, .switchModel, .retry]
+        case .piMissing, .piKeyMissing:
+            return [.redetect, .switchModel, .retry]
         case .modelUnavailable:
             return [.switchModel, .redetect, .retry]
         case .timeout, .network:
@@ -102,7 +110,8 @@ public enum ChatErrorMapper {
         let kind = classify(message: raw, provider: provider, model: model, urlError: error as? URLError)
         let detail: String?
         switch kind {
-        case .splashNotRunning, .ollamaNotRunning, .modelUnavailable, .timeout, .network:
+        case .splashNotRunning, .ollamaNotRunning, .piMissing, .piKeyMissing,
+             .modelUnavailable, .timeout, .network:
             detail = nextStepHint(for: kind, provider: provider, model: model)
         case .unknown:
             detail = sanitizeEnglishNoise(raw)
@@ -143,7 +152,9 @@ public enum ChatErrorMapper {
                 return .timeout
             case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
                  .notConnectedToInternet, .dnsLookupFailed:
-                return provider == .ollama ? .ollamaNotRunning : .splashNotRunning
+                if provider == .ollama { return .ollamaNotRunning }
+                if provider == .splash { return .splashNotRunning }
+                return .network
             default:
                 break
             }
@@ -152,11 +163,19 @@ public enum ChatErrorMapper {
         if looksLikeTimeout(lower) {
             return .timeout
         }
+        if lower.contains("未找到 pi") || lower.contains("not found pi") || lower.contains("pi 智能体") {
+            return .piMissing
+        }
+        if lower.contains("缺少有效密钥") || lower.contains("api key") || lower.contains("apikey") {
+            return .piKeyMissing
+        }
         if looksLikeModelMissing(lower, model: model) {
             return .modelUnavailable
         }
         if looksLikeConnectionFailure(lower) {
-            return provider == .ollama ? .ollamaNotRunning : .splashNotRunning
+            if provider == .ollama { return .ollamaNotRunning }
+            if provider == .splash { return .splashNotRunning }
+            return .network
         }
         if lower.contains("splash") && (lower.contains("未启动") || lower.contains("not running") || lower.contains("启动")) {
             return .splashNotRunning
@@ -177,18 +196,22 @@ public enum ChatErrorMapper {
     ) -> String? {
         switch kind {
         case .splashNotRunning:
-            return "可点「启动 Splash」，就绪后点「重试」。"
+            return "本地 Splash 模型经 Pi 调用；可点「启动 Splash」，就绪后点「重试」。"
         case .ollamaNotRunning:
-            return "可点「启动 Ollama」；若未安装请先安装 Ollama 应用。"
+            return "本地 Ollama 模型经 Pi 调用；可点「启动 Ollama」或先安装 Ollama。"
+        case .piMissing:
+            return "请安装 Pi：npm i -g @mariozechner/pi-coding-agent，并确认 PATH / nvm。"
+        case .piKeyMissing:
+            return "请在 pi 中配置该 provider 的凭证（Quickbar 不保存 API key），然后重试。"
         case .modelUnavailable:
             if model.isEmpty {
-                return "请点「切换模型」选择已发现的本地模型，或「重新检测」。"
+                return "请点「切换模型」选择 Pi 已配置模型，或「重新检测」。"
             }
-            return "当前模型 \(model) 不可用，请切换到已发现的模型。"
+            return "当前模型 \(model) 不可用，请切换到 pi --list-models 中的模型。"
         case .timeout:
-            return "\(provider.rawValue) 响应过慢，确认服务已启动后重试。"
+            return "\(provider.rawValue) 响应过慢，确认 Pi / 本地模型服务后重试。"
         case .network:
-            return "请确认本机 \(provider.rawValue) 端口可访问后点「重新检测」。"
+            return "请确认 Pi provider 凭证或本机模型服务后点「重新检测」。"
         case .unknown:
             return nil
         }
@@ -218,6 +241,9 @@ public enum ChatErrorMapper {
         case .ollama:
             running = ollamaRunning
             name = "Ollama"
+        case .pi:
+            running = nil
+            name = "Pi"
         }
         let state: String
         if let running {
@@ -260,6 +286,8 @@ public enum ChatErrorMapper {
             || lower.contains("no such model")
             || lower.contains("无可用模型")
             || lower.contains("未发现本地聊天模型")
+            || lower.contains("无可用智能体")
+            || lower.contains("模型不存在")
         {
             return true
         }

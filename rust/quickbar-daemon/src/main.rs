@@ -99,8 +99,26 @@ fn main() {
 
     install_signal_handlers();
 
+    let mut ticks: u64 = 0;
     while !SIGNALED.load(Ordering::SeqCst) && !daemon.is_shutdown_requested() {
         std::thread::sleep(Duration::from_millis(200));
+        ticks = ticks.wrapping_add(1);
+        // Every ~2s, compare this binary to the host app Info.plist. When the
+        // app was updated in-place, exit so the app relaunches a matching daemon.
+        if ticks % 10 == 0 {
+            if let Some((plist, bundle_ver)) =
+                quickbar_core::core::bundle_mismatch_for_current_exe(env!("CARGO_PKG_VERSION"))
+            {
+                eprintln!(
+                    "quickbar-daemon: bundle version {} at {} != daemon {}; exiting for relaunch",
+                    bundle_ver,
+                    plist.display(),
+                    env!("CARGO_PKG_VERSION")
+                );
+                daemon.request_shutdown();
+                break;
+            }
+        }
     }
 
     eprintln!("quickbar-daemon: shutting down");

@@ -15,17 +15,24 @@ public final class DaemonController: @unchecked Sendable {
         public var dataDir: String?
         public var readyTimeout: TimeInterval
         public var pingInterval: TimeInterval
+        /// App short version compared against `PingResult.version`.
+        public var appVersion: String
+        public var expectedProtocol: Int
 
         public init(
             daemonPath: String? = nil,
             dataDir: String? = nil,
             readyTimeout: TimeInterval = 8,
-            pingInterval: TimeInterval = 5
+            pingInterval: TimeInterval = 5,
+            appVersion: String = AppVersion.current(),
+            expectedProtocol: Int = DaemonVersionPolicy.expectedProtocol
         ) {
             self.daemonPath = daemonPath
             self.dataDir = dataDir
             self.readyTimeout = readyTimeout
             self.pingInterval = pingInterval
+            self.appVersion = appVersion
+            self.expectedProtocol = expectedProtocol
         }
     }
 
@@ -41,6 +48,8 @@ public final class DaemonController: @unchecked Sendable {
     private var stopping = false
     private var starting = false
     private let startLock = NSLock()
+    /// Guards against repeated version-mismatch restarts in one start cycle.
+    private var versionRestartBudget = 2
 
     public var client: IPCClient { ipc }
 
@@ -74,26 +83,16 @@ public final class DaemonController: @unchecked Sendable {
             startLock.unlock()
         }
         stopping = false
+        versionRestartBudget = 2
         publish(.starting)
-        if await pingWithRetry() {
-            launchedByUs = false
-            publish(.running(pid: readRuntimePid()))
-            startMonitor()
+
+        if await ensureCompatibleDaemon(preferExisting: true) {
             return
         }
 
         // A recorded-but-unresponsive daemon from an older launch would stay
         // orphaned forever once the socket is replaced; terminate it first.
-        if let pid = readRuntimePid(), pid > 0, pid != getpid(), isProcessAlive(pid) {
-            _ = Darwin.kill(pid, SIGTERM)
-            let deadline = Date().addingTimeInterval(0.8)
-            while Date() < deadline && isProcessAlive(pid) {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-            if isProcessAlive(pid) {
-                _ = Darwin.kill(pid, SIGKILL)
-            }
-        }
+        await terminateStaleDaemon()
         stopOwnedProcess()
 
         let path = try resolveDaemonPath()
@@ -101,7 +100,7 @@ public final class DaemonController: @unchecked Sendable {
 
         let deadline = Date().addingTimeInterval(configuration.readyTimeout)
         while Date() < deadline {
-            if await pingOK(timeout: 0.4) {
+            if await pingCompatible(timeout: 0.4) {
                 launchedByUs = true
                 publish(.running(pid: readRuntimePid()))
                 startMonitor()
@@ -183,6 +182,104 @@ public final class DaemonController: @unchecked Sendable {
         throw IPCError.transport("quickbar-daemon not found (set QUICKBAR_DAEMON_PATH)")
     }
 
+    // MARK: - Version-aware ping / restart
+
+    /// Returns true when a compatible daemon is ready and monitoring.
+    private func ensureCompatibleDaemon(preferExisting: Bool) async -> Bool {
+        guard preferExisting else { return false }
+        for attempt in 0..<3 {
+            switch await pingDecision(timeout: 0.45) {
+            case .compatible:
+                launchedByUs = false
+                publish(.running(pid: readRuntimePid()))
+                startMonitor()
+                return true
+            case .needsRestart(let reason):
+                guard versionRestartBudget > 0 else { return false }
+                versionRestartBudget -= 1
+                NSLog("Quickbar: restarting daemon (%@)", reason)
+                await replaceDaemonForVersionMismatch()
+                if await pingCompatible(timeout: 0.5) {
+                    launchedByUs = true
+                    publish(.running(pid: readRuntimePid()))
+                    startMonitor()
+                    return true
+                }
+            case .unreachable:
+                break
+            }
+            if attempt < 2 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+        return false
+    }
+
+    private enum PingDecision: Equatable {
+        case compatible
+        case needsRestart(String)
+        case unreachable
+    }
+
+    private func pingDecision(timeout: TimeInterval) async -> PingDecision {
+        do {
+            let ping = try await ipc.ping(timeout: timeout)
+            switch DaemonVersionPolicy.evaluate(
+                ping: ping,
+                appVersion: configuration.appVersion,
+                expectedProtocol: configuration.expectedProtocol
+            ) {
+            case .compatible:
+                return .compatible
+            case .needsRestart(let reason):
+                return .needsRestart(reason)
+            }
+        } catch {
+            return .unreachable
+        }
+    }
+
+    private func pingCompatible(timeout: TimeInterval) async -> Bool {
+        if case .compatible = await pingDecision(timeout: timeout) {
+            return true
+        }
+        return false
+    }
+
+    private func replaceDaemonForVersionMismatch() async {
+        do {
+            try await ipc.shutdown()
+        } catch {
+            // Fall through to SIGTERM/SIGKILL via pid.
+        }
+        await terminateStaleDaemon()
+        stopOwnedProcess()
+        // Brief settle so the socket is free before relaunch.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        guard let path = try? resolveDaemonPath() else { return }
+        try? launch(path: path)
+        let deadline = Date().addingTimeInterval(min(configuration.readyTimeout, 4))
+        while Date() < deadline {
+            if await pingCompatible(timeout: 0.35) {
+                return
+            }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+    }
+
+    private func terminateStaleDaemon() async {
+        if let pid = readRuntimePid(), pid > 0, pid != getpid(), isProcessAlive(pid) {
+            _ = Darwin.kill(pid, SIGTERM)
+            let deadline = Date().addingTimeInterval(0.8)
+            while Date() < deadline && isProcessAlive(pid) {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if isProcessAlive(pid) {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+    }
+
     private func launch(path: String) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
@@ -210,25 +307,6 @@ public final class DaemonController: @unchecked Sendable {
         lock.lock()
         process = proc
         lock.unlock()
-    }
-
-    private func pingOK(timeout: TimeInterval) async -> Bool {
-        do {
-            let _: PingResult = try await ipc.ping(timeout: timeout)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    private func pingWithRetry(attempts: Int = 3) async -> Bool {
-        for attempt in 0..<attempts {
-            if await pingOK(timeout: 0.45) { return true }
-            if attempt < attempts - 1 {
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-        }
-        return false
     }
 
     private func isProcessAlive(_ pid: Int32) -> Bool {
@@ -277,11 +355,24 @@ public final class DaemonController: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self, !self.stopping else { return }
             Task {
-                if await self.pingWithRetry() {
+                switch await self.pingDecision(timeout: 0.45) {
+                case .compatible:
                     self.publish(.running(pid: self.readRuntimePid()))
-                } else if !self.stopping {
+                case .needsRestart(let reason):
+                    NSLog("Quickbar: monitor detected daemon mismatch (%@); restarting", reason)
                     self.publish(.reconnecting)
-                    try? await self.startIfNeeded()
+                    await self.replaceDaemonForVersionMismatch()
+                    if await self.pingCompatible(timeout: 0.45) {
+                        self.launchedByUs = true
+                        self.publish(.running(pid: self.readRuntimePid()))
+                    } else if !self.stopping {
+                        try? await self.startIfNeeded()
+                    }
+                case .unreachable:
+                    if !self.stopping {
+                        self.publish(.reconnecting)
+                        try? await self.startIfNeeded()
+                    }
                 }
             }
         }

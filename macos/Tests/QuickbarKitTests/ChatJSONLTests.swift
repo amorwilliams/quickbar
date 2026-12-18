@@ -34,11 +34,19 @@ final class ChatJSONLTests: XCTestCase {
     }
 
     func testResolveProvider() {
-        let splash = ChatClient.resolve(model: "splash/local/qwen")
-        XCTAssertEqual(splash.0, .splash)
-        let ollama = ChatClient.resolve(model: "ollama/qwen4:35b-a3b")
-        XCTAssertEqual(ollama.0, .ollama)
-        XCTAssertEqual(ollama.1, "qwen4:35b-a3b")
+        let splash = ChatClient.resolveRoute(model: "splash/local/qwen")
+        XCTAssertEqual(splash.provider, .pi)
+        XCTAssertEqual(splash.nestedProvider, "splash")
+        XCTAssertEqual(splash.model, "local/qwen")
+        let ollama = ChatClient.resolveRoute(model: "ollama/qwen4:35b-a3b")
+        XCTAssertEqual(ollama.provider, .pi)
+        XCTAssertEqual(ollama.nestedProvider, "ollama")
+        XCTAssertEqual(ollama.model, "qwen4:35b-a3b")
+        let pi = ChatClient.resolveRoute(model: "pi:bailian/qwen3.8-max")
+        XCTAssertEqual(pi.provider, .pi)
+        XCTAssertEqual(pi.nestedProvider, "bailian")
+        XCTAssertEqual(pi.model, "qwen3.8-max")
+        XCTAssertEqual(pi.locality, "云端")
     }
 
     func testParseModelsPicksQwen4OverEmbed() throws {

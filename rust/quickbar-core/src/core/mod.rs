@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod agent;
 pub mod audit;
 pub mod automation;
 pub mod autostart;
@@ -23,6 +24,7 @@ pub mod prefs;
 pub mod registry;
 pub mod rotate;
 pub mod runtime;
+pub mod version_check;
 pub mod script;
 pub mod search;
 pub mod seed;
@@ -72,6 +74,10 @@ pub use registry::{
 };
 pub use runtime::{
     clear_runtime, clear_runtime_if_ours, daemon_reachable, read_runtime, RuntimeInfo,
+};
+pub use version_check::{
+    bundle_mismatch_for_current_exe, find_bundle_info_plist, parse_bundle_short_version,
+    should_exit_for_bundle_mismatch,
 };
 pub use deps::{
     deps_status, doctor_report, install_dep, install_splash_via_brew, wizard_status_from,

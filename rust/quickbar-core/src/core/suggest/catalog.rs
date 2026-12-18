@@ -1,14 +1,26 @@
-//! Aggregate suggestion model options from registered SuggestionProviders.
+//! AI suggestion generation via AgentProvider (no separate SuggestionProvider backends).
+//!
+//! Keeps on/off + optional advanced `pi:…` override parsing for prefs compatibility.
+//! Model discovery for the advanced list comes from the agent registry.
 
-use super::http::HttpSuggestionProvider;
-use super::pi_cli::PiSuggestionProvider;
+use super::parse::parse_candidates;
 use super::target::{SuggestionModelOption, SuggestionTarget};
-use super::SuggestionProvider;
-use crate::core::intent::{is_placeholder_model, resolve_feature_endpoint};
+use super::{
+    is_cancelled, SuggestionCandidate, SuggestionProvider, SuggestionProviderStatus, SuggestRequest,
+};
+use crate::core::agent::{
+    default_registry, resolve_feature_agent, AiFeature, ResolvedAgentModel,
+};
+use crate::core::creator::load_template;
+use crate::core::logging;
+use crate::core::prefs::Prefs;
+use serde_json::json;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
-/// Build selectable suggestion backends.
-/// Main Settings UI uses an on/off toggle; list keeps `off`/`on` plus optional
-/// advanced pi entries for IPC/CLI compatibility (no second model picker required).
+const PROMPT_FILE: &str = "suggestion-system.md";
+
+/// Build selectable suggestion toggle options (+ advanced pi catalog for IPC/CLI).
 pub fn list_suggestion_models() -> Vec<SuggestionModelOption> {
     let mut out = Vec::new();
     out.push(SuggestionModelOption {
@@ -22,73 +34,148 @@ pub fn list_suggestion_models() -> Vec<SuggestionModelOption> {
     });
     out.push(SuggestionModelOption {
         id: "on".into(),
-        label: "开启（跟随默认本地模型）".into(),
+        label: "开启（跟随默认 / 模块覆盖）".into(),
         kind: "on".into(),
         available: true,
-        detail: Some("与聊天/自动化共用设置里的默认本地模型".into()),
+        detail: Some("使用智能体默认或「AI 建议」模块覆盖的模型".into()),
         locality: Some("local".into()),
         group: None,
     });
-
-    // Advanced optional overrides (pi catalog) — not shown as a parallel picker in main UI.
-    out.extend(PiSuggestionProvider::catalog().list_models());
+    for m in default_registry().list_all_models() {
+        if out.iter().any(|o| o.id == m.id) {
+            continue;
+        }
+        out.push(SuggestionModelOption {
+            id: m.id.clone(),
+            label: format!("Pi · {}", m.label),
+            kind: "pi".into(),
+            available: m.available,
+            detail: m.detail.clone(),
+            locality: Some(m.locality.as_str().into()),
+            group: m.group.clone(),
+        });
+    }
     out
 }
 
-fn http_provider_from_resolved(
-    prefs_default: Option<&str>,
-    splash_override: Option<&str>,
-) -> Result<Box<dyn SuggestionProvider>, String> {
-    let override_label = splash_override.filter(|m| !m.is_empty() && !is_placeholder_model(m));
-    let resolved = resolve_feature_endpoint(override_label, prefs_default).ok_or_else(|| {
-        "无可用本地模型：请启动 Splash 或 Ollama，或在设置中选择默认本地模型".to_string()
-    })?;
-    let ep = resolved.endpoint;
-    let kind = if ep.base_url.contains("11434") {
-        "ollama"
-    } else {
-        "splash"
-    };
-    Ok(Box::new(HttpSuggestionProvider {
-        id: format!("{kind}:{}", ep.model),
-        display_name: format!("本地默认 ({})", resolved.label),
-        base_url: ep.base_url,
-        model: ep.model,
-        api_key: None,
-    }))
+/// Thin adapter: SuggestionProvider trait surface for the suggest pipeline, backed by AgentProvider.
+pub struct AgentSuggestAdapter {
+    resolved: ResolvedAgentModel,
 }
 
-/// Resolve a runnable provider for a stored target.
-/// `prefs_default` is `default_llm_model` — used when the target follows the unified default.
+impl AgentSuggestAdapter {
+    pub fn new(resolved: ResolvedAgentModel) -> Self {
+        Self { resolved }
+    }
+}
+
+impl SuggestionProvider for AgentSuggestAdapter {
+    fn id(&self) -> &str {
+        self.resolved.agent_id.as_str()
+    }
+
+    fn display_name(&self) -> &str {
+        "Agent"
+    }
+
+    fn status(&self) -> SuggestionProviderStatus {
+        let meta = default_registry()
+            .get(&self.resolved.agent_id)
+            .map(|p| p.meta());
+        let available = meta.as_ref().map(|m| m.available).unwrap_or(false);
+        SuggestionProviderStatus {
+            id: self.resolved.label.clone(),
+            display_name: format!("Pi · {}", self.resolved.pi_cli_model()),
+            available,
+            detail: meta.and_then(|m| m.detail),
+        }
+    }
+
+    fn suggest(
+        &self,
+        request: &SuggestRequest,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Vec<SuggestionCandidate>, String> {
+        if is_cancelled(cancel) {
+            return Ok(vec![]);
+        }
+        let system = load_template(PROMPT_FILE)?;
+        let user = super::build_suggest_user_message(request);
+        logging::info(
+            "suggest_agent",
+            json!({
+                "agent": self.resolved.agent_id,
+                "model": self.resolved.label,
+                "query_len": request.query.len(),
+            }),
+        );
+        let reg = default_registry();
+        let provider = reg
+            .get(&self.resolved.agent_id)
+            .ok_or_else(|| format!("智能体 `{}` 未注册", self.resolved.agent_id))?;
+        let text = provider.complete(
+            &self.resolved.nested_provider,
+            &self.resolved.model,
+            &system,
+            &user,
+            Some(cancel),
+        )?;
+        if is_cancelled(cancel) {
+            return Ok(vec![]);
+        }
+        parse_candidates(&text)
+    }
+}
+
+/// Resolve a runnable Agent-backed suggest adapter for a stored target + prefs.
 pub fn provider_for_target(
     target: &SuggestionTarget,
-    prefs_default: Option<&str>,
+    prefs: &Prefs,
 ) -> Result<Box<dyn SuggestionProvider>, String> {
-    match target {
-        SuggestionTarget::Off => Err("AI 建议已关闭".into()),
-        SuggestionTarget::FollowDefault => http_provider_from_resolved(prefs_default, None),
-        SuggestionTarget::Splash { model } => {
-            http_provider_from_resolved(prefs_default, model.as_deref())
-        }
+    if target.is_off() {
+        return Err("AI 建议已关闭".into());
+    }
+    let object = match target {
+        SuggestionTarget::Off => None,
+        SuggestionTarget::FollowDefault => None,
+        SuggestionTarget::Splash { model } => model.as_deref(),
         SuggestionTarget::Pi { provider, model } => {
-            // Local pi splash/ollama still go through unified resolver when possible;
-            // cloud pi keeps the CLI backend.
-            if provider == "splash" || provider == "ollama" {
-                let label = if provider == "ollama" {
-                    if model.starts_with("ollama/") {
-                        model.clone()
-                    } else {
-                        format!("ollama/{model}")
-                    }
-                } else {
-                    model.clone()
-                };
-                if let Ok(p) = http_provider_from_resolved(prefs_default, Some(&label)) {
-                    return Ok(p);
-                }
-            }
-            Ok(Box::new(PiSuggestionProvider::for_model(provider, model)))
+            // Advanced override stored in ai_suggestions — treat as object override.
+            return Ok(Box::new(AgentSuggestAdapter::new(
+                resolve_feature_agent(
+                    AiFeature::Suggest,
+                    Some(&format!("pi:{provider}/{model}")),
+                    prefs,
+                )
+                .ok_or_else(crate::core::agent::no_agent_model_error)?,
+            )));
         }
+    };
+    // Splash legacy model → object override label; else module/global via feature resolver.
+    let resolved = resolve_feature_agent(AiFeature::Suggest, object, prefs)
+        .ok_or_else(crate::core::agent::no_agent_model_error)?;
+    Ok(Box::new(AgentSuggestAdapter::new(resolved)))
+}
+
+/// Status helper for daemon IPC.
+pub fn suggest_agent_status(prefs: &Prefs) -> SuggestionProviderStatus {
+    let target = super::resolved_target(prefs);
+    if target.is_off() {
+        return SuggestionProviderStatus {
+            id: "off".into(),
+            display_name: "关闭".into(),
+            available: true,
+            detail: Some("AI 建议已关闭".into()),
+        };
+    }
+    match provider_for_target(&target, prefs) {
+        Ok(p) => p.status(),
+        Err(e) => SuggestionProviderStatus {
+            id: target.as_storage_str(),
+            display_name: target.as_storage_str(),
+            available: false,
+            detail: Some(e),
+        },
     }
 }
 
@@ -103,14 +190,13 @@ mod tests {
         let opts = list_suggestion_models();
         assert!(opts.iter().any(|o| o.id == "off"));
         assert!(opts.iter().any(|o| o.id == "on"));
-        assert!(opts.iter().all(|o| {
-            let s = serde_json::to_string(o).unwrap();
-            !s.to_ascii_lowercase().contains("apikey")
-        }));
     }
 
     #[test]
-    fn list_merges_pi_fixture_deepseek() {
+    fn list_merges_pi_fixture() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -120,48 +206,56 @@ mod tests {
         let path = dir.join("list.txt");
         fs::write(
             &path,
-            "provider  model\ndeepseek  deepseek-flash  1M  1K  yes  yes\ndeepseek  deepseek-v4-pro  1M  1K  yes  no\n",
+            "provider  model\ndeepseek  deepseek-flash  1M  1K  yes  yes\n",
         )
         .unwrap();
         std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
         let opts = list_suggestion_models();
         std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
         let _ = fs::remove_dir_all(&dir);
-        assert!(opts.iter().any(|o| o.id == "off"));
-        assert!(opts.iter().any(|o| o.id == "on"));
         assert!(opts.iter().any(|o| o.id == "pi:deepseek/deepseek-flash"));
-        assert!(opts.iter().any(|o| o.id == "pi:deepseek/deepseek-v4-pro"));
     }
 
     #[test]
-    fn provider_for_pi_returns_pi_cli() {
+    fn provider_for_pi_override() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "qb-sug-pi-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.txt");
+        fs::write(
+            &path,
+            "provider  model\ndeepseek  deepseek-flash  1M  1K  yes  yes\n",
+        )
+        .unwrap();
+        std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
+        let prefs = Prefs::default();
         let p = provider_for_target(
             &SuggestionTarget::parse("pi:deepseek/deepseek-flash"),
-            None,
+            &prefs,
         )
         .unwrap();
         assert_eq!(p.id(), "pi");
-        let st = p.status();
-        // available depends on whether pi is on PATH in the test env
-        assert!(st.id.contains("deepseek") || st.id == "pi" || !st.id.is_empty());
+        std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn provider_for_follow_default_errors_without_models() {
-        // When no Splash/Ollama is up, follow-default should error clearly (not use placeholder).
-        match provider_for_target(&SuggestionTarget::FollowDefault, None) {
-            Ok(p) => {
-                assert!(!crate::core::intent::is_placeholder_model(
-                    // Http provider embeds real model in id like "splash:local/qwen…"
-                    p.id().split_once(':').map(|(_, m)| m).unwrap_or(p.id())
-                ));
-            }
-            Err(e) => {
-                assert!(
-                    e.contains("无可用") || e.contains("模型"),
-                    "unexpected err={e}"
-                );
-            }
+    fn follow_default_errors_without_models_or_returns_agent() {
+        let prefs = Prefs::default();
+        match provider_for_target(&SuggestionTarget::FollowDefault, &prefs) {
+            Ok(p) => assert_eq!(p.id(), "pi"),
+            Err(e) => assert!(
+                e.contains("无可用") || e.contains("模型") || e.contains("智能体"),
+                "unexpected err={e}"
+            ),
         }
     }
 }

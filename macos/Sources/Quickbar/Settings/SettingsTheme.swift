@@ -78,7 +78,7 @@ extension SettingsTabId {
         case .splash: return "Splash"
         case .tools: return "工具"
         case .deps: return "依赖"
-        case .pi: return "Pi"
+        case .agents: return "智能体"
         case .maintain: return "维护"
         }
     }
@@ -90,7 +90,7 @@ extension SettingsTabId {
         case .splash: return "waveform"
         case .tools: return "wrench.and.screwdriver.fill"
         case .deps: return "arrow.down.circle.fill"
-        case .pi: return "cpu"
+        case .agents: return "cpu"
         case .maintain: return "hammer.fill"
         }
     }
@@ -102,7 +102,7 @@ extension SettingsTabId {
         case .splash: return .purple
         case .tools: return .blue
         case .deps: return .green
-        case .pi: return .indigo
+        case .agents: return .indigo
         case .maintain: return .orange
         }
     }
@@ -110,7 +110,7 @@ extension SettingsTabId {
     var searchKeywords: [String] {
         switch self {
         case .general:
-            return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行"]
+            return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行", "默认模型"]
         case .shortcuts:
             return ["快捷键", "热键", "shortcut", "面板", "创建", "录制"]
         case .splash:
@@ -119,10 +119,10 @@ extension SettingsTabId {
             return ["工具", "目录", "编辑", "删除", "home", "builtin"]
         case .deps:
             return ["Splash", "Homebrew", "Node", "Deno", "安装", "依赖", "向导"]
-        case .pi:
-            return ["Pi", "provider", "models.json", "配置"]
+        case .agents:
+            return ["智能体", "Agents", "Pi", "Claude", "Codex", "GPT", "provider", "models.json", "默认模型", "启用"]
         case .maintain:
-            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限"]
+            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限", "可移除卷", "daemon", "启动"]
         }
     }
 

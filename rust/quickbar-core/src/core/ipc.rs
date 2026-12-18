@@ -76,6 +76,7 @@ pub fn start(daemon: Arc<Daemon>) -> Result<IpcServer, String> {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
     write_runtime(&info)?;
 
@@ -421,6 +422,37 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             ser(daemon.set_default_llm_model(model)?)
+        }
+        "get_agents" | "agents_status" | "list_agents" => ser(daemon.get_agents_status()),
+        "set_default_agent" | "default_agent_set" => {
+            let agent = params
+                .get("agent")
+                .or_else(|| params.get("id"))
+                .or_else(|| params.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pi");
+            ser(daemon.set_default_agent(agent)?)
+        }
+        "set_agent_pi_enabled" | "agent_pi_enabled_set" => {
+            let enabled = params
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.set_agent_pi_enabled(enabled)?)
+        }
+        "set_module_agent" | "module_agent_set" => {
+            let module = params
+                .get("module")
+                .or_else(|| params.get("feature"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let value = params
+                .get("value")
+                .or_else(|| params.get("model"))
+                .or_else(|| params.get("agent"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("follow");
+            ser(daemon.set_module_agent(module, value)?)
         }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),

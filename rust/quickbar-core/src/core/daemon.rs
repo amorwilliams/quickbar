@@ -420,7 +420,7 @@ impl Daemon {
         let provider = if target.is_off() {
             None
         } else {
-            provider_for_target(&target, prefs.default_llm_model.as_deref()).ok()
+            provider_for_target(&target, &prefs).ok()
         };
         let mut llm_calls = 0u32;
         let mut sem = self.semantic_index.write();
@@ -451,27 +451,7 @@ impl Daemon {
     pub fn suggestion_provider_status(
         &self,
     ) -> crate::core::suggest::SuggestionProviderStatus {
-        use crate::core::suggest::{
-            provider_for_target, resolved_target, SuggestionTarget,
-        };
-        let prefs = Prefs::load();
-        match resolved_target(&prefs) {
-            SuggestionTarget::Off => crate::core::suggest::SuggestionProviderStatus {
-                id: "off".into(),
-                display_name: "关闭".into(),
-                available: true,
-                detail: Some("AI 建议已关闭".into()),
-            },
-            other => match provider_for_target(&other, prefs.default_llm_model.as_deref()) {
-                Ok(p) => p.status(),
-                Err(e) => crate::core::suggest::SuggestionProviderStatus {
-                    id: other.as_storage_str(),
-                    display_name: other.as_storage_str(),
-                    available: false,
-                    detail: Some(e),
-                },
-            },
-        }
+        crate::core::suggest::suggest_agent_status(&Prefs::load())
     }
 
     pub fn list_suggestion_models(&self) -> Vec<crate::core::suggest::SuggestionModelOption> {
@@ -490,10 +470,7 @@ impl Daemon {
         // Only hard-validate advanced pi targets so enabling the toggle always works.
         if matches!(target, SuggestionTarget::Pi { .. }) {
             let prefs = Prefs::load();
-            let _ = crate::core::suggest::provider_for_target(
-                &target,
-                prefs.default_llm_model.as_deref(),
-            )?;
+            let _ = crate::core::suggest::provider_for_target(&target, &prefs)?;
         }
         let stored = target.as_storage_str();
         let mut prefs = Prefs::load();
@@ -657,14 +634,10 @@ impl Daemon {
                 None,
                 prefs.default_llm_model.as_deref(),
             ) {
-                Some(r) => {
-                    let provider = if r.endpoint.base_url.contains("11434") {
-                        "ollama"
-                    } else {
-                        "splash"
-                    };
-                    (Some(r.label), Some(provider.to_string()))
-                }
+                Some(r) => (
+                    Some(r.label),
+                    Some(r.backend.provider_kind().to_string()),
+                ),
                 None => (None, None),
             };
         ProviderContext {
@@ -1468,6 +1441,12 @@ impl Daemon {
             creator_shortcut: None,
             ai_suggestions: None,
             default_llm_model: None,
+            default_agent: None,
+            agent_pi_enabled: None,
+            agent_suggest: None,
+            agent_chat: None,
+            agent_automation: None,
+            agent_creator: None,
             semantic_rerank: None,
             embedding_model: None,
             embedding_keep_alive: None,
@@ -1948,15 +1927,7 @@ impl Daemon {
     }
 
     pub fn set_default_llm_model(&self, model: &str) -> Result<serde_json::Value, String> {
-        let trimmed = model.trim();
-        // Empty or local/default → auto.
-        let stored = if trimmed.is_empty()
-            || crate::core::intent::is_placeholder_model(trimmed)
-        {
-            None
-        } else {
-            Some(trimmed.to_string())
-        };
+        let stored = crate::core::agent::normalize_storage_label(model);
         let mut prefs = Prefs::load();
         prefs.default_llm_model = stored;
         prefs.save().map_err(|e| e.to_string())?;
@@ -1966,6 +1937,58 @@ impl Daemon {
             json!({ "configured": prefs.default_llm_model.clone().unwrap_or_default() }),
         );
         Ok(self.get_default_llm_model())
+    }
+
+    pub fn get_agents_status(&self) -> serde_json::Value {
+        let mut v = crate::core::agent::agents_status_json();
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(
+                "modules".into(),
+                crate::core::agent::module_agent_prefs_json(&Prefs::load()),
+            );
+        }
+        v
+    }
+
+    pub fn set_module_agent(
+        &self,
+        module: &str,
+        value: &str,
+    ) -> Result<serde_json::Value, String> {
+        let stored = crate::core::agent::normalize_module_override(value);
+        let mut prefs = Prefs::load();
+        match module.trim().to_ascii_lowercase().as_str() {
+            "suggest" | "suggestions" | "ai_suggestions" => prefs.agent_suggest = stored,
+            "chat" => prefs.agent_chat = stored,
+            "automation" => prefs.agent_automation = stored,
+            "creator" | "create" => prefs.agent_creator = stored,
+            other => return Err(format!("unknown module `{other}` (suggest|chat|automation|creator)")),
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentModules"]);
+        Ok(self.get_agents_status())
+    }
+
+    pub fn set_default_agent(&self, agent_id: &str) -> Result<serde_json::Value, String> {
+        let trimmed = agent_id.trim();
+        let stored = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        let mut prefs = Prefs::load();
+        prefs.default_agent = stored;
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["defaultAgent"]);
+        Ok(self.get_agents_status())
+    }
+
+    pub fn set_agent_pi_enabled(&self, enabled: bool) -> Result<serde_json::Value, String> {
+        let mut prefs = Prefs::load();
+        prefs.agent_pi_enabled = Some(enabled);
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentPiEnabled"]);
+        Ok(self.get_agents_status())
     }
 
     pub fn automation_draft(&self, query: &str) -> serde_json::Value {
@@ -2086,10 +2109,10 @@ impl Daemon {
             .or_else(|| {
                 crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref())
             })
-            .ok_or_else(|| "no local chat model discovered".to_string())?;
+            .ok_or_else(crate::core::agent::no_agent_model_error)?;
         if crate::core::intent::is_placeholder_model(&model_name) {
             return Err(format!(
-                "chat model `{model_name}` is a placeholder; pick a discovered Splash/Ollama model"
+                "chat model `{model_name}` is a placeholder; pick a Pi agent model from settings"
             ));
         }
         crate::core::chat::append_message(
@@ -2099,15 +2122,61 @@ impl Daemon {
             None,
         )?;
         session = crate::core::chat::load_session(session_id)?;
-        let (base, model_id, locality) =
-            crate::core::chat::resolve_provider_base(&model_name);
-        if crate::core::intent::is_placeholder_model(&model_id) {
-            return Err(format!(
-                "resolved chat model `{model_id}` is still a placeholder"
-            ));
-        }
-        let reply = crate::core::chat::complete_chat(base, &model_id, &session.messages, 120)
-            .map_err(|e| format!("chat complete failed ({locality}): {e}"))?;
+        let route = crate::core::chat::resolve_chat_route(&model_name);
+        let locality = route.locality();
+        let reply = match route {
+            crate::core::chat::ChatRoute::Agent {
+                agent_id,
+                provider,
+                model,
+                ..
+            } => {
+                if agent_id != "pi" {
+                    return Err(format!(
+                        "智能体 `{agent_id}` 尚未接入聊天（当前仅支持 Pi）"
+                    ));
+                }
+                if crate::core::intent::is_placeholder_model(&model) {
+                    return Err(format!(
+                        "resolved chat model `{model}` is still a placeholder"
+                    ));
+                }
+                let system = session
+                    .messages
+                    .iter()
+                    .find(|m| matches!(m.role, crate::core::chat::ChatRole::System))
+                    .map(|m| m.content.as_str())
+                    .unwrap_or("You are a helpful assistant.");
+                let user = session
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| matches!(m.role, crate::core::chat::ChatRole::User))
+                    .map(|m| m.content.as_str())
+                    .unwrap_or(user_message);
+                // Include brief prior turns for context without requiring HTTP.
+                let mut transcript = String::new();
+                for m in session.messages.iter().rev().take(8).collect::<Vec<_>>().into_iter().rev()
+                {
+                    let role = match m.role {
+                        crate::core::chat::ChatRole::User => "user",
+                        crate::core::chat::ChatRole::Assistant => "assistant",
+                        crate::core::chat::ChatRole::System => "system",
+                    };
+                    if role == "system" {
+                        continue;
+                    }
+                    transcript.push_str(&format!("{role}: {}\n", m.content));
+                }
+                let prompt = if transcript.trim().is_empty() {
+                    user.to_string()
+                } else {
+                    transcript
+                };
+                crate::core::intent::pi_chat_completion(&provider, &model, system, &prompt)
+                    .map_err(|e| format!("chat complete failed ({locality}): {e}"))?
+            }
+        };
         let assistant = crate::core::chat::append_message(
             session_id,
             crate::core::chat::ChatRole::Assistant,

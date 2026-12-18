@@ -12,6 +12,9 @@ pub struct RuntimeInfo {
     pub pid: u32,
     pub socket: String,
     pub started_at: u64,
+    /// Daemon binary version (`CARGO_PKG_VERSION`) when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 pub fn write_runtime(info: &RuntimeInfo) -> Result<PathBuf, String> {
@@ -150,6 +153,7 @@ mod rt_tests {
             pid: 1,
             socket: dir.join("quickbar.sock").to_string_lossy().into(),
             started_at: 0,
+            version: Some("0.0.0-test".into()),
         };
         let p = write_runtime(&info).unwrap();
         assert!(p.exists(), "missing {}", p.display());

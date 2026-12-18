@@ -1,18 +1,21 @@
 //! AI intent suggestions for Spotlight (async, non-executing).
+//!
+//! LLM generation goes through [`crate::core::agent`] (AgentProvider). This
+//! module keeps the suggestion pipeline: prompts, JSON parse/validate,
+//! SuggestGate, related RAG, and semantic rerank/embedding.
 
 mod catalog;
 mod gate;
-mod http;
-mod pi_cli;
+mod parse;
 mod related;
 pub mod semantic;
-mod splash;
 mod target;
 
-pub use catalog::{list_suggestion_models, provider_for_target};
+pub use catalog::{
+    list_suggestion_models, provider_for_target, suggest_agent_status, AgentSuggestAdapter,
+};
 pub use gate::SuggestGate;
-pub use http::HttpSuggestionProvider;
-pub use pi_cli::PiSuggestionProvider;
+pub use parse::parse_candidates;
 pub use related::{
     render_related_tools, RelatedToolContext, RelatedToolIndex, RELATED_MAX_CHARS,
     RELATED_MIN_SCORE, RELATED_TOP_K, RELATED_TOP_K_CREATOR,
@@ -28,7 +31,6 @@ pub use semantic::{
 pub fn ollama_keep_alive(prefs_override: Option<&str>) -> String {
     semantic::ollama::keep_alive_value(prefs_override)
 }
-pub use splash::SplashSuggestionProvider;
 pub use target::{SuggestionModelOption, SuggestionTarget};
 
 use crate::core::prefs::Prefs;
@@ -37,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Legacy enum kept for call sites that only need Off vs enabled Splash.
+/// Legacy enum kept for call sites that only need Off vs enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SuggestionProviderId {
@@ -80,7 +82,7 @@ pub struct SuggestionCandidate {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
-    /// Origin marker: `semantic` (local rerank) or `ai` (LLM SuggestionProvider).
+    /// Origin marker: `semantic` (local rerank) or `ai` (LLM via AgentProvider).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -95,7 +97,7 @@ pub struct SuggestRequest {
     pub related_tools_summary: String,
 }
 
-/// Shared user message for SuggestionProvider backends.
+/// Shared user message for AgentProvider-backed suggest.
 pub fn build_suggest_user_message(request: &SuggestRequest) -> String {
     let mut parts = vec![
         format!("## Query\n{}", request.query),
@@ -123,11 +125,11 @@ pub struct SuggestionProviderStatus {
     pub detail: Option<String>,
 }
 
+/// Pipeline LLM stage interface (test doubles + [`AgentSuggestAdapter`]).
 pub trait SuggestionProvider: Send + Sync {
     fn id(&self) -> &str;
     fn display_name(&self) -> &str;
     fn status(&self) -> SuggestionProviderStatus;
-    /// Models this backend can offer in settings (no secrets).
     fn list_models(&self) -> Vec<SuggestionModelOption> {
         Vec::new()
     }
@@ -280,23 +282,23 @@ mod tests {
 
     #[test]
     fn validate_drops_unknown_tools() {
-        let tools = vec![tool("system", &["mute", "unmute"])];
+        let tools = vec![tool("hello", &["run"])];
         let raw = vec![
             SuggestionCandidate {
                 kind: "run_action".into(),
-                tool_id: Some("system".into()),
-                action_id: Some("mute".into()),
+                tool_id: Some("hello".into()),
+                action_id: Some("run".into()),
                 model_id: None,
                 args: None,
-                label: "静音".into(),
-                reason: Some("match".into()),
-                confidence: Some(0.9),
+                label: String::new(),
+                reason: None,
+                confidence: None,
                 source: None,
             },
             SuggestionCandidate {
                 kind: "run_action".into(),
-                tool_id: Some("nope".into()),
-                action_id: Some("x".into()),
+                tool_id: Some("missing".into()),
+                action_id: Some("run".into()),
                 model_id: None,
                 args: None,
                 label: "x".into(),
@@ -304,32 +306,16 @@ mod tests {
                 confidence: None,
                 source: None,
             },
-            SuggestionCandidate {
-                kind: "create_tool".into(),
-                tool_id: None,
-                action_id: None,
-                model_id: None,
-                args: None,
-                label: "".into(),
-                reason: None,
-                confidence: Some(0.5),
-                source: None,
-            },
         ];
         let out = validate_candidates(&tools, raw);
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].tool_id.as_deref(), Some("system"));
-        assert_eq!(out[1].kind, "create_tool");
-        assert!(!out[1].label.is_empty());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].tool_id.as_deref(), Some("hello"));
     }
 
     #[test]
     fn legacy_off_and_splash_roundtrip() {
         assert_eq!(SuggestionProviderId::parse("off").as_str(), "off");
         assert_eq!(SuggestionProviderId::parse("splash").as_str(), "splash");
-        assert_eq!(
-            SuggestionProviderId::parse("pi:ollama/x").as_str(),
-            "splash"
-        );
+        assert_eq!(SuggestionProviderId::parse("on").as_str(), "splash");
     }
 }

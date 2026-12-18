@@ -6,7 +6,7 @@ public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
     case splash
     case tools
     case deps
-    case pi
+    case agents
     case maintain
 
     public var id: String { rawValue }
@@ -18,7 +18,7 @@ public enum SettingsTabId: String, CaseIterable, Identifiable, Sendable {
         case .splash: return "Splash"
         case .tools: return "工具与目录"
         case .deps: return "依赖"
-        case .pi: return "Pi"
+        case .agents: return "智能体"
         case .maintain: return "维护"
         }
     }

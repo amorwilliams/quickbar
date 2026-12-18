@@ -591,130 +591,128 @@ fn request_agent_plan(
         automation.agent.model
     );
 
-    let model_label = resolve_automation_model(automation)?;
-    let (preferred_base, model_id) = if model_label.starts_with("ollama/")
-        || model_label.starts_with("ollama:")
-        || (!model_label.starts_with("local/") && model_label.contains(':'))
-    {
-        (
-            "http://127.0.0.1:11434/v1",
-            model_label
-                .strip_prefix("ollama/")
-                .or_else(|| model_label.strip_prefix("ollama:"))
-                .unwrap_or(model_label.as_str())
-                .to_string(),
-        )
-    } else {
-        (
-            "http://127.0.0.1:11435/v1",
-            model_label
-                .strip_prefix("splash/")
-                .unwrap_or(model_label.as_str())
-                .to_string(),
-        )
-    };
-    if let Ok(plan) = chat_json_plan(preferred_base, &model_id, &system, &user, automation) {
-        return Ok(plan);
+    let backend = resolve_automation_backend(automation)?;
+    match &backend {
+        crate::core::intent::ModelBackend::Agent {
+            agent_id,
+            provider,
+            model,
+        } => {
+            if agent_id != "pi" {
+                return Err(format!(
+                    "智能体 `{agent_id}` 尚未接入自动化执行（当前仅支持 Pi）"
+                ));
+            }
+            match pi_print_plan(&system, &user, Some((provider, model)), automation) {
+                Ok(plan) => Ok(plan),
+                Err(e) => Err(format!(
+                    "Pi 模型 {provider}/{model} 不可用：{e}。请确认 pi 已安装、模型在 pi --list-models 中，且凭证已在 pi 中配置（Quickbar 不保存 API key）"
+                )),
+            }
+        }
     }
-    // Fallback other local OpenAI-compatible base, then pi.
-    let other = if preferred_base.contains("11435") {
-        "http://127.0.0.1:11434/v1"
-    } else {
-        "http://127.0.0.1:11435/v1"
-    };
-    if let Ok(plan) = chat_json_plan(other, &model_id, &system, &user, automation) {
-        return Ok(plan);
-    }
-    if let Ok(plan) = pi_print_plan(&system, &user, automation) {
-        return Ok(plan);
-    }
-    Err("no local/pi agent available".into())
 }
 
-fn resolve_automation_model(automation: &Automation) -> Result<String, String> {
+fn resolve_automation_backend(
+    automation: &Automation,
+) -> Result<crate::core::intent::ModelBackend, String> {
     let prefs = crate::core::prefs::Prefs::load();
     let explicit = automation.agent.model.as_deref().filter(|m| {
         !m.trim().is_empty() && !crate::core::intent::is_placeholder_model(m)
     });
-    // Explicit override that is configured but currently unavailable → clear error
-    // (do not silently fall through when the user named a concrete model).
-    if let Some(m) = explicit {
-        if let Some((label, src)) =
-            crate::core::intent::resolve_model_label(Some(m), prefs.default_llm_model.as_deref())
-        {
-            if src == crate::core::intent::ModelSource::Override {
-                return Ok(label);
-            }
+    let resolved = crate::core::agent::resolve_feature_agent(
+        crate::core::agent::AiFeature::Automation,
+        explicit,
+        &prefs,
+    )
+    .ok_or_else(|| {
+        if let Some(m) = explicit {
+            crate::core::agent::unavailable_override_error(m)
+        } else {
+            crate::core::agent::no_agent_model_error()
         }
-        return Err(format!(
-            "automation agent.model `{m}` 不可用：请确认 Splash/Ollama 已启动并已加载该模型，或改用设置中的默认本地模型"
+    })?;
+    if explicit.is_some() && resolved.source != crate::core::agent::ModelSource::Override {
+        return Err(crate::core::agent::unavailable_override_error(
+            explicit.unwrap_or(""),
         ));
     }
-    crate::core::intent::resolve_model_label(None, prefs.default_llm_model.as_deref())
-        .map(|(label, _)| label)
-        .ok_or_else(|| {
-            "无可用本地模型：自动化执行需要 Splash 或 Ollama 上的聊天模型，请在设置中选择默认本地模型或启动本地服务"
-                .to_string()
-        })
+    Ok(crate::core::intent::ModelBackend::from_resolved(&resolved))
 }
 
-fn chat_json_plan(
-    base: &str,
-    model_id: &str,
+/// Parse automation `agent.model` into pi `(provider, model)` without the `pi:` prefix.
+/// Supports `pi:provider/model`, `pi/provider/model`, legacy `local/…` / `ollama/…`
+/// mapped via Pi catalog, and bare `provider/model` when listed.
+pub fn parse_automation_pi_model(raw: &str) -> Option<(String, String)> {
+    let t = raw.trim();
+    if t.is_empty() || crate::core::intent::is_placeholder_model(t) {
+        return None;
+    }
+    if let Some(pair) = crate::core::intent::parse_pi_model_ref(t) {
+        return Some(pair);
+    }
+    match crate::core::intent::backend_for_configured_label(t)? {
+        crate::core::intent::ModelBackend::Agent {
+            agent_id,
+            provider,
+            model,
+        } if agent_id == "pi" => Some((provider, model)),
+        _ => None,
+    }
+}
+
+fn pi_print_plan(
     system: &str,
     user: &str,
+    model: Option<(&str, &str)>,
     automation: &Automation,
 ) -> Result<AgentPlan, String> {
-    if crate::core::intent::is_placeholder_model(model_id) {
-        return Err("placeholder model".into());
+    if let Ok(fixture) = std::env::var("QUICKBAR_PI_CHAT_FIXTURE") {
+        let text = std::fs::read_to_string(fixture.trim())
+            .map_err(|e| format!("read QUICKBAR_PI_CHAT_FIXTURE: {e}"))?;
+        return parse_plan_json(&text);
     }
-    let body = json!({
-        "model": model_id,
-        "temperature": 0.2,
-        "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": user }
-        ]
-    });
-    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let resp = ureq::post(&url)
-        .timeout(Duration::from_secs(automation.timeout_secs.min(120).max(15)))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| format!("chat http: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("read body: {e}"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("json: {e}"))?;
-    let content = v
-        .pointer("/choices/0/message/content")
-        .and_then(|c| c.as_str())
-        .ok_or_else(|| "no content".to_string())?;
-    parse_plan_json(content)
-}
-
-fn pi_print_plan(system: &str, user: &str, automation: &Automation) -> Result<AgentPlan, String> {
     let probe = crate::core::pi::probe_pi();
-    let bin = probe.path.ok_or_else(|| "pi missing".to_string())?;
+    let bin = probe.path.ok_or_else(|| "未找到 pi".to_string())?;
+    let resolved = model
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+        .or_else(|| {
+            automation
+                .agent
+                .model
+                .as_deref()
+                .and_then(parse_automation_pi_model)
+        });
     let mut cmd = Command::new(&bin);
     cmd.arg("--print")
+        .arg("--mode")
+        .arg("text")
         .arg("--no-session")
-        .arg(format!("{system}\n\n{user}"))
+        .arg("--no-tools")
+        .arg("--no-extensions")
+        .arg("--no-mcp")
+        .arg("--no-skills")
+        .arg("--no-context-files")
+        .arg("--offline")
+        .arg("--thinking")
+        .arg("off")
         .env("PATH", enriched_path())
+        .env("PI_OFFLINE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(model) = &automation.agent.model {
-        if let Some((provider, model_id)) = model.split_once('/') {
-            cmd.arg("--provider").arg(provider);
-            cmd.arg("--model").arg(model_id);
-        }
+    if let Some((provider, model_id)) = &resolved {
+        // Never pass a `pi:` storage prefix to the CLI.
+        cmd.arg("--model").arg(format!("{provider}/{model_id}"));
     }
-    let output = cmd
-        .output()
-        .map_err(|e| format!("pi spawn: {e}"))?;
+    cmd.arg("--").arg(format!("{system}\n\n{user}"));
+    let output = cmd.output().map_err(|e| format!("pi spawn: {e}"))?;
     if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let truncated: String = err.chars().take(240).collect();
         return Err(format!(
             "pi exit {}: {}",
             output.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&output.stderr)
+            truncated
         ));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -895,5 +893,53 @@ mod tests {
         .unwrap();
         assert_eq!(plan.calls.len(), 1);
         assert_eq!(plan.calls[0].capability, "notify");
+    }
+
+    #[test]
+    fn parse_automation_pi_model_strips_prefix() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = env::temp_dir().join(format!(
+            "qb-auto-pi-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("models.txt");
+        fs::write(
+            &path,
+            "provider  model\nbailian  qwen3.8-max  128K  16K  yes  no\n",
+        )
+        .unwrap();
+        env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
+        assert_eq!(
+            parse_automation_pi_model("pi:bailian/qwen3.8-max"),
+            Some(("bailian".into(), "qwen3.8-max".into()))
+        );
+        assert_eq!(
+            parse_automation_pi_model("pi/bailian/qwen3.8-max"),
+            Some(("bailian".into(), "qwen3.8-max".into()))
+        );
+        assert_eq!(
+            parse_automation_pi_model("bailian/qwen3.8-max"),
+            Some(("bailian".into(), "qwen3.8-max".into()))
+        );
+        // With this fixture, splash local ids are absent → not treated as Pi.
+        assert!(parse_automation_pi_model("local/qwen4-35b-a3b").is_none());
+        // When splash models are listed, legacy local ids map through Pi.
+        fs::write(
+            &path,
+            "provider  model\nsplash  local/qwen4-35b-a3b  1M  32K  yes  yes\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parse_automation_pi_model("local/qwen4-35b-a3b"),
+            Some(("splash".into(), "local/qwen4-35b-a3b".into()))
+        );
+        env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
