@@ -1,8 +1,10 @@
 import AppKit
+import QuickbarKit
 
-// Only one Quickbar GUI instance may run per bundle id. A second launch of the
-// same bundle activates the existing one and exits. Alternate bundles (e.g.
-// com.quickbar.v010dev for local screenshots) may run beside production.
+// One Quickbar GUI per machine. A second launch — including a copy of the app
+// with a different bundle id (local dev/screenshot builds) — activates the
+// running one and exits. Deliberate side-by-side runs need
+// QUICKBAR_ALLOW_MULTI=1.
 let myPID = ProcessInfo.processInfo.processIdentifier
 let myExecPath = Bundle.main.executableURL?.path
     ?? CommandLine.arguments.first
@@ -10,7 +12,8 @@ let myExecPath = Bundle.main.executableURL?.path
 let myBundleId: String? = {
     if let id = Bundle.main.bundleIdentifier, !id.isEmpty { return id }
     if let id = Bundle.main.object(forInfoDictionaryKey: kCFBundleIdentifierKey as String) as? String,
-       !id.isEmpty {
+       !id.isEmpty
+    {
         return id
     }
     // When the binary is exec'd directly, Bundle.main can miss Info.plist —
@@ -21,7 +24,8 @@ let myBundleId: String? = {
             let info = url.appendingPathComponent("Contents/Info.plist")
             if let dict = NSDictionary(contentsOf: info) as? [String: Any],
                let id = dict["CFBundleIdentifier"] as? String,
-               !id.isEmpty {
+               !id.isEmpty
+            {
                 return id
             }
         }
@@ -31,23 +35,25 @@ let myBundleId: String? = {
     }
     return nil
 }()
-let existing = NSWorkspace.shared.runningApplications.first { app in
-    guard app.processIdentifier != myPID else { return false }
-    // Strict same-bundle match only. Name-based matching would wrongly treat a
-    // v010dev (or any alternate) build as a duplicate of production Quickbar.
-    if let myBundleId, let other = app.bundleIdentifier {
-        return other == myBundleId
+
+if !SingleInstanceLogic.allowsMultipleInstances(environment: ProcessInfo.processInfo.environment) {
+    let candidates = NSWorkspace.shared.runningApplications.map { app in
+        SingleInstanceLogic.Candidate(
+            pid: app.processIdentifier,
+            bundleId: app.bundleIdentifier,
+            executablePath: app.executableURL?.path
+        )
     }
-    // Last resort when neither side has a bundle id: same executable path.
-    if let myExecPath = Bundle.main.executableURL?.path,
-       let otherPath = app.executableURL?.path {
-        return otherPath == myExecPath
+    if let existing = SingleInstanceLogic.shouldDefer(
+        myPID: myPID,
+        myBundleId: myBundleId,
+        myExecutablePath: myExecPath,
+        others: candidates
+    ), let app = NSRunningApplication(processIdentifier: existing.pid)
+    {
+        app.activate(options: [])
+        exit(0)
     }
-    return false
-}
-if let existing {
-    existing.activate(options: [])
-    exit(0)
 }
 
 let app = NSApplication.shared
