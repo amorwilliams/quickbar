@@ -74,6 +74,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .padding(.horizontal, 8)
+                .background(SettingsOverlayScrollConfigurator())
             }
 
             Spacer(minLength: 8)
@@ -173,10 +174,12 @@ struct SettingsRootView: View {
 
             ScrollView {
                 content
-                    .padding(.horizontal, SettingsTheme.contentPadding)
+                    .padding(.leading, SettingsTheme.contentPadding)
+                    .padding(.trailing, SettingsTheme.contentPadding + SettingsTheme.scrollGutter)
                     .padding(.bottom, 28)
                     .frame(maxWidth: SettingsTheme.contentMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SettingsOverlayScrollConfigurator())
             }
         }
     }
@@ -1171,117 +1174,161 @@ struct SettingsRootView: View {
     }
 
     private func agentExpandedForm(_ agent: AgentProviderView) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
             formField("命令") {
                 TextField("可执行文件或命令名", text: $model.agentForm.command)
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity)
             }
-            formField("模型") {
-                Picker("", selection: $model.agentForm.defaultModel) {
-                    Text("智能体默认").tag("")
-                    ForEach(model.llmModels.filter { $0.id.hasPrefix("\(agent.id):") || agent.id == "pi" }) { m in
-                        if !m.id.isEmpty {
-                            Text(m.label).tag(m.id)
+
+            HStack(alignment: .center, spacing: 12) {
+                formField("模型", fillControl: true) {
+                    Picker("", selection: $model.agentForm.defaultModel) {
+                        Text("智能体默认").tag("")
+                        ForEach(model.llmModels.filter { $0.id.hasPrefix("\(agent.id):") || agent.id == "pi" }) { m in
+                            if !m.id.isEmpty {
+                                Text(m.label).tag(m.id)
+                            }
                         }
                     }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .labelsHidden()
-                .frame(width: SettingsLogic.trailingPickerWidth, alignment: .trailing)
-            }
-            formField("推理强度") {
-                Picker("", selection: $model.agentForm.defaultEffort) {
-                    ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
-                        Text(opt).tag(opt)
+                formField("推理强度", labelWidth: 64, fillControl: false) {
+                    Picker("", selection: $model.agentForm.defaultEffort) {
+                        ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
                 }
-                .labelsHidden()
-                .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
             }
+
             formField("额外参数") {
                 TextField("空格分隔", text: $model.agentForm.extraArgs)
                     .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 360)
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity)
             }
-            formField("环境变量") {
-                TextEditor(text: $model.agentForm.envText)
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(minHeight: 56, maxHeight: 90)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(SettingsTheme.divider, lineWidth: 0.5)
-                    )
-                Text("KEY=VALUE 或 $ENV_REF；不落盘密钥")
-                    .font(.system(size: 10))
-                    .foregroundStyle(SettingsTheme.secondaryLabel)
+
+            formField("环境变量", alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    TextEditor(text: $model.agentForm.envText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(4)
+                        .frame(height: SettingsLogic.formEnvEditorHeight)
+                        .background(Color.primary.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(SettingsTheme.divider, lineWidth: 0.5)
+                        )
+                    Text("KEY=VALUE 或 $ENV_REF；不落盘密钥")
+                        .font(.system(size: 10))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            formField("超时（秒）") {
-                TextField("120", value: $model.agentForm.timeoutSecs, format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 80)
+
+            formField("超时") {
+                HStack(spacing: 6) {
+                    TextField("120", value: $model.agentForm.timeoutSecs, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(width: SettingsLogic.formTimeoutFieldWidth)
+                        .multilineTextAlignment(.trailing)
+                    Text("秒")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    Spacer(minLength: 0)
+                }
             }
-            HStack(spacing: 10) {
+
+            HStack(spacing: 8) {
                 Button("保存") {
                     Task { await model.saveExpandedAgentForm() }
                 }
                 .buttonStyle(SettingsPrimaryButtonStyle())
                 .disabled(model.agentActionBusy)
+                Spacer(minLength: 8)
                 Button("测试连接") {
                     Task { await model.testAgent(agent.id) }
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.agentActionBusy)
-                Button("重新检测") {
-                    Task { await model.probeAgent(agent.id) }
-                }
-                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(model.agentActionBusy)
                 if agent.docsUrl != nil {
                     Button("文档") {
                         model.openAgentDocs(agent)
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
                 Button("设为默认") {
                     Task { await model.setDefaultAgentId(agent.id) }
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(agent.placeholder || !agent.enabled)
             }
+            .padding(.top, 4)
+            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+
             if agent.id == "pi", let pi = model.pi {
                 let probe = SettingsLogic.formatProbe(pi.pi, missing: "未检测到 pi")
                 let configLine = pi.splashConfigured
                     ? "已配置 Splash · \(pi.splashModelCount) 模型"
                     : (pi.modelsExists ? "models.json 存在但未配置 splash" : "尚未创建 models.json")
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("\(probe.text) · \(configLine)")
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .lineLimit(2)
                     Button(model.piBusy ? "配置中…" : "配置 Pi Splash provider") {
                         Task { await model.configurePi() }
                     }
-                    .buttonStyle(SettingsSecondaryButtonStyle())
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.switchTint.opacity(model.piBusy ? 0.5 : 1))
                     .disabled(model.piBusy)
                     if !model.piMessage.isEmpty {
                         Text(model.piMessage)
                             .font(.system(size: 10))
                             .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .lineLimit(2)
                     }
                 }
+                .padding(.top, 2)
+                .padding(.leading, SettingsLogic.formLabelWidth + 10)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
-    private func formField<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .top) {
+    private func formField<Content: View>(
+        _ title: String,
+        labelWidth: CGFloat = SettingsLogic.formLabelWidth,
+        fillControl: Bool = true,
+        alignment: VerticalAlignment = .center,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: alignment, spacing: 10) {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsTheme.secondaryLabel)
-                .frame(width: 72, alignment: .trailing)
-            content()
-            Spacer(minLength: 0)
+                .frame(width: labelWidth, alignment: .trailing)
+                .padding(.top, alignment == .top ? 6 : 0)
+            if fillControl {
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                content()
+            }
         }
     }
 
@@ -1289,12 +1336,12 @@ struct SettingsRootView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: agent.icon ?? "cpu")
-                    .font(.system(size: 14))
+                    .font(.system(size: 13))
                     .foregroundStyle(SettingsTheme.switchTint)
-                    .frame(width: 22)
+                    .frame(width: 20)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
                         Text(agent.name)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
@@ -1309,14 +1356,14 @@ struct SettingsRootView: View {
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(SettingsTheme.switchTint)
                         }
+                        if !agent.badges.isEmpty {
+                            agentBadges(agent.badges)
+                        }
                     }
                     Text(agent.commandPath ?? agent.detail ?? agent.id)
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .lineLimit(1)
-                    if !agent.badges.isEmpty {
-                        agentBadges(agent.badges)
-                    }
                 }
 
                 Spacer(minLength: 8)
@@ -1326,13 +1373,14 @@ struct SettingsRootView: View {
                     set: { on in Task { await model.setAgentEnabled(id: agent.id, enabled: on) } }
                 ))
                 .toggleStyle(.switch)
+                .controlSize(.small)
                 .labelsHidden()
                 .disabled(agent.placeholder)
 
                 agentMoreButton(agent)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
 
             if model.expandedAgentId == agent.id {
                 SettingsRowDivider()
@@ -1350,32 +1398,36 @@ struct SettingsRootView: View {
     }
 
     private func addableAgentExpanded(_ agent: AgentProviderView) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
             Text(agent.detail ?? "尚未接入完整适配器；检测到命令后可启用。")
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsTheme.secondaryLabel)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button("检测") {
                     Task { await model.probeAgent(agent.id) }
                 }
                 .buttonStyle(SettingsPrimaryButtonStyle())
                 .disabled(model.agentActionBusy || agent.id == "custom")
                 if agent.docsUrl != nil {
-                    Button("文档 / 说明") {
+                    Button("文档") {
                         model.openAgentDocs(agent)
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
                 if agent.id == "custom" {
-                    Text("自定义 CLI：展开后在未来版本填写命令；当前请先使用已检测的智能体。")
+                    Text("自定义 CLI 将在后续版本支持；请先使用已检测的智能体。")
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .lineLimit(2)
                 }
+                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
     private var agentsTab: some View {

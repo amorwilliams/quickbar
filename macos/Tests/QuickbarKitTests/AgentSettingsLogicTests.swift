@@ -158,6 +158,17 @@ final class AgentSettingsLogicTests: XCTestCase {
         XCTAssertEqual(SettingsLogic.trailingPickerWidth, 280)
         XCTAssertEqual(SettingsLogic.trailingPickerNarrowWidth, 160)
     }
+
+    func testAgentFormLayoutConstants() {
+        XCTAssertEqual(SettingsLogic.formLabelWidth, 80)
+        XCTAssertEqual(SettingsLogic.formTimeoutFieldWidth, 72)
+        XCTAssertEqual(SettingsLogic.formEnvEditorHeight, 48)
+        XCTAssertEqual(SettingsLogic.formCommandMaxWidth, 420)
+        XCTAssertEqual(SettingsLogic.scrollGutterWidth, 14)
+        XCTAssertGreaterThanOrEqual(SettingsLogic.formLabelWidth, 72)
+        XCTAssertLessThanOrEqual(SettingsLogic.formLabelWidth, 88)
+        XCTAssertGreaterThan(SettingsLogic.scrollGutterWidth, 0)
+    }
 }
 
 private struct LlmModelOptionStub {

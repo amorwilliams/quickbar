@@ -1,5 +1,34 @@
+import AppKit
 import QuickbarKit
 import SwiftUI
+
+/// Forces AppKit overlay (floating) scrollers so scrollbar show/hide does not
+/// change the content width and shove right-aligned controls sideways.
+struct SettingsOverlayScrollConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.isHidden = true
+        DispatchQueue.main.async { Self.apply(from: view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { Self.apply(from: nsView) }
+    }
+
+    private static func apply(from view: NSView) {
+        var current: NSView? = view
+        while let node = current {
+            if let scroll = node as? NSScrollView {
+                scroll.scrollerStyle = .overlay
+                scroll.autohidesScrollers = true
+                scroll.scrollerKnobStyle = .light
+                return
+            }
+            current = node.superview
+        }
+    }
+}
 
 struct SettingsIconTile: View {
     let systemName: String
@@ -45,7 +74,7 @@ struct SettingsSection<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
@@ -88,7 +117,7 @@ struct SettingsRow<Trailing: View>: View {
                 trailing()
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .frame(minHeight: SettingsTheme.rowMinHeight)
             if showDivider {
                 SettingsRowDivider()
