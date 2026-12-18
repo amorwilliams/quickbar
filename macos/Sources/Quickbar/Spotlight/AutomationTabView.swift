@@ -965,10 +965,31 @@ private final class AutomationRowView: NSView {
             failDot.isHidden = true
         }
 
-        toggleButton.title = item.enabled ? "⏸" : "▶︎启"
+        let runBusy = latest?.kind.isBusy == true
         let runDisabled = AutomationLatestRuns.isRunDisabled(latest: latest, globalBusy: busy)
         runButton.isEnabled = !runDisabled
-        runButton.title = latest?.kind.isBusy == true ? "…" : "▶"
+        runButton.title = runBusy ? "…" : "▶"
+        runButton.toolTip = runBusy ? "运行中" : "立即运行"
+        runButton.setAccessibilityLabel(runBusy ? "运行中" : "立即运行")
+
+        let onceKind = (item.trigger?.kind ?? "").lowercased() == "once"
+        let onceCompletedDisabled = onceKind && !item.enabled
+        let toggleTitle: String
+        if item.enabled {
+            toggleTitle = "停用"
+        } else if onceCompletedDisabled {
+            // Prefer 「重新启用」 only when it still fits the fixed actions strip.
+            toggleTitle = Self.toggleTitleFittingFixedActions(
+                candidate: "重新启用",
+                fallback: "启用",
+                runTitle: runButton.title
+            )
+        } else {
+            toggleTitle = "启用"
+        }
+        toggleButton.title = toggleTitle
+        toggleButton.toolTip = item.enabled ? "停用此自动化" : "启用此自动化"
+        toggleButton.setAccessibilityLabel(item.enabled ? "停用" : "启用")
         toggleButton.isEnabled = !busy
         detailsButton.isEnabled = !busy
         editButton.isEnabled = !busy
@@ -977,6 +998,30 @@ private final class AutomationRowView: NSView {
         actions.isHidden = !(selected || hovered)
         setSelected(selected)
         needsLayout = true
+    }
+
+    /// Measures whether `candidate` keeps the action strip within `actionsW` (168).
+    private static func toggleTitleFittingFixedActions(
+        candidate: String,
+        fallback: String,
+        runTitle: String
+    ) -> String {
+        func buttonWidth(_ title: String) -> CGFloat {
+            let btn = NSButton(title: title, target: nil, action: nil)
+            btn.isBordered = false
+            btn.font = .systemFont(ofSize: 10, weight: .medium)
+            btn.sizeToFit()
+            return ceil(btn.bounds.width)
+        }
+        let spacing: CGFloat = 2
+        let total =
+            buttonWidth(runTitle)
+            + buttonWidth(candidate)
+            + buttonWidth("日志")
+            + buttonWidth("编辑")
+            + buttonWidth("删除")
+            + spacing * 4
+        return total <= 168 ? candidate : fallback
     }
 
     func setSelected(_ value: Bool) {
