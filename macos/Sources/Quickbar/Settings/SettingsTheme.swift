@@ -122,7 +122,7 @@ extension SettingsTabId {
         case .agents:
             return ["智能体", "Agents", "Pi", "Claude", "Codex", "GPT", "provider", "models.json", "默认模型", "启用"]
         case .maintain:
-            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限"]
+            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限", "可移除卷", "daemon", "启动"]
         }
     }
 

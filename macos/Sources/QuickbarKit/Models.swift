@@ -820,9 +820,10 @@ public struct RuntimeInfo: Decodable, Equatable {
     public let pid: Int?
     public let socket: String?
     public let startedAt: UInt64?
+    public let version: String?
 
     enum CodingKeys: String, CodingKey {
-        case pid, socket
+        case pid, socket, version
         case startedAt = "started_at"
     }
 }

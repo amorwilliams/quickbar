@@ -8,20 +8,10 @@ final class StatusItemController {
     private let onCheckUpdates: () -> Void
     private let onFullQuit: () -> Void
     private let onQuit: () -> Void
-    private var onRetryDaemon: (() -> Void)?
-    private var onOpenPrivacySettings: (() -> Void)?
-    private var guidance: DaemonStartupGuidance.Message?
 
     /// Menu layout (mirrors the host app's menu naming/order).
-    static let menuTitles: [String?] = [
-        "打开 Quickbar",
-        nil,
-        "设置",
-        "检查更新…",
-        nil,
-        "完全退出…",
-        "退出",
-    ]
+    /// Startup diagnostics live in Settings → 维护, not the menu bar.
+    static let menuTitles: [String?] = MenuBarLayout.titles
 
     init(
         onOpen: @escaping () -> Void,
@@ -54,23 +44,15 @@ final class StatusItemController {
         item.button?.toolTip = text
     }
 
-    func setStartupGuidance(
-        _ message: DaemonStartupGuidance.Message?,
-        onRetryDaemon: (() -> Void)? = nil,
-        onOpenPrivacySettings: (() -> Void)? = nil
-    ) {
-        guidance = message
-        self.onRetryDaemon = onRetryDaemon
-        self.onOpenPrivacySettings = onOpenPrivacySettings
+    /// Keep a concise tray tooltip when startup guidance is active; actions live in Settings.
+    func setStartupGuidance(_ message: DaemonStartupGuidance.Message?) {
         if let message {
             item.button?.toolTip = "\(message.title)\n\(message.body)"
         }
     }
 
     func clearStartupGuidance() {
-        guidance = nil
-        onRetryDaemon = nil
-        onOpenPrivacySettings = nil
+        // Tooltip cleared by caller when daemon is healthy.
     }
 
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
@@ -90,27 +72,6 @@ final class StatusItemController {
         menu.addItem(settings)
         let updates = menu.addItem(withTitle: "检查更新…", action: #selector(checkUpdatesAction), keyEquivalent: "")
         updates.target = self
-
-        if let guidance {
-            menu.addItem(.separator())
-            if guidance.showOpenSettings {
-                let privacy = menu.addItem(
-                    withTitle: "打开可移除卷权限设置…",
-                    action: #selector(openPrivacyAction),
-                    keyEquivalent: ""
-                )
-                privacy.target = self
-            }
-            if guidance.showRetryDaemon {
-                let retry = menu.addItem(
-                    withTitle: "重试启动 daemon",
-                    action: #selector(retryDaemonAction),
-                    keyEquivalent: ""
-                )
-                retry.target = self
-            }
-        }
-
         menu.addItem(.separator())
         let fullQuit = menu.addItem(withTitle: "完全退出…", action: #selector(fullQuitAction), keyEquivalent: "")
         fullQuit.target = self
@@ -128,6 +89,4 @@ final class StatusItemController {
     @objc private func checkUpdatesAction() { onCheckUpdates() }
     @objc private func fullQuitAction() { onFullQuit() }
     @objc private func quitAction() { onQuit() }
-    @objc private func retryDaemonAction() { onRetryDaemon?() }
-    @objc private func openPrivacyAction() { onOpenPrivacySettings?() }
 }

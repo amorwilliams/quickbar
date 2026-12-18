@@ -62,9 +62,11 @@ impl AgentRegistry {
         let mut out = Vec::new();
         for p in &self.providers {
             let meta = p.meta();
-            if !meta.enabled || !meta.installed {
+            if !meta.enabled {
                 continue;
             }
+            // Call list_models even when !installed so QUICKBAR_PI_* fixtures
+            // work on CI hosts without a real pi binary (Ubuntu runners).
             match p.list_models() {
                 Ok(models) => out.extend(models),
                 Err(_) => continue,
@@ -123,6 +125,7 @@ pub fn agents_status_json() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
 
     #[test]
     fn default_includes_pi_and_placeholders() {
@@ -132,5 +135,40 @@ mod tests {
         assert!(meta.iter().any(|m| m.id == "claude" && m.placeholder));
         assert!(meta.iter().any(|m| m.id == "codex" && m.placeholder));
         assert!(meta.iter().any(|m| m.id == "gpt" && m.placeholder));
+    }
+
+    #[test]
+    fn list_all_models_uses_fixture_without_installed_pi() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "qb-reg-fixture-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("models.txt");
+        std::fs::write(
+            &path,
+            "provider  model\nbailian  qwen3.8-max  128K  16K  yes  no\n",
+        )
+        .unwrap();
+        // Ensure probe_pi cannot find a binary via a barren PATH while fixture is set.
+        let prev_path = std::env::var_os("PATH");
+        std::env::set_var("PATH", "/nonexistent-quickbar-ci-path");
+        std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
+        let reg = AgentRegistry::default();
+        let models = reg.list_all_models();
+        assert!(
+            models.iter().any(|m| m.id == "pi:bailian/qwen3.8-max"),
+            "fixture models must surface even when pi is not installed; got {models:?}"
+        );
+        std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        match prev_path {
+            Some(v) => std::env::set_var("PATH", v),
+            None => std::env::remove_var("PATH"),
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

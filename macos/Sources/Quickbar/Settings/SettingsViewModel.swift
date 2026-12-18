@@ -111,7 +111,12 @@ final class SettingsViewModel: ObservableObject {
     @Published var permissionsText = ""
     @Published var auditText = ""
 
+    /// Startup / removable-volume guidance surfaced in 维护 → 启动诊断.
+    @Published var startupGuidance: DaemonStartupGuidance.Message?
+
     var onOpenWizard: (() -> Void)?
+    var onRetryDaemon: (() -> Void)?
+    var onOpenPrivacySettings: ((String?) -> Void)?
     var onPrefsApplied: ((ThemeStatus?, UInt8?, ShortcutStatus?, ShortcutStatus?) -> Void)?
 
     enum ShortcutKind: Equatable { case global, creator }
@@ -123,6 +128,23 @@ final class SettingsViewModel: ObservableObject {
     func setStatus(_ text: String, error: Bool = false) {
         status = text
         statusError = error
+    }
+
+    func setStartupGuidance(_ message: DaemonStartupGuidance.Message?) {
+        startupGuidance = message
+    }
+
+    func clearStartupGuidance() {
+        startupGuidance = nil
+    }
+
+    func retryDaemonFromSettings() {
+        setStatus("正在重试启动 daemon…")
+        onRetryDaemon?()
+    }
+
+    func openPrivacySettingsFromGuidance() {
+        onOpenPrivacySettings?(startupGuidance?.settingsURLString)
     }
 
     func boot() async {

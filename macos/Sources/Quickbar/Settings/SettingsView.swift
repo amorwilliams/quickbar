@@ -1157,6 +1157,61 @@ struct SettingsRootView: View {
 
     private var maintainTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
+            SettingsSection(
+                title: "启动诊断 / 权限",
+                footnote: model.startupGuidance == nil
+                    ? "后台服务正常；可移除卷权限问题会显示在这里。"
+                    : nil
+            ) {
+                if let guidance = model.startupGuidance {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(guidance.title)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(guidance.body)
+                            .font(.system(size: 12))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    if guidance.showOpenSettings || guidance.showRetryDaemon {
+                        SettingsRowDivider()
+                    }
+                    if guidance.showOpenSettings {
+                        SettingsActionRow(
+                            icon: "externaldrive.fill.badge.checkmark",
+                            style: .orange,
+                            title: "打开可移除卷权限设置…",
+                            actionTitle: "打开",
+                            showDivider: guidance.showRetryDaemon
+                        ) {
+                            model.openPrivacySettingsFromGuidance()
+                        }
+                    }
+                    if guidance.showRetryDaemon {
+                        SettingsActionRow(
+                            icon: "arrow.clockwise",
+                            style: .blue,
+                            title: "重试启动 daemon",
+                            actionTitle: "重试",
+                            showDivider: false
+                        ) {
+                            model.retryDaemonFromSettings()
+                        }
+                    }
+                } else {
+                    SettingsRow(
+                        icon: "checkmark.seal.fill",
+                        style: .green,
+                        title: "后台服务正常",
+                        subtitle: "无需额外权限操作",
+                        showDivider: false
+                    ) {
+                        EmptyView()
+                    }
+                }
+            }
+
             SettingsSection(title: "目录与日志") {
                 SettingsActionRow(icon: "folder.fill", style: .blue, title: "打开数据目录", actionTitle: "打开", showDivider: true) {
                     model.openPath(QuickbarPaths.dataDir().path)

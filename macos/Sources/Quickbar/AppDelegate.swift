@@ -29,6 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settings.viewModel.onOpenWizard = { [weak self] in self?.openWizard() }
+        settings.viewModel.onRetryDaemon = { [weak self] in
+            Task { @MainActor in await self?.retryDaemonStart() }
+        }
+        settings.viewModel.onOpenPrivacySettings = { preferred in
+            _ = DaemonStartupGuidance.openPrivacySettings(preferred: preferred)
+        }
         settings.viewModel.onPrefsApplied = { [weak self] theme, opacity, global, creator in
             guard let self else { return }
             if let theme { self.spotlight.applyTheme(theme) }
@@ -94,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try await daemon.startIfNeeded()
             statusItem.clearStartupGuidance()
+            settings.viewModel.clearStartupGuidance()
             events.updateSocketPath(daemon.client.configuration.socketPath)
             events.start()
             await viewModel.bootstrap()
@@ -113,21 +120,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let guidance = DaemonStartupGuidance.message(for: daemon.status, error: error)
             ?? DaemonStartupGuidance.message(error: error)
         if let guidance {
-            statusItem.setStartupGuidance(
-                guidance,
-                onRetryDaemon: { [weak self] in
-                    Task { @MainActor in await self?.retryDaemonStart() }
-                },
-                onOpenPrivacySettings: {
-                    _ = DaemonStartupGuidance.openPrivacySettings(
-                        preferred: guidance.settingsURLString
-                    )
-                }
-            )
+            applyStartupGuidance(guidance)
             showStartupAlert(guidance)
         } else {
             statusItem.setTooltip("Daemon: \(error.localizedDescription)")
         }
+    }
+
+    @MainActor
+    private func applyStartupGuidance(_ guidance: DaemonStartupGuidance.Message) {
+        statusItem.setStartupGuidance(guidance)
+        settings.viewModel.setStartupGuidance(guidance)
     }
 
     @MainActor
@@ -167,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// If Splash models IPC returns a removable-volume hint, surface menu guidance
+    /// If Splash models IPC returns a removable-volume hint, surface Settings guidance
     /// without blocking the rest of the app.
     private func maybeSurfaceModelsAccessHint() async {
         do {
@@ -181,38 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                DaemonStartupGuidance.looksLikeRemovableVolumeIssue(hint),
                let guidance = DaemonStartupGuidance.message(modelsHint: hint)
             {
-                await MainActor.run {
-                    statusItem.setStartupGuidance(
-                        guidance,
-                        onRetryDaemon: { [weak self] in
-                            Task { @MainActor in await self?.retryDaemonStart() }
-                        },
-                        onOpenPrivacySettings: {
-                            _ = DaemonStartupGuidance.openPrivacySettings(
-                                preferred: guidance.settingsURLString
-                            )
-                        }
-                    )
-                }
+                await MainActor.run { applyStartupGuidance(guidance) }
             }
         } catch {
             let text = error.localizedDescription
             if DaemonStartupGuidance.looksLikeRemovableVolumeIssue(text),
                let guidance = DaemonStartupGuidance.message(modelsHint: text)
             {
-                await MainActor.run {
-                    statusItem.setStartupGuidance(
-                        guidance,
-                        onRetryDaemon: { [weak self] in
-                            Task { @MainActor in await self?.retryDaemonStart() }
-                        },
-                        onOpenPrivacySettings: {
-                            _ = DaemonStartupGuidance.openPrivacySettings(
-                                preferred: guidance.settingsURLString
-                            )
-                        }
-                    )
-                }
+                await MainActor.run { applyStartupGuidance(guidance) }
             }
         }
     }

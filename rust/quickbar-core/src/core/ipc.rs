@@ -76,6 +76,7 @@ pub fn start(daemon: Arc<Daemon>) -> Result<IpcServer, String> {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
     write_runtime(&info)?;
 
