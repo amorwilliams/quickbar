@@ -2214,6 +2214,9 @@ final class SpotlightViewModel {
     }
 
     func deleteAutomation(id: String) async {
+        let deletedIndex = automations.firstIndex(where: { $0.id == id })
+        let selectedBefore = automationSelectedIndex
+        let countBefore = automations.count
         do {
             let _: [String: Bool] = try await client.call(
                 "automation_delete",
@@ -2226,12 +2229,43 @@ final class SpotlightViewModel {
             _ = try? await client.call("automation_delete", params: ["id": id], as: AnyCodable.self)
             await refreshAutomations()
         }
-        if automationRunsDetailId == id {
-            dismissAutomationRunsDetail()
+        // Clear overlays for the deleted row without sticky PanelDismissalState writes —
+        // delete is a list mutation, not an explicit user dismiss of those surfaces.
+        if AutomationListActionLogic.shouldClearRunsDetail(
+            deletedId: id,
+            openRunsDetailId: automationRunsDetailId
+        ) {
+            automationRunsDetailId = nil
+            automationRunsDetail = []
         }
-        if automationEditingId == id {
-            discardAutomationDraft()
+        if AutomationListActionLogic.shouldClearDraft(deletedId: id, editingId: automationEditingId) {
+            clearAutomationDraftWithoutDismissal()
         }
+        if let deletedIndex, !automations.contains(where: { $0.id == id }) {
+            automationSelectedIndex = AutomationListActionLogic.selectionIndexAfterDelete(
+                selectedIndex: selectedBefore,
+                deletedIndex: deletedIndex,
+                countBefore: countBefore
+            )
+        } else {
+            automationSelectedIndex = SpotlightKeyboard.clampSelectionAllowingNone(
+                automationSelectedIndex,
+                count: automations.count
+            )
+        }
+        if AutomationListActionLogic.shouldShowEmptyState(listCount: automations.count) {
+            automationStatus = "暂无自动化"
+        }
+        notify()
+    }
+
+    /// Drop draft UI state without recording sticky dismissal (used when the edited item is deleted).
+    private func clearAutomationDraftWithoutDismissal() {
+        automationDraftPayload = nil
+        automationDraftJSON = nil
+        automationDraftSummary = nil
+        automationDraftEventId = nil
+        automationEditingId = nil
     }
 
     // MARK: - Helpers

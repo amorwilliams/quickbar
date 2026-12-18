@@ -65,6 +65,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onRun: ((String) -> Void)?
     var onToggle: ((String, Bool) -> Void)?
     var onDelete: ((String) -> Void)?
+    /// Host presents the confirm alert with resign-key suppression so Spotlight stays open.
+    var presentDeleteConfirm: ((String) -> Bool)?
     var onEdit: ((String) -> Void)?
     var onShowRuns: ((String) -> Void)?
     var onSelect: ((Int) -> Void)?
@@ -772,13 +774,20 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     }
 
     private func confirmDelete(_ item: AutomationView) {
-        let alert = NSAlert()
-        alert.messageText = "删除自动化？"
-        alert.informativeText = "将删除「\(item.name)」。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
+        let confirmed: Bool
+        if let presentDeleteConfirm {
+            confirmed = presentDeleteConfirm(item.name)
+        } else {
+            // Fallback for previews/tests without a panel host.
+            let alert = NSAlert()
+            alert.messageText = "删除自动化？"
+            alert.informativeText = "将删除「\(item.name)」。"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "删除")
+            alert.addButton(withTitle: "取消")
+            confirmed = alert.runModal() == .alertFirstButtonReturn
+        }
+        if confirmed {
             onDelete?(item.id)
         }
     }
