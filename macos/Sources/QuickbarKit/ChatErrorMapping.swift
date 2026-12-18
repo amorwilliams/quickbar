@@ -220,10 +220,10 @@ public enum ChatErrorMapper {
             name = "Ollama"
         }
         let state: String
-        switch running {
-        case true: state = "\(name) 运行中"
-        case false: state = "\(name) 未运行"
-        case nil: state = name
+        if let running {
+            state = running ? "\(name) 运行中" : "\(name) 未运行"
+        } else {
+            state = name
         }
         if modelCount > 0 {
             return "\(state) · \(modelCount) 模型"
