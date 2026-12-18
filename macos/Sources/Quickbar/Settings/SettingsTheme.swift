@@ -80,11 +80,11 @@ extension SettingsTabId {
     var navLabel: String {
         switch self {
         case .general: return "通用"
+        case .agents: return "智能体"
+        case .engines: return "模型引擎"
         case .shortcuts: return "快捷键"
-        case .splash: return "Splash"
         case .tools: return "工具"
         case .deps: return "依赖"
-        case .agents: return "智能体"
         case .maintain: return "维护"
         }
     }
@@ -92,11 +92,11 @@ extension SettingsTabId {
     var navSymbol: String {
         switch self {
         case .general: return "gearshape.fill"
+        case .agents: return "cpu"
+        case .engines: return "server.rack"
         case .shortcuts: return "keyboard.fill"
-        case .splash: return "waveform"
         case .tools: return "wrench.and.screwdriver.fill"
         case .deps: return "arrow.down.circle.fill"
-        case .agents: return "cpu"
         case .maintain: return "hammer.fill"
         }
     }
@@ -104,11 +104,11 @@ extension SettingsTabId {
     var navStyle: SettingsIconStyle {
         switch self {
         case .general: return .blueGray
+        case .agents: return .indigo
+        case .engines: return .purple
         case .shortcuts: return .blue
-        case .splash: return .purple
         case .tools: return .blue
         case .deps: return .green
-        case .agents: return .indigo
         case .maintain: return .orange
         }
     }
@@ -117,16 +117,16 @@ extension SettingsTabId {
         switch self {
         case .general:
             return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行", "默认模型"]
+        case .agents:
+            return ["智能体", "Agents", "Pi", "Claude", "Codex", "GPT", "provider", "models.json", "默认模型", "启用"]
+        case .engines:
+            return ["模型引擎", "Splash", "Ollama", "模型", "Draft", "目录", "日志", "启动", "停止", "Embedding", "llama.cpp", "MLX", "vLLM"]
         case .shortcuts:
             return ["快捷键", "热键", "shortcut", "面板", "创建", "录制"]
-        case .splash:
-            return ["模型", "Draft", "目录", "日志", "启动", "停止"]
         case .tools:
             return ["工具", "目录", "编辑", "删除", "home", "builtin"]
         case .deps:
             return ["Splash", "Homebrew", "Node", "Deno", "安装", "依赖", "向导"]
-        case .agents:
-            return ["智能体", "Agents", "Pi", "Claude", "Codex", "GPT", "provider", "models.json", "默认模型", "启用"]
         case .maintain:
             return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限", "可移除卷", "daemon", "启动"]
         }

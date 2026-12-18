@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod agent;
+pub mod engine;
 pub mod audit;
 pub mod automation;
 pub mod autostart;

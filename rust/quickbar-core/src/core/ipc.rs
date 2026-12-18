@@ -525,6 +525,86 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("");
             ser(daemon.update_agent_provider_config(agent, &params)?)
         }
+        "get_engines" | "engines_status" | "list_engines" => ser(daemon.get_engines_status()),
+        "refresh_engines" => ser(daemon.refresh_engines()),
+        "get_engine_catalog" | "engine_catalog" => ser(daemon.get_engine_catalog()),
+        "probe_engine" | "engine_probe" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.probe_engine(engine)?)
+        }
+        "list_engine_models" | "engine_models" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("splash");
+            ser(daemon.list_engine_models(engine)?)
+        }
+        "engine_action" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let action = params
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let model = params.get("model").and_then(|v| v.as_str());
+            ser(daemon.engine_action(engine, action, model)?)
+        }
+        "set_engine_enabled" | "engine_enabled_set" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let enabled = params
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            ser(daemon.set_engine_enabled(engine, enabled)?)
+        }
+        "set_engine_auto_start" | "engine_auto_start_set" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let auto_start = params
+                .get("autoStart")
+                .or_else(|| params.get("auto_start"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.set_engine_auto_start(engine, auto_start)?)
+        }
+        "update_engine_config" | "engine_config_set" | "set_engine_config" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            ser(daemon.update_engine_config(engine, &params)?)
+        }
+        "engine_logs" | "get_engine_logs" => {
+            let engine = params
+                .get("engine")
+                .or_else(|| params.get("engineId"))
+                .or_else(|| params.get("id"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("splash");
+            ser(daemon.engine_logs_path(engine))
+        }
         "suggestion_status" => ser(daemon.suggestion_provider_status()),
         "get_semantic_settings" | "semantic_settings_get" => ser(daemon.get_semantic_settings()),
         "refresh_semantic_settings" | "semantic_settings_refresh" => {

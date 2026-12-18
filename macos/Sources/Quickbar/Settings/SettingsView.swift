@@ -188,11 +188,11 @@ struct SettingsRootView: View {
     private var content: some View {
         switch model.tab {
         case .general: generalTab
+        case .agents: agentsTab
+        case .engines: enginesTab
         case .shortcuts: shortcutsTab
-        case .splash: splashTab
         case .tools: toolsTab
         case .deps: depsTab
-        case .agents: agentsTab
         case .maintain: maintainTab
         }
     }
@@ -322,61 +322,20 @@ struct SettingsRootView: View {
                     showDivider: true
                 )
 
-                SettingsRow(icon: "cube", style: .teal, title: "Embedding 模型", showDivider: model.semantic.availableModels.isEmpty || model.pullBusy || !model.pullError.isEmpty) {
-                    HStack(spacing: 8) {
-                        Picker("", selection: Binding(
-                            get: { model.semantic.embeddingModel },
-                            set: { m in Task { await model.setEmbeddingModel(m) } }
-                        )) {
-                            Text("自动").tag("")
-                            ForEach(model.semantic.availableModels, id: \.self) { m in
-                                Text(m).tag(m)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: SettingsLogic.trailingPickerNarrowWidth, alignment: .trailing)
-                        Button(model.semantic.detectBusy ? "检测中…" : "重新检测") {
-                            Task { await model.refreshSemantic() }
-                        }
-                        .buttonStyle(SettingsSecondaryButtonStyle())
-                        .disabled(model.semantic.detectBusy)
+                SettingsRow(
+                    icon: "cube",
+                    style: .teal,
+                    title: "Embedding 模型",
+                    subtitle: model.semantic.embeddingModel.isEmpty
+                        ? "自动 · 在「模型引擎」中管理下载与切换"
+                        : "\(model.semantic.embeddingModel) · 管理请到「模型引擎」",
+                    showDivider: false
+                ) {
+                    Button("打开") {
+                        model.tab = .engines
+                        model.toggleExpandEngine("ollama")
                     }
-                }
-
-                if model.semantic.availableModels.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("未检测到 embedding 模型，可按需下载（不会自动拉取）：")
-                            .font(.system(size: 11))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                        ForEach(model.semantic.recommended) { rec in
-                            Button("下载 \(rec.label)（\(rec.sizeHint)）") {
-                                Task { await model.pullModel(rec.id) }
-                            }
-                            .buttonStyle(SettingsSecondaryButtonStyle())
-                            .disabled(model.pullBusy)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    if model.pullBusy || !model.pullError.isEmpty {
-                        SettingsRowDivider()
-                    } else {
-                        EmptyView()
-                    }
-                }
-
-                if model.pullBusy {
-                    SettingsPullProgressRow(progress: model.pullProgress)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                } else if !model.pullError.isEmpty {
-                    SettingsMonoBlock(
-                        text: model.pullError,
-                        maxHeight: 100,
-                        isError: true,
-                        compactLog: true
-                    )
-                    .padding(12)
+                    .buttonStyle(SettingsSecondaryButtonStyle())
                 }
             }
 
@@ -797,95 +756,402 @@ struct SettingsRootView: View {
 
     // MARK: - Splash
 
-    private var splashTab: some View {
+    private var enginesTab: some View {
         VStack(alignment: .leading, spacing: SettingsTheme.sectionSpacing) {
-            SettingsSection(title: "目录") {
-                SettingsPathRow(
-                    icon: "folder.fill",
-                    style: .purple,
-                    title: "模型目录",
-                    source: SettingsLogic.sourceLabel(model.splashConfig?.splashModelsRoot.source),
-                    path: model.splashConfig?.splashModelsRoot.value ?? "（未设置）",
-                    showDivider: true,
-                    onPick: { Task { await model.pickModelsDir() } },
-                    onClear: { Task { await model.clearModelsDir() } }
-                )
-                SettingsPathRow(
-                    icon: "doc.text.fill",
-                    style: .indigo,
-                    title: "Draft 目录",
-                    source: SettingsLogic.sourceLabel(model.splashConfig?.splashDraftRoot.source),
-                    path: model.splashConfig?.splashDraftRoot.value ?? "（未设置）",
-                    showDivider: false,
-                    onPick: { Task { await model.pickDraftDir() } },
-                    onClear: { Task { await model.clearDraftDir() } }
-                )
-            }
-
-            SettingsSection(title: "运行状态") {
-                SettingsRow(
-                    icon: "bolt.horizontal.circle.fill",
-                    style: .purple,
-                    title: model.splashStatus.map { "\($0.label) · \($0.kind.rawValue)" } ?? "未知",
-                    subtitle: model.splashStatus?.detail,
-                    showDivider: true
-                ) {
-                    EmptyView()
-                }
-                SettingsRow(icon: "play.fill", style: .green, title: "控制", showDivider: false) {
-                    HStack(spacing: 6) {
-                        Button("启动") { Task { await model.runSplash(action: "start") } }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(model.splashBusy)
-                        Button("停止") { Task { await model.runSplash(action: "stop") } }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(model.splashBusy)
-                        Button("打开日志") { model.openSplashLog() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+            SettingsSection(
+                title: "已安装 / 已检测 \(model.detectedEnginesCount)",
+                footnote: model.engineActionMessage.isEmpty
+                    ? "管理本地模型服务（Splash / Ollama）；App AI 仍通过「智能体」调用。"
+                    : model.engineActionMessage
+            ) {
+                SettingsRow(icon: "arrow.clockwise", style: .blue, title: "刷新检测", showDivider: !model.installedEngines.isEmpty) {
+                    Button(model.engineActionBusy ? "检测中…" : "刷新") {
+                        Task { await model.refreshEnginesList() }
                     }
+                    .buttonStyle(SettingsPrimaryButtonStyle())
+                    .disabled(model.engineActionBusy)
+                }
+                if model.installedEngines.isEmpty && !model.engineActionBusy {
+                    Text("尚未检测到已安装引擎，可点击刷新或从下方添加。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(14)
+                }
+                ForEach(Array(model.installedEngines.enumerated()), id: \.element.id) { index, engine in
+                    engineRow(engine, showDivider: index < model.installedEngines.count - 1)
                 }
             }
 
-            SettingsSection(title: "模型") {
-                if model.splashModels.isEmpty {
-                    Text("未扫描到模型")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                } else {
-                    ForEach(Array(model.splashModels.enumerated()), id: \.element.id) { index, m in
-                        SettingsRow(
-                            icon: "cube.fill",
-                            style: .purple,
-                            title: m.label,
-                            subtitle: m.active ? "当前模型" : nil,
-                            showDivider: index < model.splashModels.count - 1
-                        ) {
-                            HStack(spacing: 8) {
-                                if m.active {
-                                    Text("当前")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor.opacity(0.18))
-                                        .clipShape(Capsule())
-                                }
-                                Button("切换") {
-                                    Task { await model.runSplash(action: "switch", model: m.model) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(model.splashBusy || m.active)
-                            }
-                        }
+            SettingsSection(title: "可添加 / 其他模型引擎") {
+                ForEach(Array(model.addableEngines.enumerated()), id: \.element.id) { index, engine in
+                    engineRow(engine, showDivider: index < model.addableEngines.count - 1)
+                }
+            }
+
+            if model.pullBusy || !model.pullError.isEmpty {
+                SettingsSection(title: "下载进度") {
+                    if model.pullBusy {
+                        SettingsPullProgressRow(progress: model.pullProgress)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    } else if !model.pullError.isEmpty {
+                        SettingsMonoBlock(
+                            text: model.pullError,
+                            maxHeight: 100,
+                            isError: true,
+                            compactLog: true
+                        )
+                        .padding(12)
                     }
                 }
             }
         }
+    }
+
+    private func engineStatusBadge(_ engine: EngineProviderView) -> some View {
+        Text(SettingsLogic.runStateLabel(engine.runState))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(engine.runState == "running" ? Color.green : SettingsTheme.secondaryLabel)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(SettingsTheme.cardFill)
+            )
+    }
+
+    private func engineMoreButton(_ engine: EngineProviderView) -> some View {
+        Button {
+            model.toggleExpandEngine(engine.id)
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: model.expandedEngineId == engine.id ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 14))
+            }
+            .foregroundStyle(SettingsTheme.secondaryLabel)
+            .frame(minWidth: 28, minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(model.expandedEngineId == engine.id ? "收起参数配置" : "展开参数配置")
+        .contextMenu {
+            Button("重新检测") {
+                Task { await model.refreshEnginesList() }
+            }
+            Button("复制诊断") {
+                model.copyEngineDiagnostics(engine)
+            }
+            if engine.docsUrl != nil {
+                Button("文档") {
+                    model.openEngineDocs(engine)
+                }
+            }
+        }
+    }
+
+    private func engineRow(_ engine: EngineProviderView, showDivider: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: engine.icon ?? "server.rack")
+                    .font(.system(size: 13))
+                    .foregroundStyle(SettingsTheme.switchTint)
+                    .frame(width: 20)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(engine.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        engineStatusBadge(engine)
+                        if let version = engine.version, !version.isEmpty {
+                            Text(version)
+                                .font(.system(size: 10))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                                .lineLimit(1)
+                        }
+                        if engine.port > 0 {
+                            Text("端口 \(engine.port)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(SettingsTheme.secondaryLabel)
+                        }
+                        if !engine.badges.isEmpty {
+                            agentBadges(engine.badges)
+                        }
+                    }
+                    Text(engine.currentModel ?? engine.detail ?? engine.commandPath ?? engine.id)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Toggle("", isOn: Binding(
+                    get: { engine.enabled },
+                    set: { on in Task { await model.setEngineEnabled(id: engine.id, enabled: on) } }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .disabled(engine.placeholder)
+
+                engineMoreButton(engine)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, SettingsTheme.agentRowVerticalPadding)
+
+            if model.expandedEngineId == engine.id {
+                SettingsRowDivider()
+                if engine.placeholder {
+                    addableEngineExpanded(engine)
+                } else {
+                    engineExpandedForm(engine)
+                }
+            }
+
+            if showDivider {
+                SettingsRowDivider()
+            }
+        }
+    }
+
+    private func addableEngineExpanded(_ engine: EngineProviderView) -> some View {
+        VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
+            Text(engine.detail ?? "尚未接入完整适配器；检测到命令后可启用。")
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("检测") {
+                    Task { await model.refreshEnginesList() }
+                }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .disabled(model.engineActionBusy || engine.id == "custom")
+                if engine.docsUrl != nil {
+                    Button("文档") {
+                        model.openEngineDocs(engine)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func engineExpandedForm(_ engine: EngineProviderView) -> some View {
+        VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
+            if engine.id == "splash" {
+                formField("模型目录") {
+                    HStack(spacing: 6) {
+                        Text(model.engineForm.modelsRoot.isEmpty ? "（未设置）" : model.engineForm.modelsRoot)
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("选择") { Task { await model.pickEngineModelsDir() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button("清除") { Task { await model.clearEngineModelsDir() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+                formField("Draft 目录") {
+                    HStack(spacing: 6) {
+                        Text(model.engineForm.draftRoot.isEmpty ? "（未设置）" : model.engineForm.draftRoot)
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("选择") { Task { await model.pickEngineDraftDir() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button("清除") { Task { await model.clearEngineDraftDir() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            formField("命令") {
+                TextField("可执行文件或命令名", text: $model.engineForm.command)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity)
+            }
+
+            HStack(alignment: .center, spacing: 12) {
+                formField("端口", fillControl: false) {
+                    TextField("端口", value: $model.engineForm.port, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(width: SettingsLogic.formTimeoutFieldWidth)
+                        .multilineTextAlignment(.trailing)
+                }
+                if engine.id == "ollama" {
+                    formField("Base URL", labelWidth: 64) {
+                        TextField("http://127.0.0.1:11434", text: $model.engineForm.baseUrl)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+
+            formField("额外参数") {
+                TextField("空格分隔", text: $model.engineForm.extraArgs)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity)
+            }
+
+            formField("环境变量", alignment: .top) {
+                TextEditor(text: $model.engineForm.envText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .frame(height: SettingsLogic.formEnvEditorHeight)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(SettingsTheme.divider, lineWidth: 0.5)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Toggle(isOn: Binding(
+                get: { model.engineForm.autoStart },
+                set: { on in
+                    model.engineForm.autoStart = on
+                    Task { await model.setEngineAutoStart(id: engine.id, autoStart: on) }
+                }
+            )) {
+                Text("自动启动")
+                    .font(.system(size: 12))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+
+            HStack(spacing: 8) {
+                Button("保存") {
+                    Task { await model.saveExpandedEngineForm() }
+                }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .disabled(model.engineActionBusy)
+                Button("启动") {
+                    Task { await model.runEngineAction(id: engine.id, action: "start") }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.engineActionBusy)
+                Button("停止") {
+                    Task { await model.runEngineAction(id: engine.id, action: "stop") }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.engineActionBusy)
+                Button("重启") {
+                    Task { await model.runEngineAction(id: engine.id, action: "restart") }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.engineActionBusy)
+                Button("打开日志") {
+                    model.openEngineLogs(engine)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 4)
+            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+
+            engineModelsSection(engine)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func engineModelsSection(_ engine: EngineProviderView) -> some View {
+        let models = model.engineModels[engine.id] ?? []
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("模型")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Button("刷新") {
+                    Task { await model.refreshEngineModels(engine.id) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.engineActionBusy)
+            }
+            .padding(.leading, SettingsLogic.formLabelWidth + 10)
+
+            if models.isEmpty {
+                Text(engine.id == "ollama" ? "暂无模型；可下方下载 embedding / chat 模型" : "未扫描到模型")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                    .padding(.leading, SettingsLogic.formLabelWidth + 10)
+            } else {
+                ForEach(models) { m in
+                    HStack(spacing: 8) {
+                        Text(m.label)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                        Text(m.kind)
+                            .font(.system(size: 9))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().stroke(SettingsTheme.divider, lineWidth: 0.5))
+                        if m.active {
+                            Text("当前")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(SettingsTheme.switchTint)
+                        }
+                        Spacer(minLength: 4)
+                        Button("切换") {
+                            Task { await model.runEngineAction(id: engine.id, action: "switch", model: m.id) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(model.engineActionBusy || m.active)
+                    }
+                    .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                }
+            }
+
+            if engine.id == "ollama" {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("推荐 Embedding（不会自动拉取）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                    ForEach(model.semantic.recommended) { rec in
+                        Button("下载 \(rec.label)（\(rec.sizeHint)）") {
+                            Task {
+                                await model.pullModel(rec.id)
+                                await model.refreshEngineModels("ollama")
+                            }
+                        }
+                        .buttonStyle(SettingsSecondaryButtonStyle())
+                        .disabled(model.pullBusy || model.engineActionBusy)
+                    }
+                }
+                .padding(.leading, SettingsLogic.formLabelWidth + 10)
+                .padding(.top, 4)
+            }
+        }
+        .padding(.top, 6)
     }
 
     // MARK: - Tools
