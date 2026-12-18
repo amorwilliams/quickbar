@@ -110,6 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
                 spotlight.show(tab: .tools)
             }
+            if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SETTINGS"] == "1" {
+                openSettings()
+            }
         } catch {
             presentDaemonStartupFailure(error: error)
         }
