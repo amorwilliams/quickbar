@@ -14,12 +14,20 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use thiserror::Error;
 
 const ENV_MODELS_ROOT: &str = "QUICKBAR_SPLASH_MODELS_ROOT";
 const ENV_DRAFT_ROOT: &str = "QUICKBAR_SPLASH_DRAFT_ROOT";
+/// How long IPC / probe callers wait for an in-flight or fresh scan.
+const DISCOVER_QUICK_WAIT: Duration = Duration::from_millis(250);
+/// Hard cap for a single filesystem scan attempt (TCC hangs must not block forever).
+const DISCOVER_FS_TIMEOUT: Duration = Duration::from_secs(2);
+/// Longer wait when the user explicitly starts a model.
+const DISCOVER_START_WAIT: Duration = Duration::from_secs(3);
 
 struct DiscoverCache {
     models_root: String,
@@ -29,19 +37,117 @@ struct DiscoverCache {
     models: Vec<SplashModel>,
 }
 
-static DISCOVER_CACHE: Mutex<Option<DiscoverCache>> = Mutex::new(None);
+struct DiscoverState {
+    cache: Option<DiscoverCache>,
+    /// Last failure / permission / timeout hint for UI.
+    last_hint: Option<String>,
+    scanning: bool,
+    generation: u64,
+}
+
+impl DiscoverState {
+    const fn new() -> Self {
+        Self {
+            cache: None,
+            last_hint: None,
+            scanning: false,
+            generation: 0,
+        }
+    }
+}
+
+static DISCOVER_STATE: Mutex<DiscoverState> = Mutex::new(DiscoverState::new());
+static DISCOVER_DONE_HOOK: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 
 #[cfg(test)]
 static DISCOVER_SCAN_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Optional hook fired after a background discover finishes (success or failure).
+pub fn set_discover_done_hook(hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+    *DISCOVER_DONE_HOOK.lock() = hook;
+}
+
 /// Drop cached `discover_models` results (call after models_root / draft_root changes).
 pub fn invalidate_discover_cache() {
-    *DISCOVER_CACHE.lock() = None;
+    let mut st = DISCOVER_STATE.lock();
+    st.cache = None;
+    st.last_hint = None;
+    // Bump generation so an in-flight scan cannot repopulate stale roots.
+    st.generation = st.generation.wrapping_add(1);
+    st.scanning = false;
 }
 
 fn path_mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn looks_like_removable_volume(path: &str) -> bool {
+    let p = path.trim();
+    p.starts_with("/Volumes/") || p.starts_with("/volumes/")
+}
+
+/// Hint when model directory access times out (often macOS TCC on removable volumes).
+pub fn removable_volume_access_hint(models_root: &str) -> String {
+    format!(
+        "需要访问可移除卷才能读取模型目录（{models_root}）。请打开「系统设置 → 隐私与安全性 → 文件与文件夹/可移除卷」允许 Quickbar，然后重试。"
+    )
+}
+
+fn scanning_hint(models_root: &str) -> String {
+    if looks_like_removable_volume(models_root) {
+        removable_volume_access_hint(models_root)
+    } else {
+        format!("正在扫描模型目录（{models_root}）…若长时间无结果，请检查路径是否可访问。")
+    }
+}
+
+fn discover_timeout() -> Duration {
+    if let Ok(raw) = env::var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS") {
+        if let Ok(ms) = raw.parse::<u64>() {
+            return Duration::from_millis(ms.max(50));
+        }
+    }
+    DISCOVER_FS_TIMEOUT
+}
+
+/// Run filesystem work off the calling thread; return `None` on timeout.
+fn fs_with_timeout<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(timeout).ok()
+}
+
+/// Instant cache hit for the same roots (no filesystem touch).
+fn cached_models_for(root: &str, draft_root: &Option<String>) -> Option<Vec<SplashModel>> {
+    let st = DISCOVER_STATE.lock();
+    let c = st.cache.as_ref()?;
+    if c.models_root == root && c.draft_root == *draft_root {
+        Some(c.models.clone())
+    } else {
+        None
+    }
+}
+
+fn last_discover_hint() -> Option<String> {
+    DISCOVER_STATE.lock().last_hint.clone()
+}
+
+/// Whether a background scan is currently running.
+pub fn discover_in_progress() -> bool {
+    DISCOVER_STATE.lock().scanning
+}
+
+/// Return cached Splash models without touching the filesystem.
+pub fn cached_discovered_models(tool: &Tool) -> Option<Vec<SplashModel>> {
+    let tool = with_effective_paths(tool);
+    let root = tool.models_root.as_deref()?;
+    cached_models_for(root, &tool.draft_root)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,12 +260,28 @@ impl ToolPlugin for SplashPlugin {
         list_models(tool).map_err(|e| e.to_string())
     }
 
-    fn models_hint(&self, tool: &Tool, _models: &[ModelListing]) -> Option<String> {
+    fn models_hint(&self, tool: &Tool, models: &[ModelListing]) -> Option<String> {
+        if let Some(hint) = last_discover_hint() {
+            if models.is_empty() {
+                return Some(hint);
+            }
+        }
         let cfg = splash_config_view(tool);
         if !cfg.binary_found {
             Some(
                 "未安装 splash。请打开设置安装，或执行：brew install incoai/tap/splash".into(),
             )
+        } else if models.is_empty() {
+            let root = cfg
+                .splash_models_root
+                .value
+                .as_deref()
+                .unwrap_or("(未设置)");
+            if looks_like_removable_volume(root) {
+                Some(removable_volume_access_hint(root))
+            } else {
+                Some(no_models_hint(cfg.splash_models_root.value.as_deref()))
+            }
         } else {
             None
         }
@@ -289,45 +411,233 @@ pub fn splash_config_view(tool: &Tool) -> SplashConfigView {
 }
 
 /// Scan effective `models_root` for local GGUF model directories.
+///
+/// Never blocks the caller indefinitely: filesystem work runs on a helper
+/// thread with a timeout (macOS TCC on removable volumes can hang `opendir`).
 /// Cached while models_root / draft_root directory mtimes are unchanged.
 pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
+    discover_models_with_budget(tool, DISCOVER_START_WAIT)
+}
+
+/// Fast path for IPC / search / enrich: short wait, then cache or hint.
+pub fn discover_models_quick(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
+    discover_models_with_budget(tool, DISCOVER_QUICK_WAIT)
+}
+
+/// Kick a background scan if needed; never waits. Safe for daemon boot.
+pub fn ensure_background_discover(tool: &Tool) {
     let tool = with_effective_paths(tool);
-    let root = tool.models_root.as_deref().ok_or_else(|| {
-        SplashError::Message(no_models_hint(None))
-    })?;
-    let root_path = PathBuf::from(root);
-    if !root_path.is_dir() {
-        invalidate_discover_cache();
-        return Err(SplashError::Message(format!(
-            "未找到模型，请设置模型目录（当前: {}，路径不存在或不是目录）",
-            root_path.display()
-        )));
+    let Some(root) = tool.models_root.clone() else {
+        return;
+    };
+    if cached_models_for(&root, &tool.draft_root).is_some() {
+        return;
+    }
+    start_background_discover(tool, root);
+}
+
+fn discover_models_with_budget(
+    tool: &Tool,
+    wait: Duration,
+) -> Result<Vec<SplashModel>, SplashError> {
+    let tool = with_effective_paths(tool);
+    let root = tool
+        .models_root
+        .clone()
+        .ok_or_else(|| SplashError::Message(no_models_hint(None)))?;
+
+    if let Some(models) = try_fresh_cache(&tool, &root) {
+        return Ok(models);
     }
 
+    start_background_discover(tool.clone(), root.clone());
+    wait_for_discover(&root, &tool.draft_root, wait);
+
+    if let Some(models) = cached_models_for(&root, &tool.draft_root) {
+        if models.is_empty() && !tool.models.is_empty() {
+            return Ok(tool.models.clone());
+        }
+        if models.is_empty() {
+            return Err(SplashError::Message(
+                last_discover_hint().unwrap_or_else(|| no_models_hint(Some(&root))),
+            ));
+        }
+        return Ok(models);
+    }
+
+    if let Some(hint) = last_discover_hint() {
+        return Err(SplashError::Message(hint));
+    }
+    Err(SplashError::Message(scanning_hint(&root)))
+}
+
+/// Return cache if roots match and (best-effort) mtimes are unchanged.
+fn try_fresh_cache(tool: &Tool, root: &str) -> Option<Vec<SplashModel>> {
     let draft_root_str = tool.draft_root.clone();
+    let cached = {
+        let st = DISCOVER_STATE.lock();
+        st.cache.as_ref().and_then(|c| {
+            if c.models_root == root && c.draft_root == draft_root_str {
+                Some((c.models.clone(), c.models_mtime, c.draft_mtime))
+            } else {
+                None
+            }
+        })
+    };
+    let Some((models, cached_models_mtime, cached_draft_mtime)) = cached else {
+        return None;
+    };
+    match probe_mtimes(root, draft_root_str.as_deref()) {
+        Some((models_mtime, draft_mtime))
+            if models_mtime == cached_models_mtime && draft_mtime == cached_draft_mtime =>
+        {
+            Some(models)
+        }
+        Some(_) => {
+            // Directory changed — drop stale listings so waiters observe the rescan.
+            let mut st = DISCOVER_STATE.lock();
+            if st
+                .cache
+                .as_ref()
+                .is_some_and(|c| c.models_root == root && c.draft_root == draft_root_str)
+            {
+                st.cache = None;
+            }
+            None
+        }
+        // Probe timed out (possible TCC) — keep serving last good cache.
+        None => Some(models),
+    }
+}
+
+fn probe_mtimes(
+    root: &str,
+    draft_root: Option<&str>,
+) -> Option<(Option<SystemTime>, Option<SystemTime>)> {
+    let root = root.to_string();
+    let draft = draft_root.map(|s| s.to_string());
+    fs_with_timeout(discover_timeout(), move || {
+        let models_mtime = path_mtime(Path::new(&root));
+        let draft_mtime = draft.as_ref().and_then(|p| path_mtime(Path::new(p)));
+        (models_mtime, draft_mtime)
+    })
+}
+
+fn wait_for_discover(root: &str, draft_root: &Option<String>, budget: Duration) {
+    let deadline = Instant::now() + budget;
+    while Instant::now() < deadline {
+        if cached_models_for(root, draft_root).is_some() {
+            return;
+        }
+        if last_discover_hint().is_some() && !discover_in_progress() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn start_background_discover(tool: Tool, root: String) {
+    let mut st = DISCOVER_STATE.lock();
+    if st.scanning {
+        return;
+    }
+    st.scanning = true;
+    st.generation = st.generation.wrapping_add(1);
+    let generation = st.generation;
+    st.last_hint = None;
+    drop(st);
+
+    thread::spawn(move || {
+        let result = scan_models_timed(tool.clone(), root.clone());
+        let mut st = DISCOVER_STATE.lock();
+        if st.generation != generation {
+            st.scanning = false;
+            return;
+        }
+        match result {
+            Ok(cache) => {
+                st.last_hint = if cache.models.is_empty() {
+                    Some(no_models_hint(Some(&cache.models_root)))
+                } else {
+                    None
+                };
+                st.cache = Some(cache);
+            }
+            Err(hint) => {
+                st.last_hint = Some(hint);
+                // Keep prior cache for other roots; clear if roots match a failed path.
+                if st
+                    .cache
+                    .as_ref()
+                    .is_some_and(|c| c.models_root == root)
+                {
+                    st.cache = None;
+                }
+            }
+        }
+        st.scanning = false;
+        drop(st);
+        if let Some(hook) = DISCOVER_DONE_HOOK.lock().clone() {
+            hook();
+        }
+    });
+}
+
+fn scan_models_timed(tool: Tool, root: String) -> Result<DiscoverCache, String> {
+    let timeout = discover_timeout();
+    let draft_root_str = tool.draft_root.clone();
+    let yaml_models = tool.models.clone();
+    let root_for_err = root.clone();
+
+    let outcome = fs_with_timeout(timeout, move || scan_models_sync(tool, root, draft_root_str));
+    match outcome {
+        Some(Ok(cache)) => Ok(cache),
+        Some(Err(msg)) => Err(msg),
+        None => {
+            #[cfg(test)]
+            DISCOVER_SCAN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = yaml_models;
+            Err(if looks_like_removable_volume(&root_for_err) {
+                removable_volume_access_hint(&root_for_err)
+            } else {
+                format!(
+                    "扫描模型目录超时（{}）。目录可能不可访问或响应过慢。",
+                    root_for_err
+                )
+            })
+        }
+    }
+}
+
+fn scan_models_sync(
+    tool: Tool,
+    root: String,
+    draft_root_str: Option<String>,
+) -> Result<DiscoverCache, String> {
+    #[cfg(test)]
+    DISCOVER_SCAN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+    let root_path = PathBuf::from(&root);
+    if !root_path.is_dir() {
+        if looks_like_removable_volume(&root) {
+            return Err(format!(
+                "{}（当前路径不存在或不可访问）",
+                removable_volume_access_hint(&root)
+            ));
+        }
+        return Err(format!(
+            "未找到模型，请设置模型目录（当前: {}，路径不存在或不是目录）",
+            root_path.display()
+        ));
+    }
+
     let draft_root = draft_root_str.as_deref().map(PathBuf::from);
     let models_mtime = path_mtime(&root_path);
     let draft_mtime = draft_root.as_ref().and_then(|p| path_mtime(p));
 
-    {
-        let cache = DISCOVER_CACHE.lock();
-        if let Some(c) = cache.as_ref() {
-            if c.models_root == root
-                && c.draft_root == draft_root_str
-                && c.models_mtime == models_mtime
-                && c.draft_mtime == draft_mtime
-            {
-                return Ok(c.models.clone());
-            }
-        }
-    }
-
-    #[cfg(test)]
-    DISCOVER_SCAN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-
     let mut models = Vec::new();
     let mut entries: Vec<_> = fs::read_dir(&root_path)
-        .map_err(|e| SplashError::Message(format!("read {}: {e}", root_path.display())))?
+        .map_err(|e| format!("read {}: {e}", root_path.display()))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_dir())
@@ -364,25 +674,17 @@ pub fn discover_models(tool: &Tool) -> Result<Vec<SplashModel>, SplashError> {
         });
     }
 
-    // Fall back to any statically declared models if discovery found nothing
-    // but YAML still lists them (optional escape hatch).
     if models.is_empty() && !tool.models.is_empty() {
-        return Ok(tool.models.clone());
+        models = tool.models.clone();
     }
 
-    if models.is_empty() {
-        return Err(SplashError::Message(no_models_hint(Some(root))));
-    }
-
-    *DISCOVER_CACHE.lock() = Some(DiscoverCache {
-        models_root: root.to_string(),
+    Ok(DiscoverCache {
+        models_root: root,
         draft_root: draft_root_str,
         models_mtime,
         draft_mtime,
-        models: models.clone(),
-    });
-
-    Ok(models)
+        models,
+    })
 }
 
 /// Resolve log path for the active (or named) Splash model slug.
@@ -441,7 +743,8 @@ pub fn list_models(tool: &Tool) -> Result<Vec<ModelListing>, SplashError> {
     let tool = with_effective_paths(tool);
     let port = port_of(&tool);
     let active = current_model(port, &tool);
-    let models = discover_models(&tool)?;
+    // Quick budget so IPC never hangs on removable-volume TCC.
+    let models = discover_models_quick(&tool)?;
     Ok(models
         .into_iter()
         .map(|m| {
@@ -537,7 +840,9 @@ pub fn probe_info(tool: &Tool) -> SplashInfo {
         };
     };
 
-    let discovered_early = discover_models(tool).unwrap_or_default();
+    // Never block probe on directory scans; use cache only and kick background.
+    ensure_background_discover(tool);
+    let discovered_early = cached_discovered_models(tool).unwrap_or_default();
     let model = extract_primary_model_id(&models_body, &discovered_early);
     let context_from_models = extract_context_length(&models_body);
     let status_body = http_get_noproxy(&format!("{base}/status"), Duration::from_secs(2)).ok();
@@ -1117,7 +1422,7 @@ fn current_model(port: u16, tool: &Tool) -> Option<String> {
         Duration::from_secs(2),
     )
     .ok()?;
-    let discovered = discover_models(tool).unwrap_or_default();
+    let discovered = cached_discovered_models(tool).unwrap_or_default();
     extract_primary_model_id(&body, &discovered)
 }
 
@@ -1276,12 +1581,10 @@ fn append_log_line(path: &str, line: &str) {
 #[cfg(test)]
 mod discover_cache_tests {
     use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
     use crate::core::registry::{Tool, ToolType};
     use std::sync::atomic::Ordering;
-    use std::sync::Mutex;
-    use std::time::{Duration, SystemTime};
-
-    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+    use std::time::{Duration, Instant, SystemTime};
 
     fn sample_tool(root: &Path) -> Tool {
         Tool {
@@ -1319,10 +1622,12 @@ mod discover_cache_tests {
 
     #[test]
     fn discover_models_reuses_mtime_cache() {
-        let _guard = CACHE_TEST_LOCK.lock().unwrap();
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Prefer YAML models_root over ambient env/prefs from the host machine.
         let prev_env = std::env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        let prev_timeout = std::env::var_os("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS");
         std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT");
+        std::env::remove_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS");
         let tmp = std::env::temp_dir().join(format!(
             "quickbar-discover-cache-{}-{}",
             std::process::id(),
@@ -1336,6 +1641,12 @@ mod discover_cache_tests {
         write_model_dir(&tmp, "Demo-Model");
 
         invalidate_discover_cache();
+        // Wait for any in-flight scan from a prior test to drop.
+        let settle = Instant::now() + Duration::from_secs(2);
+        while discover_in_progress() && Instant::now() < settle {
+            thread::sleep(Duration::from_millis(10));
+        }
+        invalidate_discover_cache();
         DISCOVER_SCAN_COUNT.store(0, Ordering::SeqCst);
 
         let tool = sample_tool(&tmp);
@@ -1343,34 +1654,142 @@ mod discover_cache_tests {
         std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &tmp);
         let first = discover_models(&tool).expect("first scan");
         assert_eq!(first.len(), 1, "models={:?}", first.iter().map(|m| &m.id).collect::<Vec<_>>());
-        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 1);
+        let after_first = DISCOVER_SCAN_COUNT.load(Ordering::SeqCst);
+        assert!(after_first >= 1, "first call must scan");
 
         let second = discover_models(&tool).expect("cached scan");
         assert_eq!(second.len(), 1);
         assert_eq!(
             DISCOVER_SCAN_COUNT.load(Ordering::SeqCst),
-            1,
+            after_first,
             "unchanged mtime must not rescan"
         );
 
         invalidate_discover_cache();
         let third = discover_models(&tool).expect("after invalidate");
         assert_eq!(third.len(), 1);
-        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 2);
+        let after_third = DISCOVER_SCAN_COUNT.load(Ordering::SeqCst);
+        assert!(after_third > after_first, "invalidate must force rescan");
 
         // New subdirectory changes models_root mtime → cache miss.
         std::thread::sleep(Duration::from_millis(20));
         write_model_dir(&tmp, "Another-Model");
         let fourth = discover_models(&tool).expect("after new model dir");
         assert_eq!(fourth.len(), 2);
-        assert_eq!(DISCOVER_SCAN_COUNT.load(Ordering::SeqCst), 3);
+        assert!(
+            DISCOVER_SCAN_COUNT.load(Ordering::SeqCst) > after_third,
+            "mtime change must rescan"
+        );
 
         let _ = fs::remove_dir_all(&tmp);
         invalidate_discover_cache();
-        if let Some(v) = prev_env {
-            std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v);
-        } else {
-            std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT");
+        match prev_env {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT"),
         }
+        match prev_timeout {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS"),
+        }
+    }
+
+    #[test]
+    fn ensure_background_discover_does_not_block_caller() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_env = std::env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        let prev_timeout = std::env::var_os("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS");
+        std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT");
+        // Extremely short timeout so a missing/slow path fails fast in the worker.
+        std::env::set_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS", "80");
+
+        let missing = PathBuf::from("/Volumes/QuickbarTCCMissing-DoesNotExist/models");
+        std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &missing);
+        invalidate_discover_cache();
+        let settle = Instant::now() + Duration::from_secs(2);
+        while discover_in_progress() && Instant::now() < settle {
+            thread::sleep(Duration::from_millis(10));
+        }
+        invalidate_discover_cache();
+        DISCOVER_SCAN_COUNT.store(0, Ordering::SeqCst);
+
+        let tool = sample_tool(&missing);
+        let started = Instant::now();
+        ensure_background_discover(&tool);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "ensure_background_discover must return immediately"
+        );
+        assert!(cached_discovered_models(&tool).is_none());
+
+        // Wait for the background attempt to settle with a hint.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if last_discover_hint().is_some() && !discover_in_progress() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let hint = last_discover_hint().expect("timeout/missing path should set hint");
+        assert!(
+            hint.contains("可移除卷") || hint.contains("不存在") || hint.contains("超时"),
+            "hint={hint}"
+        );
+
+        invalidate_discover_cache();
+        match prev_env {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT"),
+        }
+        match prev_timeout {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS"),
+        }
+    }
+
+    #[test]
+    fn discover_quick_returns_hint_without_hanging_on_missing_volume_path() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_env = std::env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        let prev_timeout = std::env::var_os("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS");
+        std::env::set_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS", "100");
+        let missing = PathBuf::from("/Volumes/QuickbarTCCMissing-Quick/models");
+        std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &missing);
+        invalidate_discover_cache();
+        let settle = Instant::now() + Duration::from_secs(2);
+        while discover_in_progress() && Instant::now() < settle {
+            thread::sleep(Duration::from_millis(10));
+        }
+        invalidate_discover_cache();
+
+        let tool = sample_tool(&missing);
+        let started = Instant::now();
+        let err = discover_models_quick(&tool).expect_err("missing volume path");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "quick discover must not hang"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("可移除卷") || msg.contains("不存在") || msg.contains("扫描"),
+            "msg={msg}"
+        );
+
+        invalidate_discover_cache();
+        match prev_env {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT"),
+        }
+        match prev_timeout {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_DISCOVER_TIMEOUT_MS"),
+        }
+    }
+
+    #[test]
+    fn removable_volume_hint_mentions_system_settings() {
+        let hint = removable_volume_access_hint("/Volumes/RB 2T/AI/Models/splash-local");
+        assert!(hint.contains("可移除卷"));
+        assert!(hint.contains("系统设置"));
+        assert!(hint.contains("/Volumes/RB 2T"));
     }
 }

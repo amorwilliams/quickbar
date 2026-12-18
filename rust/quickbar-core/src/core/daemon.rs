@@ -288,20 +288,49 @@ impl Daemon {
         self.bump();
     }
 
+    /// Rebuild search extras from **cached** model listings only.
+    /// Never calls blocking `list_models` / filesystem scans (boot must not
+    /// hang on removable-volume TCC).
     fn fill_search_index(index: &mut SearchIndex, tools: &[Tool]) {
         let mut extra: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for tool in tools {
-            if let Ok(models) = plugin::runtime().list_models(tool) {
-                let rows: Vec<(String, String)> = models
-                    .into_iter()
-                    .map(|m| (m.id, m.label))
-                    .collect();
-                if !rows.is_empty() {
-                    extra.insert(tool.id.clone(), rows);
+            if splash::is_splash_tool(tool) {
+                splash::ensure_background_discover(tool);
+                if let Some(models) = splash::cached_discovered_models(tool) {
+                    let rows: Vec<(String, String)> = models
+                        .into_iter()
+                        .map(|m| (m.id, m.label))
+                        .collect();
+                    if !rows.is_empty() {
+                        extra.insert(tool.id.clone(), rows);
+                    }
                 }
+                continue;
             }
+            // Non-Splash plugins currently have no model listings.
         }
         index.rebuild(tools, &extra);
+    }
+
+    /// After boot: finish Splash model discovery in the background, then refresh
+    /// the search index and notify listeners.
+    pub fn schedule_model_discover(self: &Arc<Self>) {
+        let daemon = Arc::clone(self);
+        splash::set_discover_done_hook(Some(Arc::new({
+            let daemon = Arc::clone(&daemon);
+            move || {
+                let tools = daemon.registry.read().tools.clone();
+                {
+                    let mut index = daemon.search_index.write();
+                    Daemon::fill_search_index(&mut index, &tools);
+                }
+                daemon.bump();
+            }
+        })));
+        let tool = self.registry.read().get("splash").cloned();
+        if let Some(tool) = tool {
+            splash::ensure_background_discover(&tool);
+        }
     }
 
     pub fn search_tools(&self, query: &str, limit: Option<usize>) -> Vec<SearchHit> {
@@ -2171,4 +2200,56 @@ fn tool_runtime_label(tool: &Tool) -> Option<String> {
         });
     }
     tool.plugin.clone()
+}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+    use crate::core::paths::{ToolsPaths, TEST_ENV_LOCK};
+    use crate::plugins::splash;
+    use std::env;
+    use std::fs;
+    use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn daemon_new_does_not_block_on_model_directory() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_data = env::var_os("QUICKBAR_DATA");
+        let prev_models = env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        let tmp = env::temp_dir().join(format!(
+            "qb-boot-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let models = tmp.join("models");
+        fs::create_dir_all(models.join("Demo")).unwrap();
+        fs::write(models.join("Demo/weights.gguf"), b"gguf").unwrap();
+
+        env::set_var("QUICKBAR_DATA", &tmp);
+        env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &models);
+        splash::invalidate_discover_cache();
+
+        let started = Instant::now();
+        let _daemon = Daemon::new(ToolsPaths::resolve());
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "Daemon::new must not block on model directory scans"
+        );
+
+        match prev_data {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        match prev_models {
+            Some(v) => env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v),
+            None => env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT"),
+        }
+        splash::invalidate_discover_cache();
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

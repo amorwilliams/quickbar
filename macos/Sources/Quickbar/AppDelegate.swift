@@ -85,18 +85,134 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = buildMainMenu()
 
         Task { @MainActor in
-            do {
-                try await daemon.startIfNeeded()
-                events.updateSocketPath(daemon.client.configuration.socketPath)
-                events.start()
-                await viewModel.bootstrap()
-                await applyPreferences()
-                await maybeOpenWizard()
-                if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
-                    spotlight.show(tab: .tools)
+            await bootstrapDaemonAndUI()
+        }
+    }
+
+    @MainActor
+    private func bootstrapDaemonAndUI() async {
+        do {
+            try await daemon.startIfNeeded()
+            statusItem.clearStartupGuidance()
+            events.updateSocketPath(daemon.client.configuration.socketPath)
+            events.start()
+            await viewModel.bootstrap()
+            await applyPreferences()
+            await maybeOpenWizard()
+            await maybeSurfaceModelsAccessHint()
+            if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
+                spotlight.show(tab: .tools)
+            }
+        } catch {
+            presentDaemonStartupFailure(error: error)
+        }
+    }
+
+    @MainActor
+    private func presentDaemonStartupFailure(error: Error) {
+        let guidance = DaemonStartupGuidance.message(for: daemon.status, error: error)
+            ?? DaemonStartupGuidance.message(error: error)
+        if let guidance {
+            statusItem.setStartupGuidance(
+                guidance,
+                onRetryDaemon: { [weak self] in
+                    Task { @MainActor in await self?.retryDaemonStart() }
+                },
+                onOpenPrivacySettings: {
+                    _ = DaemonStartupGuidance.openPrivacySettings(
+                        preferred: guidance.settingsURLString
+                    )
                 }
-            } catch {
-                statusItem.setTooltip("Daemon: \(error.localizedDescription)")
+            )
+            showStartupAlert(guidance)
+        } else {
+            statusItem.setTooltip("Daemon: \(error.localizedDescription)")
+        }
+    }
+
+    @MainActor
+    private func retryDaemonStart() async {
+        statusItem.setTooltip("正在重试启动 daemon…")
+        await bootstrapDaemonAndUI()
+    }
+
+    @MainActor
+    private func showStartupAlert(_ guidance: DaemonStartupGuidance.Message) {
+        let alert = NSAlert()
+        alert.messageText = guidance.title
+        alert.informativeText = guidance.body
+        var actions: [String] = []
+        if guidance.showOpenSettings {
+            alert.addButton(withTitle: "打开隐私设置")
+            actions.append("settings")
+        }
+        if guidance.showRetryDaemon {
+            alert.addButton(withTitle: "重试启动")
+            actions.append("retry")
+        }
+        alert.addButton(withTitle: "稍后")
+        actions.append("later")
+        let response = alert.runModal()
+        let idx = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        guard idx >= 0, idx < actions.count else { return }
+        switch actions[idx] {
+        case "settings":
+            _ = DaemonStartupGuidance.openPrivacySettings(
+                preferred: guidance.settingsURLString
+            )
+        case "retry":
+            Task { @MainActor in await retryDaemonStart() }
+        default:
+            break
+        }
+    }
+
+    /// If Splash models IPC returns a removable-volume hint, surface menu guidance
+    /// without blocking the rest of the app.
+    private func maybeSurfaceModelsAccessHint() async {
+        do {
+            let models = try await daemon.client.models(tool: "splash")
+            if models.isEmpty {
+                // Empty list with no throw — still try tools for models_hint.
+            }
+            let tools = try await daemon.client.listTools()
+            if let splash = tools.first(where: { $0.id == "splash" }),
+               let hint = splash.modelsHint,
+               DaemonStartupGuidance.looksLikeRemovableVolumeIssue(hint),
+               let guidance = DaemonStartupGuidance.message(modelsHint: hint)
+            {
+                await MainActor.run {
+                    statusItem.setStartupGuidance(
+                        guidance,
+                        onRetryDaemon: { [weak self] in
+                            Task { @MainActor in await self?.retryDaemonStart() }
+                        },
+                        onOpenPrivacySettings: {
+                            _ = DaemonStartupGuidance.openPrivacySettings(
+                                preferred: guidance.settingsURLString
+                            )
+                        }
+                    )
+                }
+            }
+        } catch {
+            let text = error.localizedDescription
+            if DaemonStartupGuidance.looksLikeRemovableVolumeIssue(text),
+               let guidance = DaemonStartupGuidance.message(modelsHint: text)
+            {
+                await MainActor.run {
+                    statusItem.setStartupGuidance(
+                        guidance,
+                        onRetryDaemon: { [weak self] in
+                            Task { @MainActor in await self?.retryDaemonStart() }
+                        },
+                        onOpenPrivacySettings: {
+                            _ = DaemonStartupGuidance.openPrivacySettings(
+                                preferred: guidance.settingsURLString
+                            )
+                        }
+                    )
+                }
             }
         }
     }
