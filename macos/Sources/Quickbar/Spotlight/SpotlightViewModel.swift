@@ -633,32 +633,54 @@ final class SpotlightViewModel {
         switch rows[selectedIndex] {
         case .groupHeader(let name, let collapsed, _):
             if delta > 0 {
-                if collapsed { groupCollapse.setCollapsed(name, false) }
+                if collapsed { toggleGroup(name) }
             } else if !collapsed {
-                groupCollapse.setCollapsed(name, true)
+                toggleGroup(name)
             }
         case .toolHeader(let tool, let expanded):
             if delta > 0 {
-                if !expanded { toolExpand.setExpanded(tool.id, true) }
+                if !expanded { toggleToolExpand(tool.id) }
             } else if expanded {
-                toolExpand.setExpanded(tool.id, false)
+                toggleToolExpand(tool.id)
             }
         default:
             return
         }
-        clampToolSelectionIfNeeded()
-        notify()
     }
 
     func toggleGroup(_ name: String) {
+        guard tab == .tools, mode == .allTools else {
+            groupCollapse.toggle(name)
+            notify()
+            return
+        }
+        let before = navigableToolDisplayRows()
         groupCollapse.toggle(name)
-        clampToolSelectionIfNeeded()
+        let after = navigableToolDisplayRows()
+        selectedIndex = ToolListSelectionPreservation.selectionAfterGroupToggle(
+            beforeRows: before,
+            afterRows: after,
+            selectedIndex: selectedIndex,
+            toggledGroup: name
+        )
         notify()
     }
 
     func toggleToolExpand(_ toolId: String) {
+        guard tab == .tools, mode == .allTools else {
+            toolExpand.toggle(toolId)
+            notify()
+            return
+        }
+        let before = navigableToolDisplayRows()
         toolExpand.toggle(toolId)
-        clampToolSelectionIfNeeded()
+        let after = navigableToolDisplayRows()
+        selectedIndex = ToolListSelectionPreservation.selectionAfterToolToggle(
+            beforeRows: before,
+            afterRows: after,
+            selectedIndex: selectedIndex,
+            toggledToolId: toolId
+        )
         notify()
     }
 
