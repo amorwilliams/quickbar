@@ -2284,10 +2284,15 @@ final class SpotlightViewModel {
                 calls: run.capabilityCalls,
                 outputSummary: run.outputSummary
             )
-            if kind == .failed {
-                toast("运行失败：\(run.error ?? out ?? run.runId)")
-            } else {
-                toast("运行 \(kind.label)：\(out ?? run.error ?? run.runId)")
+            let resultsTo = automations.first(where: { $0.id == id })?.resultsTo
+            // Panel results stay on the automation row; skip the toast so the
+            // list remains interactive and nothing extra pops up.
+            if !AutomationPanelResultLogic.isPanelDestination(resultsTo) {
+                if kind == .failed {
+                    toast("运行失败：\(run.error ?? out ?? run.runId)")
+                } else {
+                    toast("运行 \(kind.label)：\(out ?? run.error ?? run.runId)")
+                }
             }
             await refreshAutomations()
             if automationRunsDetailId == id {

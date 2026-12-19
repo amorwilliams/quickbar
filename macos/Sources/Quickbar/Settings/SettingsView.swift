@@ -326,6 +326,7 @@ struct SettingsRootView: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                    .frame(alignment: .trailing)
                 }
 
                 // 全局默认：模型 + 推理强度合成一行（右侧两个下拉相邻）。
@@ -337,7 +338,7 @@ struct SettingsRootView: View {
                     trailingKind: .pickerPair,
                     usableWidth: layoutStrategy.contentWidth
                 ) {
-                    HStack(spacing: SettingsLayoutLogic.pairPickerSpacing) {
+                    SettingsPickerPairCluster {
                         Picker("", selection: Binding(
                             get: { model.defaultLlmModel },
                             set: { id in Task { await model.setDefaultLlm(id) } }
@@ -349,9 +350,7 @@ struct SettingsRootView: View {
                                 Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
                             }
                         }
-                        .labelsHidden()
-                        .fixedSize()
-
+                    } effortPicker: {
                         Picker("", selection: Binding(
                             get: { model.defaultEffort },
                             set: { v in Task { await model.setDefaultEffortValue(v) } }
@@ -360,12 +359,7 @@ struct SettingsRootView: View {
                                 Text(opt).tag(opt)
                             }
                         }
-                        .labelsHidden()
-                        .fixedSize()
-                        .frame(width: 96, alignment: .trailing)
-                        .help("推理强度")
                     }
-                    .fixedSize()
                     .help(defaultLlmCaption)
                 }
 
@@ -1553,7 +1547,7 @@ struct SettingsRootView: View {
             usableWidth: layoutStrategy.contentWidth
         ) {
             // Model + reasoning effort on one line, hugging the right edge.
-            HStack(spacing: SettingsLayoutLogic.pairPickerSpacing) {
+            SettingsPickerPairCluster {
                 Picker("", selection: Binding(
                     get: { selection.wrappedValue },
                     set: { v in Task { await model.setModuleAgent(module: module, value: v) } }
@@ -1563,9 +1557,7 @@ struct SettingsRootView: View {
                         Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
                     }
                 }
-                .labelsHidden()
-                .fixedSize()
-
+            } effortPicker: {
                 Picker("", selection: Binding(
                     get: { effort.wrappedValue },
                     set: { v in Task { await model.setModuleAgentEffort(module: module, effort: v) } }
@@ -1574,12 +1566,7 @@ struct SettingsRootView: View {
                         Text(opt).tag(opt)
                     }
                 }
-                .labelsHidden()
-                .fixedSize()
-                .frame(width: 96, alignment: .trailing)
-                .help("推理强度")
             }
-            .fixedSize()
         }
     }
 

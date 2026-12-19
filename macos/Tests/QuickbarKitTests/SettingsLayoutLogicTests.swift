@@ -345,4 +345,32 @@ final class SettingsLayoutLogicTests: XCTestCase {
             SettingsLayoutLogic.trailingPickerWidth(usableWidth: wide)
         )
     }
+
+    func testPickerPairReservesModelEffortAndSpacing() {
+        XCTAssertEqual(SettingsLayoutLogic.pairPickerSpacing, 6)
+        XCTAssertEqual(SettingsLayoutLogic.effortPickerSlotWidth, 96)
+        for window: CGFloat in [820, 1200] {
+            let usable = SettingsLayoutLogic.usableContentWidth(windowWidth: window)
+            let pair = SettingsLayoutLogic.trailingColumnWidth(.pickerPair, usableWidth: usable)
+            let expected =
+                SettingsLayoutLogic.trailingPickerWidth(usableWidth: usable)
+                + SettingsLayoutLogic.pairPickerSpacing
+                + SettingsLayoutLogic.trailingPickerNarrowWidth(usableWidth: usable)
+            XCTAssertEqual(pair, expected)
+            XCTAssertEqual(SettingsLayoutLogic.sharedTrailingRailWidth(usableWidth: usable), pair)
+            let metrics = SettingsLayoutLogic.rowMetrics(
+                .init(hasIcon: true, trailingKind: .pickerPair),
+                usableWidth: usable
+            )
+            XCTAssertEqual(
+                metrics.trailingColumnWidth,
+                SettingsLayoutLogic.clampedTrailingColumnWidth(
+                    requested: pair,
+                    hasIcon: true,
+                    usableWidth: usable
+                )
+            )
+            XCTAssertGreaterThan(metrics.trailingColumnWidth, SettingsLayoutLogic.trailingPickerWidth(usableWidth: usable))
+        }
+    }
 }

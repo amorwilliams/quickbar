@@ -2,6 +2,40 @@ import AppKit
 import QuickbarKit
 import SwiftUI
 
+/// Right-aligned trailing control rail. Single pickers, picker pairs, button
+/// clusters, and switches all sit on this shared trailing anchor.
+struct SettingsTrailingCluster<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Model + effort pickers on one line: 6pt gap, effort in a reserved slot.
+struct SettingsPickerPairCluster<ModelPicker: View, EffortPicker: View>: View {
+    @ViewBuilder var modelPicker: () -> ModelPicker
+    @ViewBuilder var effortPicker: () -> EffortPicker
+
+    var body: some View {
+        HStack(alignment: .center, spacing: SettingsLayoutLogic.pairPickerSpacing) {
+            modelPicker()
+                .labelsHidden()
+                .fixedSize()
+            effortPicker()
+                .labelsHidden()
+                .fixedSize()
+                .frame(
+                    width: SettingsLayoutLogic.effortPickerSlotWidth,
+                    alignment: .trailing
+                )
+                .help("推理强度")
+        }
+        .fixedSize()
+    }
+}
+
 /// Forces AppKit overlay (floating) scrollers so scrollbar show/hide does not
 /// change the content width and shove right-aligned controls sideways.
 struct SettingsOverlayScrollConfigurator: NSViewRepresentable {
@@ -72,6 +106,8 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Full-width trailing rail: Spacer pins every cluster to the same
+            // right edge, independent of reserved column width.
             ZStack {
                 HStack(alignment: .center, spacing: metrics.iconSpacing) {
                     if metrics.iconColumnWidth > 0 {
@@ -93,14 +129,16 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
                         .layoutPriority(0)
                 }
                 if metrics.trailingColumnWidth > 0 {
-                    trailing()
-                        .frame(
-                            minWidth: metrics.trailingColumnWidth,
-                            maxWidth: .infinity,
-                            maxHeight: .infinity,
-                            alignment: .trailing
-                        )
-                        .layoutPriority(2)
+                    HStack(spacing: 0) {
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .allowsHitTesting(false)
+                        SettingsTrailingCluster {
+                            trailing()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .layoutPriority(2)
                 }
             }
             .padding(.horizontal, metrics.horizontalPadding)

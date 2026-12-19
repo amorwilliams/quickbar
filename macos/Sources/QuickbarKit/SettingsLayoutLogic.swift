@@ -250,6 +250,17 @@ public enum SettingsLayoutLogic {
 
     /// Gap between the model and effort pickers in a `.pickerPair` cluster.
     public static let pairPickerSpacing: CGFloat = 6
+    /// Reserved width of the reasoning-effort slot in a model+effort pair.
+    /// Single trailing controls share the pair's right rail; they do not inset
+    /// by this slot — they sit on the same trailing edge as the effort picker.
+    public static let effortPickerSlotWidth: CGFloat = 96
+
+    /// Shared trailing rail width for picker clusters at a live usable width.
+    /// Equals the `.pickerPair` reservation so model+effort rows keep their
+    /// reserved column while every trailing control still right-aligns.
+    public static func sharedTrailingRailWidth(usableWidth: CGFloat) -> CGFloat {
+        trailingColumnWidth(.pickerPair, usableWidth: usableWidth)
+    }
 
     public static func trailingPickerWidth(
         usableWidth: CGFloat,

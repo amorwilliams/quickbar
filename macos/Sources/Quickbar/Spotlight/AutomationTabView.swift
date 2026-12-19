@@ -194,7 +194,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 runs: runsDetail,
                 busy: busy,
                 toolNames: toolNames,
-                actionNames: actionNames
+                actionNames: actionNames,
+                resultsTo: items.first(where: { $0.id == detailId })?.resultsTo
             )
         } else {
             detailsScrim.isHidden = true
@@ -974,6 +975,7 @@ private final class AutomationRowView: NSView {
     private let detailsButton = NSButton(title: "日志", target: nil, action: nil)
     private let editButton = NSButton(title: "编辑", target: nil, action: nil)
     private let deleteButton = NSButton(title: "删除", target: nil, action: nil)
+    private var copyableResult: String?
 
     var onActivate: (() -> Void)?
     var onRun: (() -> Void)?
@@ -1058,9 +1060,21 @@ private final class AutomationRowView: NSView {
         titleLabel.stringValue = item.name
         subtitleLabel.stringValue = next
 
+        detailsButton.title = AutomationPanelResultLogic.detailsButtonTitle(resultsTo: item.resultsTo)
+        detailsButton.toolTip = AutomationPanelResultLogic.isPanelDestination(item.resultsTo)
+            ? "查看面板内结果"
+            : "查看运行日志"
+
         if let latest {
-            statusLabel.stringValue = latest.rowSubtitle()
-            statusLabel.toolTip = latest.rowTooltip()
+            if AutomationPanelResultLogic.isPanelDestination(item.resultsTo) {
+                statusLabel.stringValue = AutomationPanelResultLogic.panelRowLine(latest: latest)
+                statusLabel.toolTip = AutomationPanelResultLogic.panelRowTooltip(latest: latest)
+                copyableResult = AutomationPanelResultLogic.fullResultText(latest)
+            } else {
+                statusLabel.stringValue = latest.rowSubtitle()
+                statusLabel.toolTip = latest.rowTooltip()
+                copyableResult = latest.capabilityResultText ?? latest.reasonSummary
+            }
             statusLabel.textColor = latest.kind.showsFailureDot
                 ? SpotlightTokens.statusFailure
                 : (latest.kind.isBusy || latest.kind == .needsConfirmation
@@ -1078,6 +1092,7 @@ private final class AutomationRowView: NSView {
             statusLabel.toolTip = nil
             statusLabel.textColor = SpotlightTokens.muted
             failDot.isHidden = true
+            copyableResult = nil
         }
 
         let runBusy = latest?.kind.isBusy == true
@@ -1097,7 +1112,8 @@ private final class AutomationRowView: NSView {
             toggleTitle = Self.toggleTitleFittingFixedActions(
                 candidate: "重新启用",
                 fallback: "启用",
-                runTitle: runButton.title
+                runTitle: runButton.title,
+                detailsTitle: detailsButton.title
             )
         } else {
             toggleTitle = "启用"
@@ -1119,7 +1135,8 @@ private final class AutomationRowView: NSView {
     private static func toggleTitleFittingFixedActions(
         candidate: String,
         fallback: String,
-        runTitle: String
+        runTitle: String,
+        detailsTitle: String
     ) -> String {
         func buttonWidth(_ title: String) -> CGFloat {
             let btn = NSButton(title: title, target: nil, action: nil)
@@ -1132,7 +1149,7 @@ private final class AutomationRowView: NSView {
         let total =
             buttonWidth(runTitle)
             + buttonWidth(candidate)
-            + buttonWidth("日志")
+            + buttonWidth(detailsTitle)
             + buttonWidth("编辑")
             + buttonWidth("删除")
             + spacing * 4
@@ -1175,6 +1192,26 @@ private final class AutomationRowView: NSView {
         onActivate?()
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        guard interactionsEnabled else { return }
+        let menu = NSMenu()
+        if let copyableResult, !copyableResult.isEmpty {
+            let copy = NSMenuItem(title: "复制结果", action: #selector(copyResult), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
+        }
+        let details = NSMenuItem(title: detailsButton.title, action: #selector(detailsTapped), keyEquivalent: "")
+        details.target = self
+        menu.addItem(details)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func copyResult() {
+        guard let copyableResult, !copyableResult.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(copyableResult, forType: .string)
+    }
+
     @objc private func runTapped() { guard interactionsEnabled else { return }; onRun?() }
     @objc private func toggleTapped() { guard interactionsEnabled else { return }; onToggle?() }
     @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
@@ -1188,6 +1225,9 @@ private final class AutomationRowView: NSView {
 private final class AutomationRunsPanelView: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
+    private let resultStatusLabel = NSTextField(labelWithString: "")
+    private let resultBodyLabel = NSTextField(labelWithString: "")
+    private let copyResultButton = NSButton(title: "复制", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let text = NSTextView()
     private let rerunButton = NSButton(title: "重跑", target: nil, action: nil)
@@ -1195,6 +1235,7 @@ private final class AutomationRunsPanelView: NSView {
 
     private var automationId: String = ""
     private var activeRunId: String?
+    private var copyableResult: String?
 
     var onClose: (() -> Void)?
     var onRerun: ((String) -> Void)?
@@ -1208,11 +1249,19 @@ private final class AutomationRunsPanelView: NSView {
         layer?.cornerCurve = .continuous
         refreshTheme()
 
-        for v in [titleLabel, scroll, rerunButton, cancelRunButton, closeButton] {
+        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, cancelRunButton, closeButton] {
             addSubview(v)
         }
         titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         titleLabel.textColor = SpotlightTokens.text
+        resultStatusLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        resultBodyLabel.font = .systemFont(ofSize: 11)
+        resultBodyLabel.lineBreakMode = .byTruncatingTail
+        resultBodyLabel.maximumNumberOfLines = 2
+        copyResultButton.target = self
+        copyResultButton.action = #selector(copyLatestResult)
+        copyResultButton.isBordered = false
+        copyResultButton.font = .systemFont(ofSize: 11, weight: .medium)
 
         closeButton.target = self
         closeButton.action = #selector(close)
@@ -1268,6 +1317,8 @@ private final class AutomationRunsPanelView: NSView {
         layer?.borderWidth = 1
         layer?.borderColor = SpotlightTokens.cg(SpotlightTokens.lineStrong, in: self)
         titleLabel.textColor = SpotlightTokens.text
+        resultBodyLabel.textColor = SpotlightTokens.text
+        copyResultButton.contentTintColor = SpotlightTokens.accent
         text.textColor = SpotlightTokens.text
         rerunButton.contentTintColor = SpotlightTokens.accent
         cancelRunButton.contentTintColor = SpotlightTokens.statusFailure
@@ -1284,13 +1335,44 @@ private final class AutomationRunsPanelView: NSView {
         runs: [AutomationRunView],
         busy: Bool,
         toolNames: [String: String] = [:],
-        actionNames: [String: String] = [:]
+        actionNames: [String: String] = [:],
+        resultsTo: String? = nil
     ) {
         self.automationId = automationId
         titleLabel.stringValue = "运行详情 · \(name)"
         activeRunId = runs.first(where: {
             AutomationRunStatusKind.from(status: $0.status).isBusy
         })?.runId
+        let latestRun = runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
+        let latestSummary = latestRun.map { AutomationLatestRunSummary(run: $0) }
+        if let header = AutomationPanelResultLogic.detailHeader(latest: latestSummary) {
+            resultStatusLabel.stringValue = "最近结果 · \(header.status)"
+            resultStatusLabel.textColor = {
+                switch latestSummary?.kind {
+                case .succeeded: return SpotlightTokens.statusSuccess
+                case .failed: return SpotlightTokens.statusFailure
+                case .needsConfirmation: return SpotlightTokens.statusWarning
+                case .running, .queued: return SpotlightTokens.accent
+                default: return SpotlightTokens.muted
+                }
+            }()
+            resultBodyLabel.stringValue = header.body
+            resultBodyLabel.toolTip = header.full
+            copyableResult = header.full
+            copyResultButton.isHidden = header.full.isEmpty
+            resultStatusLabel.isHidden = false
+            resultBodyLabel.isHidden = false
+        } else {
+            resultStatusLabel.stringValue = AutomationPanelResultLogic.isPanelDestination(resultsTo)
+                ? "最近结果 · 尚无运行"
+                : ""
+            resultBodyLabel.stringValue = ""
+            resultBodyLabel.toolTip = nil
+            copyableResult = nil
+            copyResultButton.isHidden = true
+            resultStatusLabel.isHidden = resultStatusLabel.stringValue.isEmpty
+            resultBodyLabel.isHidden = true
+        }
         text.textStorage?.setAttributedString(
             Self.attributedRuns(runs, toolNames: toolNames, actionNames: actionNames)
         )
@@ -1392,13 +1474,33 @@ private final class AutomationRunsPanelView: NSView {
         let pad: CGFloat = 10
         closeButton.frame = NSRect(x: bounds.width - pad - 44, y: bounds.height - 30, width: 44, height: 22)
         titleLabel.frame = NSRect(x: pad, y: bounds.height - 28, width: bounds.width - 68, height: 18)
+        let headerVisible = !resultStatusLabel.isHidden
+        let headerHeight: CGFloat = headerVisible ? 44 : 0
+        copyResultButton.frame = NSRect(
+            x: bounds.width - pad - 40,
+            y: bounds.height - 52,
+            width: 40,
+            height: 18
+        )
+        resultStatusLabel.frame = NSRect(
+            x: pad,
+            y: bounds.height - 50,
+            width: bounds.width - pad * 2 - 44,
+            height: 16
+        )
+        resultBodyLabel.frame = NSRect(
+            x: pad,
+            y: bounds.height - 50 - 28,
+            width: bounds.width - pad * 2,
+            height: 28
+        )
         rerunButton.frame = NSRect(x: pad, y: 10, width: 48, height: 22)
         cancelRunButton.frame = NSRect(x: pad + 56, y: 10, width: 72, height: 22)
         scroll.frame = NSRect(
             x: pad,
             y: 38,
             width: bounds.width - pad * 2,
-            height: max(40, bounds.height - 74)
+            height: max(40, bounds.height - 74 - headerHeight)
         )
         layoutDocument()
         addSubview(closeButton, positioned: .above, relativeTo: nil)
@@ -1460,6 +1562,26 @@ private final class AutomationRunsPanelView: NSView {
     @objc private func rerun() { onRerun?(automationId) }
     @objc private func cancelActive() {
         if let activeRunId { onCancelRun?(activeRunId) }
+    }
+
+    @objc private func copyLatestResult() {
+        guard let copyableResult, !copyableResult.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(copyableResult, forType: .string)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        if let copyableResult, !copyableResult.isEmpty {
+            let copy = NSMenuItem(title: "复制结果", action: #selector(copyLatestResult), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
+        }
+        if menu.items.isEmpty {
+            super.rightMouseDown(with: event)
+            return
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 }
 
