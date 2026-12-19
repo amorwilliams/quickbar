@@ -1348,6 +1348,25 @@ pub fn consume_token(
     }
 }
 
+/// Mark a token used and expired so a later consume cannot succeed.
+pub fn revoke_token(token: &str) -> Result<(), String> {
+    if token.trim().is_empty() {
+        return Ok(());
+    }
+    sqlite::init()?;
+    let token_hash = hash_token(token.trim());
+    sqlite::with_conn(|conn| {
+        conn.execute(
+            "UPDATE confirmation_tokens
+             SET used_at = COALESCE(used_at, ?1), expires_at = 0
+             WHERE token_hash = ?2",
+            params![now_ms(), token_hash],
+        )
+        .map_err(map_sql)?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 pub fn force_expire_token(token: &str) -> Result<(), String> {
     sqlite::init()?;

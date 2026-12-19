@@ -1,5 +1,9 @@
 //! Automation run executor: prompt → agent → capability calls (permission-gated).
 
+use super::control::{
+    self, output_interruptible, read_file_interruptible, start_timeout_watch, wait_interruptible,
+    AbortReason, RunControl,
+};
 use super::model::{
     now_ms, Automation, AutomationRun, CapabilityCallRecord, PendingConfirmation,
     PlannedCapabilityCall, ResultsTo, RunStatus,
@@ -16,10 +20,10 @@ use crate::core::capabilities::{
 use crate::core::daemon::Daemon;
 use crate::core::platform::enriched_path;
 use crate::core::registry::Tool;
+#[cfg(test)]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -29,39 +33,178 @@ use std::time::Duration;
 pub const AUTOMATION_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Prefix stored on `error` when the single automatic retry still fails.
 pub const RETRY_FAILED_PREFIX: &str = "重试后仍失败：";
+/// Terminal error stored after a user/IPC cancel.
+pub const CANCELLED_ERROR: &str = "已取消";
+/// Prefix stored on `error` when a run exceeds the hard timeout.
+pub const TIMEOUT_ERROR_PREFIX: &str = "运行超时：";
 
 #[cfg(test)]
 static TEST_PLAN_QUEUE: Mutex<Vec<Result<String, String>>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+static TEST_PLAN_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+static TEST_TIMEOUT_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(test)]
 pub(crate) fn set_test_plan_queue(items: Vec<Result<String, String>>) {
     *TEST_PLAN_QUEUE.lock() = items;
 }
 
-// Process-wide cancel flags for in-flight automation runs.
-fn cancel_map() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
-    static MAP: std::sync::OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
-        std::sync::OnceLock::new();
-    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+#[cfg(test)]
+pub(crate) fn set_test_plan_delay_ms(ms: u64) {
+    TEST_PLAN_DELAY_MS.store(ms, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_timeout_secs(secs: u64) {
+    TEST_TIMEOUT_SECS.store(secs, Ordering::SeqCst);
 }
 
 pub fn register_cancel_flag(run_id: &str) -> Arc<AtomicBool> {
-    let flag = Arc::new(AtomicBool::new(false));
-    cancel_map().lock().insert(run_id.to_string(), flag.clone());
-    flag
+    control::register_cancel_flag(run_id)
 }
 
 pub fn request_cancel_run(run_id: &str) -> bool {
-    if let Some(flag) = cancel_map().lock().get(run_id) {
-        flag.store(true, Ordering::SeqCst);
-        true
-    } else {
-        false
-    }
+    control::request_cancel_run(run_id)
 }
 
 pub fn clear_cancel_flag(run_id: &str) {
-    cancel_map().lock().remove(run_id);
+    control::clear_cancel_flag(run_id);
+}
+
+fn abort_error(reason: AbortReason) -> String {
+    match reason {
+        AbortReason::Cancelled => "cancelled".into(),
+        AbortReason::TimedOut => "timed out".into(),
+    }
+}
+
+fn timeout_error_text(timeout_secs: u64) -> String {
+    format!("{TIMEOUT_ERROR_PREFIX}已超过 {timeout_secs} 秒上限（不重试）")
+}
+
+fn status_label(status: &RunStatus) -> &'static str {
+    match status {
+        RunStatus::Queued => "queued",
+        RunStatus::Running => "running",
+        RunStatus::Succeeded => "succeeded",
+        RunStatus::Failed => "failed",
+        RunStatus::Cancelled => "cancelled",
+        RunStatus::SkippedPrecheck => "skipped_precheck",
+        RunStatus::NeedsConfirmation => "needs_confirmation",
+    }
+}
+
+fn revoke_pending_tokens(run: &AutomationRun) {
+    for pending in &run.pending_confirmations {
+        let _ = crate::core::confirm_token::revoke(&pending.confirmation_token);
+    }
+}
+
+fn apply_cancelled(run: &mut AutomationRun) -> Result<(), String> {
+    let already = load_run_by_id(&run.run_id)
+        .ok()
+        .is_some_and(|stored| stored.status == RunStatus::Cancelled);
+    revoke_pending_tokens(run);
+    run.pending_confirmations.clear();
+    run.remaining_calls.clear();
+    mark_run_status(run, RunStatus::Cancelled);
+    run.error = Some(CANCELLED_ERROR.into());
+    save_run(run)?;
+    if !already {
+        audit_run_event(run, "automation.cancel", "cancelled", CANCELLED_ERROR);
+    }
+    Ok(())
+}
+
+fn apply_timeout(run: &mut AutomationRun, timeout_secs: u64) -> Result<(), String> {
+    let error = timeout_error_text(timeout_secs);
+    let already = load_run_by_id(&run.run_id).ok().is_some_and(|stored| {
+        stored.status == RunStatus::Failed
+            && stored
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(TIMEOUT_ERROR_PREFIX))
+    });
+    mark_run_status(run, RunStatus::Failed);
+    run.error = Some(error.clone());
+    save_run(run)?;
+    if !already {
+        audit_run_event(run, "automation.timeout", "error", &error);
+    }
+    Ok(())
+}
+
+fn audit_run_event(run: &AutomationRun, action_id: &str, outcome: &str, error: &str) {
+    crate::core::audit::append(&crate::core::audit::AuditRecord {
+        ts_start: crate::core::audit::now_secs(),
+        ts_end: crate::core::audit::now_secs(),
+        duration_ms: 0,
+        source: crate::core::audit::ActionSource::Internal,
+        tool_id: run.automation_id.clone(),
+        action_id: action_id.into(),
+        args_summary: vec![format!("runId={}", run.run_id)],
+        requires_confirm: false,
+        confirmed: false,
+        outcome: outcome.into(),
+        error: Some(error.into()),
+        message: Some(error.into()),
+        ai_initiated: Some(true),
+        run_id: Some(run.run_id.clone()),
+        ..Default::default()
+    });
+}
+
+/// Cancel a run that is `running` or `needs_confirmation`.
+pub fn cancel_run(run_id: &str) -> Result<serde_json::Value, String> {
+    let mut run = load_run_by_id(run_id).map_err(|_| format!("找不到运行 `{run_id}`"))?;
+    match run.status {
+        RunStatus::Running => {
+            let live = request_cancel_run(run_id);
+            control::kill_child(run_id);
+            if live {
+                let deadline = std::time::Instant::now() + Duration::from_secs(8);
+                while std::time::Instant::now() < deadline {
+                    if let Ok(latest) = load_run_by_id(run_id) {
+                        if latest.status != RunStatus::Running {
+                            run = latest;
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            }
+            if run.status == RunStatus::Running {
+                if let Ok(latest) = load_run_by_id(run_id) {
+                    run = latest;
+                }
+            }
+            if run.status == RunStatus::Running {
+                apply_cancelled(&mut run)?;
+                clear_cancel_flag(run_id);
+            } else if run.status != RunStatus::Cancelled {
+                return Err(format!(
+                    "运行当前状态为 {}，无法取消",
+                    status_label(&run.status)
+                ));
+            }
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        RunStatus::NeedsConfirmation => {
+            apply_cancelled(&mut run)?;
+            clear_cancel_flag(run_id);
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        RunStatus::Succeeded => Err("运行已成功结束，无法取消".into()),
+        RunStatus::Failed => Err("运行已失败，无法取消".into()),
+        RunStatus::Cancelled => Err("运行已取消，无法再次取消".into()),
+        other => Err(format!(
+            "运行当前状态为 {}，无法取消（仅 running / needs_confirmation 可取消）",
+            status_label(&other)
+        )),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -756,11 +899,14 @@ pub fn run_automation(
         last_retry_at: None,
     };
     save_run(&run)?;
-    let cancel = {
-        let flag = cancel.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        cancel_map().lock().insert(run.run_id.clone(), flag.clone());
-        flag
-    };
+    let control = control::register_run(&run.run_id);
+    if let Some(flag) = cancel {
+        if flag.load(Ordering::SeqCst) {
+            control.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+    let timeout_secs = resolved_run_timeout_secs();
+    let watch_stop = start_timeout_watch(&run.run_id, Duration::from_secs(timeout_secs));
     crate::core::logging::info(
         "automation.run.start",
         json!({
@@ -785,7 +931,6 @@ pub fn run_automation(
         .cloned()
         .collect();
 
-    let cancel_opt = Some(cancel.clone());
     loop {
         match execute_run_attempt(
             daemon,
@@ -794,15 +939,21 @@ pub fn run_automation(
             &allowed,
             &allowed_caps,
             previous_summary.as_deref(),
-            &cancel,
-            &cancel_opt,
+            &control,
         )? {
             AttemptOutcome::Cancelled => {
-                save_run(&run)?;
+                watch_stop.store(true, Ordering::SeqCst);
+                apply_cancelled(&mut run)?;
                 clear_cancel_flag(&run.run_id);
                 return Ok(run);
             }
+            AttemptOutcome::TimedOut => {
+                watch_stop.store(true, Ordering::SeqCst);
+                apply_timeout(&mut run, timeout_secs)?;
+                return finish_or_pause_run(daemon, &mut automation, run, manual);
+            }
             AttemptOutcome::NeedsConfirmation | AttemptOutcome::Succeeded => {
+                watch_stop.store(true, Ordering::SeqCst);
                 return finish_or_pause_run(daemon, &mut automation, run, manual);
             }
             AttemptOutcome::Failed => {
@@ -812,17 +963,26 @@ pub fn run_automation(
                         .clone()
                         .unwrap_or_else(|| "automation failed".into());
                     begin_retry(&mut run, &first_error)?;
-                    if wait_retry_delay(&cancel) {
-                        mark_run_status(&mut run, RunStatus::Cancelled);
-                        run.error = Some("cancelled".into());
-                        save_run(&run)?;
-                        clear_cancel_flag(&run.run_id);
-                        return Ok(run);
+                    match wait_retry_delay(&control) {
+                        Some(AbortReason::Cancelled) => {
+                            watch_stop.store(true, Ordering::SeqCst);
+                            apply_cancelled(&mut run)?;
+                            clear_cancel_flag(&run.run_id);
+                            return Ok(run);
+                        }
+                        Some(AbortReason::TimedOut) => {
+                            watch_stop.store(true, Ordering::SeqCst);
+                            apply_timeout(&mut run, timeout_secs)?;
+                            clear_cancel_flag(&run.run_id);
+                            return Ok(run);
+                        }
+                        None => {}
                     }
                     reset_run_for_retry(&mut run);
                     save_run(&run)?;
                     continue;
                 }
+                watch_stop.store(true, Ordering::SeqCst);
                 if run.retried {
                     let raw = run
                         .error
@@ -838,10 +998,22 @@ pub fn run_automation(
     }
 }
 
+fn resolved_run_timeout_secs() -> u64 {
+    #[cfg(test)]
+    {
+        let override_secs = TEST_TIMEOUT_SECS.load(Ordering::SeqCst);
+        if override_secs > 0 {
+            return override_secs;
+        }
+    }
+    crate::core::prefs::automation_timeout_secs(&crate::core::prefs::Prefs::load())
+}
+
 enum AttemptOutcome {
     Succeeded,
     Failed,
     Cancelled,
+    TimedOut,
     NeedsConfirmation,
 }
 
@@ -926,23 +1098,9 @@ fn retry_delay() -> Duration {
     }
 }
 
-/// Sleep the retry delay in short slices so cancel can interrupt. Returns true if cancelled.
-fn wait_retry_delay(cancel: &Arc<AtomicBool>) -> bool {
-    let delay = retry_delay();
-    if delay.is_zero() {
-        return cancel.load(Ordering::SeqCst);
-    }
-    let slice = Duration::from_millis(50);
-    let mut left = delay;
-    while !left.is_zero() {
-        if cancel.load(Ordering::SeqCst) {
-            return true;
-        }
-        let step = left.min(slice);
-        std::thread::sleep(step);
-        left = left.saturating_sub(step);
-    }
-    cancel.load(Ordering::SeqCst)
+/// Sleep the retry delay in short slices so cancel / timeout can interrupt.
+fn wait_retry_delay(control: &RunControl) -> Option<AbortReason> {
+    wait_interruptible(control, retry_delay())
 }
 
 fn fallback_agent_plan(automation: &Automation, err: &str) -> AgentPlan {
@@ -976,15 +1134,15 @@ fn execute_run_attempt(
     allowed: &[String],
     allowed_caps: &[Capability],
     previous_summary: Option<&str>,
-    cancel: &Arc<AtomicBool>,
-    cancel_opt: &Option<Arc<AtomicBool>>,
+    control: &RunControl,
 ) -> Result<AttemptOutcome, String> {
-    let plan = match request_agent_plan(automation, allowed_caps, previous_summary, cancel_opt) {
+    let plan = match request_agent_plan(automation, allowed_caps, previous_summary, control) {
         Ok(p) => p,
-        Err(e) if e == "cancelled" || cancel.load(Ordering::SeqCst) => {
-            mark_run_status(run, RunStatus::Cancelled);
-            run.error = Some("cancelled".into());
+        Err(e) if e == "cancelled" || control.cancelled() => {
             return Ok(AttemptOutcome::Cancelled);
+        }
+        Err(e) if e == "timed out" || control.timed_out() => {
+            return Ok(AttemptOutcome::TimedOut);
         }
         Err(e) => {
             // Always finish the existing mini-agent fallback before considering
@@ -996,10 +1154,11 @@ fn execute_run_attempt(
         }
     };
 
-    if cancel.load(Ordering::SeqCst) {
-        mark_run_status(run, RunStatus::Cancelled);
-        run.error = Some("cancelled".into());
+    if control.cancelled() {
         return Ok(AttemptOutcome::Cancelled);
+    }
+    if control.timed_out() {
+        return Ok(AttemptOutcome::TimedOut);
     }
 
     let planned: Vec<PlannedCapabilityCall> = plan
@@ -1015,10 +1174,18 @@ fn execute_run_attempt(
         .unwrap_or_else(|| format!("完成 {} 次能力调用", planned.len()));
     run.output_summary = Some(summary);
 
-    execute_planned_calls(daemon, automation, run, &planned, allowed, cancel)?;
+    execute_planned_calls(daemon, automation, run, &planned, allowed, control)?;
 
-    if run.status == RunStatus::Cancelled {
+    if run.status == RunStatus::Cancelled || control.cancelled() {
         return Ok(AttemptOutcome::Cancelled);
+    }
+    if control.timed_out()
+        || run
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(TIMEOUT_ERROR_PREFIX))
+    {
+        return Ok(AttemptOutcome::TimedOut);
     }
     if !run.pending_confirmations.is_empty() || run.status == RunStatus::NeedsConfirmation {
         return Ok(AttemptOutcome::NeedsConfirmation);
@@ -1150,9 +1317,19 @@ pub fn confirm_run(
     let remaining = std::mem::take(&mut run.remaining_calls);
     let manual = run.manual;
     if !remaining.is_empty() {
-        let cancel = register_cancel_flag(&run.run_id);
-        execute_planned_calls(daemon, &automation, &mut run, &remaining, &allowed, &cancel)?;
+        let control = control::register_run(&run.run_id);
+        let timeout_secs = resolved_run_timeout_secs();
+        let watch_stop = start_timeout_watch(&run.run_id, Duration::from_secs(timeout_secs));
+        execute_planned_calls(daemon, &automation, &mut run, &remaining, &allowed, &control)?;
+        watch_stop.store(true, Ordering::SeqCst);
         clear_cancel_flag(&run.run_id);
+        if control.cancelled() || run.status == RunStatus::Cancelled {
+            apply_cancelled(&mut run)?;
+            return Ok(run);
+        }
+        if control.timed_out() {
+            apply_timeout(&mut run, timeout_secs)?;
+        }
     }
 
     finish_or_pause_run(daemon, &mut automation, run, manual)
@@ -1291,12 +1468,18 @@ fn execute_planned_calls(
     run: &mut AutomationRun,
     calls: &[PlannedCapabilityCall],
     allowed: &[String],
-    cancel: &Arc<AtomicBool>,
+    control: &RunControl,
 ) -> Result<(), String> {
     for (idx, call) in calls.iter().enumerate() {
-        if cancel.load(Ordering::SeqCst) {
+        if control.cancelled() {
             mark_run_status(run, RunStatus::Cancelled);
-            run.error = Some("cancelled".into());
+            run.error = Some(CANCELLED_ERROR.into());
+            save_run(run)?;
+            return Ok(());
+        }
+        if control.timed_out() {
+            mark_run_status(run, RunStatus::Failed);
+            run.error = Some(timeout_error_text(resolved_run_timeout_secs()));
             save_run(run)?;
             return Ok(());
         }
@@ -1384,6 +1567,14 @@ fn finish_or_pause_run(
         clear_cancel_flag(&run.run_id);
         save_run(&run)?;
         return Ok(run);
+    }
+    if run
+        .error
+        .as_deref()
+        .is_some_and(|e| e.starts_with(TIMEOUT_ERROR_PREFIX))
+        && run.status != RunStatus::Succeeded
+    {
+        mark_run_status(&mut run, RunStatus::Failed);
     }
 
     if !run.pending_confirmations.is_empty() {
@@ -1548,13 +1739,19 @@ fn request_agent_plan(
     automation: &Automation,
     allowed_caps: &[Capability],
     previous: Option<&str>,
-    cancel: &Option<Arc<AtomicBool>>,
+    control: &RunControl,
 ) -> Result<AgentPlan, String> {
-    if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
-        return Err("cancelled".into());
+    if let Some(reason) = control.abort_reason() {
+        return Err(abort_error(reason));
     }
     #[cfg(test)]
     {
+        let delay_ms = TEST_PLAN_DELAY_MS.load(Ordering::SeqCst);
+        if delay_ms > 0 {
+            if let Some(reason) = wait_interruptible(control, Duration::from_millis(delay_ms)) {
+                return Err(abort_error(reason));
+            }
+        }
         let mut queue = TEST_PLAN_QUEUE.lock();
         if !queue.is_empty() {
             let next = queue.remove(0);
@@ -1567,8 +1764,7 @@ fn request_agent_plan(
     // Honor the test fixture before resolving a live agent backend so plans
     // stay deterministic on machines without Pi.
     if let Ok(fixture) = std::env::var("QUICKBAR_PI_CHAT_FIXTURE") {
-        let text = std::fs::read_to_string(fixture.trim())
-            .map_err(|e| format!("read QUICKBAR_PI_CHAT_FIXTURE: {e}"))?;
+        let text = read_file_interruptible(fixture.trim(), control)?;
         return parse_plan_json(&text);
     }
     let caps_json = serde_json::to_string_pretty(
@@ -1615,8 +1811,9 @@ fn request_agent_plan(
                     "智能体 `{agent_id}` 尚未接入自动化执行（当前仅支持 Pi）"
                 ));
             }
-            match pi_print_plan(&system, &user, Some((provider, model)), automation) {
+            match pi_print_plan(&system, &user, Some((provider, model)), automation, control) {
                 Ok(plan) => Ok(plan),
+                Err(e) if e == "cancelled" || e == "timed out" => Err(e),
                 Err(e) => Err(format!(
                     "Pi 模型 {provider}/{model} 不可用：{e}。请确认 pi 已安装、模型在 pi --list-models 中，且凭证已在 pi 中配置（Quickbar 不保存 API key）"
                 )),
@@ -1680,10 +1877,10 @@ fn pi_print_plan(
     user: &str,
     model: Option<(&str, &str)>,
     automation: &Automation,
+    control: &RunControl,
 ) -> Result<AgentPlan, String> {
     if let Ok(fixture) = std::env::var("QUICKBAR_PI_CHAT_FIXTURE") {
-        let text = std::fs::read_to_string(fixture.trim())
-            .map_err(|e| format!("read QUICKBAR_PI_CHAT_FIXTURE: {e}"))?;
+        let text = read_file_interruptible(fixture.trim(), control)?;
         return parse_plan_json(&text);
     }
     let probe = crate::core::pi::probe_pi();
@@ -1720,7 +1917,7 @@ fn pi_print_plan(
     }
     cmd.arg("--").arg(format!("{system}\n\n{user}"));
     crate::core::pi::guard_no_real_pi(&cmd);
-    let output = cmd.output().map_err(|e| format!("pi spawn: {e}"))?;
+    let output = output_interruptible(cmd, control)?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         let truncated: String = err.chars().take(240).collect();
@@ -2803,6 +3000,9 @@ mod tests {
         let prev_data = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
         crate::core::store::sqlite::reset_for_tests();
+        set_test_plan_queue(vec![]);
+        set_test_plan_delay_ms(0);
+        set_test_timeout_secs(0);
         let fixture = tmp.join("plan.json");
         fs::write(&fixture, plan).unwrap();
         let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
@@ -3174,6 +3374,8 @@ mod tests {
     impl Drop for RetryEnvGuard {
         fn drop(&mut self) {
             set_test_plan_queue(vec![]);
+            set_test_plan_delay_ms(0);
+            set_test_timeout_secs(0);
             *super::NOTIFY_HOOK.lock() = None;
             match self.prev.take() {
                 Some(v) => env::set_var("QUICKBAR_DATA", v),
@@ -3192,6 +3394,8 @@ mod tests {
         env::set_var("QUICKBAR_DATA", &tmp);
         crate::core::store::sqlite::reset_for_tests();
         set_test_plan_queue(vec![]);
+        set_test_plan_delay_ms(0);
+        set_test_timeout_secs(0);
         let _cleanup = RetryEnvGuard {
             prev,
             tmp: tmp.clone(),
@@ -3350,6 +3554,195 @@ mod tests {
                     .unwrap_or("")
                     .contains("agent 降级"),
                 "{run:?}"
+            );
+        });
+    }
+
+    fn persist_terminal_run(automation_id: &str, run_id: &str, status: RunStatus) -> AutomationRun {
+        let mut run = AutomationRun {
+            run_id: run_id.into(),
+            automation_id: automation_id.into(),
+            status,
+            prompt: "p".into(),
+            model: None,
+            triggered_at: now_ms(),
+            started_at: Some(now_ms()),
+            ended_at: if status == RunStatus::Running {
+                None
+            } else {
+                Some(now_ms())
+            },
+            capability_calls: vec![],
+            output_summary: None,
+            error: None,
+            manual: true,
+            previous_run_summary: None,
+            pending_confirmations: vec![],
+            remaining_calls: vec![],
+            retry_count: 0,
+            retried: false,
+            last_retry_at: None,
+        };
+        if status == RunStatus::Failed {
+            run.error = Some("boom".into());
+        }
+        crate::core::automation::store::save_run(&run).unwrap();
+        run
+    }
+
+    fn wait_until_running(automation_id: &str) -> AutomationRun {
+        for _ in 0..80 {
+            if let Some(run) = crate::core::automation::latest_run(automation_id) {
+                if run.status == RunStatus::Running {
+                    return run;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("run for {automation_id} never entered running");
+    }
+
+    #[test]
+    fn cancel_running_and_needs_confirmation_succeed_terminal_states_error() {
+        with_retry_env("cancel-states", |daemon| {
+            retry_test_automation("cancel-ok", vec!["model-status".into()]);
+            set_test_plan_queue(vec![Ok(
+                r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"ok"}"#.into(),
+            )]);
+            let done = run_automation(daemon, "cancel-ok", true, None).unwrap();
+            assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
+            let err = cancel_run(&done.run_id).unwrap_err();
+            assert!(err.contains("无法取消"), "{err}");
+
+            retry_test_automation("cancel-fail", vec!["model-status".into()]);
+            persist_terminal_run("cancel-fail", "run-failed-1", RunStatus::Failed);
+            let err = cancel_run("run-failed-1").unwrap_err();
+            assert!(err.contains("无法取消"), "{err}");
+
+            persist_terminal_run("cancel-fail", "run-cancelled-1", RunStatus::Cancelled);
+            let err = cancel_run("run-cancelled-1").unwrap_err();
+            assert!(err.contains("无法取消") || err.contains("已取消"), "{err}");
+
+            retry_test_automation("cancel-live", vec!["model-status".into()]);
+            set_test_plan_delay_ms(1500);
+            set_test_plan_queue(vec![Ok(
+                r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"slow"}"#.into(),
+            )]);
+            let daemon = std::sync::Arc::new(Daemon::new(ToolsPaths::resolve()));
+            let daemon_t = daemon.clone();
+            let handle = std::thread::spawn(move || {
+                run_automation(&daemon_t, "cancel-live", true, None)
+            });
+            let running = wait_until_running("cancel-live");
+            let cancelled = cancel_run(&running.run_id).unwrap();
+            assert_eq!(cancelled["ok"], true);
+            let finished = handle.join().unwrap().unwrap();
+            assert_eq!(finished.status, RunStatus::Cancelled, "{finished:?}");
+            assert_eq!(finished.error.as_deref(), Some(CANCELLED_ERROR));
+            let stored = crate::core::automation::load_run_by_id(&running.run_id).unwrap();
+            assert_eq!(stored.status, RunStatus::Cancelled);
+            let audits = crate::core::audit::tail_records(20).unwrap();
+            assert!(
+                audits.iter().any(|a| a.action_id == "automation.cancel"
+                    && a.run_id.as_deref() == Some(running.run_id.as_str())),
+                "{audits:?}"
+            );
+            set_test_plan_delay_ms(0);
+        });
+    }
+
+    #[test]
+    fn cancel_needs_confirmation_clears_pending_and_revokes_token() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env("cancel-pending", pending_notify_plan());
+        create_pending_automation("cancel-pending", vec!["notify".into()]);
+        let run = run_automation(&daemon, "cancel-pending", true, None).unwrap();
+        assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
+        let pending = run.pending_confirmations[0].clone();
+        let cancelled = cancel_run(&run.run_id).unwrap();
+        assert_eq!(cancelled["ok"], true);
+        let stored = crate::core::automation::load_run_by_id(&run.run_id).unwrap();
+        assert_eq!(stored.status, RunStatus::Cancelled, "{stored:?}");
+        assert!(stored.pending_confirmations.is_empty(), "{stored:?}");
+        assert_eq!(stored.error.as_deref(), Some(CANCELLED_ERROR));
+        let ctx = crate::core::confirm_token::bind_context(
+            Some(run.automation_id.as_str()),
+            Some(run.run_id.as_str()),
+        );
+        let consume = crate::core::confirm_token::consume(
+            &pending.confirmation_token,
+            &pending.capability_id,
+            &pending.args_json,
+            &ctx,
+        );
+        assert!(consume.is_err(), "{consume:?}");
+        let confirm_err = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap_err();
+        assert!(!confirm_err.is_empty(), "{confirm_err}");
+        let audits = crate::core::audit::tail_records(20).unwrap();
+        assert!(
+            audits
+                .iter()
+                .any(|a| a.action_id == "automation.cancel"
+                    && a.run_id.as_deref() == Some(run.run_id.as_str())),
+            "{audits:?}"
+        );
+    }
+
+    #[test]
+    fn hard_timeout_fails_without_retry_and_audits() {
+        with_retry_env("timeout", |daemon| {
+            retry_test_automation("timeout-run", vec!["model-status".into()]);
+            set_test_timeout_secs(1);
+            set_test_plan_delay_ms(2500);
+            set_test_plan_queue(vec![
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"late"}"#.into()),
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"retry"}"#.into()),
+            ]);
+            let run = run_automation(daemon, "timeout-run", true, None).unwrap();
+            assert_eq!(run.status, RunStatus::Failed, "{run:?}");
+            let err = run.error.as_deref().unwrap_or("");
+            assert!(err.starts_with(TIMEOUT_ERROR_PREFIX), "{err}");
+            assert!(err.contains("不重试"), "{err}");
+            assert_eq!(run.retry_count, 0, "{run:?}");
+            assert!(!run.retried, "{run:?}");
+            assert!(
+                !TEST_PLAN_QUEUE.lock().is_empty(),
+                "timeout must not start a retry attempt"
+            );
+            let audits = crate::core::audit::tail_records(20).unwrap();
+            assert!(
+                audits.iter().any(|a| a.action_id == "automation.timeout"
+                    && a.run_id.as_deref() == Some(run.run_id.as_str())),
+                "{audits:?}"
+            );
+            set_test_timeout_secs(0);
+            set_test_plan_delay_ms(0);
+        });
+    }
+
+    #[test]
+    fn daemon_restart_marks_leftover_running_failed() {
+        with_retry_env("restart", |_daemon| {
+            retry_test_automation("restart-run", vec!["model-status".into()]);
+            persist_terminal_run("restart-run", "run-leftover", RunStatus::Running);
+            let _restarted = Daemon::new(ToolsPaths::resolve());
+            let stored = crate::core::automation::load_run_by_id("run-leftover").unwrap();
+            assert_eq!(stored.status, RunStatus::Failed, "{stored:?}");
+            assert_eq!(
+                stored.error.as_deref(),
+                Some(crate::core::automation::INTERRUPTED_BY_RESTART_ERROR)
+            );
+            let audits = crate::core::audit::tail_records(20).unwrap();
+            assert!(
+                audits.iter().any(|a| a.action_id == "automation.interrupt"
+                    && a.run_id.as_deref() == Some("run-leftover")),
+                "{audits:?}"
             );
         });
     }

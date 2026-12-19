@@ -208,6 +208,9 @@ impl Daemon {
         ) {
             logging::error("pending_confirm_expire_failed", json!({ "error": e }));
         }
+        if let Err(e) = crate::core::automation::store::recover_interrupted_runs() {
+            logging::error("automation_recover_failed", json!({ "error": e }));
+        }
         logging::info(
             "daemon_boot",
             json!({
@@ -1972,8 +1975,7 @@ impl Daemon {
     }
 
     pub fn automation_cancel_run(&self, run_id: &str) -> Result<serde_json::Value, String> {
-        let ok = crate::core::automation::request_cancel_run(run_id);
-        Ok(json!({ "ok": ok, "runId": run_id }))
+        crate::core::automation::cancel_run(run_id)
     }
 
     pub fn automation_confirm_run(

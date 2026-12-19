@@ -1268,7 +1268,7 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or(true);
             ser(daemon.automation_run(id, manual)?)
         }
-        "automation_cancel" | "cancel_automation_run" => {
+        "automation_cancel_run" | "automation_cancel" | "cancel_automation_run" => {
             let run_id = req_str(&params, "runId").or_else(|_| req_str(&params, "run_id"))?;
             ser(daemon.automation_cancel_run(run_id)?)
         }

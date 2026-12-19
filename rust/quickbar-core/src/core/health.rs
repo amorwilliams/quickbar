@@ -194,6 +194,7 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
     auto.insert("enabled".into(), Value::Null);
     auto.insert("needsConfirmation".into(), Value::Null);
     auto.insert("expiredPending".into(), Value::Null);
+    auto.insert("runningCount".into(), Value::Null);
     auto.insert("lastRunAt".into(), Value::Null);
     auto.insert("lastRetryAt".into(), Value::Null);
 
@@ -201,6 +202,7 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
         auto.insert("enabled".into(), json!(0));
         auto.insert("needsConfirmation".into(), json!(0));
         auto.insert("expiredPending".into(), json!(0));
+        auto.insert("runningCount".into(), json!(0));
         return Value::Object(auto);
     }
 
@@ -228,6 +230,12 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
                     auto.insert("needsConfirmation".into(), json!(n));
                 }
                 Err(e) => problems.push(format!("统计待确认运行失败：{e}")),
+            }
+            match count_runs_with_status(&conn, "running") {
+                Ok(n) => {
+                    auto.insert("runningCount".into(), json!(n));
+                }
+                Err(e) => problems.push(format!("统计运行中任务失败：{e}")),
             }
             match count_expired_pending(&conn, now_ms()) {
                 Ok(n) => {
@@ -257,6 +265,7 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
         Ok(false) => {
             auto.insert("needsConfirmation".into(), json!(0));
             auto.insert("expiredPending".into(), json!(0));
+            auto.insert("runningCount".into(), json!(0));
         }
         Err(e) => problems.push(format!("检查表 runs 失败：{e}")),
     }
@@ -570,6 +579,7 @@ mod tests {
             );
             assert_eq!(v["db"]["rows"]["automations"], 0);
             assert_eq!(v["automation"]["enabled"], 0);
+            assert_eq!(v["automation"]["runningCount"], 0);
             let problems = problems_of(&v);
             assert!(!problems.is_empty(), "{v}");
             assert!(
@@ -642,6 +652,7 @@ mod tests {
             assert_eq!(v["automation"]["enabled"], 1);
             assert_eq!(v["automation"]["needsConfirmation"], 1);
             assert_eq!(v["automation"]["expiredPending"], 0);
+            assert_eq!(v["automation"]["runningCount"], 0);
             assert_eq!(v["automation"]["lastRunAt"], now);
             assert_eq!(v["automation"]["lastRetryAt"], Value::Null);
             assert!(v["db"]["sizeBytes"].as_u64().unwrap_or(0) > 0);
@@ -669,6 +680,7 @@ mod tests {
             let v = collect(identity());
             assert_eq!(v["automation"]["expiredPending"], 1);
             assert_eq!(v["automation"]["needsConfirmation"], 1);
+            assert_eq!(v["automation"]["runningCount"], 0);
             let problems = problems_of(&v);
             assert!(
                 problems.iter().any(|p| p.contains("过期的待确认")),
@@ -702,6 +714,26 @@ mod tests {
             .unwrap();
             let v = collect(identity());
             assert_eq!(v["automation"]["lastRetryAt"], now);
+        });
+    }
+
+    #[test]
+    fn running_count_includes_in_flight_runs() {
+        with_temp_data("running-count", |_tmp| {
+            store::init().unwrap();
+            let auto = Automation::new("live", "Live", "p");
+            store::upsert_automation_payload("live", &serde_json::to_string(&auto).unwrap())
+                .unwrap();
+            let now = now_ms();
+            let run = sample_run("live", "run-live", RunStatus::Running, now, vec![]);
+            store::upsert_run_payload(
+                &run.run_id,
+                &run.automation_id,
+                &serde_json::to_string(&run).unwrap(),
+            )
+            .unwrap();
+            let v = collect(identity());
+            assert_eq!(v["automation"]["runningCount"], 1);
         });
     }
 

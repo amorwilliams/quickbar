@@ -75,7 +75,7 @@
   "db": { "path": "…/state.db", "schema": 3, "sizeBytes": 512000,
           "rows": { "automations": 1, "runs": 19, "chat_sessions": 3,
                     "chat_messages": 12, "audit_log": 64, "confirmation_tokens": 0 } },
-  "automation": { "enabled": 1, "needsConfirmation": 0, "expiredPending": 0, "lastRunAt": 1797… },
+  "automation": { "enabled": 1, "needsConfirmation": 0, "expiredPending": 0, "runningCount": 0, "lastRunAt": 1797… },
   "engines": { "splash": "running|stopped|unknown", "ollama": "running|stopped|unknown" },
   "problems": ["…"] }
 ```
@@ -116,4 +116,18 @@
 2. `perf_summary { kind?, sinceMs? }` → `{ ok: true, result: { items: [{ kind, count, p50, p95, max, lastAt }] } }`
    - 不带 `kind` 返回全部 kind
 3. `health_summary` 增加 `perf: { panelOpenP50, panelOpenP95 }`（无样本时 null）
+
+## 自动化运行取消与硬超时（v0.12）
+- 新 IPC：`automation_cancel_run { runId }` → `{ ok: true }`
+  - 兼容别名：`automation_cancel`、`cancel_automation_run`
+  - 仅 `running` / `needs_confirmation` 可取消；`succeeded` / `failed` / `cancelled` 及其它状态返回中文错误
+  - 取消后：若 agent 子进程仍在跑则终止；run 终态 `cancelled`，`error` 为「已取消」
+  - 取消 `needs_confirmation` 时清空 `pendingConfirmations`，并作废已签发 confirmation token
+  - 审计写一条 `automation.cancel`
+- run 状态新增终态 `cancelled`
+- prefs 键 `automation_timeout_secs`：默认 600，范围 30–3600，越界夹紧
+  - 单次 run 超过上限 → 终止子进程，终态 `failed`，`error` 前缀「运行超时：」，且不自动重试
+  - 审计写一条 `automation.timeout`
+- daemon 启动时若 `automation_runs` 仍有 `running`，标记 `failed`，`error` 为「运行被中断（daemon 重启）」，并写审计
+- `health_summary.automation` 增加 `runningCount`
 
