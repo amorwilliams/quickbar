@@ -11,12 +11,17 @@ pub fn resolve_data_dir() -> PathBuf {
     let home = env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     if let Some(home) = &home {
-        return home.join("Library/Application Support/com.quickbar.app");
+        let support = home.join("Library/Application Support");
+        // Prefer the current dir; fall back to the legacy `.app` one so the CLI
+        // keeps working before the daemon migrates it.
+        let current = support.join("com.quickbar.desktop");
+        let legacy = support.join("com.quickbar.app");
+        return if current.exists() || !legacy.exists() { current } else { legacy };
     }
     #[cfg(target_os = "windows")]
     {
         if let Ok(ad) = env::var("APPDATA") {
-            return PathBuf::from(ad).join("com.quickbar.app");
+            return PathBuf::from(ad).join("com.quickbar.desktop");
         }
     }
     if let Some(home) = home {

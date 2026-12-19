@@ -8,6 +8,32 @@ pub const DEFAULT_HOME_TOOLS_DISPLAY: &str = "~/.quickbar/tools";
 /// Legacy alias used by older call sites / docs.
 pub const DEFAULT_USER_TOOLS_DISPLAY: &str = DEFAULT_HOME_TOOLS_DISPLAY;
 
+/// macOS data directory.
+///
+/// The legacy name ended in `.app` (`…/Application Support/com.quickbar.app`),
+/// which Finder and LaunchServices treat as an application bundle — the folder
+/// showed up with a document icon and `open` refused it as「可能已损坏」.
+pub const MACOS_DATA_DIR_NAME: &str = "com.quickbar.desktop";
+/// Old, `.app`-suffixed directory; migrated once at startup.
+pub const LEGACY_MACOS_DATA_DIR_NAME: &str = "com.quickbar.app";
+
+fn macos_app_support(home: &Path) -> PathBuf {
+    home.join("Library/Application Support")
+}
+
+/// Move a legacy data dir to the new name once (same volume → rename).
+pub(crate) fn migrate_legacy_data_dir(new: &Path, legacy: &Path) {
+    if new.exists() || !legacy.exists() {
+        return;
+    }
+    if let Some(parent) = new.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    // Rename can fail across volumes; fall back to leaving the legacy dir in
+    // place so nothing is lost, and let the caller create the new one.
+    let _ = fs::rename(legacy, new);
+}
+
 /// Resolve application data directory for preferences / usage stats.
 /// Priority: `QUICKBAR_DATA` → macOS Application Support → `~/.quickbar` → `./.quickbar`.
 pub fn resolve_data_dir() -> PathBuf {
@@ -21,12 +47,15 @@ pub fn resolve_data_dir() -> PathBuf {
     let home = env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     if let Some(home) = &home {
-        return home.join("Library/Application Support/com.quickbar.app");
+        let support = macos_app_support(home);
+        let new = support.join(MACOS_DATA_DIR_NAME);
+        migrate_legacy_data_dir(&new, &support.join(LEGACY_MACOS_DATA_DIR_NAME));
+        return new;
     }
     #[cfg(target_os = "windows")]
     {
         if let Ok(ad) = env::var("APPDATA") {
-            return PathBuf::from(ad).join("com.quickbar.app");
+            return PathBuf::from(ad).join(MACOS_DATA_DIR_NAME);
         }
     }
     if let Some(home) = home {
@@ -296,5 +325,49 @@ mod tests {
             None => env::remove_var(ENV_USER_TOOLS),
         }
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod data_dir_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_app_suffixed_dir_is_migrated_once() {
+        let root = std::env::temp_dir().join(format!("qb-paths-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let legacy = root.join(LEGACY_MACOS_DATA_DIR_NAME);
+        let current = root.join(MACOS_DATA_DIR_NAME);
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("preferences.json"), "{}").unwrap();
+
+        migrate_legacy_data_dir(&current, &legacy);
+
+        assert!(current.join("preferences.json").exists(), "contents moved");
+        assert!(!legacy.exists(), "legacy dir renamed away");
+
+        // Idempotent: a second call must not clobber the current dir.
+        fs::write(current.join("marker"), "keep").unwrap();
+        migrate_legacy_data_dir(&current, &legacy);
+        assert!(current.join("marker").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn current_dir_wins_when_both_exist() {
+        let root = std::env::temp_dir().join(format!("qb-paths-both-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let legacy = root.join(LEGACY_MACOS_DATA_DIR_NAME);
+        let current = root.join(MACOS_DATA_DIR_NAME);
+        fs::create_dir_all(&legacy).unwrap();
+        fs::create_dir_all(&current).unwrap();
+        migrate_legacy_data_dir(&current, &legacy);
+        assert!(legacy.exists(), "legacy left untouched when current exists");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn default_name_does_not_end_with_app() {
+        assert!(!MACOS_DATA_DIR_NAME.ends_with(".app"));
     }
 }
