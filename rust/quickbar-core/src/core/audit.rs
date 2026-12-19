@@ -78,6 +78,9 @@ pub struct AuditRecord {
     pub token_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_initiated: Option<bool>,
+    /// Automation run that owns this confirmation / invoke, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 impl Default for AuditRecord {
@@ -103,6 +106,7 @@ impl Default for AuditRecord {
             decision: None,
             token_id: None,
             ai_initiated: None,
+            run_id: None,
         }
     }
 }

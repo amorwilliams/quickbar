@@ -275,6 +275,15 @@ pub enum AutomationCmd {
         #[arg(long)]
         run_id: String,
     },
+    /// Confirm a paused automation run with its one-time token
+    Confirm {
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        capability_id: String,
+        #[arg(long)]
+        token: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

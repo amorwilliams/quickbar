@@ -265,11 +265,7 @@ pub fn save_run_and_automation(
 }
 
 pub fn load_run(automation_id: &str, run_id: &str) -> Result<AutomationRun, String> {
-    ensure_store()?;
-    let payload = store::get_run_payload(run_id)?
-        .ok_or_else(|| format!("run `{run_id}` not found for `{automation_id}`"))?;
-    let run: AutomationRun =
-        serde_json::from_str(&payload).map_err(|e| format!("parse run `{run_id}`: {e}"))?;
+    let run = load_run_by_id(run_id)?;
     if run.automation_id != sanitize_id(automation_id) && run.automation_id != automation_id {
         return Err(format!(
             "run `{run_id}` belongs to `{}`, not `{automation_id}`",
@@ -277,6 +273,13 @@ pub fn load_run(automation_id: &str, run_id: &str) -> Result<AutomationRun, Stri
         ));
     }
     Ok(run)
+}
+
+pub fn load_run_by_id(run_id: &str) -> Result<AutomationRun, String> {
+    ensure_store()?;
+    let payload =
+        store::get_run_payload(run_id)?.ok_or_else(|| format!("run `{run_id}` not found"))?;
+    serde_json::from_str(&payload).map_err(|e| format!("parse run `{run_id}`: {e}"))
 }
 
 pub fn list_runs(automation_id: Option<&str>, limit: usize) -> Result<Vec<AutomationRun>, String> {
@@ -313,7 +316,6 @@ pub fn mark_run_status(run: &mut AutomationRun, status: RunStatus) {
             | RunStatus::Failed
             | RunStatus::Cancelled
             | RunStatus::SkippedPrecheck
-            | RunStatus::NeedsConfirmation
     ) {
         run.ended_at = Some(now_ms());
     }
@@ -364,6 +366,8 @@ mod tests {
             error: None,
             manual: true,
             previous_run_summary: None,
+            pending_confirmations: vec![],
+            remaining_calls: vec![],
         }
     }
 
@@ -396,6 +400,8 @@ mod tests {
                 error: None,
                 manual: true,
                 previous_run_summary: None,
+                pending_confirmations: vec![],
+                remaining_calls: vec![],
             };
             save_run(&run).unwrap();
             mark_run_status(&mut run, RunStatus::Succeeded);
@@ -554,6 +560,8 @@ mod tests {
                     error: None,
                     manual: true,
                     previous_run_summary: None,
+                    pending_confirmations: vec![],
+                    remaining_calls: vec![],
                 };
                 store::upsert_run_payload(
                     &run.run_id,

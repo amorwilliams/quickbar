@@ -244,6 +244,32 @@ pub struct CapabilityCallRecord {
     pub result: Option<Value>,
 }
 
+/// One capability call waiting for a one-time confirmation token.
+///
+/// `confirmation_token` plaintext lives only in the run payload (`state.db`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingConfirmation {
+    pub capability_id: String,
+    pub args_hash: String,
+    pub args_json: Value,
+    pub token_id: String,
+    pub confirmation_token: String,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}
+
+/// Remaining planned calls that were not executed because the run paused.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedCapabilityCall {
+    pub capability: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRun {
@@ -268,6 +294,12 @@ pub struct AutomationRun {
     pub manual: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_run_summary: Option<String>,
+    /// Present only while one or more calls need confirmation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_confirmations: Vec<PendingConfirmation>,
+    /// Unexecuted plan tail; kept so confirm can resume after a daemon restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remaining_calls: Vec<PlannedCapabilityCall>,
 }
 
 pub fn now_ms() -> u64 {
@@ -335,6 +367,26 @@ mod tests {
         let back: Automation = serde_json::from_str(&json).unwrap();
         assert_eq!(back.id, "morning-check");
         assert!(back.prompt.contains("检查"));
-        assert!(back.agent.allowed_capabilities.iter().any(|c| c == "notify"));
+        assert!(back
+            .agent
+            .allowed_capabilities
+            .iter()
+            .any(|c| c == "notify"));
+    }
+
+    #[test]
+    fn run_payload_without_pending_confirmations_deserializes() {
+        let raw = r#"{
+            "runId":"run-1",
+            "automationId":"a",
+            "status":"succeeded",
+            "prompt":"p",
+            "triggeredAt":1,
+            "capabilityCalls":[],
+            "manual":true
+        }"#;
+        let run: AutomationRun = serde_json::from_str(raw).unwrap();
+        assert!(run.pending_confirmations.is_empty());
+        assert!(run.remaining_calls.is_empty());
     }
 }

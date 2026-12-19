@@ -1137,6 +1137,7 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                     confirmation_token,
                     automation_id,
                     run_id,
+                    automation_gate: false,
                 },
             ))
         }
@@ -1243,6 +1244,16 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
         "automation_cancel" | "cancel_automation_run" => {
             let run_id = req_str(&params, "runId").or_else(|_| req_str(&params, "run_id"))?;
             ser(daemon.automation_cancel_run(run_id)?)
+        }
+        "automation_confirm_run" | "confirm_automation_run" => {
+            let run_id = req_str(&params, "runId").or_else(|_| req_str(&params, "run_id"))?;
+            let capability_id = req_str(&params, "capabilityId")
+                .or_else(|_| req_str(&params, "capability_id"))
+                .or_else(|_| req_str(&params, "capability"))?;
+            let confirmation_token = req_str(&params, "confirmationToken")
+                .or_else(|_| req_str(&params, "confirmation_token"))
+                .or_else(|_| req_str(&params, "token"))?;
+            ser(daemon.automation_confirm_run(run_id, capability_id, confirmation_token)?)
         }
         "automation_runs" | "list_automation_runs" => {
             let id = params
