@@ -477,6 +477,18 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .unwrap_or("follow");
             ser(daemon.set_module_agent(module, value)?)
         }
+        "set_module_agent_effort" | "module_agent_effort_set" => {
+            let module = params
+                .get("module")
+                .or_else(|| params.get("feature"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let effort = params
+                .get("effort")
+                .and_then(|v| v.as_str())
+                .unwrap_or("default");
+            ser(daemon.set_module_agent_effort(module, effort)?)
+        }
         "probe_agent" | "agent_probe" => {
             let agent = params
                 .get("agent")

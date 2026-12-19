@@ -97,6 +97,15 @@ pub struct Prefs {
     pub agent_automation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_creator: Option<String>,
+    /// Per-module reasoning effort (`default` / `off` / `low` / `medium` / `high` …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_suggest_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_chat_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_automation_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_creator_effort: Option<String>,
     /// Nested agents config (global default / modules / providers). Synced with flat
     /// fields above via [`crate::core::agent::migrate_agents_prefs`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

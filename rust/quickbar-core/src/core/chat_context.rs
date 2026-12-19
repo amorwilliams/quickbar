@@ -194,11 +194,14 @@ pub fn build_chat_context(tools: &[Tool]) -> ChatContext {
 
 pub fn chat_context_json(tools: &[Tool]) -> Value {
     let ctx = build_chat_context(tools);
+    let prefs = crate::core::prefs::Prefs::load();
+    let effort = crate::core::agent::module_effort(crate::core::agent::AiFeature::Chat, &prefs);
     json!({
         "nowMs": ctx.now_ms,
         "timezone": ctx.timezone,
         "systemPrompt": ctx.system_prompt,
         "capabilities": ctx.capabilities,
+        "effort": effort,
     })
 }
 

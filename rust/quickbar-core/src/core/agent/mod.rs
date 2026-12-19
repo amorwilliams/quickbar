@@ -32,8 +32,9 @@ pub use descriptor::{
     DetectStatus,
 };
 pub use feature::{
-    is_follow_override, module_agent_prefs_json, normalize_module_override, resolve_feature_agent,
-    resolve_feature_agent_with, AiFeature,
+    is_follow_override, module_agent_prefs_json, module_effort, normalize_module_override,
+    pi_target_for_agent, resolve_feature_agent_cached,
+    resolve_feature_agent, resolve_feature_agent_with, AiFeature,
 };
 pub use permissions::{
     apply_agent_permissions, decide_capability_permission, effective_permission_mode,

@@ -637,7 +637,16 @@ impl Daemon {
             });
         let running = status.kind == StatusKind::Running;
         let prefs = Prefs::load();
-        let ai_target = crate::core::suggest::resolved_target(&prefs);
+        // Tool creation follows the agent provider (same model as chat /
+        // automation). Splash/Ollama is only the legacy fallback when no agent
+        // model resolves at all.
+        let creator_agent = crate::core::agent::resolve_feature_agent(
+            crate::core::agent::AiFeature::Creator,
+            None,
+            &prefs,
+        );
+        let ai_target = crate::core::agent::pi_target_for_agent(creator_agent.as_ref())
+            .unwrap_or_else(|| crate::core::suggest::resolved_target(&prefs));
         let (default_model_label, default_model_provider) =
             match crate::core::intent::resolve_feature_endpoint(
                 None,
@@ -2009,7 +2018,42 @@ impl Daemon {
         let _ = crate::core::agent::migrate_agents_prefs(&mut prefs);
         prefs.save().map_err(|e| e.to_string())?;
         self.emit_prefs_changed(&["agentModules"]);
-        Ok(self.get_agents_status())
+        // Cheap reply: listing agent models here can take seconds (pi CLI
+        // discovery) and made the settings picker time out.
+        Ok(serde_json::json!({
+            "modules": crate::core::agent::module_agent_prefs_json(&prefs),
+        }))
+    }
+
+    /// Set a module's reasoning effort (`default` clears it).
+    pub fn set_module_agent_effort(
+        &self,
+        module: &str,
+        effort: &str,
+    ) -> Result<serde_json::Value, String> {
+        let raw = effort.trim().to_ascii_lowercase();
+        let stored = if raw.is_empty() || raw == "default" {
+            None
+        } else {
+            Some(raw)
+        };
+        let mut prefs = Prefs::load();
+        match module.trim().to_ascii_lowercase().as_str() {
+            "suggest" | "suggestions" | "ai_suggestions" => prefs.agent_suggest_effort = stored,
+            "chat" => prefs.agent_chat_effort = stored,
+            "automation" => prefs.agent_automation_effort = stored,
+            "creator" | "create" => prefs.agent_creator_effort = stored,
+            other => {
+                return Err(format!(
+                    "unknown module `{other}` (suggest|chat|automation|creator)"
+                ))
+            }
+        }
+        prefs.save().map_err(|e| e.to_string())?;
+        self.emit_prefs_changed(&["agentModules"]);
+        Ok(serde_json::json!({
+            "modules": crate::core::agent::module_agent_prefs_json(&prefs),
+        }))
     }
 
     pub fn set_default_agent(&self, agent_id: &str) -> Result<serde_json::Value, String> {

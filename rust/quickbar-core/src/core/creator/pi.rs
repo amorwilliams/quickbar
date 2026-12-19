@@ -32,6 +32,17 @@ fn uses_local_splash(target: &SuggestionTarget) -> bool {
     !matches!(target, SuggestionTarget::Pi { .. })
 }
 
+/// Quickbar effort label → Pi `--thinking` level (`default` keeps Pi's own default).
+fn pi_thinking_level(effort: &str) -> &'static str {
+    match effort.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "minimal" => "off",
+        "low" => "low",
+        "medium" => "medium",
+        "high" | "xhigh" | "max" => "high",
+        _ => "off",
+    }
+}
+
 fn title_case_provider(id: &str) -> String {
     match id {
         "deepseek" => "DeepSeek".into(),
@@ -242,6 +253,13 @@ pub fn build_pi_command(
     if let Some(model) = &req.model {
         cmd.arg("--model").arg(model);
     }
+
+    // Reasoning effort follows the creator module (设置 → 模块默认模型).
+    let effort = crate::core::agent::module_effort(
+        crate::core::agent::AiFeature::Creator,
+        &crate::core::prefs::Prefs::load(),
+    );
+    cmd.arg("--thinking").arg(pi_thinking_level(&effort));
 
     cmd.arg("--").arg(user_message);
     cmd.stdin(Stdio::null())

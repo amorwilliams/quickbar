@@ -79,11 +79,20 @@ pub fn resolve_agent_model_soft_with(
     prefs_default: Option<&str>,
 ) -> Option<ResolvedAgentModel> {
     let catalog = registry.list_all_models();
+    resolve_agent_model_soft_catalog(&catalog, explicit_override, prefs_default)
+}
+
+/// Soft resolution against a caller-supplied catalog (cached snapshot callers).
+pub fn resolve_agent_model_soft_catalog(
+    catalog: &[AgentModel],
+    explicit_override: Option<&str>,
+    prefs_default: Option<&str>,
+) -> Option<ResolvedAgentModel> {
 
     if let Some(raw) = explicit_override {
         let t = raw.trim();
         if !t.is_empty() && !is_placeholder_model(t) {
-            if let Some(resolved) = match_label_in_catalog(&catalog, t) {
+            if let Some(resolved) = match_label_in_catalog(catalog, t) {
                 return Some(ResolvedAgentModel {
                     source: ModelSource::Override,
                     ..resolved
@@ -95,7 +104,7 @@ pub fn resolve_agent_model_soft_with(
     if let Some(raw) = prefs_default {
         let t = raw.trim();
         if !t.is_empty() && !is_placeholder_model(t) {
-            if let Some(resolved) = match_label_in_catalog(&catalog, t) {
+            if let Some(resolved) = match_label_in_catalog(catalog, t) {
                 return Some(ResolvedAgentModel {
                     source: ModelSource::Prefs,
                     ..resolved
@@ -104,7 +113,7 @@ pub fn resolve_agent_model_soft_with(
         }
     }
 
-    first_available(&catalog).map(|m| ResolvedAgentModel {
+    first_available(catalog).map(|m| ResolvedAgentModel {
         agent_id: m.agent_id.clone(),
         nested_provider: m.nested_provider.clone(),
         model: m.model.clone(),
