@@ -298,14 +298,7 @@ fn parse_role(s: &str) -> ChatRole {
 }
 
 fn auto_title(content: &str) -> String {
-    let t = content.trim();
-    if t.chars().count() > 36 {
-        format!("{}…", t.chars().take(36).collect::<String>())
-    } else if t.is_empty() {
-        "新聊天".into()
-    } else {
-        t.to_string()
-    }
+    crate::core::chat::auto_title_from_user_message(content)
 }
 
 fn preview_of(content: &str) -> Option<String> {
@@ -462,9 +455,10 @@ fn row_to_session(conn: &Connection, id: &str) -> Result<ChatSession, String> {
         .ok_or_else(|| format!("session not found: {id}"))?;
     let messages = load_messages(conn, id)?;
     let items = load_items(conn, id)?;
+    let title = crate::core::chat::display_session_title(&row.1, &messages);
     Ok(ChatSession {
         id: row.0,
-        title: row.1,
+        title,
         created_at: row.2 as u64,
         updated_at: row.3 as u64,
         model: row.4,
@@ -577,6 +571,7 @@ pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, Str
             let (id, title, created_at, updated_at, model, effort, message_count) =
                 row.map_err(map_sql)?;
             let messages = load_messages(conn, &id)?;
+            let title = crate::core::chat::display_session_title(&title, &messages);
             if let Some(ref q) = q {
                 let hay = format!(
                     "{} {}",

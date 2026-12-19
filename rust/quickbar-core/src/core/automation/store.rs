@@ -5,12 +5,15 @@
 //! start and archived. The function signatures stay the same as the JSON store
 //! so IPC / CLI / UI keep their existing contract.
 
-use super::model::{now_ms, sanitize_id, Automation, AutomationRun, RunStatus};
+use super::model::{now_ms, sanitize_id, Automation, AutomationRun, PendingConfirmation, RunStatus};
 use super::schedule::refresh_trigger;
 use crate::core::paths::resolve_data_dir;
 use crate::core::store;
 use serde_json::Value;
 use std::path::PathBuf;
+
+/// Run error stored when every pending confirmation token has expired.
+pub const CONFIRMATION_EXPIRED_ERROR: &str = "confirmation expired";
 
 pub fn automations_dir() -> PathBuf {
     resolve_data_dir().join("automations")
@@ -277,6 +280,7 @@ pub fn load_run(automation_id: &str, run_id: &str) -> Result<AutomationRun, Stri
 
 pub fn load_run_by_id(run_id: &str) -> Result<AutomationRun, String> {
     ensure_store()?;
+    expire_stale_pending_confirmations(now_ms())?;
     let payload =
         store::get_run_payload(run_id)?.ok_or_else(|| format!("run `{run_id}` not found"))?;
     serde_json::from_str(&payload).map_err(|e| format!("parse run `{run_id}`: {e}"))
@@ -284,6 +288,7 @@ pub fn load_run_by_id(run_id: &str) -> Result<AutomationRun, String> {
 
 pub fn list_runs(automation_id: Option<&str>, limit: usize) -> Result<Vec<AutomationRun>, String> {
     ensure_store()?;
+    expire_stale_pending_confirmations(now_ms())?;
     let sanitized = automation_id.map(sanitize_id);
     let payloads = store::list_run_payloads(sanitized.as_deref())?;
     let mut runs = Vec::new();
@@ -319,6 +324,80 @@ pub fn mark_run_status(run: &mut AutomationRun, status: RunStatus) {
     ) {
         run.ended_at = Some(now_ms());
     }
+}
+
+/// Drop pending items whose `expiresAt < now`. Valid tokens stay.
+///
+/// After removal: remaining valid pending → keep `needs_confirmation`;
+/// none left → `failed` with [`CONFIRMATION_EXPIRED_ERROR`]. `remaining_calls`
+/// is the unexecuted plan tail, not the pending list; a paused run cannot
+/// resume after its last confirmation expires, so it fails either way.
+pub fn expire_stale_pending_confirmations(now: u64) -> Result<usize, String> {
+    ensure_store()?;
+    let payloads = store::list_run_payloads(None)?;
+    let mut changed = 0usize;
+    for payload in payloads {
+        let Ok(mut run) = serde_json::from_str::<AutomationRun>(&payload) else {
+            continue;
+        };
+        if expire_run_pending(&mut run, now) {
+            save_run(&run)?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+fn expire_run_pending(run: &mut AutomationRun, now: u64) -> bool {
+    if run.pending_confirmations.is_empty() {
+        return false;
+    }
+    let mut expired: Vec<PendingConfirmation> = Vec::new();
+    run.pending_confirmations.retain(|pending| {
+        if pending.expires_at < now {
+            expired.push(pending.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if expired.is_empty() {
+        return false;
+    }
+    for pending in &expired {
+        audit_expired_confirmation(run, pending);
+    }
+    if run.pending_confirmations.is_empty() && run.status == RunStatus::NeedsConfirmation {
+        mark_run_status(run, RunStatus::Failed);
+        run.error = Some(CONFIRMATION_EXPIRED_ERROR.into());
+        run.remaining_calls.clear();
+        run.pending_confirmations.clear();
+    }
+    true
+}
+
+fn audit_expired_confirmation(run: &AutomationRun, pending: &PendingConfirmation) {
+    crate::core::audit::append(&crate::core::audit::AuditRecord {
+        ts_start: crate::core::audit::now_secs(),
+        ts_end: crate::core::audit::now_secs(),
+        duration_ms: 0,
+        source: crate::core::audit::ActionSource::Internal,
+        tool_id: pending.capability_id.clone(),
+        action_id: "capability_invoke".into(),
+        requires_confirm: true,
+        confirmed: false,
+        outcome: "expired".into(),
+        error: Some(CONFIRMATION_EXPIRED_ERROR.into()),
+        decision: Some("expired".into()),
+        token_id: if pending.token_id.is_empty() {
+            None
+        } else {
+            Some(pending.token_id.clone())
+        },
+        ai_initiated: Some(true),
+        run_id: Some(run.run_id.clone()),
+        ..Default::default()
+    });
 }
 
 #[cfg(test)]

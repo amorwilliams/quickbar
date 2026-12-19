@@ -19,7 +19,7 @@ pub use schedule::{
     describe_schedule, refresh_trigger, schedule_due_at, should_catch_up, CronExpr,
 };
 pub use store::{
-    create_automation, delete_automation, latest_run, list_automations, list_runs, load_automation,
-    load_run, load_run_by_id, save_automation, set_enabled, update_automation,
-    CreateAutomationInput,
+    create_automation, delete_automation, expire_stale_pending_confirmations, latest_run,
+    list_automations, list_runs, load_automation, load_run, load_run_by_id, save_automation,
+    set_enabled, update_automation, CreateAutomationInput, CONFIRMATION_EXPIRED_ERROR,
 };

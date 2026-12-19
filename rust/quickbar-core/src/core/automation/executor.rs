@@ -7,7 +7,7 @@ use super::model::{
 use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
     latest_run, list_automations, load_automation, load_run_by_id, mark_run_status, new_run_id,
-    save_automation, save_run, save_run_and_automation,
+    save_automation, save_run, save_run_and_automation, CONFIRMATION_EXPIRED_ERROR,
 };
 use crate::core::capabilities::{
     build_ai_guide, is_capability_allowed, list_capabilities, show_capability, Capability,
@@ -829,6 +829,9 @@ pub fn confirm_run(
         Some(run.automation_id.as_str()),
         Some(run.run_id.as_str()),
     );
+    if confirmation_was_expired(&run, capability_id) {
+        return Err(format!("{CONFIRMATION_EXPIRED_ERROR}（确认已过期）"));
+    }
     if run.status != RunStatus::NeedsConfirmation {
         // Surface used/expired/mismatch even after the run has already finished.
         let args = run
@@ -928,6 +931,25 @@ pub fn confirm_run(
     }
 
     finish_or_pause_run(daemon, &mut automation, run, manual)
+}
+
+fn confirmation_was_expired(run: &AutomationRun, capability_id: &str) -> bool {
+    if run.error.as_deref() == Some(CONFIRMATION_EXPIRED_ERROR) {
+        return true;
+    }
+    let still_pending = run
+        .pending_confirmations
+        .iter()
+        .any(|p| p.capability_id == capability_id);
+    if still_pending {
+        return false;
+    }
+    // After a partial expiry the run stays `needs_confirmation`, but the
+    // cleaned capability is no longer confirmable.
+    run.status == RunStatus::NeedsConfirmation
+        && run.capability_calls.iter().any(|c| {
+            c.capability_id == capability_id && c.outcome == "needs_confirmation"
+        })
 }
 
 fn capability_record_from_invoke(
@@ -2754,5 +2776,84 @@ mod tests {
         let after = load_automation("once-confirm").unwrap();
         assert!(!after.enabled, "once must disable after confirmation");
         assert!(after.trigger.next_run_at.is_none());
+    }
+
+    fn patch_run_payload(run_id: &str, f: impl FnOnce(&mut AutomationRun)) {
+        let payload = crate::core::store::get_run_payload(run_id)
+            .unwrap()
+            .expect("run payload");
+        let mut run: AutomationRun = serde_json::from_str(&payload).unwrap();
+        f(&mut run);
+        crate::core::automation::store::save_run(&run).unwrap();
+    }
+
+    #[test]
+    fn expire_keeps_valid_pending_and_needs_confirmation() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "expire-partial",
+            r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"notify","args":{"title":"b","body":"2"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("expire-partial", vec!["notify".into()]);
+        let run = run_automation(&daemon, "expire-partial", true, None).unwrap();
+        assert_eq!(run.pending_confirmations.len(), 2, "{run:?}");
+        let valid_token = run.pending_confirmations[1].confirmation_token.clone();
+        let now = now_ms();
+        patch_run_payload(&run.run_id, |run| {
+            run.pending_confirmations[0].expires_at = now.saturating_sub(1);
+            run.pending_confirmations[1].expires_at = now + 60_000;
+        });
+        let listed = crate::core::automation::list_runs(Some("expire-partial"), 10).unwrap();
+        let listed_run = listed.iter().find(|r| r.run_id == run.run_id).unwrap();
+        assert_eq!(listed_run.status, RunStatus::NeedsConfirmation, "{listed_run:?}");
+        assert_eq!(listed_run.pending_confirmations.len(), 1, "{listed_run:?}");
+        assert_eq!(
+            listed_run.pending_confirmations[0].confirmation_token,
+            valid_token
+        );
+        let audits = crate::core::audit::tail_records(20).unwrap();
+        assert!(
+            audits.iter().any(|a| {
+                a.decision.as_deref() == Some("expired")
+                    && a.run_id.as_deref() == Some(run.run_id.as_str())
+                    && a.tool_id == "notify"
+            }),
+            "{audits:?}"
+        );
+    }
+
+    #[test]
+    fn expire_all_pending_fails_run_and_rejects_confirm() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env("expire-all", pending_notify_plan());
+        create_pending_automation("expire-all", vec!["notify".into()]);
+        let run = run_automation(&daemon, "expire-all", true, None).unwrap();
+        let pending = run.pending_confirmations[0].clone();
+        patch_run_payload(&run.run_id, |run| {
+            run.pending_confirmations[0].expires_at = now_ms().saturating_sub(1);
+        });
+        let listed = crate::core::automation::list_runs(Some("expire-all"), 10).unwrap();
+        let listed_run = listed.iter().find(|r| r.run_id == run.run_id).unwrap();
+        assert_eq!(listed_run.status, RunStatus::Failed, "{listed_run:?}");
+        assert!(listed_run.pending_confirmations.is_empty(), "{listed_run:?}");
+        assert!(
+            listed_run
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("expired"),
+            "{listed_run:?}"
+        );
+        let err = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("expired") || err.contains("过期"),
+            "{err}"
+        );
     }
 }
