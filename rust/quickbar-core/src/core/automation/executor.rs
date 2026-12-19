@@ -545,6 +545,22 @@ fn execute_capability(
     }
 }
 
+#[cfg(test)]
+type NotifyHook = fn(&str, &str) -> Result<(), String>;
+
+#[cfg(test)]
+static NOTIFY_HOOK: Mutex<Option<NotifyHook>> = Mutex::new(None);
+
+fn notify_user(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        if let Some(hook) = *NOTIFY_HOOK.lock() {
+            return hook(title, body);
+        }
+    }
+    send_notification(title, body)
+}
+
 fn send_notification(title: &str, body: &str) -> Result<(), String> {
     let script = format!(
         "display notification \"{}\" with title \"{}\"",
@@ -880,11 +896,12 @@ fn result_summary(run: &AutomationRun) -> Option<String> {
 
 fn deliver_results(automation: &Automation, summary: &str) -> Result<(), String> {
     match automation.results_to {
-        ResultsTo::Notification | ResultsTo::Panel => send_notification(&automation.name, summary),
-        ResultsTo::History | ResultsTo::None => Ok(()),
+        ResultsTo::Notification => notify_user(&automation.name, summary),
+        // Panel results stay in the run record / Spotlight panel; do not also toast.
+        ResultsTo::Panel | ResultsTo::History | ResultsTo::None => Ok(()),
         ResultsTo::Reminder => {
             // Host EventKit path — fall back to notification.
-            send_notification(&automation.name, &format!("提醒：{summary}"))
+            notify_user(&automation.name, &format!("提醒：{summary}"))
         }
     }
 }
@@ -2010,5 +2027,50 @@ mod tests {
         }
         crate::core::store::sqlite::reset_for_tests();
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn panel_results_do_not_send_notification() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        static NOTIFY_CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counting_notify(_title: &str, _body: &str) -> Result<(), String> {
+            NOTIFY_CALLS.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(())
+        }
+        struct NotifyHookGuard;
+        impl Drop for NotifyHookGuard {
+            fn drop(&mut self) {
+                *super::NOTIFY_HOOK.lock() = None;
+            }
+        }
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        NOTIFY_CALLS.store(0, AtomicOrdering::SeqCst);
+        *super::NOTIFY_HOOK.lock() = Some(counting_notify);
+        let _hook = NotifyHookGuard;
+
+        let mut automation = Automation::new("panel-auto", "面板任务", "do stuff");
+        automation.results_to = ResultsTo::Panel;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(
+            NOTIFY_CALLS.load(AtomicOrdering::SeqCst),
+            0,
+            "ResultsTo::Panel must not send a system notification"
+        );
+
+        automation.results_to = ResultsTo::History;
+        deliver_results(&automation, "done").unwrap();
+        automation.results_to = ResultsTo::None;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 0);
+
+        automation.results_to = ResultsTo::Notification;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 1);
+
+        automation.results_to = ResultsTo::Reminder;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 2);
     }
 }
