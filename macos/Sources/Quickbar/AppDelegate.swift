@@ -35,10 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settings.viewModel.markNotificationPermissionDenied()
         }
         notifications.refreshAuthorizationStatus()
-        PolishEvidenceDump.writeJSON(
-            "empty-state.json",
-            object: AutomationEmptyStateLogic.dumpPayload()
-        )
 
         updateController = QuickbarUpdateController()
         updateController.attach(settings: settings.viewModel)
@@ -127,16 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await maybeOpenWizard()
             await maybeSurfaceModelsAccessHint()
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
-                let tabName = ProcessInfo.processInfo.environment["QUICKBAR_AUTO_TAB"] ?? "tools"
-                let tab: SpotlightTab
-                switch tabName {
-                case "chat": tab = .chat
-                case "automation": tab = .automation
-                case "create": tab = .create
-                case "history": tab = .history
-                default: tab = .tools
-                }
-                spotlight.show(tab: tab)
+                spotlight.show(tab: .tools)
             }
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SETTINGS"] == "1" {
                 openSettings()

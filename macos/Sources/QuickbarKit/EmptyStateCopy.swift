@@ -19,13 +19,6 @@ public enum AutomationEmptyStateLogic {
         guard examples.indices.contains(index) else { return nil }
         return examples[index]
     }
-
-    public static func dumpPayload() -> [String: Any] {
-        [
-            "hint": hintCopy,
-            "examples": examples,
-        ]
-    }
 }
 
 /// Chat tab empty-state copy and the new-conversation tooltip.

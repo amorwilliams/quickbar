@@ -224,35 +224,3 @@ public final class AutomationNotificationDeduper: @unchecked Sendable {
         return true
     }
 }
-
-/// Optional evidence files for locked-screen E2E. Writes only when
-/// `QUICKBAR_EVIDENCE_DIR` is set.
-public enum PolishEvidenceDump {
-    public static let envKey = "QUICKBAR_EVIDENCE_DIR"
-
-    public static func directory(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> URL? {
-        guard let raw = environment[envKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty
-        else { return nil }
-        return URL(fileURLWithPath: raw, isDirectory: true)
-    }
-
-    public static func writeJSON(
-        _ name: String,
-        object: [String: Any],
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) {
-        guard let dir = directory(environment: environment) else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent(name)
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(
-                withJSONObject: object,
-                options: [.prettyPrinted, .sortedKeys]
-              )
-        else { return }
-        try? data.write(to: url, options: .atomic)
-    }
-}

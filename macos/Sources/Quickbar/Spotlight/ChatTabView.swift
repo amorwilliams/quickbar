@@ -90,15 +90,6 @@ final class ChatTabView: NSView {
         retryButton.isHidden = streaming || (!hasUser && error == nil)
         copyLastButton.isHidden = ChatMessageActions.lastAssistantContent(in: messages) == nil
         emptyLabel.isHidden = !visibleRows.isEmpty || error != nil
-        if !emptyLabel.isHidden {
-            PolishEvidenceDump.writeJSON(
-                "chat-empty-ui.json",
-                object: [
-                    "copy": emptyLabel.stringValue,
-                    "newChatTooltip": newButton.toolTip ?? "",
-                ]
-            )
-        }
 
         modelButton.removeAllItems()
         let usable = ChatErrorMapper.usableModels(models)

@@ -233,15 +233,6 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         for button in exampleButtons {
             button.isHidden = !showEmpty
         }
-        if showEmpty {
-            PolishEvidenceDump.writeJSON(
-                "automation-empty-ui.json",
-                object: [
-                    "hint": emptyLabel.stringValue,
-                    "examples": exampleButtons.map(\.title),
-                ]
-            )
-        }
         needsLayout = true
     }
 

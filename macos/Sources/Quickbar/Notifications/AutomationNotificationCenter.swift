@@ -83,13 +83,11 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
             automationName: automation.name,
             run: run
         )
-        dumpRequest(content, posted: false, denied: authorizationDenied, pending: true)
         await post(content)
     }
 
     private func post(_ content: AutomationNotificationContent) async {
         let allowed = await ensureAuthorization()
-        dumpRequest(content, posted: allowed, denied: !allowed)
         guard allowed else { return }
 
         let notification = UNMutableNotificationContent()
@@ -102,11 +100,7 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
             content: notification,
             trigger: nil
         )
-        do {
-            try await UNUserNotificationCenter.current().add(request)
-        } catch {
-            dumpRequest(content, posted: false, denied: authorizationDenied, error: error.localizedDescription)
-        }
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     private func ensureAuthorization() async -> Bool {
@@ -140,28 +134,6 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
     private func markDenied() {
         authorizationDenied = true
         onAuthorizationDenied?()
-    }
-
-    private func dumpRequest(
-        _ content: AutomationNotificationContent,
-        posted: Bool,
-        denied: Bool,
-        pending: Bool = false,
-        error: String? = nil
-    ) {
-        var object: [String: Any] = [
-            "title": content.title,
-            "body": content.body,
-            "automationId": content.automationId,
-            "runId": content.runId,
-            "userInfo": content.userInfo,
-            "identifier": AutomationNotificationLogic.notificationIdentifier(runId: content.runId),
-            "posted": posted,
-            "pendingAuthorization": pending,
-            "authorizationDenied": denied,
-        ]
-        if let error { object["error"] = error }
-        PolishEvidenceDump.writeJSON("last-notification.json", object: object)
     }
 
     nonisolated func userNotificationCenter(
