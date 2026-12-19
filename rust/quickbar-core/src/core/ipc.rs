@@ -1327,6 +1327,14 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
             let content = req_str(&params, "content")?;
             ser(daemon.chat_append(id, role, content)?)
         }
+        "chat_log_event" => {
+            let id = req_str(&params, "id")?;
+            let kind = req_str(&params, "kind")?;
+            let role = params.get("role").and_then(|v| v.as_str());
+            let content = params.get("content").and_then(|v| v.as_str());
+            let payload = params.get("payload");
+            ser(daemon.chat_log_event(id, kind, role, content, payload)?)
+        }
         "chat_complete" => {
             let id = req_str(&params, "id")?;
             let message = req_str(&params, "message")

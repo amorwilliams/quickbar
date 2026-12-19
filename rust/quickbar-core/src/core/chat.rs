@@ -64,6 +64,27 @@ pub struct ChatMessage {
     pub id: Option<String>,
 }
 
+/// One stored chat event (`kind=message|tool_call|tool_result|error|meta`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatItem {
+    pub ordinal: i64,
+    pub kind: String,
+    pub role: Option<String>,
+    pub content: Option<String>,
+    pub payload: Option<Value>,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLogEventResult {
+    pub id: String,
+    pub ordinal: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSession {
@@ -77,6 +98,9 @@ pub struct ChatSession {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     pub messages: Vec<ChatMessage>,
+    /// Full event sequence for this session, ordered by `ordinal`.
+    #[serde(default)]
+    pub items: Vec<ChatItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
@@ -233,6 +257,22 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
         },
         model,
         effort,
+        items: messages
+            .iter()
+            .enumerate()
+            .map(|(ordinal, m)| ChatItem {
+                ordinal: ordinal as i64,
+                kind: "message".into(),
+                role: Some(match m.role {
+                    ChatRole::User => "user".into(),
+                    ChatRole::Assistant => "assistant".into(),
+                    ChatRole::System => "system".into(),
+                }),
+                content: Some(m.content.clone()),
+                payload: None,
+                created_at: m.created_at,
+            })
+            .collect(),
         messages,
         path: path.map(|p| p.display().to_string()),
     })
@@ -291,6 +331,16 @@ pub fn append_message(
     message_id: Option<String>,
 ) -> Result<ChatMessage, String> {
     history::append_message(&sanitize_session_id(id), role, content, message_id)
+}
+
+pub fn log_event(
+    id: &str,
+    kind: &str,
+    role: Option<&str>,
+    content: Option<&str>,
+    payload: Option<&Value>,
+) -> Result<ChatLogEventResult, String> {
+    history::log_event(&sanitize_session_id(id), kind, role, content, payload)
 }
 
 pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
@@ -641,6 +691,282 @@ mod tests {
             assert!(hits.iter().all(|h| h.session_id == a.id));
             let limited = search_sessions("unique-token-xyz", 1).unwrap();
             assert_eq!(limited.len(), 1);
+        });
+    }
+
+    fn column_names(tmp: &std::path::Path, table: &str) -> Vec<String> {
+        let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    fn write_legacy_v2_store(tmp: &std::path::Path) {
+        let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta (key, value) VALUES ('schema', '2');
+            CREATE TABLE chat_sessions (
+              id TEXT PRIMARY KEY,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              model TEXT,
+              effort TEXT,
+              title TEXT NOT NULL,
+              message_count INTEGER NOT NULL DEFAULT 0,
+              payload_json TEXT
+            );
+            CREATE TABLE chat_messages (
+              id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              content TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              ordinal INTEGER NOT NULL
+            );
+            INSERT INTO chat_sessions
+              (id, created_at, updated_at, model, effort, title, message_count, payload_json)
+              VALUES ('chat-old', 1, 2, 'm', 'low', '旧会话', 1, NULL);
+            INSERT INTO chat_messages
+              (id, session_id, role, content, created_at, ordinal)
+              VALUES ('chat-old-0', 'chat-old', 'user', 'legacy hello', 2, 0);
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn migrate_chat_event_columns_is_idempotent() {
+        with_temp_data("migrate-events", |tmp| {
+            write_legacy_v2_store(tmp);
+            sqlite::init().unwrap();
+            let cols = column_names(tmp, "chat_messages");
+            assert_eq!(cols.iter().filter(|c| *c == "kind").count(), 1, "{cols:?}");
+            assert_eq!(
+                cols.iter().filter(|c| *c == "payload_json").count(),
+                1,
+                "{cols:?}"
+            );
+            let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+            let kind: String = conn
+                .query_row(
+                    "SELECT kind FROM chat_messages WHERE id = 'chat-old-0'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(kind, "message");
+            let n1: i64 = conn
+                .query_row("SELECT COUNT(*) FROM chat_messages", [], |r| r.get(0))
+                .unwrap();
+            drop(conn);
+            assert_eq!(n1, 1);
+
+            sqlite::reset_for_tests();
+            sqlite::init().unwrap();
+            let cols2 = column_names(tmp, "chat_messages");
+            assert_eq!(
+                cols2.iter().filter(|c| *c == "kind").count(),
+                1,
+                "{cols2:?}"
+            );
+            assert_eq!(
+                cols2.iter().filter(|c| *c == "payload_json").count(),
+                1,
+                "{cols2:?}"
+            );
+            let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+            let n2: i64 = conn
+                .query_row("SELECT COUNT(*) FROM chat_messages", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n2, n1);
+            let schema: String = conn
+                .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(schema, "3");
+            let loaded = load_session("chat-old").unwrap();
+            assert_eq!(loaded.messages.len(), 1);
+            assert_eq!(loaded.messages[0].content, "legacy hello");
+        });
+    }
+
+    #[test]
+    fn chat_log_event_kinds_validation_and_payload_cap() {
+        with_temp_data("log-event", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            for kind in ["tool_call", "tool_result", "error", "meta"] {
+                let payload = serde_json::json!({ "k": kind });
+                let logged = log_event(
+                    &session.id,
+                    kind,
+                    Some("user"),
+                    Some("body"),
+                    Some(&payload),
+                )
+                .unwrap();
+                assert_eq!(logged.id, session.id);
+                assert!(logged.warning.is_none());
+            }
+            let message_kind =
+                log_event(&session.id, "message", Some("user"), Some("nope"), None).unwrap_err();
+            assert!(
+                message_kind.contains("invalid chat event kind"),
+                "{message_kind}"
+            );
+            let bad = log_event(&session.id, "nope", None, None, None).unwrap_err();
+            assert!(bad.contains("invalid chat event kind"), "{bad}");
+            let missing = log_event("chat-missing", "error", None, Some("x"), None).unwrap_err();
+            assert!(missing.contains("session not found"), "{missing}");
+
+            let huge = "x".repeat(history::MAX_CHAT_PAYLOAD_BYTES + 32);
+            let payload = serde_json::json!({ "summary": huge });
+            let truncated = log_event(
+                &session.id,
+                "tool_result",
+                None,
+                Some("cap"),
+                Some(&payload),
+            )
+            .unwrap();
+            assert!(truncated.warning.is_some(), "{truncated:?}");
+            let shown = load_session(&session.id).unwrap();
+            let last = shown.items.last().unwrap();
+            assert_eq!(last.kind, "tool_result");
+            let stored = serde_json::to_string(last.payload.as_ref().unwrap()).unwrap();
+            assert!(
+                stored.len() <= history::MAX_CHAT_PAYLOAD_BYTES,
+                "stored payload {} bytes",
+                stored.len()
+            );
+        });
+    }
+
+    #[test]
+    fn chat_show_returns_items_and_message_subset() {
+        with_temp_data("show-items", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&session.id, ChatRole::User, "hello".into(), None).unwrap();
+            log_event(
+                &session.id,
+                "tool_call",
+                None,
+                None,
+                Some(&serde_json::json!({
+                    "toolId": "us-time-notify",
+                    "actionId": "notify-ny",
+                    "label": "美国时间通知 / 纽约时间"
+                })),
+            )
+            .unwrap();
+            log_event(
+                &session.id,
+                "tool_result",
+                None,
+                Some("纽约时间"),
+                Some(&serde_json::json!({ "ok": true, "summary": "纽约时间" })),
+            )
+            .unwrap();
+            let shown = load_session(&session.id).unwrap();
+            assert_eq!(shown.messages.len(), 1);
+            assert_eq!(shown.messages[0].content, "hello");
+            assert_eq!(shown.items.len(), 3);
+            assert_eq!(shown.items[0].kind, "message");
+            assert_eq!(shown.items[1].kind, "tool_call");
+            assert_eq!(shown.items[2].kind, "tool_result");
+            assert!(shown.items.windows(2).all(|w| w[0].ordinal < w[1].ordinal));
+        });
+    }
+
+    #[test]
+    fn prune_cascades_chat_events() {
+        with_temp_data("prune-events", |_| {
+            let mut ids = Vec::new();
+            for _ in 0..21 {
+                let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+                log_event(
+                    &session.id,
+                    "tool_call",
+                    None,
+                    None,
+                    Some(&serde_json::json!({"n": 1})),
+                )
+                .unwrap();
+                log_event(
+                    &session.id,
+                    "tool_result",
+                    None,
+                    Some("ok"),
+                    Some(&serde_json::json!({"ok": true})),
+                )
+                .unwrap();
+                ids.push(session.id);
+            }
+            assert_eq!(
+                history::session_count().unwrap(),
+                MAX_RETAINED_SESSIONS as i64
+            );
+            assert!(load_session(&ids[0]).is_err());
+            assert_eq!(history::message_count().unwrap(), 40);
+            for id in ids.iter().skip(1) {
+                let shown = load_session(id).unwrap();
+                assert_eq!(shown.items.len(), 2, "{id}");
+            }
+        });
+    }
+
+    #[test]
+    fn search_ignores_tool_result_summary() {
+        with_temp_data("search-events", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(
+                &session.id,
+                ChatRole::User,
+                "ordinary question".into(),
+                None,
+            )
+            .unwrap();
+            log_event(
+                &session.id,
+                "tool_result",
+                None,
+                Some("secret-tool-summary-token"),
+                Some(&serde_json::json!({
+                    "ok": true,
+                    "summary": "secret-tool-summary-token"
+                })),
+            )
+            .unwrap();
+            let hits = search_sessions("secret-tool-summary-token", 10).unwrap();
+            assert!(hits.is_empty(), "{hits:?}");
+            let msg_hits = search_sessions("ordinary question", 10).unwrap();
+            assert!(!msg_hits.is_empty());
+        });
+    }
+
+    #[test]
+    fn model_and_effort_changes_write_meta_events() {
+        with_temp_data("meta-events", |_| {
+            let session =
+                create_session(Some("pi:splash/a".into()), Some("default".into())).unwrap();
+            set_session_model(&session.id, "pi:ollama/qwen").unwrap();
+            set_session_effort(&session.id, "low").unwrap();
+            let shown = load_session(&session.id).unwrap();
+            assert_eq!(shown.model.as_deref(), Some("pi:ollama/qwen"));
+            assert_eq!(shown.effort.as_deref(), Some("low"));
+            let metas: Vec<_> = shown.items.iter().filter(|i| i.kind == "meta").collect();
+            assert_eq!(metas.len(), 2, "{:?}", shown.items);
+            assert_eq!(
+                metas[0].payload.as_ref().unwrap()["model"],
+                "pi:ollama/qwen"
+            );
+            assert_eq!(metas[1].payload.as_ref().unwrap()["effort"], "low");
         });
     }
 }
