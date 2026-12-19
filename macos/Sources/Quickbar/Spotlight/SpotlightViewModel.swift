@@ -700,12 +700,20 @@ final class SpotlightViewModel {
             return .collapse
         }
         if tab == .automation {
-            if automationDraftSummary != nil {
+            switch AutomationEscLogic.automationTabAction(
+                runsDetailOpen: automationRunsDetailId != nil,
+                draftOpen: automationDraftSummary != nil
+            ) {
+            case .dismissRunsDetail:
+                dismissAutomationRunsDetail()
+                return .clear
+            case .discardDraft:
                 discardAutomationDraft()
                 return .clear
+            case .leaveAutomationTab:
+                selectTab(.tools)
+                return .collapse
             }
-            selectTab(.tools)
-            return .collapse
         }
         if tab == .history {
             if !historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

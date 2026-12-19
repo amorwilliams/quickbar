@@ -14,6 +14,9 @@ final class TabBarView: NSView {
     private let shortcuts = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5"]
     private var buttons: [NSButton] = []
     private var selectedIndex = 0
+    /// False while the run-detail overlay is open so a click on the tab band
+    /// cannot switch tabs.
+    private var interactionEnabled = true
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -56,7 +59,26 @@ final class TabBarView: NSView {
     /// Freeze/unfreeze tab switching (used while a modal panel covers the body,
     /// so a stray click can never land on a tab behind it).
     func setInteractionEnabled(_ enabled: Bool) {
-        for btn in buttons { btn.isEnabled = enabled }
+        interactionEnabled = enabled
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01 else { return nil }
+        if !interactionEnabled {
+            let local: NSPoint
+            if let superview {
+                local = convert(point, from: superview)
+            } else {
+                local = point
+            }
+            return bounds.contains(local) ? self : nil
+        }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard interactionEnabled else { return }
+        super.mouseDown(with: event)
     }
 
     func select(_ index: Int) {
@@ -98,6 +120,7 @@ final class TabBarView: NSView {
     }
 
     @objc private func tap(_ sender: NSButton) {
+        guard interactionEnabled else { return }
         select(sender.tag)
         delegate?.tabBarDidSelect(sender.tag)
     }
