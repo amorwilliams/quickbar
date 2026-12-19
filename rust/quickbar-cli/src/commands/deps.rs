@@ -7,7 +7,16 @@ use serde_json::json;
 use crate::args::DepsCmd;
 
 pub fn doctor(cli: &Cli, client: &ApiClient) -> Result<(), ApiError> {
-    let v = client.call("doctor", json!({}))?;
+    let mut v = client.call("doctor", json!({}))?;
+    // Reuse the same snapshot as IPC `health_summary` so `--json` stays equivalent
+    // even when talking to an older daemon that only knows `doctor`.
+    if v.get("healthSummary").is_none() && v.get("health_summary").is_none() {
+        if let Ok(health) = client.call("health_summary", json!({})) {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("healthSummary".into(), health);
+            }
+        }
+    }
     if cli.json { println!("{}", pretty(&v)); } else { print_doctor(&v); }
     Ok(())
 }

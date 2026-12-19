@@ -780,6 +780,7 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
         }
         "deps_status" | "get_deps_status" => ser(daemon.deps_status()),
         "doctor" | "get_doctor_report" => ser(daemon.doctor()),
+        "health_summary" => Ok(daemon.health_summary()),
         "deps_install" => {
             let pkg = params
                 .get("package")
@@ -1470,6 +1471,7 @@ mod tests {
                 "diagnostics_text",
                 "get_deps_status",
                 "get_doctor_report",
+                "health_summary",
                 "reload_tools",
                 "list_splash_models",
                 "get_splash_config",
