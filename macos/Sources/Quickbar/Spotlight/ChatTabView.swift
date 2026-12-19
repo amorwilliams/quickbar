@@ -43,6 +43,7 @@ final class ChatTabView: NSView {
     var onModelChange: ((String) -> Void)?
     var onEffortChange: ((String) -> Void)?
     var onRetry: (() -> Void)?
+    var onRegenerate: ((Int) -> Void)?
     var onRecoveryAction: ((ChatRecoveryAction) -> Void)?
     var onEscape: (() -> Void)?
     var onCopyLastReply: (() -> Void)?
@@ -86,8 +87,12 @@ final class ChatTabView: NSView {
         providerStatusLabel.stringValue = providerStatus.isEmpty ? locality : providerStatus
         statusLabel.stringValue = status ?? title
         stopButton.isHidden = !streaming
-        let hasUser = messages.last(where: { $0.role == "user" }) != nil
-        retryButton.isHidden = streaming || (!hasUser && error == nil)
+        let lastAssistant = messages.last(where: { $0.role == "assistant" })?.content
+        retryButton.isHidden = !ChatRegenerateLogic.showsRetry(
+            streaming: streaming,
+            hasErrorBanner: error != nil,
+            lastAssistantContent: lastAssistant
+        )
         copyLastButton.isHidden = ChatMessageActions.lastAssistantContent(in: messages) == nil
         emptyLabel.isHidden = !visibleRows.isEmpty || error != nil
 
@@ -401,6 +406,7 @@ final class ChatTabView: NSView {
         }
         let menu = makeTranscriptMenu()
         let lastMessageOrdinal = visibleRows.last(where: { $0.kind == .message })?.item.ordinal
+        var nextMessageIndex = 0
         for (index, visible) in visibleRows.enumerated() {
             if index >= messageRows.count {
                 let row = ChatMessageRowView()
@@ -416,6 +422,8 @@ final class ChatTabView: NSView {
                     content: visible.item.content ?? "",
                     createdAt: visible.item.createdAt
                 )
+                let chatMessageIndex = nextMessageIndex
+                nextMessageIndex += 1
                 let isLastMessage = visible.item.ordinal == lastMessageOrdinal
                 let display = ChatSuggestedActions.displayText(
                     for: msg,
@@ -435,6 +443,11 @@ final class ChatTabView: NSView {
                     && streaming
                     && isLastMessage
                 let isError = ChatBubbleLayout.isErrorContent(msg.content)
+                let canRegenerate = ChatRegenerateLogic.showsRegenerate(
+                    role: msg.role,
+                    content: msg.content,
+                    streaming: streaming
+                )
                 row.configure(
                     text: display,
                     copyText: msg.content,
@@ -445,13 +458,27 @@ final class ChatTabView: NSView {
                     compact: false,
                     tone: .normal,
                     menu: menu,
-                    actions: actions
+                    actions: actions,
+                    richText: true,
+                    canRegenerate: canRegenerate,
+                    regenerateEnabled: !streaming
                 )
+                row.chatMessageIndex = chatMessageIndex
                 row.onAction = { [weak self] action in
                     self?.onSuggestedAction?(action)
                 }
                 row.onDismissActions = { [weak self] in
                     self?.onDismissSuggestions?(messageKey)
+                }
+                row.onRegenerate = { [weak self] in
+                    guard let self, !self.streaming else { return }
+                    self.onRegenerate?(chatMessageIndex)
+                }
+                row.onLayoutChanged = { [weak self] in
+                    self?.layoutTranscriptStack()
+                    if ChatScrollPolicy.shouldAutoFollow(userScrolledAway: self?.userScrolledAway ?? false) {
+                        self?.scrollToBottom(animated: false)
+                    }
                 }
             case .toolCall:
                 row.configure(
@@ -468,6 +495,9 @@ final class ChatTabView: NSView {
                 )
                 row.onAction = nil
                 row.onDismissActions = nil
+                row.onRegenerate = nil
+                row.onLayoutChanged = nil
+                row.chatMessageIndex = -1
             case .toolResult(let ok):
                 row.configure(
                     text: visible.line.display,
@@ -483,6 +513,9 @@ final class ChatTabView: NSView {
                 )
                 row.onAction = nil
                 row.onDismissActions = nil
+                row.onRegenerate = nil
+                row.onLayoutChanged = nil
+                row.chatMessageIndex = -1
             case .error:
                 row.configure(
                     text: visible.line.display,
@@ -498,6 +531,9 @@ final class ChatTabView: NSView {
                 )
                 row.onAction = nil
                 row.onDismissActions = nil
+                row.onRegenerate = nil
+                row.onLayoutChanged = nil
+                row.chatMessageIndex = -1
             case .meta:
                 row.configure(
                     text: visible.line.display,
@@ -514,6 +550,9 @@ final class ChatTabView: NSView {
                 )
                 row.onAction = nil
                 row.onDismissActions = nil
+                row.onRegenerate = nil
+                row.onLayoutChanged = nil
+                row.chatMessageIndex = -1
             }
         }
         layoutTranscriptStack()
@@ -726,14 +765,31 @@ private final class ChatTranscriptRootView: NSView {
 private final class ChatMessageRowView: NSView {
     let textView = NSTextView()
     private let actionsStack = NSStackView()
+    private let regenerateButton = NSButton(title: "重新生成", target: nil, action: nil)
+    private var proseViews: [ChatProseTextView] = []
+    private var codeViews: [ChatCodeBlockView] = []
+    private var segmentOrder: [Segment] = []
+    private var expandedBlocks: Set<Int> = []
     private var side: ChatBubbleSide = .leading
     private var cachedText = ""
     private var copyText = ""
     private var compact = false
+    private var richText = false
+    private var canRegenerate = false
+    private var hovering = false
     private var actions: [ChatSuggestedActions.Action] = []
+    private var bodyColor: NSColor = .labelColor
     var messageIndex: Int = 0
+    var chatMessageIndex: Int = -1
     var onAction: ((ChatSuggestedActions.Action) -> Void)?
     var onDismissActions: (() -> Void)?
+    var onRegenerate: (() -> Void)?
+    var onLayoutChanged: (() -> Void)?
+
+    private enum Segment {
+        case prose(Int)
+        case code(Int)
+    }
 
     enum Tone {
         case normal
@@ -746,6 +802,7 @@ private final class ChatMessageRowView: NSView {
         wantsLayer = true
         addSubview(textView)
         addSubview(actionsStack)
+        addSubview(regenerateButton)
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -772,10 +829,43 @@ private final class ChatMessageRowView: NSView {
         actionsStack.spacing = 6
         actionsStack.distribution = .gravityAreas
         actionsStack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+
+        regenerateButton.isBordered = false
+        regenerateButton.font = .systemFont(ofSize: 11, weight: .medium)
+        regenerateButton.contentTintColor = SpotlightTokens.accent
+        regenerateButton.target = self
+        regenerateButton.action = #selector(regenerateTapped)
+        regenerateButton.isHidden = true
+        regenerateButton.toolTip = "用此前对话重新生成这条回复"
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(
+            NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+        )
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        updateRegenerateVisibility()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        updateRegenerateVisibility()
     }
 
     func configure(
@@ -789,12 +879,17 @@ private final class ChatMessageRowView: NSView {
         tone: Tone = .normal,
         menu: NSMenu,
         actions: [ChatSuggestedActions.Action] = [],
-        selectable: Bool = true
+        selectable: Bool = true,
+        richText: Bool = false,
+        canRegenerate: Bool = false,
+        regenerateEnabled: Bool = true
     ) {
         self.side = side
         cachedText = text
         self.copyText = copyText ?? text
         self.compact = compact
+        self.richText = richText && !compact
+        self.canRegenerate = canRegenerate
         self.actions = actions
         textView.isSelectable = selectable
         textView.menu = selectable ? menu : nil
@@ -816,9 +911,108 @@ private final class ChatMessageRowView: NSView {
         } else {
             color = SpotlightTokens.text
         }
-        applyAttributedText(text, color: color, side: side)
+        bodyColor = color
+        regenerateButton.isEnabled = regenerateEnabled
+        regenerateButton.contentTintColor = SpotlightTokens.accent
+        if self.richText {
+            textView.isHidden = true
+            rebuildRichSegments(text: text, color: color, menu: selectable ? menu : nil)
+        } else {
+            textView.isHidden = false
+            clearRichSegments()
+            applyAttributedText(text, color: color, side: side)
+        }
         rebuildActionChips()
+        updateRegenerateVisibility()
         needsLayout = true
+    }
+
+    private func rebuildRichSegments(text: String, color: NSColor, menu: NSMenu?) {
+        let blocks = ChatMarkdownRender.parseBlocks(text)
+        let signature = blocks.map { block -> String in
+            switch block {
+            case .prose: return "p"
+            case .code: return "c"
+            }
+        }
+        let current = segmentOrder.map { segment -> String in
+            switch segment {
+            case .prose: return "p"
+            case .code: return "c"
+            }
+        }
+        if signature != current {
+            clearRichSegments()
+            expandedBlocks.removeAll()
+            var proseIndex = 0
+            var codeIndex = 0
+            for block in blocks {
+                switch block {
+                case .prose:
+                    let view = ChatProseTextView()
+                    view.menu = menu
+                    addSubview(view)
+                    proseViews.append(view)
+                    segmentOrder.append(.prose(proseIndex))
+                    proseIndex += 1
+                case .code:
+                    let view = ChatCodeBlockView()
+                    let capturedIndex = codeIndex
+                    view.onExpandChanged = { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        if view.isExpanded {
+                            self.expandedBlocks.insert(capturedIndex)
+                        } else {
+                            self.expandedBlocks.remove(capturedIndex)
+                        }
+                        self.onLayoutChanged?()
+                    }
+                    addSubview(view)
+                    codeViews.append(view)
+                    segmentOrder.append(.code(codeIndex))
+                    codeIndex += 1
+                }
+            }
+        }
+        var proseIndex = 0
+        var codeIndex = 0
+        for block in blocks {
+            switch block {
+            case .prose(let prose):
+                if proseIndex < proseViews.count {
+                    let view = proseViews[proseIndex]
+                    view.menu = menu
+                    view.textStorage?.setAttributedString(
+                        ChatMarkdownAttributed.prose(prose, color: color, side: side, fontSize: 13)
+                    )
+                    view.alignment = side == .trailing ? .right : .left
+                }
+                proseIndex += 1
+            case .code(let code):
+                if codeIndex < codeViews.count {
+                    let view = codeViews[codeIndex]
+                    view.refreshTheme()
+                    view.configure(
+                        language: code.language,
+                        code: code.code,
+                        expanded: expandedBlocks.contains(codeIndex)
+                    )
+                }
+                codeIndex += 1
+            }
+        }
+    }
+
+    private func clearRichSegments() {
+        for view in proseViews { view.removeFromSuperview() }
+        for view in codeViews { view.removeFromSuperview() }
+        proseViews.removeAll()
+        codeViews.removeAll()
+        segmentOrder.removeAll()
+    }
+
+    private func updateRegenerateVisibility() {
+        regenerateButton.isHidden = !(canRegenerate && hovering)
     }
 
     private func rebuildActionChips() {
@@ -856,6 +1050,11 @@ private final class ChatMessageRowView: NSView {
         onDismissActions?()
     }
 
+    @objc private func regenerateTapped() {
+        guard canRegenerate, regenerateButton.isEnabled else { return }
+        onRegenerate?()
+    }
+
     private func applyAttributedText(_ text: String, color: NSColor, side: ChatBubbleSide) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = side == .trailing ? .right : .left
@@ -871,6 +1070,23 @@ private final class ChatMessageRowView: NSView {
     }
 
     func selectedText() -> String? {
+        if richText {
+            for view in proseViews {
+                let range = view.selectedRange()
+                if range.length > 0 {
+                    let ns = view.string as NSString
+                    if range.location + range.length <= ns.length {
+                        return ns.substring(with: range)
+                    }
+                }
+            }
+            for view in codeViews {
+                if let text = view.selectedText(), !text.isEmpty {
+                    return text
+                }
+            }
+            return nil
+        }
         let range = textView.selectedRange()
         guard range.length > 0 else { return nil }
         let ns = textView.string as NSString
@@ -880,17 +1096,21 @@ private final class ChatMessageRowView: NSView {
 
     func preferredHeight(forWidth width: CGFloat) -> CGFloat {
         let textWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: width)
-        guard let container = textView.textContainer, let layout = textView.layoutManager else {
-            return ChatBubbleLayout.rowHeight(forTextHeight: 18)
-        }
-        // Measure against the full usable column — never shrink-to-fit glyph width.
-        container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
-        layout.ensureLayout(for: container)
-        let used = layout.usedRect(for: container).height
-        let inset = textView.textContainerInset.height * 2
-        var height = ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
-        if compact {
-            height = max(22, used + inset + 4)
+        var height: CGFloat
+        if richText {
+            height = richContentHeight(textWidth: textWidth)
+        } else {
+            guard let container = textView.textContainer, let layout = textView.layoutManager else {
+                return ChatBubbleLayout.rowHeight(forTextHeight: 18)
+            }
+            container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container).height
+            let inset = textView.textContainerInset.height * 2
+            height = ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
+            if compact {
+                height = max(22, used + inset + 4)
+            }
         }
         if !actionsStack.isHidden, !actions.isEmpty {
             height += 28
@@ -902,6 +1122,34 @@ private final class ChatMessageRowView: NSView {
         super.layout()
         let insetX = ChatBubbleLayout.horizontalInset
         let textWidth = ChatBubbleLayout.rowContentWidth(transcriptWidth: bounds.width)
+        let chipsH: CGFloat = (!actionsStack.isHidden && !actions.isEmpty) ? 26 : 0
+        if richText {
+            let contentH = richContentHeight(textWidth: textWidth)
+            let rowH = contentH + (chipsH > 0 ? chipsH + 2 : 0)
+            layoutRichSegments(
+                textWidth: textWidth,
+                insetX: insetX,
+                contentHeight: contentH,
+                chipsH: chipsH
+            )
+            if chipsH > 0 {
+                actionsStack.frame = NSRect(x: insetX, y: 0, width: textWidth, height: chipsH)
+            } else {
+                actionsStack.frame = .zero
+            }
+            regenerateButton.sizeToFit()
+            let regenW = max(64, regenerateButton.fittingSize.width + 8)
+            regenerateButton.frame = NSRect(
+                x: bounds.width - regenW - 2,
+                y: max(0, rowH - 20),
+                width: regenW,
+                height: 18
+            )
+            if abs(frame.size.height - rowH) > 0.5 {
+                frame.size.height = rowH
+            }
+            return
+        }
         guard let container = textView.textContainer, let layout = textView.layoutManager else { return }
         container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
@@ -910,7 +1158,6 @@ private final class ChatMessageRowView: NSView {
         let textH = ChatBubbleLayout.rowHeight(forTextHeight: used.height + inset)
         // Full-width text column; alignment comes from paragraph style (right for user).
         // AppKit y grows upward: text at top of row, chips below.
-        let chipsH: CGFloat = (!actionsStack.isHidden && !actions.isEmpty) ? 26 : 0
         let rowH = textH + (chipsH > 0 ? chipsH + 2 : 0)
         textView.frame = NSRect(x: insetX, y: chipsH > 0 ? chipsH + 2 : 0, width: textWidth, height: textH)
         if chipsH > 0 {
@@ -918,8 +1165,57 @@ private final class ChatMessageRowView: NSView {
         } else {
             actionsStack.frame = .zero
         }
+        regenerateButton.frame = .zero
         if abs(frame.size.height - rowH) > 0.5 {
             frame.size.height = rowH
+        }
+    }
+
+    private func richContentHeight(textWidth: CGFloat) -> CGFloat {
+        var height: CGFloat = 0
+        for segment in segmentOrder {
+            switch segment {
+            case .prose(let idx):
+                height += proseHeight(proseViews[idx], textWidth: textWidth)
+            case .code(let idx):
+                height += codeViews[idx].preferredHeight(forWidth: textWidth) + 6
+            }
+        }
+        return max(28, height)
+    }
+
+    private func proseHeight(_ view: ChatProseTextView, textWidth: CGFloat) -> CGFloat {
+        guard let container = view.textContainer, let layout = view.layoutManager else {
+            return 22
+        }
+        container.containerSize = NSSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container).height
+        let inset = view.textContainerInset.height * 2
+        return ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
+    }
+
+    private func layoutRichSegments(
+        textWidth: CGFloat,
+        insetX: CGFloat,
+        contentHeight: CGFloat,
+        chipsH: CGFloat
+    ) {
+        var top = chipsH + contentHeight + (chipsH > 0 ? 2 : 0)
+        for segment in segmentOrder {
+            switch segment {
+            case .prose(let idx):
+                let view = proseViews[idx]
+                let h = proseHeight(view, textWidth: textWidth)
+                top -= h
+                view.frame = NSRect(x: insetX, y: top, width: textWidth, height: h)
+            case .code(let idx):
+                let view = codeViews[idx]
+                let h = view.preferredHeight(forWidth: textWidth)
+                top -= h
+                view.frame = NSRect(x: insetX, y: top, width: textWidth, height: h)
+                top -= 6
+            }
         }
     }
 }

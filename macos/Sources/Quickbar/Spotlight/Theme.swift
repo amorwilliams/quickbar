@@ -177,6 +177,20 @@ enum SpotlightTokens {
         ThemeAppearance.dynamic(light: light.modalScrim, dark: dark.modalScrim)
     }
 
+    static var codeBlockFill: NSColor {
+        ThemeAppearance.pair(
+            light: NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.05),
+            dark: NSColor.white.withAlphaComponent(0.06)
+        )
+    }
+
+    static var inlineCodeFill: NSColor {
+        ThemeAppearance.pair(
+            light: NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.08),
+            dark: NSColor.white.withAlphaComponent(0.10)
+        )
+    }
+
     static var userMessageText: NSColor {
         ThemeAppearance.pair(
             light: accentResolved(dark: false).blended(withFraction: 0.45, of: ThemeAppearance.nsColor(light.text))
