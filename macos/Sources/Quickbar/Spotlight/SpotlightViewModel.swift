@@ -239,6 +239,28 @@ final class SpotlightViewModel {
         tab == .history && historySegment == .chats
     }
 
+    /// Arrow keys should keep moving the visible list when a row is selected.
+    func hasSelectedListItemForArrows() -> Bool {
+        switch tab {
+        case .tools:
+            return selectedIndex >= 0
+        case .history:
+            return historyPaneRowCount() > 0
+        case .automation:
+            return !automations.isEmpty
+        case .chat, .create:
+            return false
+        }
+    }
+
+    /// Prompt-history recall applies to the main search field, not list filters.
+    func allowsInputHistoryBrowse() -> Bool {
+        if isChatHistorySearchActive() { return false }
+        if tab == .create { return false }
+        if tab == .history { return false }
+        return true
+    }
+
     func historyPaneSelectedIndex() -> Int {
         historySegment == .chats ? chatHistorySelectedIndex : historySelectedIndex
     }
