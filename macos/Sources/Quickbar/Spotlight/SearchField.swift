@@ -47,7 +47,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
             accessibilityDescription: "Search"
         ))?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 24, weight: .regular))
         iconView.image = symbol
-        iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
+        iconView.contentTintColor = SpotlightTokens.muted
         iconView.imageScaling = .scaleProportionallyDown
         addSubview(iconView)
 
@@ -63,7 +63,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
         addSubview(field)
 
         ghostLabel.font = field.font
-        ghostLabel.textColor = SpotlightTokens.muted.withAlphaComponent(0.78)
+        ghostLabel.textColor = SpotlightTokens.muted
         ghostLabel.isEditable = false
         ghostLabel.isBordered = false
         ghostLabel.drawsBackground = false
@@ -106,9 +106,14 @@ final class SearchField: NSView, NSTextFieldDelegate {
         refreshColors()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshColors()
+    }
+
     func refreshColors() {
         field.textColor = SpotlightTokens.text
-        iconView.contentTintColor = SpotlightTokens.muted.withAlphaComponent(0.75)
+        iconView.contentTintColor = SpotlightTokens.muted
         if let cell = field.cell as? NSTextFieldCell {
             cell.placeholderAttributedString = NSAttributedString(
                 string: placeholder,
@@ -118,7 +123,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
                 ]
             )
         }
-        ghostLabel.textColor = SpotlightTokens.muted.withAlphaComponent(0.78)
+        ghostLabel.textColor = SpotlightTokens.muted
         needsLayout = true
     }
 

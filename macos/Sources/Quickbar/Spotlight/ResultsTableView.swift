@@ -97,6 +97,16 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         }
     }
 
+    func reloadDataForTheme() {
+        table.reloadData()
+        overlayScroller.needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        reloadDataForTheme()
+    }
+
     func setRows(_ rows: [DisplayRow], selectedSelectableIndex: Int) {
         let selectable = rows.enumerated().filter { $0.element.isSelectable }.map(\.offset)
         let targetRow: Int? = {
@@ -478,7 +488,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let tile = NSView()
         tile.wantsLayer = true
         tile.layer?.cornerRadius = size >= 32 ? 8 : 7
-        tile.layer?.backgroundColor = SpotlightTokens.iconTileFill.cgColor
+        tile.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.iconTileFill, in: tile)
         tile.layer?.masksToBounds = true
 
         switch presentation {
@@ -527,7 +537,7 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
             imageView.contentTintColor = .white
             imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size * 0.45, weight: .semibold)
             imageView.translatesAutoresizingMaskIntoConstraints = false
-            tile.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.78).cgColor
+            tile.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.78), in: tile)
             tile.addSubview(imageView)
             NSLayoutConstraint.activate([
                 imageView.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
@@ -547,8 +557,8 @@ final class ResultsTableView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
     private func statusColor(_ kind: String) -> NSColor {
         switch kind {
-        case "running": return .systemGreen
-        case "dormant": return .systemOrange
+        case "running": return SpotlightTokens.statusSuccess
+        case "dormant": return SpotlightTokens.statusWarning
         case "stopped": return SpotlightTokens.muted
         default: return SpotlightTokens.muted.withAlphaComponent(0.5)
         }
@@ -628,7 +638,7 @@ private final class EmptyCreateButton: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.16).cgColor
+        layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.16), in: self)
 
         icon.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
         icon.contentTintColor = SpotlightTokens.accent

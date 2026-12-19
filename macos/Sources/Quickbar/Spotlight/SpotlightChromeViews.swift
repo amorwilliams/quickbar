@@ -38,8 +38,8 @@ final class CardView: NSView {
     }
 
     private func applyColors() {
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(fillAlpha).cgColor
-        layer?.borderColor = NSColor.labelColor.withAlphaComponent(borderAlpha).cgColor
+        layer?.backgroundColor = SpotlightTokens.cg(NSColor.labelColor.withAlphaComponent(fillAlpha), in: self)
+        layer?.borderColor = SpotlightTokens.cg(NSColor.labelColor.withAlphaComponent(borderAlpha), in: self)
     }
 }
 

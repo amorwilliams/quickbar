@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settings.viewModel.onPrefsApplied = { [weak self] theme, opacity, global, creator in
             guard let self else { return }
-            if let theme { self.spotlight.applyTheme(theme) }
+            if let theme { self.applyTheme(theme) }
             if let opacity { self.spotlight.applyOpacity(percent: opacity) }
             if global != nil || creator != nil {
                 let panelAccel: String?
@@ -229,6 +229,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
+    private func applyTheme(_ theme: ThemeStatus) {
+        SpotlightChrome.apply(theme, windows: [settings.window, wizard.window])
+        settings.applyTheme(theme)
+        wizard.applyTheme(theme)
+        spotlight.applyTheme(theme)
+    }
+
+    @MainActor
     private func openSettings() {
         spotlight.dismissForInternalWindow()
         settings.showSettings()
@@ -256,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let theme = try await daemon.client.themeGet()
             let opacity = try await daemon.client.spotlightOpacityGet()
             await MainActor.run {
-                spotlight.applyTheme(theme)
+                applyTheme(theme)
                 spotlight.applyOpacity(percent: opacity)
             }
         } catch {

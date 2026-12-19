@@ -43,6 +43,11 @@ final class OverlayScrollerView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     func refresh() {
         guard let scroll = scrollView, let doc = scroll.documentView else {
             isHidden = true

@@ -26,6 +26,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.backgroundColor = SettingsTheme.windowBackground
+        window.appearance = NSApp.appearance
         window.contentViewController = hosting
         window.minSize = NSSize(width: WindowGeometryStore.minWidth, height: WindowGeometryStore.minHeight)
         window.contentMinSize = NSSize(width: WindowGeometryStore.minWidth, height: WindowGeometryStore.minHeight)
@@ -40,6 +41,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     var viewModel: SettingsViewModel { model }
+
+    func applyTheme(_ theme: ThemeStatus) {
+        window?.appearance = SpotlightChrome.appearance(for: theme)
+        window?.backgroundColor = SettingsTheme.windowBackground
+        window?.contentView?.needsDisplay = true
+    }
 
     func showSettings() {
         NSApp.setActivationPolicy(.regular)

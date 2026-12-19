@@ -8,9 +8,8 @@ final class ToastView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        refreshTheme()
         label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        label.textColor = .white
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
@@ -27,8 +26,19 @@ final class ToastView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func refreshTheme() {
+        layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.toastFill, in: self)
+        label.textColor = SpotlightTokens.toastText
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     func show(_ message: String, duration: TimeInterval = 2.4) {
         hideWork?.cancel()
+        refreshTheme()
         label.stringValue = message
         isHidden = false
         alphaValue = 1

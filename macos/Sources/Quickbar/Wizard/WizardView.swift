@@ -63,7 +63,7 @@ struct WizardRootView: View {
                     VStack(spacing: 5) {
                         ZStack {
                             Circle()
-                                .fill(isCurrent ? Color.accentColor : (isDone ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08)))
+                                .fill(isCurrent ? Color.accentColor : (isDone ? Color.accentColor.opacity(0.18) : SettingsTheme.secondaryButtonFill))
                                 .frame(width: 24, height: 24)
                             if isDone {
                                 Image(systemName: "checkmark")
@@ -147,7 +147,7 @@ struct WizardRootView: View {
                                 subtitle: "\(deps.platform.os) / \(deps.platform.arch)\(deps.platform.osVersion.map { " · \($0)" } ?? "")",
                                 showDivider: true) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.green)
+                            .foregroundStyle(SettingsTheme.statusSuccess)
                             .font(.system(size: 16))
                     }
                     probeRow("Homebrew", icon: "mug.fill", style: .orange, probe: deps.brew, divider: true)
@@ -167,7 +167,7 @@ struct WizardRootView: View {
                             ProgressView().controlSize(.small)
                         } else if model.cliStatus.installed {
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(SettingsTheme.statusSuccess)
                                 .font(.system(size: 16))
                         } else {
                             Button("安装") {
@@ -324,7 +324,7 @@ struct WizardRootView: View {
                                 subtitle: status.modelsError ?? (status.modelNames.isEmpty ? "未发现模型文件" : status.modelNames.prefix(4).joined(separator: " · ")),
                                 showDivider: false) {
                         Image(systemName: status.modelsError == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(status.modelsError == nil ? Color.green : Color.orange)
+                            .foregroundStyle(status.modelsError == nil ? SettingsTheme.statusSuccess : SettingsTheme.statusWarning)
                             .font(.system(size: 16))
                     }
                 }
@@ -345,7 +345,7 @@ struct WizardRootView: View {
                                 subtitle: "\(fmt.text) · \(pi.modelsPath)",
                                 showDivider: true) {
                         Image(systemName: fmt.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(fmt.ok ? Color.green : SettingsTheme.secondaryLabel)
+                            .foregroundStyle(fmt.ok ? SettingsTheme.statusSuccess : SettingsTheme.secondaryLabel)
                             .font(.system(size: 16))
                     }
                     SettingsRow(icon: "wand.and.stars", style: .purple,
@@ -354,7 +354,7 @@ struct WizardRootView: View {
                                 showDivider: false) {
                         if pi.splashConfigured {
                             Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(SettingsTheme.statusSuccess)
                                 .font(.system(size: 16))
                         } else {
                             Button {
@@ -370,7 +370,7 @@ struct WizardRootView: View {
                 if !model.note.isEmpty, model.step == .pi {
                     Text(model.note)
                         .font(.system(size: 11))
-                        .foregroundStyle(model.noteError ? Color.red : SettingsTheme.secondaryLabel)
+                        .foregroundStyle(model.noteError ? SettingsTheme.statusFailure : SettingsTheme.secondaryLabel)
                 }
             } else {
                 loadingCard
@@ -383,7 +383,7 @@ struct WizardRootView: View {
             VStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 42))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(SettingsTheme.statusSuccess)
                 Text("Quickbar 已就绪")
                     .font(.system(size: 18, weight: .semibold))
                 Text(stepSubtitle)
@@ -436,7 +436,7 @@ struct WizardRootView: View {
         HStack(spacing: 10) {
             Text(model.note.isEmpty ? (model.busyLabel.isEmpty ? " " : model.busyLabel) : model.note)
                 .font(.system(size: 11))
-                .foregroundStyle(model.noteError ? Color.red : SettingsTheme.secondaryLabel)
+                .foregroundStyle(model.noteError ? SettingsTheme.statusFailure : SettingsTheme.secondaryLabel)
                 .lineLimit(2)
             Spacer()
             Button("上一步") { model.go(-1) }
@@ -474,7 +474,7 @@ struct WizardRootView: View {
         let fmt = SettingsLogic.formatProbe(probe, missing: "未安装")
         return SettingsRow(icon: icon, style: style, title: title, subtitle: fmt.text, showDivider: divider) {
             Image(systemName: fmt.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(fmt.ok ? Color.green : SettingsTheme.secondaryLabel)
+                .foregroundStyle(fmt.ok ? SettingsTheme.statusSuccess : SettingsTheme.secondaryLabel)
                 .font(.system(size: 16))
         }
     }
