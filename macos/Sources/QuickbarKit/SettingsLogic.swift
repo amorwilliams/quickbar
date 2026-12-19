@@ -58,6 +58,47 @@ public enum WizardStepId: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum SettingsLogic {
+    /// Short one-line subtitle for the local semantic-rerank row.
+    ///
+    /// The old copy stacked `使用 Ollama embedding (…keep_alive…)。backend: … ·
+    /// resolved: …` over two lines; keep it to provider · model · keep_alive and
+    /// leave the long detail for the tooltip.
+    public static func semanticRerankSubtitle(
+        provider: String,
+        resolvedModel: String,
+        keepAlive: String
+    ) -> String {
+        let label: String = {
+            switch provider.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "ollama": return "Ollama"
+            case "splash": return "Splash"
+            case "": return "—"
+            default: return provider
+            }
+        }()
+        let model = resolvedModel.trimmingCharacters(in: .whitespaces)
+        var parts = [label]
+        if !model.isEmpty { parts.append(model) }
+        let ka = keepAlive.trimmingCharacters(in: .whitespaces)
+        if !ka.isEmpty { parts.append("keep_alive \(ka)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Distinct tag labels for a tool row: source, kind, group — de-duplicated
+    /// (source `builtin` and type `builtin` are the same chip) and never empty.
+    public static func toolManageTags(_ tool: ToolView) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in [tool.source, tool.toolType, tool.group ?? ""] {
+            let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.isEmpty else { continue }
+            let key = tag.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            out.append(tag)
+        }
+        return out
+    }
+
     public static let opacityMin: UInt8 = 55
     public static let opacityMax: UInt8 = 100
     public static let opacityDefault: UInt8 = 93

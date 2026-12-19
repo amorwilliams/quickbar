@@ -79,6 +79,8 @@ final class SpotlightViewModel {
     private(set) var chatFocusModelPickerToken: UInt64 = 0
     /// Cached `chat_context` system prompt for Pi `--append-system-prompt`.
     private(set) var chatContextPrompt: String = ChatContextView.fallbackSystemPrompt
+    /// Resolved chat-module reasoning effort (from `chat_context`).
+    private(set) var chatEffort: String = "default"
     private var chatContextLoaded = false
 
     // Automation tab
@@ -1669,6 +1671,18 @@ final class SpotlightViewModel {
         await refreshChatSessions()
     }
 
+    /// Set the chat module's reasoning effort (persisted per module).
+    func setChatEffort(_ effort: String) async {
+        let trimmed = effort.trimmingCharacters(in: .whitespacesAndNewlines)
+        chatEffort = trimmed.isEmpty ? "default" : trimmed
+        notify()
+        do {
+            _ = try await client.setModuleAgentEffort(module: "chat", effort: chatEffort)
+        } catch {
+            toast("保存推理强度失败：\(error.localizedDescription)")
+        }
+    }
+
     func setChatModel(_ model: String) {
         chatModel = model
         let resolved = ChatClient.resolve(model: model)
@@ -1704,6 +1718,7 @@ final class SpotlightViewModel {
             let ctx = try await client.chatContext()
             let prompt = ctx.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             chatContextPrompt = prompt.isEmpty ? ChatContextView.fallbackSystemPrompt : prompt
+            chatEffort = ctx.effort
             chatContextLoaded = true
         } catch {
             if !chatContextLoaded {
@@ -1817,7 +1832,8 @@ final class SpotlightViewModel {
             let full = try await chatClient.streamRoute(
                 route,
                 messages: Array(history),
-                appendSystemPrompt: systemPrompt
+                appendSystemPrompt: systemPrompt,
+                effort: chatEffort
             ) { [weak self] piece in
                 Task { @MainActor in
                     guard let self, !self.chatMessages.isEmpty else { return }

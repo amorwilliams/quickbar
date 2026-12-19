@@ -624,6 +624,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         chatTab.onModelChange = { [weak self] model in
             self?.viewModel.setChatModel(model)
         }
+        chatTab.onEffortChange = { [weak self] effort in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.viewModel.setChatEffort(effort)
+                self.render()
+            }
+        }
         chatTab.onRecoveryAction = { [weak self] action in
             Task {
                 await self?.viewModel.handleChatRecovery(action)
@@ -834,6 +841,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 streaming: viewModel.chatStreaming,
                 status: viewModel.chatStatus,
                 models: viewModel.chatModels,
+                effort: viewModel.chatEffort,
                 error: viewModel.visibleChatError,
                 recoveryBusy: viewModel.chatRecoveryBusy,
                 focusModelPickerToken: viewModel.chatFocusModelPickerToken,

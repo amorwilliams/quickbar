@@ -452,6 +452,10 @@ public final class IPCClient: @unchecked Sendable {
         try await call("set_module_agent", params: ["module": module, "value": value])
     }
 
+    public func setModuleAgentEffort(module: String, effort: String) async throws -> AgentsStatusView {
+        try await call("set_module_agent_effort", params: ["module": module, "effort": effort])
+    }
+
     public func probeAgent(_ agent: String) async throws -> AgentProbeResultView {
         try await call("probe_agent", params: ["agent": agent])
     }

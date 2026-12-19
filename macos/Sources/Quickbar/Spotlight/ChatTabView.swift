@@ -6,6 +6,8 @@ import QuickbarKit
 final class ChatTabView: NSView {
     private let header = NSView()
     private let modelButton = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Chat reasoning effort (`default` / `low` / `medium` / `high` / `xhigh`).
+    private let effortButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let localityLabel = NSTextField(labelWithString: "")
     private let providerStatusLabel = NSTextField(labelWithString: "")
     private let newButton = NSButton(title: "新聊天", target: nil, action: nil)
@@ -47,6 +49,7 @@ final class ChatTabView: NSView {
     var onRenameSession: ((String, String) -> Void)?
     var onDeleteSession: ((String) -> Void)?
     var onModelChange: ((String) -> Void)?
+    var onEffortChange: ((String) -> Void)?
     var onRetry: (() -> Void)?
     var onRecoveryAction: ((ChatRecoveryAction) -> Void)?
     var onEscape: (() -> Void)?
@@ -74,6 +77,7 @@ final class ChatTabView: NSView {
         streaming: Bool,
         status: String?,
         models: [String],
+        effort: String = "default",
         error: ChatErrorPresentation?,
         recoveryBusy: Bool,
         focusModelPickerToken: UInt64,
@@ -107,6 +111,16 @@ final class ChatTabView: NSView {
             }
             modelButton.selectItem(withTitle: model)
         }
+
+        effortButton.removeAllItems()
+        for level in ChatEffortOptions.all {
+            effortButton.addItem(withTitle: level)
+        }
+        let currentEffort = effort.isEmpty ? "default" : effort
+        if effortButton.item(withTitle: currentEffort) == nil {
+            effortButton.addItem(withTitle: currentEffort)
+        }
+        effortButton.selectItem(withTitle: currentEffort)
 
         renderError(error, busy: recoveryBusy)
         rebuildTranscript()
@@ -192,6 +206,7 @@ final class ChatTabView: NSView {
             addSubview(v)
         }
         header.addSubview(modelButton)
+        header.addSubview(effortButton)
         header.addSubview(localityLabel)
         header.addSubview(providerStatusLabel)
         header.addSubview(newButton)
@@ -202,6 +217,9 @@ final class ChatTabView: NSView {
 
         modelButton.target = self
         modelButton.action = #selector(modelChanged)
+        effortButton.target = self
+        effortButton.action = #selector(effortChanged)
+        effortButton.font = .systemFont(ofSize: 11)
         modelButton.font = .systemFont(ofSize: 11)
 
         localityLabel.font = .systemFont(ofSize: 10, weight: .medium)
@@ -337,8 +355,15 @@ final class ChatTabView: NSView {
         super.layout()
         let pad: CGFloat = 8
         header.frame = NSRect(x: pad, y: bounds.height - 34, width: bounds.width - pad * 2, height: 28)
-        modelButton.frame = NSRect(x: 0, y: 0, width: min(140, header.bounds.width * 0.30), height: 24)
-        let providerX = modelButton.frame.maxX + 8
+        let modelW = min(150, header.bounds.width * 0.32)
+        modelButton.frame = NSRect(x: 0, y: 0, width: modelW, height: 24)
+        effortButton.frame = NSRect(
+            x: modelButton.frame.maxX + 6,
+            y: 0,
+            width: 84,
+            height: 24
+        )
+        let providerX = effortButton.frame.maxX + 8
         let trailingReserve: CGFloat = 260
         providerStatusLabel.frame = NSRect(
             x: providerX,
@@ -583,6 +608,11 @@ final class ChatTabView: NSView {
         }
         needsLayout = true
     }
+    @objc private func effortChanged() {
+        guard let title = effortButton.titleOfSelectedItem else { return }
+        onEffortChange?(title)
+    }
+
     @objc private func modelChanged() {
         if let title = modelButton.titleOfSelectedItem {
             onModelChange?(title)

@@ -164,6 +164,8 @@ struct SettingsRow<Trailing: View>: View {
     var style: SettingsIconStyle = .blue
     let title: String
     var subtitle: String? = nil
+    /// Tooltip text for the subtitle; defaults to the subtitle itself.
+    var subtitleHelp: String? = nil
     var showDivider: Bool = true
     /// When false, no trailing column is reserved (e.g. status-only rows).
     var hasTrailing: Bool = true
@@ -203,7 +205,7 @@ struct SettingsRow<Trailing: View>: View {
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help(subtitle)
+                        .help(subtitleHelp ?? subtitle)
                 }
             }
         } trailing: {
@@ -301,11 +303,20 @@ struct SettingsToggleRow: View {
     var style: SettingsIconStyle = .blue
     let title: String
     var subtitle: String? = nil
+    /// Optional longer text for the subtitle tooltip (short subtitle, full help).
+    var subtitleHelp: String? = nil
     @Binding var isOn: Bool
     var showDivider: Bool = true
 
     var body: some View {
-        SettingsRow(icon: icon, style: style, title: title, subtitle: subtitle, showDivider: showDivider) {
+        SettingsRow(
+            icon: icon,
+            style: style,
+            title: title,
+            subtitle: subtitle,
+            subtitleHelp: subtitleHelp,
+            showDivider: showDivider
+        ) {
             Toggle("", isOn: $isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()

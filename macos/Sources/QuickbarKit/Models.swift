@@ -870,13 +870,19 @@ public struct RuntimeInfo: Decodable, Equatable {
 }
 
 public enum QuickbarPaths {
-    public static func dataDir(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+    public static func dataDir(
+        env: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
         if let raw = env["QUICKBAR_DATA"], !raw.isEmpty {
             return URL(fileURLWithPath: raw, isDirectory: true)
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return home
-            .appendingPathComponent("Library/Application Support/com.quickbar.app", isDirectory: true)
+        let support = home.appendingPathComponent("Library/Application Support", isDirectory: true)
+        // Always the current name. The legacy `com.quickbar.app` folder is
+        // migrated by the daemon at startup; resolving it here too made the app
+        // and daemon pick different sockets during that first launch (startup
+        // timeout alert).
+        return support.appendingPathComponent("com.quickbar.desktop", isDirectory: true)
     }
 
     public static func socketPath(env: [String: String] = ProcessInfo.processInfo.environment) -> String {
@@ -1052,6 +1058,10 @@ public struct AgentModulesView: Decodable, Equatable {
     public let chat: String
     public let automation: String
     public let creator: String
+    public let suggestEffort: String
+    public let chatEffort: String
+    public let automationEffort: String
+    public let creatorEffort: String
     public let providersByModule: [String: [String]]
 
     public init(from decoder: Decoder) throws {
@@ -1063,11 +1073,16 @@ public struct AgentModulesView: Decodable, Equatable {
         chat = try c.decodeIfPresent(String.self, forKey: .chat) ?? "follow"
         automation = try c.decodeIfPresent(String.self, forKey: .automation) ?? "follow"
         creator = try c.decodeIfPresent(String.self, forKey: .creator) ?? "follow"
+        suggestEffort = try c.decodeIfPresent(String.self, forKey: .suggestEffort) ?? "default"
+        chatEffort = try c.decodeIfPresent(String.self, forKey: .chatEffort) ?? "default"
+        automationEffort = try c.decodeIfPresent(String.self, forKey: .automationEffort) ?? "default"
+        creatorEffort = try c.decodeIfPresent(String.self, forKey: .creatorEffort) ?? "default"
         providersByModule = try c.decodeIfPresent([String: [String]].self, forKey: .providersByModule) ?? [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case defaultAgent, defaultModel, defaultEffort, suggest, chat, automation, creator, providersByModule
+        case defaultAgent, defaultModel, defaultEffort, suggest, chat, automation, creator
+        case suggestEffort, chatEffort, automationEffort, creatorEffort, providersByModule
     }
 }
 

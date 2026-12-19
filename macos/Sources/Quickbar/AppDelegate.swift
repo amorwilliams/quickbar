@@ -320,6 +320,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appMenu.addItem(item)
         }
 
+        // Edit menu: key equivalents (⌘A/⌘C/⌘V/⌘X/⌘Z) are menu-driven in AppKit,
+        // so without it the Spotlight field could not select all / copy.
+        let editMenuItem = NSMenuItem()
+        menu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: AppMenuLogic.editMenuTitle)
+        editMenuItem.submenu = editMenu
+        for spec in AppMenuLogic.editMenuItems {
+            let item = NSMenuItem(
+                title: spec.title,
+                action: NSSelectorFromString(spec.selector),
+                keyEquivalent: spec.key
+            )
+            item.keyEquivalentModifierMask = spec.shift ? [.command, .shift] : [.command]
+            editMenu.addItem(item)
+        }
+
         // File > Close (⌘W): Settings/Wizard are regular windows; accessory apps omit
         // this by default so the key equivalent never reaches performClose.
         let fileMenuItem = NSMenuItem()

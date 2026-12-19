@@ -322,6 +322,7 @@ public final class ChatClient: @unchecked Sendable {
         _ route: ResolvedRoute,
         messages: [(role: String, content: String)],
         appendSystemPrompt: String? = nil,
+        effort: String = "default",
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         cancel()
@@ -332,6 +333,7 @@ public final class ChatClient: @unchecked Sendable {
             route: route,
             messages: messages,
             appendSystemPrompt: appendSystemPrompt,
+            effort: effort,
             onDelta: onDelta
         )
     }
@@ -341,17 +343,24 @@ public final class ChatClient: @unchecked Sendable {
         nestedProvider: String,
         model: String,
         systemSnapshotPath: String,
-        userPrompt: String
+        userPrompt: String,
+        effort: String = "default"
     ) -> [String] {
         [
             "--print", "--mode", "text",
             "--no-session", "--no-tools", "--no-extensions", "--no-mcp",
             "--no-skills", "--no-context-files", "--offline",
-            "--thinking", "off",
+            "--thinking", piThinkingLevel(effort),
             "--model", "\(nestedProvider)/\(model)",
             "--append-system-prompt", systemSnapshotPath,
             "--", userPrompt,
         ]
+    }
+
+    /// Map Quickbar effort labels to Pi `--thinking` levels (`default` → off,
+    /// matching the previous behaviour).
+    public static func piThinkingLevel(_ effort: String) -> String {
+        ChatEffortOptions.piThinkingLevel(effort)
     }
 
     /// Resolve system prompt: explicit chat_context > message system role > fallback.
@@ -375,6 +384,7 @@ public final class ChatClient: @unchecked Sendable {
         route: ResolvedRoute,
         messages: [(role: String, content: String)],
         appendSystemPrompt: String? = nil,
+        effort: String = "default",
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         let bin = whichPi() ?? "pi"
@@ -396,7 +406,8 @@ public final class ChatClient: @unchecked Sendable {
             nestedProvider: route.nestedProvider,
             model: route.model,
             systemSnapshotPath: snapshot.path,
-            userPrompt: user
+            userPrompt: user,
+            effort: effort
         )
         var env = ProcessInfo.processInfo.environment
         env["PI_OFFLINE"] = "1"

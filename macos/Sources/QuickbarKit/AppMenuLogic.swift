@@ -20,4 +20,33 @@ public enum AppMenuLogic: Sendable {
         guard isVisible, isClosable, isTitled, !isPanel else { return false }
         return true
     }
+
+    /// Standard Edit menu. Without it AppKit never dispatches ⌘A/⌘C/⌘V/⌘X/⌘Z —
+    /// key equivalents are menu-driven, so the Spotlight search field could not
+    /// select all (or the chat copy text) even though the field editor supports it.
+    public struct EditMenuItem: Equatable, Sendable {
+        public let title: String
+        /// Selector name; AppKit resolves it against the responder chain.
+        public let selector: String
+        public let key: String
+        public let shift: Bool
+
+        public init(_ title: String, _ selector: String, _ key: String, shift: Bool = false) {
+            self.title = title
+            self.selector = selector
+            self.key = key
+            self.shift = shift
+        }
+    }
+
+    public static let editMenuTitle = "编辑"
+
+    public static let editMenuItems: [EditMenuItem] = [
+        EditMenuItem("撤销", "undo:", "z"),
+        EditMenuItem("重做", "redo:", "z", shift: true),
+        EditMenuItem("剪切", "cut:", "x"),
+        EditMenuItem("拷贝", "copy:", "c"),
+        EditMenuItem("粘贴", "paste:", "v"),
+        EditMenuItem("全选", "selectAll:", "a"),
+    ]
 }

@@ -85,9 +85,13 @@ final class SettingsViewModel: ObservableObject {
     @Published var defaultAgentId = "pi"
     @Published var defaultEffort = "default"
     @Published var moduleSuggest = "follow"
+    @Published var moduleSuggestEffort = "default"
     @Published var moduleChat = "follow"
+    @Published var moduleChatEffort = "default"
     @Published var moduleAutomation = "follow"
+    @Published var moduleAutomationEffort = "default"
     @Published var moduleCreator = "follow"
+    @Published var moduleCreatorEffort = "default"
     @Published var expandedAgentId: String?
     @Published var agentForm = AgentProviderFormState()
     @Published var agentActionBusy = false
@@ -800,7 +804,15 @@ final class SettingsViewModel: ObservableObject {
 
     func openPath(_ path: String) {
         guard !path.isEmpty else { return }
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        let url = URL(fileURLWithPath: path)
+        // Never "launch" a directory: the data dir is named `com.quickbar.app`,
+        // so `NSWorkspace.open` treats it as an app bundle and macOS answers
+        // "com.quickbar 可能已损坏或不完整". Reveal folders in Finder instead.
+        if PathOpenLogic.isDirectory(path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: - Deps / Pi / Maintain
@@ -818,6 +830,24 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
+    /// Apply a modules-only reply (fast module/effort update). Keeps the cached
+    /// agent list so the picker does not wait for model discovery.
+    private func applyModulesOnly(_ view: AgentsStatusView) {
+        guard let m = view.modules else { return }
+        moduleSuggest = m.suggest
+        moduleChat = m.chat
+        moduleAutomation = m.automation
+        moduleCreator = m.creator
+        moduleSuggestEffort = m.suggestEffort
+        moduleChatEffort = m.chatEffort
+        moduleAutomationEffort = m.automationEffort
+        moduleCreatorEffort = m.creatorEffort
+        if !m.defaultEffort.isEmpty { defaultEffort = m.defaultEffort }
+        // The cached view stays as-is: only module fields changed, and a full
+        // re-decode of the agents payload belongs to `get_agents`.
+        _ = agents
+    }
+
     func applyAgents(_ view: AgentsStatusView) {
         agents = view
         defaultAgentId = view.defaultAgent
@@ -827,6 +857,10 @@ final class SettingsViewModel: ObservableObject {
         }
         if let m = view.modules {
             moduleSuggest = m.suggest
+            moduleSuggestEffort = m.suggestEffort
+            moduleChatEffort = m.chatEffort
+            moduleAutomationEffort = m.automationEffort
+            moduleCreatorEffort = m.creatorEffort
             moduleChat = m.chat
             moduleAutomation = m.automation
             moduleCreator = m.creator
@@ -1052,8 +1086,18 @@ final class SettingsViewModel: ObservableObject {
     func setModuleAgent(module: String, value: String) async {
         do {
             let view = try await client.setModuleAgent(module: module, value: value)
-            applyAgents(view)
+            applyModulesOnly(view)
             setStatus("已更新 \(module) 模块智能体覆盖")
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    func setModuleAgentEffort(module: String, effort: String) async {
+        do {
+            let view = try await client.setModuleAgentEffort(module: module, effort: effort)
+            applyModulesOnly(view)
+            setStatus("已更新 \(module) 模块推理强度")
         } catch {
             setStatus(error.localizedDescription, error: true)
         }

@@ -46,17 +46,21 @@ public struct ChatContextView: Decodable, Equatable, Sendable {
     public let nowMs: UInt64?
     public let timezone: String?
     public let capabilities: [ChatCapabilityView]
+    /// Chat module reasoning effort (`default` / `low` / `medium` / `high` …).
+    public let effort: String
 
     public init(
         systemPrompt: String,
         nowMs: UInt64? = nil,
         timezone: String? = nil,
-        capabilities: [ChatCapabilityView] = []
+        capabilities: [ChatCapabilityView] = [],
+        effort: String = "default"
     ) {
         self.systemPrompt = systemPrompt
         self.nowMs = nowMs
         self.timezone = timezone
         self.capabilities = capabilities
+        self.effort = effort
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,10 +72,11 @@ public struct ChatContextView: Decodable, Equatable, Sendable {
             ?? c.decodeIfPresent(UInt64.self, forKey: .now_ms)
         timezone = try c.decodeIfPresent(String.self, forKey: .timezone)
         capabilities = try c.decodeIfPresent([ChatCapabilityView].self, forKey: .capabilities) ?? []
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? "default"
     }
 
     private enum CodingKeys: String, CodingKey {
-        case systemPrompt, nowMs, timezone, capabilities
+        case systemPrompt, nowMs, timezone, capabilities, effort
         case system_prompt, now_ms
     }
 

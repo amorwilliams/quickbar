@@ -325,18 +325,19 @@ struct SettingsRootView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
+                    .fixedSize()
                 }
 
+                // 全局默认：模型 + 推理强度合成一行（右侧两个下拉相邻）。
                 SettingsRow(
                     icon: "cpu",
                     style: .purple,
                     title: "默认模型",
                     showDivider: true,
-                    trailingKind: .picker,
+                    trailingKind: .pickerPair,
                     usableWidth: layoutStrategy.contentWidth
                 ) {
-                    VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: SettingsLayoutLogic.pairPickerSpacing) {
                         Picker("", selection: Binding(
                             get: { model.defaultLlmModel },
                             set: { id in Task { await model.setDefaultLlm(id) } }
@@ -349,40 +350,23 @@ struct SettingsRootView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
-                        if let effective = model.defaultLlmEffective, !effective.isEmpty {
-                            Text(model.defaultLlmSourceCaption.map { "当前：\(effective)（\($0)）" } ?? "当前：\(effective)")
-                                .font(.system(size: 10))
-                                .foregroundStyle(SettingsTheme.secondaryLabel)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: layoutStrategy.trailingPickerWidth, alignment: .trailing)
-                        } else {
-                            Text("当前：无可用智能体模型")
-                                .font(.system(size: 10))
-                                .foregroundStyle(SettingsTheme.secondaryLabel)
-                        }
-                    }
-                }
+                        .fixedSize()
 
-                SettingsRow(
-                    icon: "flame",
-                    style: .orange,
-                    title: "推理强度",
-                    showDivider: true,
-                    trailingKind: .pickerNarrow,
-                    usableWidth: layoutStrategy.contentWidth
-                ) {
-                    Picker("", selection: Binding(
-                        get: { model.defaultEffort },
-                        set: { v in Task { await model.setDefaultEffortValue(v) } }
-                    )) {
-                        ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
-                            Text(opt).tag(opt)
+                        Picker("", selection: Binding(
+                            get: { model.defaultEffort },
+                            set: { v in Task { await model.setDefaultEffortValue(v) } }
+                        )) {
+                            ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
+                                Text(opt).tag(opt)
+                            }
                         }
+                        .labelsHidden()
+                        .fixedSize()
+                        .frame(width: 96, alignment: .trailing)
+                        .help("推理强度")
                     }
-                    .labelsHidden()
-                    .frame(width: layoutStrategy.trailingPickerNarrowWidth, alignment: .trailing)
+                    .fixedSize()
+                    .help(defaultLlmCaption)
                 }
 
                 SettingsToggleRow(
@@ -390,6 +374,7 @@ struct SettingsRootView: View {
                     style: .indigo,
                     title: "本地语义重排",
                     subtitle: semanticSubtitle,
+                    subtitleHelp: semanticSubtitleHelp,
                     isOn: Binding(
                         get: { model.semantic.enabled },
                         set: { v in Task { await model.setSemanticEnabled(v) } }
@@ -415,10 +400,10 @@ struct SettingsRootView: View {
             }
 
             SettingsSection(title: "模块默认模型", footnote: "各模块可跟随全局默认，或单独覆盖 AgentProvider + 模型") {
-                moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, showDivider: true)
-                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, showDivider: true)
-                moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, showDivider: true)
-                moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, showDivider: false)
+                moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, effort: $model.moduleSuggestEffort, showDivider: true)
+                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, effort: $model.moduleChatEffort, showDivider: true)
+                moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, effort: $model.moduleAutomationEffort, showDivider: true)
+                moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, effort: $model.moduleCreatorEffort, showDivider: false)
             }
 
             SettingsSection(title: "命令行工具") {
@@ -487,11 +472,30 @@ struct SettingsRootView: View {
         }
     }
 
+    /// Tooltip for the merged default-model row: current effective model + source.
+    private var defaultLlmCaption: String {
+        guard let effective = model.defaultLlmEffective, !effective.isEmpty else {
+            return "当前：无可用智能体模型"
+        }
+        if let source = model.defaultLlmSourceCaption {
+            return "当前：\(effective)（\(source)）"
+        }
+        return "当前：\(effective)"
+    }
+
     private var semanticSubtitle: String {
-        let detail = model.semantic.detail
-        let backend = "backend: \(model.semantic.provider) · resolved: \(model.semantic.resolvedModel.isEmpty ? "—" : model.semantic.resolvedModel)"
-        if detail.isEmpty { return backend }
-        return "\(detail)\n\(backend)"
+        SettingsLogic.semanticRerankSubtitle(
+            provider: model.semantic.provider,
+            resolvedModel: model.semantic.resolvedModel,
+            keepAlive: model.semantic.keepAlive
+        )
+    }
+
+    /// Full backend detail for the row tooltip.
+    private var semanticSubtitleHelp: String {
+        model.semantic.detail.isEmpty
+            ? semanticSubtitle
+            : "\(model.semantic.detail) · \(semanticSubtitle)"
     }
 
     private func shortcutRow(title: String, value: String, kind: SettingsViewModel.ShortcutKind, showDivider: Bool) -> some View {
@@ -1371,12 +1375,14 @@ struct SettingsRootView: View {
 
     private func toolManageRow(_ tool: ToolView, showDivider: Bool) -> some View {
         let editable = SettingsLogic.toolEditable(source: tool.source, editableFlag: tool.editable)
-        let subtitle = "\(tool.id) · \(tool.source) · \(tool.toolType)\(tool.group.map { " · \($0)" } ?? "")"
         let description = tool.description.flatMap { $0.isEmpty ? nil : $0 }
+        // One muted line: id · description (full text in the tooltip).
+        let detailLine = [tool.id, description].compactMap { $0 }.joined(separator: " · ")
+        let tags = SettingsLogic.toolManageTags(tool)
         let metrics = SettingsLayoutLogic.rowMetrics(
             .init(
                 hasIcon: true,
-                hasTags: true,
+                hasTags: false,
                 hasSubtitle: true,
                 hasTrailing: true,
                 trailingKind: .buttonCluster
@@ -1389,46 +1395,32 @@ struct SettingsRootView: View {
             )
         } textColumn: {
             VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
-                Text(tool.name)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(tool.name)
-                SettingsTagFlowLayout(spacing: SettingsTheme.tagRowSpacing) {
-                    settingsTag(
-                        EngineSettingsLogic.singleLineTag(tool.source),
-                        foreground: SettingsTheme.secondaryLabel,
-                        filled: false
-                    )
-                    settingsTag(
-                        EngineSettingsLogic.singleLineTag(tool.toolType),
-                        foreground: SettingsTheme.secondaryLabel,
-                        filled: false
-                    )
-                    if let group = tool.group, !group.isEmpty {
+                // Name + tags share one line: tags follow the name and the name
+                // truncates first so chips never wrap onto a second row.
+                HStack(spacing: SettingsTheme.tagRowSpacing) {
+                    Text(tool.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                        .help(tool.name)
+                    ForEach(tags, id: \.self) { tag in
                         settingsTag(
-                            EngineSettingsLogic.singleLineTag(group),
+                            EngineSettingsLogic.singleLineTag(tag),
                             foreground: SettingsTheme.secondaryLabel,
                             filled: false
                         )
+                        .fixedSize()
                     }
                 }
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
-                Text(tool.id)
+                Text(detailLine)
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsTheme.secondaryLabel)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(subtitle)
-                if let description {
-                    Text(description)
-                        .font(.system(size: 11))
-                        .foregroundStyle(SettingsTheme.secondaryLabel)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .help(description)
-                }
+                    .help(detailLine)
             }
         } trailing: {
             HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
@@ -1546,6 +1538,7 @@ struct SettingsRootView: View {
         title: String,
         module: String,
         selection: Binding<String>,
+        effort: Binding<String>,
         showDivider: Bool
     ) -> some View {
         let allowed = model.moduleAllowedProviders(module)
@@ -1556,20 +1549,37 @@ struct SettingsRootView: View {
             style: .teal,
             title: title,
             showDivider: showDivider,
-            trailingKind: .picker,
+            trailingKind: .pickerPair,
             usableWidth: layoutStrategy.contentWidth
         ) {
-            Picker("", selection: Binding(
-                get: { selection.wrappedValue },
-                set: { v in Task { await model.setModuleAgent(module: module, value: v) } }
-            )) {
-                Text(follow).tag("follow")
-                ForEach(options.filter { !$0.id.isEmpty }) { m in
-                    Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+            // Model + reasoning effort on one line, hugging the right edge.
+            HStack(spacing: SettingsLayoutLogic.pairPickerSpacing) {
+                Picker("", selection: Binding(
+                    get: { selection.wrappedValue },
+                    set: { v in Task { await model.setModuleAgent(module: module, value: v) } }
+                )) {
+                    Text(follow).tag("follow")
+                    ForEach(options.filter { !$0.id.isEmpty }) { m in
+                        Text(m.label + (m.available ? "" : "（不可用）")).tag(m.id)
+                    }
                 }
+                .labelsHidden()
+                .fixedSize()
+
+                Picker("", selection: Binding(
+                    get: { effort.wrappedValue },
+                    set: { v in Task { await model.setModuleAgentEffort(module: module, effort: v) } }
+                )) {
+                    ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
+                        Text(opt).tag(opt)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .frame(width: 96, alignment: .trailing)
+                .help("推理强度")
             }
-            .labelsHidden()
-            .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
+            .fixedSize()
         }
     }
 
@@ -1611,6 +1621,31 @@ struct SettingsRootView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: SettingsTheme.tagRowHeight, alignment: .leading)
+    }
+
+    /// Agent chips for the name line: status / disabled / default / module badges,
+    /// single line so the row stays two lines tall (name + command path).
+    @ViewBuilder
+    private func agentInlineTags(_ agent: AgentProviderView) -> some View {
+        HStack(spacing: SettingsTheme.tagRowSpacing) {
+            agentStatusBadge(agent)
+            if !agent.enabled && !agent.placeholder {
+                settingsTag("已禁用", foreground: SettingsTheme.secondaryLabel, filled: false)
+            }
+            if model.defaultAgentId == agent.id {
+                settingsTag("默认", foreground: SettingsTheme.switchTint, filled: false)
+            }
+            ForEach(agent.badges, id: \.self) { badge in
+                settingsTag(
+                    EngineSettingsLogic.singleLineTag(badge),
+                    foreground: SettingsTheme.secondaryLabel,
+                    filled: false
+                )
+                .help(badge)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder
@@ -1887,7 +1922,7 @@ struct SettingsRootView: View {
         let metrics = SettingsLayoutLogic.rowMetrics(
             .init(
                 hasIcon: true,
-                hasTags: true,
+                hasTags: false,
                 hasSubtitle: true,
                 hasTrailing: true,
                 hasTrailingMore: true
@@ -1898,12 +1933,16 @@ struct SettingsRootView: View {
                 SettingsGlyphIcon(systemName: agent.icon ?? "cpu")
             } textColumn: {
                 VStack(alignment: .leading, spacing: metrics.textStackSpacing) {
-                    Text(agent.name)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(agent.name)
-                    agentTagRow(agent)
+                    HStack(spacing: SettingsTheme.tagRowSpacing) {
+                        Text(agent.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                            .help(agent.name)
+                        agentInlineTags(agent)
+                    }
+                    .lineLimit(1)
                     Text(EngineSettingsLogic.singleLineTag(detail, maxChars: 72))
                         .font(.system(size: 11))
                         .foregroundStyle(SettingsTheme.secondaryLabel)

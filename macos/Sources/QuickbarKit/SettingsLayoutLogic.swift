@@ -126,6 +126,8 @@ public enum SettingsLayoutLogic {
         case picker
         /// Narrow trailing picker (effort / agent).
         case pickerNarrow
+        /// Model + effort pickers side by side (one right-aligned cluster).
+        case pickerPair
         /// Slider + percent label.
         case sliderCluster
         /// Two bordered buttons (编辑/删除).
@@ -246,6 +248,9 @@ public enum SettingsLayoutLogic {
         usableWidth < truncateTitleBelowUsableWidth
     }
 
+    /// Gap between the model and effort pickers in a `.pickerPair` cluster.
+    public static let pairPickerSpacing: CGFloat = 6
+
     public static func trailingPickerWidth(
         usableWidth: CGFloat,
         preferred: CGFloat = preferredTrailingPickerWidth
@@ -330,6 +335,12 @@ public enum SettingsLayoutLogic {
                 return trailingPickerNarrowWidth(usableWidth: usableWidth)
             }
             return preferredTrailingPickerNarrowWidth
+        case .pickerPair:
+            let base = usableWidth.map { trailingPickerWidth(usableWidth: $0) }
+                ?? preferredTrailingPickerWidth
+            let narrow = usableWidth.map { trailingPickerNarrowWidth(usableWidth: $0) }
+                ?? preferredTrailingPickerNarrowWidth
+            return base + pairPickerSpacing + narrow
         case .sliderCluster:
             return trailingSliderClusterWidth
         case .buttonCluster:
