@@ -98,3 +98,22 @@
    - 新增可选参数 `includeSuperseded: true` 时才返回，并在 item 上加 `supersededBy: <ordinal>`
 3. `chat_search` 不返回被 supersede 的消息
 
+## 性能采样（v0.12，进行中）
+聚焦「打开到首帧」这类用户可感知延迟，采样只存聚合所需的最小数据。
+
+### 存储
+`perf_samples`：
+- `id INTEGER PRIMARY KEY`
+- `kind TEXT NOT NULL`（如 `panel_open`、`first_paint`、`daemon_ready`）
+- `duration_ms INTEGER NOT NULL`
+- `detail TEXT NULL`（如 tab 名，可空）
+- `created_at INTEGER NOT NULL`
+保留：每个 `kind` 最多 500 条（插入后裁剪）。
+
+### IPC
+1. `perf_record { kind, durationMs, detail? }` → `{ ok: true }`
+   - `durationMs` 必须 > 0；`kind` 非空；否则明确错误
+2. `perf_summary { kind?, sinceMs? }` → `{ ok: true, result: { items: [{ kind, count, p50, p95, max, lastAt }] } }`
+   - 不带 `kind` 返回全部 kind
+3. `health_summary` 增加 `perf: { panelOpenP50, panelOpenP95 }`（无样本时 null）
+
