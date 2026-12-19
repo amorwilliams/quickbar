@@ -2666,6 +2666,17 @@ impl Daemon {
         crate::core::chat::search_sessions(query, limit)
     }
 
+    pub fn chat_log_event(
+        &self,
+        id: &str,
+        kind: &str,
+        role: Option<&str>,
+        content: Option<&str>,
+        payload: Option<&serde_json::Value>,
+    ) -> Result<crate::core::chat::ChatLogEventResult, String> {
+        crate::core::chat::log_event(id, kind, role, content, payload)
+    }
+
     pub fn chat_append(
         &self,
         id: &str,

@@ -6,7 +6,8 @@
 
 use crate::core::audit::AuditRecord;
 use crate::core::chat::{
-    ChatMessage, ChatRole, ChatSession, ChatSessionSummary, MAX_RETAINED_SESSIONS,
+    ChatItem, ChatLogEventResult, ChatMessage, ChatRole, ChatSession, ChatSessionSummary,
+    MAX_RETAINED_SESSIONS,
 };
 use crate::core::store::sqlite;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -19,6 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const META_HISTORY_MIGRATION: &str = "chat_audit_migration";
 pub const TOKEN_TTL_MS: i64 = 5 * 60 * 1000;
+/// Max serialized `payload` bytes accepted by `chat_log_event` before truncation.
+pub const MAX_CHAT_PAYLOAD_BYTES: usize = 16 * 1024;
+const CHAT_LOG_EVENT_KINDS: &[&str] = &["tool_call", "tool_result", "error", "meta"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +130,42 @@ pub fn args_hash(args: &serde_json::Value) -> String {
     sha256_hex(canonical_json(args).as_bytes())
 }
 
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(map_sql)?;
+    let names = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(map_sql)?;
+    for name in names {
+        if name.map_err(map_sql)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Additive, idempotent migration: old rows become `kind='message'`.
+fn migrate_chat_event_columns(conn: &Connection) -> Result<(), String> {
+    if !table_has_column(conn, "chat_messages", "kind")? {
+        conn.execute(
+            "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'",
+            [],
+        )
+        .map_err(|e| format!("add chat_messages.kind: {e}"))?;
+    }
+    if !table_has_column(conn, "chat_messages", "payload_json")? {
+        conn.execute("ALTER TABLE chat_messages ADD COLUMN payload_json TEXT", [])
+            .map_err(|e| format!("add chat_messages.payload_json: {e}"))?;
+    }
+    conn.execute(
+        "UPDATE chat_messages SET kind = 'message' WHERE kind IS NULL OR kind = ''",
+        [],
+    )
+    .map_err(map_sql)?;
+    Ok(())
+}
+
 fn fts_enabled(conn: &Connection) -> bool {
     conn.query_row(
         "SELECT value FROM meta WHERE key = 'chat_search_backend'",
@@ -157,6 +197,8 @@ pub fn ensure_history_schema(conn: &Connection) -> Result<(), String> {
           content TEXT NOT NULL,
           created_at INTEGER NOT NULL,
           ordinal INTEGER NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'message',
+          payload_json TEXT,
           FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_chat_messages_session_ordinal
@@ -185,6 +227,8 @@ pub fn ensure_history_schema(conn: &Connection) -> Result<(), String> {
         "#,
     )
     .map_err(|e| format!("history schema: {e}"))?;
+
+    migrate_chat_event_columns(conn)?;
 
     let backend: Option<String> = conn
         .query_row(
@@ -321,7 +365,8 @@ fn load_messages(conn: &Connection, session_id: &str) -> Result<Vec<ChatMessage>
     let mut stmt = conn
         .prepare(
             "SELECT id, role, content, created_at FROM chat_messages
-             WHERE session_id = ?1 ORDER BY ordinal ASC",
+             WHERE session_id = ?1 AND COALESCE(kind, 'message') = 'message'
+             ORDER BY ordinal ASC",
         )
         .map_err(map_sql)?;
     let rows = stmt
@@ -331,6 +376,59 @@ fn load_messages(conn: &Connection, session_id: &str) -> Result<Vec<ChatMessage>
                 role: parse_role(&r.get::<_, String>(1)?),
                 content: r.get(2)?,
                 created_at: r.get::<_, i64>(3)? as u64,
+            })
+        })
+        .map_err(map_sql)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(map_sql)?);
+    }
+    Ok(out)
+}
+
+fn optional_text(raw: String) -> Option<String> {
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+fn parse_payload(raw: Option<String>) -> Option<serde_json::Value> {
+    let raw = raw.filter(|s| !s.is_empty())?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn load_items(conn: &Connection, session_id: &str) -> Result<Vec<ChatItem>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT ordinal, COALESCE(kind, 'message'), role, content, payload_json, created_at
+             FROM chat_messages
+             WHERE session_id = ?1 ORDER BY ordinal ASC",
+        )
+        .map_err(map_sql)?;
+    let rows = stmt
+        .query_map(params![session_id], |r| {
+            let kind: String = r.get(1)?;
+            let role: String = r.get(2)?;
+            let content: String = r.get(3)?;
+            let payload_json: Option<String> = r.get(4)?;
+            let is_message = kind == "message";
+            Ok(ChatItem {
+                ordinal: r.get(0)?,
+                kind,
+                role: if is_message {
+                    Some(role)
+                } else {
+                    optional_text(role)
+                },
+                content: if is_message {
+                    Some(content)
+                } else {
+                    optional_text(content)
+                },
+                payload: parse_payload(payload_json),
+                created_at: r.get::<_, i64>(5)? as u64,
             })
         })
         .map_err(map_sql)?;
@@ -361,6 +459,7 @@ fn row_to_session(conn: &Connection, id: &str) -> Result<ChatSession, String> {
         .map_err(map_sql)?
         .ok_or_else(|| format!("session not found: {id}"))?;
     let messages = load_messages(conn, id)?;
+    let items = load_items(conn, id)?;
     Ok(ChatSession {
         id: row.0,
         title: row.1,
@@ -369,6 +468,7 @@ fn row_to_session(conn: &Connection, id: &str) -> Result<ChatSession, String> {
         model: row.4,
         effort: row.5,
         messages,
+        items,
         path: None,
     })
 }
@@ -531,8 +631,8 @@ pub fn append_message(
         let mid = message_id.unwrap_or_else(|| format!("{id}-{next_ordinal}"));
         let role_s = role_str(&role);
         tx.execute(
-            "INSERT INTO chat_messages (id, session_id, role, content, created_at, ordinal)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO chat_messages (id, session_id, role, content, created_at, ordinal, kind, payload_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'message', NULL)",
             params![mid, id, role_s, content, created, next_ordinal],
         )
         .map_err(map_sql)?;
@@ -571,6 +671,147 @@ pub fn append_message(
     })
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+fn prepare_payload(
+    payload: Option<&serde_json::Value>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let Some(payload) = payload else {
+        return Ok((None, None));
+    };
+    if payload.is_null() {
+        return Ok((None, None));
+    }
+    let raw = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+    if raw.len() <= MAX_CHAT_PAYLOAD_BYTES {
+        return Ok((Some(raw), None));
+    }
+    let preview = truncate_utf8(&raw, MAX_CHAT_PAYLOAD_BYTES.saturating_sub(64));
+    let wrapped = serde_json::json!({
+        "truncated": true,
+        "preview": preview,
+    });
+    let stored = serde_json::to_string(&wrapped).map_err(|e| e.to_string())?;
+    let stored = if stored.len() > MAX_CHAT_PAYLOAD_BYTES {
+        truncate_utf8(&stored, MAX_CHAT_PAYLOAD_BYTES)
+    } else {
+        stored
+    };
+    Ok((
+        Some(stored),
+        Some(format!(
+            "payload truncated to {MAX_CHAT_PAYLOAD_BYTES} bytes"
+        )),
+    ))
+}
+
+fn insert_event_row(
+    conn: &Connection,
+    session_id: &str,
+    kind: &str,
+    role: Option<&str>,
+    content: Option<&str>,
+    payload_json: Option<&str>,
+) -> Result<(String, i64, i64), String> {
+    let created = now_ms();
+    let next_ordinal: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM chat_messages WHERE session_id = ?1",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .map_err(map_sql)?;
+    let mid = format!("{session_id}-{next_ordinal}");
+    let role_s = role.unwrap_or("");
+    let content_s = content.unwrap_or("");
+    conn.execute(
+        "INSERT INTO chat_messages
+         (id, session_id, role, content, created_at, ordinal, kind, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            mid,
+            session_id,
+            role_s,
+            content_s,
+            created,
+            next_ordinal,
+            kind,
+            payload_json
+        ],
+    )
+    .map_err(map_sql)?;
+    if kind == "message" {
+        fts_insert(conn, session_id, role_s, content_s, created, &mid)?;
+        conn.execute(
+            "UPDATE chat_sessions SET updated_at = ?1, message_count = message_count + 1 WHERE id = ?2",
+            params![created, session_id],
+        )
+        .map_err(map_sql)?;
+    } else {
+        conn.execute(
+            "UPDATE chat_sessions SET updated_at = ?1 WHERE id = ?2",
+            params![created, session_id],
+        )
+        .map_err(map_sql)?;
+    }
+    Ok((mid, next_ordinal, created))
+}
+
+/// Append a chat event. Does not create a missing session.
+pub fn log_event(
+    id: &str,
+    kind: &str,
+    role: Option<&str>,
+    content: Option<&str>,
+    payload: Option<&serde_json::Value>,
+) -> Result<ChatLogEventResult, String> {
+    let kind = kind.trim();
+    if !CHAT_LOG_EVENT_KINDS.contains(&kind) {
+        return Err(format!("invalid chat event kind: {kind}"));
+    }
+    sqlite::init()?;
+    let (payload_json, warning) = prepare_payload(payload)?;
+    sqlite::with_conn(|conn| {
+        if !session_exists(conn, id)? {
+            return Err(format!("session not found: {id}"));
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sql)?;
+        let (_mid, ordinal, _created) =
+            insert_event_row(&tx, id, kind, role, content, payload_json.as_deref())?;
+        tx.commit().map_err(map_sql)?;
+        Ok(ChatLogEventResult {
+            id: id.to_string(),
+            ordinal,
+            warning,
+        })
+    })
+    .and_then(|result| {
+        let _ = prune_sessions();
+        Ok(result)
+    })
+}
+
+fn append_meta_event(
+    conn: &Connection,
+    session_id: &str,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let raw = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    insert_event_row(conn, session_id, "meta", None, None, Some(&raw))?;
+    Ok(())
+}
+
 pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
     sqlite::init()?;
     sqlite::with_conn(|conn| {
@@ -590,7 +831,13 @@ pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
 pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
     sqlite::init()?;
     sqlite::with_conn(|conn| {
-        let n = conn
+        if !session_exists(conn, id)? {
+            return Err(format!("session not found: {id}"));
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sql)?;
+        let n = tx
             .execute(
                 "UPDATE chat_sessions SET model = ?1, updated_at = ?2 WHERE id = ?3",
                 params![model, now_ms(), id],
@@ -599,6 +846,8 @@ pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
         if n == 0 {
             return Err(format!("session not found: {id}"));
         }
+        append_meta_event(&tx, id, serde_json::json!({ "model": model }))?;
+        tx.commit().map_err(map_sql)?;
         row_to_session(conn, id)
     })
 }
@@ -606,7 +855,13 @@ pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
 pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String> {
     sqlite::init()?;
     sqlite::with_conn(|conn| {
-        let n = conn
+        if !session_exists(conn, id)? {
+            return Err(format!("session not found: {id}"));
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sql)?;
+        let n = tx
             .execute(
                 "UPDATE chat_sessions SET effort = ?1, updated_at = ?2 WHERE id = ?3",
                 params![effort, now_ms(), id],
@@ -615,6 +870,8 @@ pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String>
         if n == 0 {
             return Err(format!("session not found: {id}"));
         }
+        append_meta_event(&tx, id, serde_json::json!({ "effort": effort }))?;
+        tx.commit().map_err(map_sql)?;
         row_to_session(conn, id)
     })
 }
@@ -740,7 +997,8 @@ pub fn search_messages(query: &str, limit: usize) -> Result<Vec<ChatSearchHit>, 
         let mut stmt = conn
             .prepare(
                 "SELECT session_id, role, content, created_at FROM chat_messages
-                 WHERE content LIKE ?1 ESCAPE '\\'
+                 WHERE COALESCE(kind, 'message') = 'message'
+                   AND content LIKE ?1 ESCAPE '\\'
                  ORDER BY created_at DESC
                  LIMIT ?2",
             )
@@ -1021,8 +1279,9 @@ fn insert_session_row(conn: &Connection, session: &ChatSession) -> Result<(), St
         }
         let role_s = role_str(&msg.role);
         conn.execute(
-            "INSERT INTO chat_messages (id, session_id, role, content, created_at, ordinal)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO chat_messages
+             (id, session_id, role, content, created_at, ordinal, kind, payload_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'message', NULL)",
             params![
                 mid,
                 session.id,

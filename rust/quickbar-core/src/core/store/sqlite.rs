@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "2";
+pub const SCHEMA_VERSION: &str = "3";
 pub const BUSY_TIMEOUT_MS: i64 = 5_000;
 pub const RUN_RETENTION_PER_AUTOMATION: usize = 500;
 
