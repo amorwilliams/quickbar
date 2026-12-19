@@ -203,6 +203,11 @@ impl Daemon {
         if let Err(e) = crate::core::chat::prune_old_sessions() {
             logging::error("chat_prune_failed", json!({ "error": e }));
         }
+        if let Err(e) = crate::core::automation::store::expire_stale_pending_confirmations(
+            crate::core::automation::now_ms(),
+        ) {
+            logging::error("pending_confirm_expire_failed", json!({ "error": e }));
+        }
         logging::info(
             "daemon_boot",
             json!({

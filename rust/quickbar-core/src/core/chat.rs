@@ -234,21 +234,11 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
     }
 
     let id = id?;
-    let auto_title = messages
-        .iter()
-        .find(|m| matches!(m.role, ChatRole::User))
-        .map(|m| {
-            let t = m.content.trim();
-            if t.chars().count() > 36 {
-                format!("{}…", t.chars().take(36).collect::<String>())
-            } else {
-                t.to_string()
-            }
-        })
-        .filter(|s| !s.is_empty());
+    let stored = title.unwrap_or_default();
+    let resolved = display_session_title(&stored, &messages);
     Some(ChatSession {
         id,
-        title: title.or(auto_title).unwrap_or_else(|| "新聊天".into()),
+        title: resolved,
         created_at,
         updated_at: if updated_at == 0 {
             created_at
@@ -285,6 +275,86 @@ pub fn normalize_effort(raw: &str) -> String {
     } else {
         t
     }
+}
+
+const TITLE_MAX_CHARS: usize = 24;
+const DEFAULT_CHAT_TITLE: &str = "新聊天";
+
+/// Build a session title from the first user message.
+///
+/// Strips markdown code fences and collapses whitespace, then truncates to
+/// 24 characters (CJK counted as one char; English prefers a word boundary)
+/// and appends `…` when truncated. Empty input becomes `新聊天`.
+pub fn auto_title_from_user_message(content: &str) -> String {
+    let normalized = normalize_title_source(content);
+    if normalized.is_empty() {
+        return DEFAULT_CHAT_TITLE.into();
+    }
+    truncate_title(&normalized, TITLE_MAX_CHARS)
+}
+
+/// Keep a user-set or already generated title; otherwise derive from messages.
+pub fn display_session_title(stored: &str, messages: &[ChatMessage]) -> String {
+    let trimmed = stored.trim();
+    if !trimmed.is_empty() && trimmed != DEFAULT_CHAT_TITLE {
+        return stored.to_string();
+    }
+    messages
+        .iter()
+        .find(|m| matches!(m.role, ChatRole::User))
+        .map(|m| auto_title_from_user_message(&m.content))
+        .unwrap_or_else(|| DEFAULT_CHAT_TITLE.into())
+}
+
+fn normalize_title_source(content: &str) -> String {
+    strip_markdown_code_fences(content)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_markdown_code_fences(content: &str) -> String {
+    let mut out = String::new();
+    let mut in_fence = false;
+    for line in content.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+fn truncate_title(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_string();
+    }
+    let mut end = max_chars;
+    let last = chars[end - 1];
+    let next = chars[end];
+    if is_word_char(last) && is_word_char(next) {
+        if let Some(pos) = chars[..end].iter().rposition(|c| c.is_whitespace()) {
+            if pos > 0 {
+                end = pos;
+            }
+        }
+    }
+    let mut out: String = chars[..end].iter().collect();
+    out = out.trim_end().to_string();
+    out.push('…');
+    out
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
 }
 
 /// Chat-module model used when creating a session (settings default).
@@ -967,6 +1037,88 @@ mod tests {
                 "pi:ollama/qwen"
             );
             assert_eq!(metas[1].payload.as_ref().unwrap()["effort"], "low");
+        });
+    }
+
+    #[test]
+    fn auto_title_chinese_long_sentence() {
+        let title = auto_title_from_user_message(
+            "请帮我把今天所有会议纪要整理成一份可以发给团队的摘要并列出待办事项",
+        );
+        assert_eq!(title.chars().count(), 25, "{title}");
+        assert!(title.ends_with('…'), "{title}");
+        assert!(!title.contains('\n'), "{title}");
+        assert_eq!(
+            title,
+            "请帮我把今天所有会议纪要整理成一份可以发给团队的…"
+        );
+    }
+
+    #[test]
+    fn auto_title_english_prefers_word_boundary() {
+        let title = auto_title_from_user_message(
+            "Please summarize the quarterly revenue report for the board",
+        );
+        assert!(title.ends_with('…'), "{title}");
+        assert!(!title.contains("qua"), "{title}");
+        let body = title.trim_end_matches('…');
+        assert!(body.chars().count() <= 24, "{title}");
+        assert_eq!(title, "Please summarize the…");
+    }
+
+    #[test]
+    fn auto_title_strips_code_fences() {
+        let title = auto_title_from_user_message(
+            "检查这段代码\n```rust\nfn main() { println!(\"hi\"); }\n```\n然后告诉我结果",
+        );
+        assert!(!title.contains('`'), "{title}");
+        assert!(!title.contains("fn main"), "{title}");
+        assert!(title.contains("检查这段代码"), "{title}");
+    }
+
+    #[test]
+    fn auto_title_collapses_newlines() {
+        let title = auto_title_from_user_message("第一行\n\n  第二行   还有空白");
+        assert_eq!(title, "第一行 第二行 还有空白");
+    }
+
+    #[test]
+    fn auto_title_empty_becomes_default() {
+        assert_eq!(auto_title_from_user_message(""), "新聊天");
+        assert_eq!(auto_title_from_user_message("   \n\t  "), "新聊天");
+        assert_eq!(auto_title_from_user_message("```\n```"), "新聊天");
+    }
+
+    #[test]
+    fn existing_title_is_not_overwritten() {
+        with_temp_data("keep-title", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(
+                &session.id,
+                ChatRole::User,
+                "这是一条会被用来生成标题的很长很长的用户消息内容".into(),
+                None,
+            )
+            .unwrap();
+            let generated = load_session(&session.id).unwrap().title;
+            assert_ne!(generated, "新聊天");
+            rename_session(&session.id, "用户改过的标题").unwrap();
+            append_message(
+                &session.id,
+                ChatRole::User,
+                "第二条消息不应该覆盖标题".into(),
+                None,
+            )
+            .unwrap();
+            let shown = load_session(&session.id).unwrap();
+            assert_eq!(shown.title, "用户改过的标题");
+            let listed = list_sessions(None).unwrap();
+            let row = listed.iter().find(|s| s.id == session.id).unwrap();
+            assert_eq!(row.title, "用户改过的标题");
+            assert_eq!(
+                display_session_title("已经生成的标题", &shown.messages),
+                "已经生成的标题"
+            );
         });
     }
 }
