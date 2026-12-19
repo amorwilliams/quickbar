@@ -1909,12 +1909,30 @@ public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable, 
     public let outcome: String
     public let summary: String?
     public let error: String?
+    /// Inner invoke result (`capabilityCalls[].result`), including `confirmationToken`.
+    public let resultJSON: Data?
+    /// Original invoke args when the daemon persisted them.
+    public let argsJSON: Data?
+    /// Top-level token if a caller stored the full InvokeResult on the call.
+    public let confirmationToken: String?
 
     public var id: String { "\(capabilityId)-\(startedAt)" }
 
+    /// Prefer `result.confirmationToken`, then a top-level token on the call.
+    public var resolvedConfirmationToken: String? {
+        if let token = Self.token(fromJSON: resultJSON) { return token }
+        if let confirmationToken {
+            let trimmed = confirmationToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
     enum CodingKeys: String, CodingKey {
         case capabilityId, startedAt, endedAt, durationMs, outcome, summary, error
+        case result, args, confirmationToken
         case capability_id, started_at, ended_at, duration_ms
+        case confirmation_token
     }
 
     public init(
@@ -1924,7 +1942,10 @@ public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable, 
         durationMs: UInt64 = 0,
         outcome: String = "",
         summary: String? = nil,
-        error: String? = nil
+        error: String? = nil,
+        resultJSON: Data? = nil,
+        argsJSON: Data? = nil,
+        confirmationToken: String? = nil
     ) {
         self.capabilityId = capabilityId
         self.startedAt = startedAt
@@ -1933,6 +1954,9 @@ public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable, 
         self.outcome = outcome
         self.summary = summary
         self.error = error
+        self.resultJSON = resultJSON
+        self.argsJSON = argsJSON
+        self.confirmationToken = confirmationToken
     }
 
     public init(from decoder: Decoder) throws {
@@ -1952,6 +1976,86 @@ public struct AutomationCapabilityCallView: Decodable, Equatable, Identifiable, 
         outcome = try c.decodeIfPresent(String.self, forKey: .outcome) ?? ""
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        confirmationToken = try c.decodeIfPresent(String.self, forKey: .confirmationToken)
+            ?? c.decodeIfPresent(String.self, forKey: .confirmation_token)
+        if let result = try c.decodeIfPresent(AnyCodable.self, forKey: .result) {
+            resultJSON = ConfirmationTokenLogic.jsonData(from: result.value)
+        } else {
+            resultJSON = nil
+        }
+        if let args = try c.decodeIfPresent(AnyCodable.self, forKey: .args) {
+            argsJSON = ConfirmationTokenLogic.jsonData(from: args.value)
+        } else {
+            argsJSON = nil
+        }
+    }
+
+    private static func token(fromJSON data: Data?) -> String? {
+        guard let data,
+              let obj = ConfirmationTokenLogic.jsonObject(from: data)
+        else { return nil }
+        let raw = (obj["confirmationToken"] as? String) ?? (obj["confirmation_token"] as? String)
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// `capability_invoke` payload. Envelope `ok` stays true even when the invoke
+/// itself needs confirmation or is denied.
+public struct CapabilityInvokeResult: Decodable, Equatable, Sendable {
+    public let ok: Bool
+    public let capabilityId: String
+    public let outcome: String?
+    public let error: String?
+    public let needsConfirmation: Bool?
+    public let confirmationToken: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, outcome, error, result
+        case capabilityId, needsConfirmation, confirmationToken
+        case capability_id, needs_confirmation, confirmation_token
+    }
+
+    public init(
+        ok: Bool,
+        capabilityId: String,
+        outcome: String? = nil,
+        error: String? = nil,
+        needsConfirmation: Bool? = nil,
+        confirmationToken: String? = nil
+    ) {
+        self.ok = ok
+        self.capabilityId = capabilityId
+        self.outcome = outcome
+        self.error = error
+        self.needsConfirmation = needsConfirmation
+        self.confirmationToken = confirmationToken
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        capabilityId = try c.decodeIfPresent(String.self, forKey: .capabilityId)
+            ?? c.decodeIfPresent(String.self, forKey: .capability_id)
+            ?? ""
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        needsConfirmation = try c.decodeIfPresent(Bool.self, forKey: .needsConfirmation)
+            ?? c.decodeIfPresent(Bool.self, forKey: .needs_confirmation)
+        let top = try c.decodeIfPresent(String.self, forKey: .confirmationToken)
+            ?? c.decodeIfPresent(String.self, forKey: .confirmation_token)
+        if let top, !top.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            confirmationToken = top
+        } else if let result = try c.decodeIfPresent(AnyCodable.self, forKey: .result),
+                  let dict = result.value as? [String: Any]
+        {
+            let nested = (dict["confirmationToken"] as? String)
+                ?? (dict["confirmation_token"] as? String)
+            confirmationToken = nested
+        } else {
+            confirmationToken = nil
+        }
     }
 }
 

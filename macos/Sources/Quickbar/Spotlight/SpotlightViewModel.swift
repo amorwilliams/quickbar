@@ -2256,6 +2256,57 @@ final class SpotlightViewModel {
         await sendChat(q)
     }
 
+    /// Confirm the latest `needs_confirmation` capability call with its one-time token.
+    func confirmAutomationCapability(id: String) async {
+        guard !automationBusy else { return }
+        let runs: [AutomationRunView]
+        if automationRunsDetailId == id, !automationRunsDetail.isEmpty {
+            runs = automationRunsDetail
+        } else {
+            runs = (try? await client.call(
+                "automation_runs",
+                params: ["id": id, "limit": 30],
+                as: [AutomationRunView].self
+            )) ?? []
+        }
+        guard let run = runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) }),
+              AutomationRunStatusKind.from(status: run.status) == .needsConfirmation,
+              let pending = ConfirmationTokenLogic.pendingConfirm(from: run)
+        else {
+            toast(ConfirmationTokenLogic.missingTokenPrompt)
+            return
+        }
+        guard let params = ConfirmationTokenLogic.confirmInvokeParams(
+            pending: pending,
+            providerId: automations.first(where: { $0.id == id })?.agent?.provider
+        ) else {
+            toast(ConfirmationTokenLogic.missingTokenPrompt)
+            return
+        }
+        automationBusy = true
+        notify()
+        defer { automationBusy = false; notify() }
+        do {
+            let result = try await client.capabilityInvoke(params: params)
+            if result.ok {
+                toast("已确认并执行")
+            } else {
+                let raw = result.error ?? result.outcome ?? "确认失败"
+                toast(ConfirmationTokenLogic.displayMessage(forRemoteMessage: raw))
+            }
+            await refreshAutomations()
+            if automationRunsDetailId == id {
+                await loadAutomationRuns(id: id)
+            }
+        } catch let IPCError.remote(msg, _) {
+            toast(ConfirmationTokenLogic.displayMessage(forRemoteMessage: msg))
+            await refreshAutomationLatestRuns()
+        } catch {
+            toast(error.localizedDescription)
+            await refreshAutomationLatestRuns()
+        }
+    }
+
     func runAutomation(id: String) async {
         if AutomationLatestRuns.isRunDisabled(latest: automationLatestRuns[id], globalBusy: automationBusy) {
             toast("该自动化正在运行中")

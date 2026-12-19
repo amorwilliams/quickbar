@@ -713,6 +713,11 @@ public final class IPCClient: @unchecked Sendable {
     public func shutdown() async throws {
         let _: EmptyResult = try await call("shutdown", timeout: 2)
     }
+
+    /// Invoke a catalog capability. Confirm retries must include `confirmationToken`.
+    public func capabilityInvoke(params: [String: Any]) async throws -> CapabilityInvokeResult {
+        try await call("capability_invoke", params: params)
+    }
 }
 
 public struct EmptyResult: Decodable, Equatable {
