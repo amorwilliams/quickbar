@@ -1831,6 +1831,26 @@ public struct AutomationTriggerView: Decodable, Equatable {
     public let dtstart: UInt64?
     public let nextRunAt: UInt64?
 
+    public init(
+        type: String = "manual",
+        kind: String? = nil,
+        rrule: String? = nil,
+        everyMinutes: UInt64? = nil,
+        at: UInt64? = nil,
+        timezone: String? = nil,
+        dtstart: UInt64? = nil,
+        nextRunAt: UInt64? = nil
+    ) {
+        self.type = type
+        self.kind = kind
+        self.rrule = rrule
+        self.everyMinutes = everyMinutes
+        self.at = at
+        self.timezone = timezone
+        self.dtstart = dtstart
+        self.nextRunAt = nextRunAt
+    }
+
     enum CodingKeys: String, CodingKey {
         case type, kind, rrule, timezone, dtstart, at
         case everyMinutes, nextRunAt
@@ -1856,9 +1876,22 @@ public struct AutomationAgentView: Decodable, Equatable {
     public let provider: String
     public let model: String?
     public let allowedCapabilities: [String]
+    public let effort: String?
 
     enum CodingKeys: String, CodingKey {
-        case provider, model, allowedCapabilities, allowed_capabilities
+        case provider, model, allowedCapabilities, allowed_capabilities, effort
+    }
+
+    public init(
+        provider: String = "pi",
+        model: String? = nil,
+        allowedCapabilities: [String] = [],
+        effort: String? = nil
+    ) {
+        self.provider = provider
+        self.model = model
+        self.allowedCapabilities = allowedCapabilities
+        self.effort = effort
     }
 
     public init(from decoder: Decoder) throws {
@@ -1868,6 +1901,7 @@ public struct AutomationAgentView: Decodable, Equatable {
         allowedCapabilities = try c.decodeIfPresent([String].self, forKey: .allowedCapabilities)
             ?? c.decodeIfPresent([String].self, forKey: .allowed_capabilities)
             ?? []
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
     }
 }
 
@@ -1884,6 +1918,26 @@ public struct AutomationView: Decodable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, enabled, prompt, trigger, agent
         case resultsTo, results_to, updatedAt, updated_at
+    }
+
+    public init(
+        id: String,
+        name: String,
+        enabled: Bool = true,
+        prompt: String = "",
+        trigger: AutomationTriggerView? = nil,
+        agent: AutomationAgentView? = nil,
+        resultsTo: String? = nil,
+        updatedAt: UInt64? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.enabled = enabled
+        self.prompt = prompt
+        self.trigger = trigger
+        self.agent = agent
+        self.resultsTo = resultsTo
+        self.updatedAt = updatedAt
     }
 
     public init(from decoder: Decoder) throws {

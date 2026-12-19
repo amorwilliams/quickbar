@@ -3,7 +3,7 @@ import XCTest
 
 final class AutomationListActionLogicTests: XCTestCase {
     func testRowActionsKeepPanelVisible() {
-        for action: AutomationListRowAction in [.delete, .toggle, .run, .showRuns] {
+        for action: AutomationListRowAction in [.delete, .toggle, .run, .showRuns, .clone] {
             XCTAssertTrue(
                 AutomationListActionLogic.shouldKeepPanelVisible(after: action),
                 "\(action) must keep Spotlight open"

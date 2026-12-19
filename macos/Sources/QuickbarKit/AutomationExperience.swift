@@ -234,6 +234,7 @@ public struct AutomationDraftEdit: Equatable, Sendable {
     public var cron: String
     public var timezone: String
     public var model: String
+    public var effort: String
     public var allowedCapabilities: [String]
     public var resultsTo: String
     public var scheduleSummary: String
@@ -255,6 +256,7 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         cron: String = "",
         timezone: String = "",
         model: String = "",
+        effort: String = "",
         allowedCapabilities: [String] = [],
         resultsTo: String = "notification",
         scheduleSummary: String = "",
@@ -268,6 +270,7 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         self.cron = cron
         self.timezone = timezone
         self.model = model
+        self.effort = effort
         self.allowedCapabilities = allowedCapabilities
         self.resultsTo = resultsTo
         self.scheduleSummary = scheduleSummary
@@ -318,12 +321,14 @@ public struct AutomationDraftEdit: Equatable, Sendable {
         }
         let agent = payload?["agent"] as? [String: Any]
         let model = (agent?["model"] as? String) ?? ""
+        let effort = (agent?["effort"] as? String) ?? ""
         return AutomationDraftEdit(
             name: summary.name,
             prompt: summary.prompt,
             cron: summary.cron ?? "",
             timezone: summary.timezone ?? TimeZone.current.identifier,
             model: model,
+            effort: effort,
             allowedCapabilities: summary.allowedCapabilities,
             resultsTo: summary.resultsTo,
             scheduleSummary: scheduleSummary,
@@ -342,6 +347,7 @@ public struct AutomationDraftEdit: Equatable, Sendable {
             cron: automation.trigger?.rrule ?? "",
             timezone: automation.trigger?.timezone ?? TimeZone.current.identifier,
             model: automation.agent?.model ?? "",
+            effort: automation.agent?.effort ?? "",
             allowedCapabilities: automation.agent?.allowedCapabilities ?? [],
             resultsTo: automation.resultsTo ?? "notification",
             scheduleSummary: AutomationDraftSummary.describeSchedule(
@@ -435,6 +441,12 @@ public struct AutomationDraftEdit: Equatable, Sendable {
             agent.removeValue(forKey: "model")
         } else {
             agent["model"] = modelTrim
+        }
+        let effortTrim = effort.trimmingCharacters(in: .whitespacesAndNewlines)
+        if effortTrim.isEmpty {
+            agent.removeValue(forKey: "effort")
+        } else {
+            agent["effort"] = effortTrim
         }
         agent["allowedCapabilities"] = allowedCapabilities
         draft["agent"] = agent

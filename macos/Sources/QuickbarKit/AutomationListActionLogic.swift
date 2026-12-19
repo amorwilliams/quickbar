@@ -6,6 +6,7 @@ public enum AutomationListRowAction: Equatable, Sendable {
     case toggle
     case run
     case showRuns
+    case clone
 }
 
 /// Pure rules for automation list mutations that must not close Spotlight.
@@ -17,7 +18,7 @@ public enum AutomationListActionLogic: Sendable {
     /// In-panel row actions update data only — they never hide Spotlight.
     public static func shouldKeepPanelVisible(after action: AutomationListRowAction) -> Bool {
         switch action {
-        case .delete, .toggle, .run, .showRuns:
+        case .delete, .toggle, .run, .showRuns, .clone:
             return true
         }
     }

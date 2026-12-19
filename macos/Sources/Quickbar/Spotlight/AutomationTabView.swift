@@ -63,6 +63,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     private var showingHint = false
     private var draftEdit = AutomationDraftEdit()
     private var editingAutomationId: String?
+    private var highlightedAutomationId: String?
 
     var onRefresh: (() -> Void)?
     var onRun: ((String) -> Void)?
@@ -71,6 +72,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     /// Host presents the confirm alert with resign-key suppression so Spotlight stays open.
     var presentDeleteConfirm: ((String) -> Bool)?
     var onEdit: ((String) -> Void)?
+    var onClone: ((String) -> Void)?
     var onShowRuns: ((String) -> Void)?
     var onSelect: ((Int) -> Void)?
     var onConfirmDraft: ((AutomationDraftEdit) -> Void)?
@@ -123,14 +125,18 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         chatHint: String? = nil,
         confirmingCapabilityId: String? = nil,
         confirmError: String? = nil,
-        confirmShowRerun: Bool = false
+        confirmShowRerun: Bool = false,
+        highlightedId: String? = nil
     ) {
-        let changed = items != self.items || latestRuns != self.latestRuns
+        let changed = items != self.items
+            || latestRuns != self.latestRuns
+            || highlightedId != self.highlightedAutomationId
         self.items = items
         self.selected = selected
         self.busy = busy
         self.latestRuns = latestRuns
         self.editingAutomationId = editingId
+        self.highlightedAutomationId = highlightedId
         showingDraft = draft != nil
         showingHint = chatHint != nil && draft == nil
         draftStrip.isHidden = draft == nil
@@ -416,6 +422,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         menu.addItem(withTitle: "启用/暂停", action: #selector(toggleSelected), keyEquivalent: "")
         menu.addItem(withTitle: "运行详情", action: #selector(showRunsSelected), keyEquivalent: "")
         menu.addItem(withTitle: "编辑", action: #selector(editSelected), keyEquivalent: "")
+        menu.addItem(withTitle: AutomationCloneLogic.menuTitle, action: #selector(cloneSelected), keyEquivalent: "")
         menu.addItem(withTitle: "删除", action: #selector(deleteSelected), keyEquivalent: "")
         for item in menu.items { item.target = self }
         self.menu = menu
@@ -517,6 +524,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 item: item,
                 selected: idx == selected,
                 hovered: idx == hoveredRow,
+                highlighted: item.id == highlightedAutomationId,
                 latest: latestRuns[item.id],
                 busy: busy
             )
@@ -526,6 +534,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             row.onDetails = { [weak self] in self?.onShowRuns?(item.id) }
             row.onConfirm = { [weak self] in self?.onConfirmRun?(item.id) }
             row.onEdit = { [weak self] in self?.onEdit?(item.id) }
+            row.onClone = { [weak self] in self?.onClone?(item.id) }
             row.onDelete = { [weak self] in self?.confirmDelete(item) }
             row.interactionsEnabled = detailsPanel.isHidden
             addSubview(row, positioned: .below, relativeTo: detailsPanel)
@@ -540,6 +549,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                     item: items[idx],
                     selected: idx == selected,
                     hovered: idx == hoveredRow,
+                    highlighted: items[idx].id == highlightedAutomationId,
                     latest: latestRuns[items[idx].id],
                     busy: busy
                 )
@@ -941,6 +951,11 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         onEdit?(items[selected].id)
     }
 
+    @objc private func cloneSelected() {
+        guard selected >= 0, selected < items.count else { return }
+        onClone?(items[selected].id)
+    }
+
     private func confirmDelete(_ item: AutomationView) {
         let confirmed: Bool
         if let presentDeleteConfirm {
@@ -1052,6 +1067,7 @@ private final class AutomationRowView: NSView {
     var onDetails: (() -> Void)?
     var onConfirm: (() -> Void)?
     var onEdit: (() -> Void)?
+    var onClone: (() -> Void)?
     var onDelete: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -1112,9 +1128,11 @@ private final class AutomationRowView: NSView {
         item: AutomationView,
         selected: Bool,
         hovered: Bool,
+        highlighted: Bool = false,
         latest: AutomationLatestRunSummary?,
         busy: Bool
     ) {
+        self.highlighted = highlighted
         let next: String = {
             let kind = (item.trigger?.kind ?? "").lowercased()
             if kind == "once" {
@@ -1215,7 +1233,7 @@ private final class AutomationRowView: NSView {
         confirmButton.setAccessibilityLabel("确认")
 
         actions.isHidden = !(selected || hovered || needsConfirmation)
-        setSelected(selected)
+        setSelected(selected, highlighted: highlighted)
         needsLayout = true
     }
 
@@ -1244,10 +1262,16 @@ private final class AutomationRowView: NSView {
         return total <= SpotlightLayout.listActionsColumnWidth ? candidate : fallback
     }
 
-    func setSelected(_ value: Bool) {
-        layer?.backgroundColor = value
-            ? SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.12), in: self)
-            : NSColor.clear.cgColor
+    private var highlighted = false
+
+    func setSelected(_ value: Bool, highlighted: Bool = false) {
+        if highlighted {
+            layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.28), in: self)
+        } else if value {
+            layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.12), in: self)
+        } else {
+            layer?.backgroundColor = NSColor.clear.cgColor
+        }
     }
 
     override func layout() {
@@ -1296,6 +1320,12 @@ private final class AutomationRowView: NSView {
         let details = NSMenuItem(title: detailsButton.title, action: #selector(detailsTapped), keyEquivalent: "")
         details.target = self
         menu.addItem(details)
+        let clone = NSMenuItem(title: AutomationCloneLogic.menuTitle, action: #selector(cloneTapped), keyEquivalent: "")
+        clone.target = self
+        menu.addItem(clone)
+        let edit = NSMenuItem(title: "编辑", action: #selector(editTapped), keyEquivalent: "")
+        edit.target = self
+        menu.addItem(edit)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
@@ -1310,6 +1340,7 @@ private final class AutomationRowView: NSView {
     @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
     @objc private func confirmTapped() { guard interactionsEnabled else { return }; onConfirm?() }
     @objc private func editTapped() { guard interactionsEnabled else { return }; onEdit?() }
+    @objc private func cloneTapped() { guard interactionsEnabled else { return }; onClone?() }
     @objc private func deleteTapped() { guard interactionsEnabled else { return }; onDelete?() }
 }
 
@@ -1535,7 +1566,9 @@ private final class AutomationRunsPanelView: NSView {
             actionNames: actionNames,
             confirming: confirmingCapabilityId != nil
         )
-        closeButton.title = needsConfirmation ? AutomationPendingConfirmLogic.panelCancelTitle : "关闭"
+        closeButton.title = needsConfirmation
+            ? (pendingRows.first?.cancelTitle ?? AutomationPendingConfirmLogic.panelCancelTitle)
+            : "关闭"
         closeButton.setAccessibilityLabel(closeButton.title)
         if let confirmError, !confirmError.isEmpty {
             confirmErrorLabel.stringValue = confirmError
@@ -1588,9 +1621,9 @@ private final class AutomationRunsPanelView: NSView {
         pendingBodyLabel.isHidden = false
         pendingTitleLabel.stringValue = confirming
             ? AutomationPendingConfirmLogic.confirmingTitle
-            : "待确认操作"
+            : (pendingRows.first?.dangerTitle ?? "待确认操作")
         pendingBodyLabel.stringValue = pendingRows.map { row in
-            var parts = [row.capabilityLabel]
+            var parts = [row.dangerBody, row.capabilityLabel]
             if let args = row.argsSummary { parts.append(args) }
             parts.append(row.issuedLabel)
             parts.append(row.expiresLabel)
@@ -1601,7 +1634,7 @@ private final class AutomationRunsPanelView: NSView {
             let button = NSButton(
                 title: confirming && confirmingCapabilityId == row.capabilityId
                     ? AutomationPendingConfirmLogic.confirmingTitle
-                    : AutomationPendingConfirmLogic.panelConfirmTitle,
+                    : row.confirmTitle,
                 target: self,
                 action: #selector(confirmPendingRow(_:))
             )
@@ -1610,7 +1643,7 @@ private final class AutomationRunsPanelView: NSView {
             button.contentTintColor = SpotlightTokens.statusWarning
             button.tag = index
             button.isEnabled = row.confirmEnabled
-            button.setAccessibilityLabel(AutomationPendingConfirmLogic.panelConfirmTitle)
+            button.setAccessibilityLabel(row.confirmTitle)
             addSubview(button)
             pendingConfirmButtons.append(button)
         }
@@ -1738,7 +1771,9 @@ private final class AutomationRunsPanelView: NSView {
     override func layout() {
         super.layout()
         let pad: CGFloat = 10
-        closeButton.frame = NSRect(x: bounds.width - pad - 44, y: bounds.height - 30, width: 44, height: 22)
+        closeButton.sizeToFit()
+        let closeW = max(44, closeButton.frame.width + 8)
+        closeButton.frame = NSRect(x: bounds.width - pad - closeW, y: bounds.height - 30, width: closeW, height: 22)
         titleLabel.frame = NSRect(x: pad, y: bounds.height - 28, width: bounds.width - 68, height: 18)
         var cursorY = bounds.height - 36
         let pendingHeight: CGFloat
@@ -1753,7 +1788,7 @@ private final class AutomationRunsPanelView: NSView {
             pendingTitleLabel.frame = NSRect(x: pad, y: cursorY - 16, width: bounds.width - pad * 2 - 24, height: 16)
             confirmSpinner.frame = NSRect(x: bounds.width - pad - 18, y: cursorY - 16, width: 16, height: 16)
             cursorY -= 18
-            let bodyH = CGFloat(max(1, pendingRows.count)) * 16
+            let bodyH = CGFloat(max(1, pendingRows.count)) * 32
             pendingBodyLabel.frame = NSRect(
                 x: pad,
                 y: cursorY - bodyH,
@@ -1762,10 +1797,12 @@ private final class AutomationRunsPanelView: NSView {
             )
             cursorY -= bodyH + 4
             for (index, button) in pendingConfirmButtons.enumerated() {
+                button.sizeToFit()
+                let buttonW = max(72, button.frame.width + 8)
                 button.frame = NSRect(
                     x: pad,
                     y: cursorY - 20,
-                    width: 72,
+                    width: buttonW,
                     height: 20
                 )
                 _ = index
