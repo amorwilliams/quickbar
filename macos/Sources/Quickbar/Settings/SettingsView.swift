@@ -1500,6 +1500,20 @@ struct SettingsRootView: View {
                         .padding(14)
                 }
             }
+            if model.notificationPermissionDenied {
+                SettingsSection(title: "通知") {
+                    SettingsRow(
+                        icon: "bell.slash.fill",
+                        style: .orange,
+                        title: "自动化完成通知",
+                        subtitle: AutomationNotificationLogic.permissionDeniedHint,
+                        showDivider: false,
+                        hasTrailing: false
+                    ) {
+                        EmptyView()
+                    }
+                }
+            }
         }
     }
 
@@ -2150,6 +2164,21 @@ struct SettingsRootView: View {
                 SettingsActionRow(icon: "terminal.fill", style: .blueGray, title: "打开 daemon 日志", actionTitle: "打开", showDivider: false) {
                     let path = QuickbarPaths.dataDir().appendingPathComponent("daemon.log").path
                     model.openPath(path)
+                }
+            }
+
+            if model.notificationPermissionDenied {
+                SettingsSection(title: "通知") {
+                    SettingsRow(
+                        icon: "bell.slash.fill",
+                        style: .orange,
+                        title: "自动化完成通知",
+                        subtitle: AutomationNotificationLogic.permissionDeniedHint,
+                        showDivider: false,
+                        hasTrailing: false
+                    ) {
+                        EmptyView()
+                    }
                 }
             }
 

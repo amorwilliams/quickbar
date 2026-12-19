@@ -108,6 +108,8 @@ final class SpotlightViewModel {
     private(set) var automationLatestRuns: [String: AutomationLatestRunSummary] = [:]
     private(set) var automationRunsDetail: [AutomationRunView] = []
     private(set) var automationRunsDetailId: String?
+    /// Run highlighted when opening details from a notification click.
+    private(set) var automationRunsFocusRunId: String?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
     /// Capability id currently being confirmed; disables the matching button.
@@ -567,6 +569,8 @@ final class SpotlightViewModel {
         switch frame.event {
         case "tools-changed", "status-changed":
             Task { await refreshAll() }
+        case "automation-run-finished":
+            Task { await refreshAutomations() }
         case "creator-changed":
             Task { await refreshCreatorDraft() }
         case "creator-event":
@@ -840,6 +844,7 @@ final class SpotlightViewModel {
         if remainingRunsId == nil, automationRunsDetailId != nil {
             automationRunsDetailId = nil
             automationRunsDetail = []
+            automationRunsFocusRunId = nil
         }
         self.tab = tab
         if tab == .history {
@@ -1906,6 +1911,12 @@ final class SpotlightViewModel {
         notify()
     }
 
+    /// Fill the search field with a draft query without submitting.
+    func applyDraftQuery(_ q: String) {
+        query = q
+        notify()
+    }
+
     /// Clear the Spotlight query without changing tab (after sending chat).
     func clearSpotlightQuery() {
         query = ""
@@ -2429,10 +2440,26 @@ final class SpotlightViewModel {
             )
             automationRunsDetail = runs
             automationRunsDetailId = id
+            automationRunsFocusRunId = nil
         } catch {
             toast(error.localizedDescription)
             automationRunsDetail = []
             automationRunsDetailId = id
+            automationRunsFocusRunId = nil
+        }
+        notify()
+    }
+
+    /// Open run details and highlight `runId` (notification click).
+    func focusAutomationRun(automationId: String, runId: String) async {
+        if tab != .automation {
+            selectTab(.automation)
+        }
+        await refreshAutomations()
+        await loadAutomationRuns(id: automationId)
+        automationRunsFocusRunId = runId
+        if let idx = automations.firstIndex(where: { $0.id == automationId }) {
+            automationSelectedIndex = idx
         }
         notify()
     }
@@ -2446,6 +2473,7 @@ final class SpotlightViewModel {
         }
         automationRunsDetailId = nil
         automationRunsDetail = []
+        automationRunsFocusRunId = nil
         automationConfirmingCapabilityId = nil
         automationConfirmError = nil
         automationConfirmShowRerun = false
@@ -2945,6 +2973,7 @@ final class SpotlightViewModel {
         ) {
             automationRunsDetailId = nil
             automationRunsDetail = []
+            automationRunsFocusRunId = nil
         }
         if AutomationListActionLogic.shouldClearDraft(deletedId: id, editingId: automationEditingId) {
             clearAutomationDraftWithoutDismissal()

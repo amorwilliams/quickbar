@@ -236,9 +236,9 @@ extension SettingsTabId {
         case .tools:
             return ["工具", "目录", "编辑", "删除", "home", "builtin"]
         case .deps:
-            return ["Splash", "Homebrew", "Node", "Deno", "安装", "依赖", "向导"]
+            return ["Splash", "Homebrew", "Node", "Deno", "安装", "依赖", "向导", "通知"]
         case .maintain:
-            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限", "可移除卷", "daemon", "启动"]
+            return ["日志", "诊断", "审计", "偏好", "向导", "metrics", "权限", "可移除卷", "daemon", "启动", "通知"]
         }
     }
 

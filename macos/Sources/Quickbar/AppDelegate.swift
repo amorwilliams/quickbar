@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController!
     private var wizard: WizardWindowController!
     private var updateController: QuickbarUpdateController!
+    private var notifications: AutomationNotificationCenter!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
@@ -21,6 +22,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spotlight = SpotlightPanelController(viewModel: viewModel)
         settings = SettingsWindowController(client: daemon.client)
         wizard = WizardWindowController(client: daemon.client)
+        notifications = AutomationNotificationCenter(client: daemon.client)
+        notifications.onOpenRun = { [weak self] target in
+            Task { @MainActor in
+                self?.spotlight.openAutomationRun(
+                    automationId: target.automationId,
+                    runId: target.runId
+                )
+            }
+        }
+        notifications.onAuthorizationDenied = { [weak self] in
+            self?.settings.viewModel.markNotificationPermissionDenied()
+        }
+        notifications.refreshAuthorizationStatus()
 
         updateController = QuickbarUpdateController()
         updateController.attach(settings: settings.viewModel)
@@ -80,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 self?.viewModel.handleEvent(frame)
                 self?.settings.handleEvent(frame)
+                self?.notifications.handleEvent(frame)
             }
         }
         events.onReconnect { [weak self] in
