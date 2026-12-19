@@ -7,7 +7,7 @@ final class AutomationExperienceTests: XCTestCase {
         XCTAssertEqual(AutomationRunStatusKind.from(status: "failed").label, "失败")
         XCTAssertEqual(AutomationRunStatusKind.from(status: "running").label, "运行中")
         XCTAssertEqual(AutomationRunStatusKind.from(status: "skipped_precheck").label, "跳过")
-        XCTAssertEqual(AutomationRunStatusKind.from(status: "needs_confirmation").label, "需要确认")
+        XCTAssertEqual(AutomationRunStatusKind.from(status: "needs_confirmation").label, "待确认")
         XCTAssertTrue(AutomationRunStatusKind.from(status: "running").isBusy)
         XCTAssertTrue(AutomationRunStatusKind.from(status: "needs_confirmation").isBusy)
         XCTAssertTrue(AutomationRunStatusKind.from(status: "failed").showsFailureDot)
@@ -105,7 +105,7 @@ final class AutomationExperienceTests: XCTestCase {
         )
         XCTAssertEqual(
             confirm.rowSubtitle(now: at, calendar: cal, timeZone: tz),
-            "上次运行 · 12:34 · 需要确认 · 等待用户确认"
+            "上次运行 · 12:34 · 待确认 · 等待用户确认"
         )
 
         // Success rows show the real tool output, never the agent's plan text.

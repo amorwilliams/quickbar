@@ -713,7 +713,17 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         automationTab.onConfirmRun = { [weak self] id in
             Task {
-                await self?.viewModel.confirmAutomationCapability(id: id)
+                await self?.viewModel.openAutomationPendingConfirm(id: id)
+                self?.render()
+            }
+        }
+        automationTab.onConfirmPending = { [weak self] automationId, runId, capabilityId in
+            Task {
+                await self?.viewModel.confirmAutomationPending(
+                    automationId: automationId,
+                    runId: runId,
+                    capabilityId: capabilityId
+                )
                 self?.render()
             }
         }
@@ -891,7 +901,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 ),
                 status: viewModel.automationStatus,
                 busy: viewModel.automationBusy,
-                chatHint: viewModel.visibleAutomationChatHint
+                chatHint: viewModel.visibleAutomationChatHint,
+                confirmingCapabilityId: viewModel.automationConfirmingCapabilityId,
+                confirmError: viewModel.automationConfirmError,
+                confirmShowRerun: viewModel.automationConfirmShowRerun
             )
             tabBar.setInteractionEnabled(viewModel.visibleAutomationRunsDetailId == nil)
         case .create:
@@ -1218,6 +1231,17 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             anim.duration = anim.settlingDuration
             hostLayer.add(anim, forKey: "pop")
         }
+    }
+
+    /// Locked-screen E2E: show the automation tab and export visible row/panel text.
+    func e2eShowAutomation() {
+        show(tab: .automation)
+        render()
+    }
+
+    func e2eDumpVisibleText() -> String {
+        render()
+        return automationTab.debugDumpVisibleText()
     }
 
     private func screenForMouse() -> NSScreen {

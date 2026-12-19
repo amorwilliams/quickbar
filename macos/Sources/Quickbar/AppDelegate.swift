@@ -113,9 +113,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SETTINGS"] == "1" {
                 openSettings()
             }
+            if let dir = ProcessInfo.processInfo.environment["QUICKBAR_E2E_CMD_DIR"], !dir.isEmpty {
+                startPendingConfirmE2ELoop(directory: dir)
+            }
         } catch {
             presentDaemonStartupFailure(error: error)
         }
+    }
+
+    /// File-driven E2E used when the screen is locked: SHOW / REFRESH / DUMP /
+    /// OPEN / CONFIRM exercise the same view-model confirm path as the panel.
+    @MainActor
+    private func startPendingConfirmE2ELoop(directory: String) {
+        let dir = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                await self?.pollPendingConfirmE2E(directory: dir)
+            }
+        }
+    }
+
+    @MainActor
+    private var e2eBusy = false
+
+    @MainActor
+    private func pollPendingConfirmE2E(directory: URL) async {
+        guard !e2eBusy else { return }
+        let cmdURL = directory.appendingPathComponent("cmd.txt")
+        guard let raw = try? String(contentsOf: cmdURL, encoding: .utf8) else { return }
+        e2eBusy = true
+        defer { e2eBusy = false }
+        try? FileManager.default.removeItem(at: cmdURL)
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        let op = parts.first?.uppercased() ?? ""
+        let arg = parts.count > 1 ? parts[1] : ""
+        var output = "ok \(op) \(arg)\n"
+        switch op {
+        case "SHOW":
+            spotlight.e2eShowAutomation()
+        case "REFRESH":
+            await viewModel.refreshAutomations()
+            spotlight.e2eShowAutomation()
+        case "OPEN":
+            await viewModel.openAutomationPendingConfirm(id: arg)
+            spotlight.e2eShowAutomation()
+        case "CONFIRM":
+            let runs = viewModel.automationRunsDetail
+            let run = runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
+            if let run, let pending = run.pendingConfirmations.first {
+                await viewModel.confirmAutomationPending(
+                    automationId: arg.isEmpty ? run.automationId : arg,
+                    runId: run.runId,
+                    capabilityId: pending.capabilityId
+                )
+            } else {
+                output = "error no pending confirmation\n"
+            }
+            spotlight.e2eShowAutomation()
+        case "DUMP":
+            break
+        case "QUIT":
+            NSApp.terminate(nil)
+        default:
+            output = "error unknown command \(line)\n"
+        }
+        output += spotlight.e2eDumpVisibleText()
+        output += "\nconfirmError=\(viewModel.automationConfirmError ?? "")\n"
+        output += "showRerun=\(viewModel.automationConfirmShowRerun)\n"
+        let outURL = directory.appendingPathComponent("out.txt")
+        try? output.write(to: outURL, atomically: true, encoding: .utf8)
+        try? "done".write(to: directory.appendingPathComponent("done.txt"), atomically: true, encoding: .utf8)
     }
 
     @MainActor

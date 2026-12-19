@@ -50,6 +50,7 @@ public struct IPCClientConfiguration: Sendable {
             "deps_install": 300,
             "pull_embedding_model": 300,
             "automation_run": 360,
+            "automation_confirm_run": 360,
             "chat_complete": 180,
             "chat_search": 8,
             "chat_list": 8,
@@ -736,6 +737,22 @@ public final class IPCClient: @unchecked Sendable {
     /// Invoke a catalog capability. Confirm retries must include `confirmationToken`.
     public func capabilityInvoke(params: [String: Any]) async throws -> CapabilityInvokeResult {
         try await call("capability_invoke", params: params)
+    }
+
+    /// Confirm a paused automation run and resume remaining planned calls.
+    public func automationConfirmRun(
+        runId: String,
+        capabilityId: String,
+        confirmationToken: String
+    ) async throws -> AutomationRunView {
+        try await call(
+            "automation_confirm_run",
+            params: [
+                "runId": runId,
+                "capabilityId": capabilityId,
+                "confirmationToken": confirmationToken,
+            ]
+        )
     }
 }
 
