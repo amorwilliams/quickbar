@@ -1288,11 +1288,18 @@ fn result_summary(run: &AutomationRun) -> Option<String> {
 
 fn deliver_results(automation: &Automation, summary: &str) -> Result<(), String> {
     match automation.results_to {
-        ResultsTo::Notification => notify_user(&automation.name, summary),
+        ResultsTo::Notification => {
+            // The tray app posts UNUserNotificationCenter banners for completed
+            // runs (click jumps to that run). Daemon is the app child process,
+            // so the app is always running when automations execute — do not
+            // also fire osascript or the user gets two toasts.
+            Ok(())
+        }
         // Panel results stay in the run record / Spotlight panel; do not also toast.
         ResultsTo::Panel | ResultsTo::History | ResultsTo::None => Ok(()),
         ResultsTo::Reminder => {
-            // Host EventKit path — fall back to notification.
+            // App currently only handles ResultsTo::Notification locally.
+            // Keep osascript for reminders until EventKit / app delivery lands.
             notify_user(&automation.name, &format!("提醒：{summary}"))
         }
     }
@@ -2474,11 +2481,19 @@ mod tests {
 
         automation.results_to = ResultsTo::Notification;
         deliver_results(&automation, "done").unwrap();
-        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(
+            NOTIFY_CALLS.load(AtomicOrdering::SeqCst),
+            0,
+            "ResultsTo::Notification is shown by the app; daemon must not osascript"
+        );
 
         automation.results_to = ResultsTo::Reminder;
         deliver_results(&automation, "done").unwrap();
-        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 2);
+        assert_eq!(
+            NOTIFY_CALLS.load(AtomicOrdering::SeqCst),
+            1,
+            "ResultsTo::Reminder still uses osascript until the app handles it"
+        );
     }
 
     struct PendingEnv {
