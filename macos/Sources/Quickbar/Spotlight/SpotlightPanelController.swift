@@ -39,6 +39,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var collapsingToCapsule = false
     /// When true, `setContentHeight` snaps with no tween (reveal / prepare frame).
     private var suppressHeightAnimation = false
+    private var panelOpenPerf = PanelOpenPerfMachine()
+    private var panelOpenPerfOverheadMs: Double = 0
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -79,6 +81,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     }
 
     func show(tab: SpotlightTab) {
+        let startedAt = CACurrentMediaTime()
+        panelOpenPerfOverheadMs = 0
         generation &+= 1
         heightAnimGen &+= 1
         heightAnimTimer?.invalidate()
@@ -87,6 +91,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         collapsingToCapsule = false
         bodyView.alphaValue = 1
         let gen = generation
+        measurePanelOpenPerfOverhead {
+            beginPanelOpenPerf(token: gen, tab: tab, startedAt: startedAt)
+        }
         // Snap height while preparing; keep pop opacity/scale animation after reveal.
         suppressHeightAnimation = true
         previousApp = NSWorkspace.shared.frontmostApplication
@@ -134,7 +141,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         focusActiveTab()
         suppressHeightAnimation = false
 
-        guard gen == generation else { return }
+        guard gen == generation else {
+            cancelPanelOpenPerfIfPending(token: gen)
+            return
+        }
+        measurePanelOpenPerfOverhead {
+            schedulePanelOpenFirstFrame(token: gen)
+        }
         animateShow()
     }
 
@@ -145,6 +158,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     /// Hide the Spotlight panel. When `restorePreviousApp` is false (e.g. opening
     /// Settings/Wizard), do not steal focus back from our own key window.
     func dismiss(restorePreviousApp: Bool = true) {
+        panelOpenPerf.cancel()
         generation &+= 1
         heightAnimGen &+= 1
         heightAnimTimer?.invalidate()
@@ -421,6 +435,120 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         guard NSApp.isActive else { return false }
         guard let key = NSApp.keyWindow else { return false }
         return key !== panel
+    }
+
+    // MARK: - Panel open sampling
+
+    private func beginPanelOpenPerf(token: UInt64, tab: SpotlightTab, startedAt: TimeInterval) {
+        let tabName = Self.perfTabName(tab)
+        panelOpenPerf.start(
+            token: token,
+            startedAt: startedAt,
+            detail: PanelOpenPerfLogic.detail(tabName: tabName, capsule: tab == .tools)
+        )
+    }
+
+    private func refreshPanelOpenPerfDetail(token: UInt64) {
+        guard panelOpenPerf.isPending(token: token) else { return }
+        let tabName = Self.perfTabName(viewModel.tab)
+        let toolsMode: String
+        switch viewModel.mode {
+        case .collapsed: toolsMode = "collapsed"
+        case .searchResults: toolsMode = "searchResults"
+        case .allTools: toolsMode = "allTools"
+        }
+        let detail = PanelOpenPerfLogic.detail(
+            tabName: tabName,
+            capsule: PanelOpenPerfLogic.isCapsuleOpen(tabName: tabName, toolsMode: toolsMode)
+        )
+        panelOpenPerf.start(
+            token: token,
+            startedAt: panelOpenPerf.startedAt,
+            detail: detail
+        )
+    }
+
+    private func schedulePanelOpenFirstFrame(token: UInt64) {
+        refreshPanelOpenPerfDetail(token: token)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            self?.probePanelOpenFirstFrame(token: token, failIfHidden: false)
+        }
+        CATransaction.commit()
+        DispatchQueue.main.async { [weak self] in
+            self?.probePanelOpenFirstFrame(token: token, failIfHidden: true)
+        }
+    }
+
+    private func probePanelOpenFirstFrame(token: UInt64, failIfHidden: Bool) {
+        guard panelOpenPerf.isPending(token: token) else { return }
+        guard generation == token else {
+            panelOpenPerf.cancel()
+            return
+        }
+        var sample: PanelOpenPerfSample?
+        measurePanelOpenPerfOverhead {
+            sample = panelOpenPerf.completeFirstFrame(
+                token: token,
+                windowVisible: panel.isVisible,
+                now: CACurrentMediaTime()
+            )
+        }
+        if let sample {
+            sendPanelOpenPerf(sample)
+            return
+        }
+        if failIfHidden, !panel.isVisible {
+            panelOpenPerf.fail()
+        }
+    }
+
+    private func cancelPanelOpenPerfIfPending(token: UInt64) {
+        guard panelOpenPerf.isPending(token: token) else { return }
+        panelOpenPerf.cancel()
+    }
+
+    private func sendPanelOpenPerf(_ sample: PanelOpenPerfSample) {
+        let client = viewModel.client
+        let kind = PanelOpenPerfLogic.kind
+        let durationMs = sample.durationMs
+        let detail = sample.detail
+        Task.detached {
+            try? await client.perfRecord(kind: kind, durationMs: durationMs, detail: detail)
+        }
+        if ProcessInfo.processInfo.environment["QUICKBAR_PERF_TRACE"] == "1" {
+            let line = String(
+                format: "panel_open recorded durationMs=%d detail=%@ overheadMs=%.4f\n",
+                durationMs,
+                detail,
+                panelOpenPerfOverheadMs
+            )
+            if let data = line.data(using: .utf8) {
+                FileHandle.standardError.write(data)
+            }
+            panelOpenPerfOverheadMs = 0
+        }
+    }
+
+    /// Adds only the sampling work itself; skipped entirely unless tracing.
+    private func measurePanelOpenPerfOverhead(_ body: () -> Void) {
+        guard ProcessInfo.processInfo.environment["QUICKBAR_PERF_TRACE"] == "1" else {
+            body()
+            return
+        }
+        let t0 = CACurrentMediaTime()
+        body()
+        panelOpenPerfOverheadMs += (CACurrentMediaTime() - t0) * 1000.0
+    }
+
+    private static func perfTabName(_ tab: SpotlightTab) -> String {
+        switch tab {
+        case .tools: return "tools"
+        case .chat: return "chat"
+        case .automation: return "automation"
+        case .create: return "create"
+        case .history: return "history"
+        }
     }
 
     // MARK: - Private

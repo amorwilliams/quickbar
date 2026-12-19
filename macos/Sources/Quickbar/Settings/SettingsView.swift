@@ -2329,7 +2329,12 @@ struct SettingsRootView: View {
         healthValueRow(title: "过期待确认", value: display.expiredPending, showDivider: true)
         healthValueRow(title: "最近运行", value: display.lastRunAt, showDivider: true)
         healthEngineRow(name: "Splash", dot: display.splashDot, showDivider: true)
-        healthEngineRow(name: "Ollama", dot: display.ollamaDot, showDivider: display.showProblemsBanner)
+        healthEngineRow(name: "Ollama", dot: display.ollamaDot, showDivider: true)
+        healthValueRow(
+            title: PanelOpenPerfLogic.latencyTitle,
+            value: display.panelOpenLatency,
+            showDivider: display.showProblemsBanner
+        )
         if display.showProblemsBanner {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(display.problems.enumerated()), id: \.offset) { _, problem in
