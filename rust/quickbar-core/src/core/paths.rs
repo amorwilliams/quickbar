@@ -44,6 +44,20 @@ pub fn resolve_data_dir() -> PathBuf {
         }
     }
 
+    // Unit tests must never read or migrate the developer's real Application Support.
+    #[cfg(test)]
+    {
+        return test_fallback_data_dir();
+    }
+
+    #[cfg(not(test))]
+    {
+        resolve_data_dir_from_home()
+    }
+}
+
+#[cfg(not(test))]
+fn resolve_data_dir_from_home() -> PathBuf {
     let home = env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     if let Some(home) = &home {
@@ -62,6 +76,18 @@ pub fn resolve_data_dir() -> PathBuf {
         return home.join(".quickbar");
     }
     PathBuf::from(".quickbar")
+}
+
+#[cfg(test)]
+fn test_fallback_data_dir() -> PathBuf {
+    use std::sync::OnceLock;
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = env::temp_dir().join(format!("qb-test-data-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
 }
 
 pub fn prefs_path() -> PathBuf {

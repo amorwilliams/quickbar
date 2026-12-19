@@ -409,10 +409,24 @@ mod tests {
 
     #[test]
     fn probe_returns_ollama_id() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("QUICKBAR_DATA");
+        let tmp = std::env::temp_dir().join(format!("qb-ollama-probe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("QUICKBAR_DATA", &tmp);
         let eng = OllamaEngine::new();
         let status = eng.probe(&EngineConfig::default());
         assert_eq!(status.id, "ollama");
         assert!(!status.placeholder);
+        assert_eq!(status.base_url.as_deref(), Some("http://127.0.0.1:1"));
+        assert_ne!(status.run_state, super::super::types::EngineRunState::Running);
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

@@ -84,11 +84,19 @@ pub fn ollama_base() -> String {
             return t.to_string();
         }
     }
-    std::env::var("OLLAMA_HOST")
-        .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
-        .trim()
-        .trim_end_matches('/')
-        .to_string()
+    // Unit tests must not probe a live Ollama on the developer machine / CI host.
+    #[cfg(test)]
+    {
+        return "http://127.0.0.1:1".into();
+    }
+    #[cfg(not(test))]
+    {
+        std::env::var("OLLAMA_HOST")
+            .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
+            .trim()
+            .trim_end_matches('/')
+            .to_string()
+    }
 }
 
 pub fn keep_alive_value(prefs_override: Option<&str>) -> String {

@@ -221,7 +221,7 @@ pub fn build_pi_command(
     )?;
     let user_message = build_user_message(&req.prompt, &hints);
 
-    let mut cmd = Command::new(&bin);
+    let mut cmd = crate::core::pi::pi_command(&bin);
     cmd.current_dir(&req.draft_dir)
         .env("PATH", enriched_path())
         .env("PI_OFFLINE", "1")
@@ -295,6 +295,7 @@ fn run_pi_job(mut cmd: Command, req: GenerateRequest, sink: EventSink, cancel: A
     let started = Instant::now();
     let timeout = Duration::from_secs(req.timeout_secs.max(30));
 
+    crate::core::pi::guard_no_real_pi(&cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -575,7 +576,23 @@ fn kill_process_group(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::paths::TEST_ENV_LOCK;
     use std::sync::atomic::AtomicBool;
+
+    fn with_pi_probe<R>(installed: bool, f: impl FnOnce() -> R) -> R {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("QUICKBAR_AGENT_PROBE_PI");
+        std::env::set_var(
+            "QUICKBAR_AGENT_PROBE_PI",
+            if installed { "installed" } else { "missing" },
+        );
+        let out = f();
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_AGENT_PROBE_PI", v),
+            None => std::env::remove_var("QUICKBAR_AGENT_PROBE_PI"),
+        }
+        out
+    }
 
     fn base_req(dir: PathBuf, model_provider: Option<&str>, model: Option<&str>) -> GenerateRequest {
         GenerateRequest {
@@ -596,10 +613,10 @@ mod tests {
 
     #[test]
     fn argv_includes_safety_flags_for_splash() {
-        let dir = std::env::temp_dir().join(format!("qb-pi-argv-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let req = base_req(dir.clone(), None, Some("local/demo"));
-        if probe_pi().found {
+        with_pi_probe(true, || {
+            let dir = std::env::temp_dir().join(format!("qb-pi-argv-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let req = base_req(dir.clone(), None, Some("local/demo"));
             let argv = pi_argv_for_test(&req, None).expect("argv");
             let joined = argv.join(" ");
             assert!(joined.contains("--print"));
@@ -617,16 +634,16 @@ mod tests {
                 "should pass prompt snapshot file, got {joined}"
             );
             assert!(dir.join("prompt.md").is_file());
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
     fn argv_uses_deepseek_provider_and_model() {
-        let dir = std::env::temp_dir().join(format!("qb-pi-argv-ds-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let req = base_req(dir.clone(), Some("deepseek"), Some("deepseek-flash"));
-        if probe_pi().found {
+        with_pi_probe(true, || {
+            let dir = std::env::temp_dir().join(format!("qb-pi-argv-ds-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let req = base_req(dir.clone(), Some("deepseek"), Some("deepseek-flash"));
             let argv = pi_argv_for_test(&req, None).expect("argv");
             let joined = argv.join(" ");
             assert!(joined.contains("--provider"));
@@ -634,26 +651,26 @@ mod tests {
             assert!(joined.contains("--model"));
             assert!(joined.contains("deepseek-flash"));
             assert!(!joined.contains("--provider splash"));
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
     fn status_available_for_pi_deepseek_without_splash() {
-        let p = PiProvider;
-        let st = p.status(&ProviderContext {
-            splash_running: false,
-            splash_weights_released: false,
-            splash_model: None,
-            splash_model_label: None,
-            skill_path: None,
-            ai_target: SuggestionTarget::Pi {
-                provider: "deepseek".into(),
-                model: "deepseek-flash".into(),
-            },
-            ..Default::default()
-        });
-        if probe_pi().found {
+        with_pi_probe(true, || {
+            let p = PiProvider;
+            let st = p.status(&ProviderContext {
+                splash_running: false,
+                splash_weights_released: false,
+                splash_model: None,
+                splash_model_label: None,
+                skill_path: None,
+                ai_target: SuggestionTarget::Pi {
+                    provider: "deepseek".into(),
+                    model: "deepseek-flash".into(),
+                },
+                ..Default::default()
+            });
             assert!(st.available, "deepseek should not require splash_running");
             assert!(
                 !st.hints.iter().any(|h| h.code == "splash_stopped"),
@@ -661,35 +678,50 @@ mod tests {
             );
             assert_eq!(st.model.as_deref(), Some("deepseek/deepseek-flash"));
             assert!(st.model_label.as_deref().unwrap_or("").contains("DeepSeek"));
-        } else {
+        });
+    }
+
+    #[test]
+    fn status_unavailable_when_pi_fixture_missing() {
+        with_pi_probe(false, || {
+            let p = PiProvider;
+            let st = p.status(&ProviderContext {
+                splash_running: false,
+                splash_weights_released: false,
+                splash_model: None,
+                splash_model_label: None,
+                skill_path: None,
+                ai_target: SuggestionTarget::Pi {
+                    provider: "deepseek".into(),
+                    model: "deepseek-flash".into(),
+                },
+                ..Default::default()
+            });
             assert!(!st.available);
             assert!(st.hints.iter().any(|h| h.code == "pi_missing"));
-        }
+        });
     }
 
     #[test]
     fn status_hints_when_splash_path_and_splash_down() {
-        let p = PiProvider;
-        let st = p.status(&ProviderContext {
-            splash_running: false,
-            splash_weights_released: false,
-            splash_model: None,
-            splash_model_label: None,
-            skill_path: None,
-            ai_target: SuggestionTarget::Off,
-            ..Default::default()
+        with_pi_probe(false, || {
+            let p = PiProvider;
+            let st = p.status(&ProviderContext {
+                splash_running: false,
+                splash_weights_released: false,
+                splash_model: None,
+                splash_model_label: None,
+                skill_path: None,
+                ai_target: SuggestionTarget::Off,
+                ..Default::default()
+            });
+            assert!(!st.available);
+            assert!(
+                st.hints.iter().any(|h| h.code == "pi_missing"),
+                "expected pi_missing hint, got {:?}",
+                st.hints
+            );
         });
-        assert!(!st.available);
-        assert!(!st.hints.is_empty());
-        assert!(
-            st.hints.iter().any(|h| {
-                h.code == "splash_stopped"
-                    || h.code == "pi_missing"
-                    || h.code == "pi_splash_unconfigured"
-            }),
-            "expected splash/pi hint, got {:?}",
-            st.hints
-        );
     }
 
     #[test]
