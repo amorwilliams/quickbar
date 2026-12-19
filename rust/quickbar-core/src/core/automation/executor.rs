@@ -611,6 +611,12 @@ fn notify_user(title: &str, body: &str) -> Result<(), String> {
 }
 
 fn send_notification(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        if let Some(hook) = *NOTIFY_HOOK.lock() {
+            return hook(title, body);
+        }
+    }
     let script = format!(
         "display notification \"{}\" with title \"{}\"",
         escape_applescript(body),
@@ -1290,6 +1296,13 @@ fn request_agent_plan(
 ) -> Result<AgentPlan, String> {
     if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
         return Err("cancelled".into());
+    }
+    // Honor the test fixture before resolving a live agent backend so plans
+    // stay deterministic on machines without Pi.
+    if let Ok(fixture) = std::env::var("QUICKBAR_PI_CHAT_FIXTURE") {
+        let text = std::fs::read_to_string(fixture.trim())
+            .map_err(|e| format!("read QUICKBAR_PI_CHAT_FIXTURE: {e}"))?;
+        return parse_plan_json(&text);
     }
     let caps_json = serde_json::to_string_pretty(
         &allowed_caps
@@ -2065,6 +2078,7 @@ mod tests {
         .unwrap();
         let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
         env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &fixture);
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let at = 1_900_000_000_000u64;
         create_automation(CreateAutomationInput {
@@ -2122,6 +2136,7 @@ mod tests {
         let again = scheduler_tick_at(&daemon, at + 1_000);
         assert!(again.is_empty());
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev_fix {
             Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
             None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
@@ -2154,6 +2169,7 @@ mod tests {
         .unwrap();
         let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
         env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &fixture);
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let at = 1_900_000_100_000u64;
         let grace_min = 60u64;
@@ -2230,6 +2246,7 @@ mod tests {
         let stale = load_automation("once-stale").unwrap();
         assert!(!stale.enabled, "outside grace must mark/disable once");
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev_fix {
             Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
             None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
@@ -2514,14 +2531,15 @@ mod tests {
         .unwrap();
     }
 
+    fn pending_notify_plan() -> &'static str {
+        r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#
+    }
+
     #[test]
     fn needs_confirmation_persists_pending_token() {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (_env, daemon) = setup_pending_env(
-            "persist",
-            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
-        );
-        create_pending_automation("needs-confirm", vec!["model-status".into()]);
+        let (_env, daemon) = setup_pending_env("persist", pending_notify_plan());
+        create_pending_automation("needs-confirm", vec!["notify".into()]);
         let run = run_automation(&daemon, "needs-confirm", true, None).unwrap();
         assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
         assert_eq!(run.pending_confirmations.len(), 1, "{run:?}");
@@ -2535,6 +2553,7 @@ mod tests {
             .iter()
             .any(|c| c.outcome == "needs_confirmation"));
         assert!(!run.capability_calls.iter().any(|c| c.outcome == "denied"));
+        assert!(run.remaining_calls.is_empty(), "{run:?}");
         let loaded = crate::core::automation::store::load_run_by_id(&run.run_id).unwrap();
         assert_eq!(loaded.pending_confirmations.len(), 1);
         assert_eq!(loaded.pending_confirmations[0].token_id, pending.token_id);
@@ -2543,12 +2562,10 @@ mod tests {
     #[test]
     fn confirm_run_executes_and_finishes() {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (_env, daemon) = setup_pending_env(
-            "confirm-ok",
-            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
-        );
-        create_pending_automation("confirm-ok", vec!["model-status".into()]);
+        let (_env, daemon) = setup_pending_env("confirm-ok", pending_notify_plan());
+        create_pending_automation("confirm-ok", vec!["notify".into()]);
         let run = run_automation(&daemon, "confirm-ok", true, None).unwrap();
+        assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
         let pending = run.pending_confirmations[0].clone();
         let done = confirm_run(
             &daemon,
@@ -2558,6 +2575,7 @@ mod tests {
         )
         .unwrap();
         assert!(done.pending_confirmations.is_empty(), "{done:?}");
+        assert!(done.remaining_calls.is_empty(), "{done:?}");
         assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
         assert!(done
             .capability_calls
@@ -2568,11 +2586,8 @@ mod tests {
     #[test]
     fn confirm_run_rejects_reused_token() {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (_env, daemon) = setup_pending_env(
-            "reuse",
-            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
-        );
-        create_pending_automation("reuse-token", vec!["model-status".into()]);
+        let (_env, daemon) = setup_pending_env("reuse", pending_notify_plan());
+        create_pending_automation("reuse-token", vec!["notify".into()]);
         let run = run_automation(&daemon, "reuse-token", true, None).unwrap();
         let pending = run.pending_confirmations[0].clone();
         confirm_run(
@@ -2605,7 +2620,7 @@ mod tests {
             "reuse-pending",
             r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"notify","args":{"title":"b","body":"2"}}],"summary":"n"}"#,
         );
-        create_pending_automation("reuse-pending", vec!["model-status".into()]);
+        create_pending_automation("reuse-pending", vec!["notify".into()]);
         let run = run_automation(&daemon, "reuse-pending", true, None).unwrap();
         assert_eq!(run.pending_confirmations.len(), 2, "{run:?}");
         let first = run.pending_confirmations[0].clone();
@@ -2635,11 +2650,8 @@ mod tests {
     #[test]
     fn confirm_run_rejects_expired_token() {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (_env, daemon) = setup_pending_env(
-            "expired",
-            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
-        );
-        create_pending_automation("expired-token", vec!["model-status".into()]);
+        let (_env, daemon) = setup_pending_env("expired", pending_notify_plan());
+        create_pending_automation("expired-token", vec!["notify".into()]);
         let run = run_automation(&daemon, "expired-token", true, None).unwrap();
         let pending = run.pending_confirmations[0].clone();
         crate::core::store::history::force_expire_token(&pending.confirmation_token).unwrap();
@@ -2665,18 +2677,13 @@ mod tests {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_env, daemon) = setup_pending_env(
             "two",
-            r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"reminder","args":{"title":"x"}}],"summary":"n"}"#,
+            r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"notify","args":{"title":"b","body":"2"}}],"summary":"n"}"#,
         );
-        create_pending_automation("two-pending", vec!["model-status".into()]);
+        create_pending_automation("two-pending", vec!["notify".into()]);
         let run = run_automation(&daemon, "two-pending", true, None).unwrap();
         assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
         assert_eq!(run.pending_confirmations.len(), 2, "{run:?}");
-        let first = run
-            .pending_confirmations
-            .iter()
-            .find(|p| p.capability_id == "notify")
-            .cloned()
-            .unwrap();
+        let first = run.pending_confirmations[0].clone();
         let mid = confirm_run(
             &daemon,
             &run.run_id,
@@ -2695,20 +2702,15 @@ mod tests {
         )
         .unwrap();
         assert!(done.pending_confirmations.is_empty(), "{done:?}");
-        assert!(
-            matches!(done.status, RunStatus::Succeeded | RunStatus::Failed),
-            "{done:?}"
-        );
+        assert!(done.remaining_calls.is_empty(), "{done:?}");
+        assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
     }
 
     #[test]
     fn once_automation_disables_only_after_confirm() {
         use super::super::model::{AutomationAgent, AutomationTrigger, ScheduleKind, TriggerType};
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (_env, daemon) = setup_pending_env(
-            "once",
-            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
-        );
+        let (_env, daemon) = setup_pending_env("once", pending_notify_plan());
         let at = now_ms() + 60_000;
         create_automation(CreateAutomationInput {
             id: Some("once-confirm".into()),
@@ -2726,7 +2728,7 @@ mod tests {
             agent: Some(AutomationAgent {
                 provider: "pi".into(),
                 model: None,
-                allowed_capabilities: vec!["model-status".into()],
+                allowed_capabilities: vec!["notify".into()],
                 effort: None,
             }),
             results_to: Some(ResultsTo::None),
@@ -2747,6 +2749,7 @@ mod tests {
             &pending.confirmation_token,
         )
         .unwrap();
+        assert!(done.pending_confirmations.is_empty(), "{done:?}");
         assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
         let after = load_automation("once-confirm").unwrap();
         assert!(!after.enabled, "once must disable after confirmation");
