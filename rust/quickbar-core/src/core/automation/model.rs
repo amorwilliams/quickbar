@@ -300,6 +300,15 @@ pub struct AutomationRun {
     /// Unexecuted plan tail; kept so confirm can resume after a daemon restart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remaining_calls: Vec<PlannedCapabilityCall>,
+    /// How many automatic retries have been started for this run (0 or 1).
+    #[serde(default)]
+    pub retry_count: u32,
+    /// True after at least one automatic retry of this same `runId`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retried: bool,
+    /// Unix ms of the last automatic retry start; omitted when never retried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_retry_at: Option<u64>,
 }
 
 pub fn now_ms() -> u64 {
@@ -388,5 +397,8 @@ mod tests {
         let run: AutomationRun = serde_json::from_str(raw).unwrap();
         assert!(run.pending_confirmations.is_empty());
         assert!(run.remaining_calls.is_empty());
+        assert_eq!(run.retry_count, 0);
+        assert!(!run.retried);
+        assert!(run.last_retry_at.is_none());
     }
 }

@@ -4,6 +4,7 @@ use super::model::{
     now_ms, Automation, AutomationRun, CapabilityCallRecord, PendingConfirmation,
     PlannedCapabilityCall, ResultsTo, RunStatus,
 };
+use super::retry::{classify_automation_failure, FailureClass};
 use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
     latest_run, list_automations, load_automation, load_run_by_id, mark_run_status, new_run_id,
@@ -23,6 +24,19 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Pause before re-running a transient failure on the same `runId`.
+pub const AUTOMATION_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Prefix stored on `error` when the single automatic retry still fails.
+pub const RETRY_FAILED_PREFIX: &str = "重试后仍失败：";
+
+#[cfg(test)]
+static TEST_PLAN_QUEUE: Mutex<Vec<Result<String, String>>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn set_test_plan_queue(items: Vec<Result<String, String>>) {
+    *TEST_PLAN_QUEUE.lock() = items;
+}
 
 // Process-wide cancel flags for in-flight automation runs.
 fn cancel_map() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
@@ -701,6 +715,9 @@ pub fn run_automation(
                         previous_run_summary: previous_summary.clone(),
                         pending_confirmations: vec![],
                         remaining_calls: vec![],
+                        retry_count: 0,
+                        retried: false,
+                        last_retry_at: None,
                     };
                     apply_schedule_after_run(&mut automation);
                     let _ = save_run_and_automation(&run, automation)?;
@@ -726,6 +743,9 @@ pub fn run_automation(
         previous_run_summary: previous_summary.clone(),
         pending_confirmations: vec![],
         remaining_calls: vec![],
+        retry_count: 0,
+        retried: false,
+        last_retry_at: None,
     };
     save_run(&run)?;
     let cancel = {
@@ -758,44 +778,220 @@ pub fn run_automation(
         .collect();
 
     let cancel_opt = Some(cancel.clone());
-    let plan = match request_agent_plan(
-        &automation,
-        &allowed_caps,
-        previous_summary.as_deref(),
-        &cancel_opt,
-    ) {
-        Ok(p) => p,
-        Err(e) => {
-            // Fallback deterministic mini-agent: model-status + notify summary
-            AgentPlan {
-                calls: vec![
-                    AgentCall {
-                        capability: "model-status".into(),
-                        args: json!({}),
-                    },
-                    AgentCall {
-                        capability: "context".into(),
-                        args: json!({}),
-                    },
-                    AgentCall {
-                        capability: "notify".into(),
-                        args: json!({
-                            "title": automation.name,
-                            "body": format!("自动化已运行（agent 降级）：{}", e),
-                        }),
-                    },
-                ],
-                summary: Some(format!("agent 降级执行：{e}")),
+    loop {
+        match execute_run_attempt(
+            daemon,
+            &automation,
+            &mut run,
+            &allowed,
+            &allowed_caps,
+            previous_summary.as_deref(),
+            &cancel,
+            &cancel_opt,
+        )? {
+            AttemptOutcome::Cancelled => {
+                save_run(&run)?;
+                clear_cancel_flag(&run.run_id);
+                return Ok(run);
             }
+            AttemptOutcome::NeedsConfirmation | AttemptOutcome::Succeeded => {
+                return finish_or_pause_run(daemon, &mut automation, run, manual);
+            }
+            AttemptOutcome::Failed => {
+                if should_retry_run(&run) {
+                    let first_error = run
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "automation failed".into());
+                    begin_retry(&mut run, &first_error)?;
+                    if wait_retry_delay(&cancel) {
+                        mark_run_status(&mut run, RunStatus::Cancelled);
+                        run.error = Some("cancelled".into());
+                        save_run(&run)?;
+                        clear_cancel_flag(&run.run_id);
+                        return Ok(run);
+                    }
+                    reset_run_for_retry(&mut run);
+                    save_run(&run)?;
+                    continue;
+                }
+                if run.retried {
+                    let raw = run
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "automation failed".into());
+                    if !raw.starts_with(RETRY_FAILED_PREFIX) {
+                        run.error = Some(format!("{RETRY_FAILED_PREFIX}{raw}"));
+                    }
+                }
+                return finish_or_pause_run(daemon, &mut automation, run, manual);
+            }
+        }
+    }
+}
+
+enum AttemptOutcome {
+    Succeeded,
+    Failed,
+    Cancelled,
+    NeedsConfirmation,
+}
+
+fn retry_pref_enabled() -> bool {
+    crate::core::prefs::automation_retry_enabled(&crate::core::prefs::Prefs::load())
+}
+
+fn should_retry_run(run: &AutomationRun) -> bool {
+    if !retry_pref_enabled() || run.retry_count > 0 {
+        return false;
+    }
+    classify_automation_failure(&run.status, run.error.as_deref(), &run.capability_calls)
+        == FailureClass::Retryable
+}
+
+fn begin_retry(run: &mut AutomationRun, first_error: &str) -> Result<(), String> {
+    run.retry_count = 1;
+    run.retried = true;
+    run.last_retry_at = Some(now_ms());
+    run.status = RunStatus::Running;
+    run.ended_at = None;
+    save_run(run)?;
+    audit_automation_retry(run, first_error);
+    crate::core::logging::info(
+        "automation.run.retry",
+        json!({
+            "automationId": run.automation_id,
+            "runId": run.run_id,
+            "retryCount": run.retry_count,
+            "error": first_error,
+        }),
+    );
+    Ok(())
+}
+
+fn audit_automation_retry(run: &AutomationRun, first_error: &str) {
+    let summary: String = first_error.chars().take(240).collect();
+    crate::core::audit::append(&crate::core::audit::AuditRecord {
+        ts_start: crate::core::audit::now_secs(),
+        ts_end: crate::core::audit::now_secs(),
+        duration_ms: 0,
+        source: crate::core::audit::ActionSource::Internal,
+        tool_id: run.automation_id.clone(),
+        action_id: "automation.retry".into(),
+        args_summary: vec![
+            format!("runId={}", run.run_id),
+            format!("retryCount={}", run.retry_count),
+            format!("firstError={summary}"),
+        ],
+        requires_confirm: false,
+        confirmed: false,
+        outcome: "retry".into(),
+        error: Some(summary),
+        message: Some(format!(
+            "retry automation run {} retryCount={}",
+            run.run_id, run.retry_count
+        )),
+        ai_initiated: Some(true),
+        run_id: Some(run.run_id.clone()),
+        ..Default::default()
+    });
+}
+
+fn reset_run_for_retry(run: &mut AutomationRun) {
+    run.status = RunStatus::Running;
+    run.ended_at = None;
+    run.capability_calls.clear();
+    run.pending_confirmations.clear();
+    run.remaining_calls.clear();
+    run.output_summary = None;
+    run.error = None;
+}
+
+fn retry_delay() -> Duration {
+    #[cfg(test)]
+    {
+        Duration::from_millis(0)
+    }
+    #[cfg(not(test))]
+    {
+        AUTOMATION_RETRY_DELAY
+    }
+}
+
+/// Sleep the retry delay in short slices so cancel can interrupt. Returns true if cancelled.
+fn wait_retry_delay(cancel: &Arc<AtomicBool>) -> bool {
+    let delay = retry_delay();
+    if delay.is_zero() {
+        return cancel.load(Ordering::SeqCst);
+    }
+    let slice = Duration::from_millis(50);
+    let mut left = delay;
+    while !left.is_zero() {
+        if cancel.load(Ordering::SeqCst) {
+            return true;
+        }
+        let step = left.min(slice);
+        std::thread::sleep(step);
+        left = left.saturating_sub(step);
+    }
+    cancel.load(Ordering::SeqCst)
+}
+
+fn fallback_agent_plan(automation: &Automation, err: &str) -> AgentPlan {
+    // Deterministic mini-agent used whenever the live agent cannot produce a plan.
+    AgentPlan {
+        calls: vec![
+            AgentCall {
+                capability: "model-status".into(),
+                args: json!({}),
+            },
+            AgentCall {
+                capability: "context".into(),
+                args: json!({}),
+            },
+            AgentCall {
+                capability: "notify".into(),
+                args: json!({
+                    "title": automation.name.clone(),
+                    "body": format!("自动化已运行（agent 降级）：{}", err),
+                }),
+            },
+        ],
+        summary: Some(format!("agent 降级执行：{err}")),
+    }
+}
+
+fn execute_run_attempt(
+    daemon: &Daemon,
+    automation: &Automation,
+    run: &mut AutomationRun,
+    allowed: &[String],
+    allowed_caps: &[Capability],
+    previous_summary: Option<&str>,
+    cancel: &Arc<AtomicBool>,
+    cancel_opt: &Option<Arc<AtomicBool>>,
+) -> Result<AttemptOutcome, String> {
+    let plan = match request_agent_plan(automation, allowed_caps, previous_summary, cancel_opt) {
+        Ok(p) => p,
+        Err(e) if e == "cancelled" || cancel.load(Ordering::SeqCst) => {
+            mark_run_status(run, RunStatus::Cancelled);
+            run.error = Some("cancelled".into());
+            return Ok(AttemptOutcome::Cancelled);
+        }
+        Err(e) => {
+            // Always finish the existing mini-agent fallback before considering
+            // retry. A missing/unavailable model is not a terminal failure while
+            // this fallback can still run; retry only happens if the attempt
+            // (including fallback capability calls) then fails with a transient
+            // error.
+            fallback_agent_plan(automation, &e)
         }
     };
 
     if cancel.load(Ordering::SeqCst) {
-        mark_run_status(&mut run, RunStatus::Cancelled);
+        mark_run_status(run, RunStatus::Cancelled);
         run.error = Some("cancelled".into());
-        save_run(&run)?;
-        clear_cancel_flag(&run.run_id);
-        return Ok(run);
+        return Ok(AttemptOutcome::Cancelled);
     }
 
     let planned: Vec<PlannedCapabilityCall> = plan
@@ -811,9 +1007,30 @@ pub fn run_automation(
         .unwrap_or_else(|| format!("完成 {} 次能力调用", planned.len()));
     run.output_summary = Some(summary);
 
-    execute_planned_calls(daemon, &automation, &mut run, &planned, &allowed, &cancel)?;
+    execute_planned_calls(daemon, automation, run, &planned, allowed, cancel)?;
 
-    finish_or_pause_run(daemon, &mut automation, run, manual)
+    if run.status == RunStatus::Cancelled {
+        return Ok(AttemptOutcome::Cancelled);
+    }
+    if !run.pending_confirmations.is_empty() || run.status == RunStatus::NeedsConfirmation {
+        return Ok(AttemptOutcome::NeedsConfirmation);
+    }
+    if run
+        .capability_calls
+        .iter()
+        .any(|c| c.outcome == "error" || c.outcome == "denied")
+    {
+        mark_run_status(run, RunStatus::Failed);
+        let reason = run
+            .capability_calls
+            .iter()
+            .find(|c| c.outcome == "error" || c.outcome == "denied")
+            .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
+            .unwrap_or_else(|| "one or more capability calls failed".into());
+        run.error = Some(reason);
+        return Ok(AttemptOutcome::Failed);
+    }
+    Ok(AttemptOutcome::Succeeded)
 }
 
 /// Confirm one pending capability on a paused run and resume remaining work.
@@ -947,9 +1164,10 @@ fn confirmation_was_expired(run: &AutomationRun, capability_id: &str) -> bool {
     // After a partial expiry the run stays `needs_confirmation`, but the
     // cleaned capability is no longer confirmable.
     run.status == RunStatus::NeedsConfirmation
-        && run.capability_calls.iter().any(|c| {
-            c.capability_id == capability_id && c.outcome == "needs_confirmation"
-        })
+        && run
+            .capability_calls
+            .iter()
+            .any(|c| c.capability_id == capability_id && c.outcome == "needs_confirmation")
 }
 
 fn capability_record_from_invoke(
@@ -1192,18 +1410,19 @@ fn finish_or_pause_run(
         .clone()
         .unwrap_or_else(|| format!("完成 {} 次能力调用", run.capability_calls.len()));
 
-    if run
+    let call_failed = run
         .capability_calls
         .iter()
-        .any(|c| c.outcome == "error" || c.outcome == "denied")
-    {
+        .any(|c| c.outcome == "error" || c.outcome == "denied");
+    if run.status == RunStatus::Failed || call_failed {
         mark_run_status(&mut run, RunStatus::Failed);
-        let reason = run
-            .capability_calls
-            .iter()
-            .find(|c| c.outcome == "error" || c.outcome == "denied")
-            .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
-            .unwrap_or_else(|| "one or more capability calls failed".into());
+        let reason = run.error.clone().unwrap_or_else(|| {
+            run.capability_calls
+                .iter()
+                .find(|c| c.outcome == "error" || c.outcome == "denied")
+                .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
+                .unwrap_or_else(|| "one or more capability calls failed".into())
+        });
         let _ = deliver_results(automation, &format!("自动化失败：{reason}"));
         run.error = Some(reason);
     } else {
@@ -1325,6 +1544,17 @@ fn request_agent_plan(
 ) -> Result<AgentPlan, String> {
     if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
         return Err("cancelled".into());
+    }
+    #[cfg(test)]
+    {
+        let mut queue = TEST_PLAN_QUEUE.lock();
+        if !queue.is_empty() {
+            let next = queue.remove(0);
+            return match next {
+                Ok(text) => parse_plan_json(&text),
+                Err(e) => Err(e),
+            };
+        }
     }
     // Honor the test fixture before resolving a live agent backend so plans
     // stay deterministic on machines without Pi.
@@ -1676,6 +1906,9 @@ mod tests {
             previous_run_summary: None,
             pending_confirmations: vec![],
             remaining_calls: vec![],
+            retry_count: 0,
+            retried: false,
+            last_retry_at: None,
         };
         // No capability calls yet: nothing better than the plan text.
         assert_eq!(result_summary(&run), None);
@@ -2014,13 +2247,41 @@ mod tests {
         })
         .unwrap();
 
+        // Simulate CI hosts without Pi: empty model catalog so resolve fails
+        // and the existing mini-agent fallback must run before any retry.
+        let models = tmp.join("empty-models.txt");
+        fs::write(&models, "provider  model\n").unwrap();
+        let prev_models = env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let prev_chat = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &models);
+        env::remove_var("QUICKBAR_PI_CHAT_FIXTURE");
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
+
         let run = run_automation(&daemon, "env-check", true, None).unwrap();
-        assert!(!run.capability_calls.is_empty());
+        assert!(!run.capability_calls.is_empty(), "{run:?}");
+        assert_eq!(run.retry_count, 0, "{run:?}");
+        assert!(!run.retried, "{run:?}");
+        assert!(
+            run.output_summary
+                .as_deref()
+                .unwrap_or("")
+                .contains("agent 降级"),
+            "{run:?}"
+        );
         assert!(matches!(
             run.status,
             RunStatus::Succeeded | RunStatus::Failed | RunStatus::NeedsConfirmation
         ));
 
+        *super::NOTIFY_HOOK.lock() = None;
+        match prev_models {
+            Some(v) => env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
+        }
+        match prev_chat {
+            Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
@@ -2820,7 +3081,11 @@ mod tests {
         });
         let listed = crate::core::automation::list_runs(Some("expire-partial"), 10).unwrap();
         let listed_run = listed.iter().find(|r| r.run_id == run.run_id).unwrap();
-        assert_eq!(listed_run.status, RunStatus::NeedsConfirmation, "{listed_run:?}");
+        assert_eq!(
+            listed_run.status,
+            RunStatus::NeedsConfirmation,
+            "{listed_run:?}"
+        );
         assert_eq!(listed_run.pending_confirmations.len(), 1, "{listed_run:?}");
         assert_eq!(
             listed_run.pending_confirmations[0].confirmation_token,
@@ -2850,7 +3115,10 @@ mod tests {
         let listed = crate::core::automation::list_runs(Some("expire-all"), 10).unwrap();
         let listed_run = listed.iter().find(|r| r.run_id == run.run_id).unwrap();
         assert_eq!(listed_run.status, RunStatus::Failed, "{listed_run:?}");
-        assert!(listed_run.pending_confirmations.is_empty(), "{listed_run:?}");
+        assert!(
+            listed_run.pending_confirmations.is_empty(),
+            "{listed_run:?}"
+        );
         assert!(
             listed_run
                 .error
@@ -2866,9 +3134,210 @@ mod tests {
             &pending.confirmation_token,
         )
         .unwrap_err();
-        assert!(
-            err.contains("expired") || err.contains("过期"),
-            "{err}"
-        );
+        assert!(err.contains("expired") || err.contains("过期"), "{err}");
+    }
+
+    fn retry_test_automation(id: &str, allowed: Vec<String>) {
+        create_automation(CreateAutomationInput {
+            id: Some(id.into()),
+            name: id.into(),
+            prompt: "status".into(),
+            agent: Some(super::super::model::AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: allowed,
+                effort: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    struct RetryEnvGuard {
+        prev: Option<std::ffi::OsString>,
+        tmp: std::path::PathBuf,
+    }
+
+    impl Drop for RetryEnvGuard {
+        fn drop(&mut self) {
+            set_test_plan_queue(vec![]);
+            *super::NOTIFY_HOOK.lock() = None;
+            match self.prev.take() {
+                Some(v) => env::set_var("QUICKBAR_DATA", v),
+                None => env::remove_var("QUICKBAR_DATA"),
+            }
+            let _ = fs::remove_dir_all(&self.tmp);
+        }
+    }
+
+    fn with_retry_env<T>(label: &str, f: impl FnOnce(&Daemon) -> T) -> T {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-retry-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+        crate::core::store::sqlite::reset_for_tests();
+        set_test_plan_queue(vec![]);
+        let _cleanup = RetryEnvGuard {
+            prev,
+            tmp: tmp.clone(),
+        };
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        f(&daemon)
+    }
+
+    static NOTIFY_CALLS_RETRY: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
+
+    fn notify_network_fail_once(_title: &str, _body: &str) -> Result<(), String> {
+        let n = NOTIFY_CALLS_RETRY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            Err("connection refused (network)".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn notify_network_always(_title: &str, _body: &str) -> Result<(), String> {
+        Err("connection refused (network)".into())
+    }
+
+    fn notify_plan() -> String {
+        r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#
+            .into()
+    }
+
+    fn allow_unattended_writes() {
+        let mut prefs = crate::core::prefs::Prefs::load();
+        crate::core::agent::apply_agent_permissions(&mut prefs, Some("full-access"), None).unwrap();
+        prefs.save().unwrap();
+    }
+
+    #[test]
+    fn fallback_succeeds_without_retry_when_first_agent_fails() {
+        with_retry_env("fallback", |daemon| {
+            retry_test_automation(
+                "retry-fallback",
+                vec!["model-status".into(), "context".into(), "notify".into()],
+            );
+            *NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
+            set_test_plan_queue(vec![
+                Err("pi exit 1: timeout".into()),
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"should-not-run"}"#.into()),
+            ]);
+            let run = run_automation(daemon, "retry-fallback", true, None).unwrap();
+            assert_eq!(run.retry_count, 0, "{run:?}");
+            assert!(!run.retried, "{run:?}");
+            assert!(!run.capability_calls.is_empty(), "{run:?}");
+            assert!(
+                run.output_summary
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("agent 降级"),
+                "{run:?}"
+            );
+            assert_eq!(
+                TEST_PLAN_QUEUE.lock().len(),
+                1,
+                "fallback must not consume a retry plan"
+            );
+        });
+    }
+
+    #[test]
+    fn retryable_failure_keeps_run_id_and_succeeds_on_second_attempt() {
+        with_retry_env("ok", |daemon| {
+            retry_test_automation("retry-ok", vec!["notify".into()]);
+            allow_unattended_writes();
+            NOTIFY_CALLS_RETRY.store(0, std::sync::atomic::Ordering::SeqCst);
+            *NOTIFY_HOOK.lock() = Some(notify_network_fail_once);
+            set_test_plan_queue(vec![Ok(notify_plan()), Ok(notify_plan())]);
+            let run = run_automation(daemon, "retry-ok", true, None).unwrap();
+            assert_eq!(run.status, RunStatus::Succeeded, "{run:?}");
+            assert_eq!(run.retry_count, 1);
+            assert!(run.retried);
+            assert!(run.last_retry_at.is_some());
+            let stored = crate::core::automation::load_run_by_id(&run.run_id).unwrap();
+            assert_eq!(stored.run_id, run.run_id);
+            assert_eq!(stored.retry_count, 1);
+            let audits = crate::core::audit::tail_records(20).unwrap();
+            assert!(
+                audits.iter().any(|a| {
+                    a.action_id == "automation.retry"
+                        && a.run_id.as_deref() == Some(run.run_id.as_str())
+                        && a.args_summary.iter().any(|s| s.contains("retryCount=1"))
+                }),
+                "{audits:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn retryable_failure_twice_marks_failed_with_prefix() {
+        with_retry_env("fail", |daemon| {
+            retry_test_automation("retry-fail", vec!["notify".into()]);
+            allow_unattended_writes();
+            *NOTIFY_HOOK.lock() = Some(notify_network_always);
+            set_test_plan_queue(vec![Ok(notify_plan()), Ok(notify_plan())]);
+            let run = run_automation(daemon, "retry-fail", true, None).unwrap();
+            assert_eq!(run.status, RunStatus::Failed, "{run:?}");
+            assert_eq!(run.retry_count, 1);
+            assert!(run.retried);
+            let err = run.error.as_deref().unwrap_or("");
+            assert!(err.starts_with(RETRY_FAILED_PREFIX), "{err}");
+        });
+    }
+
+    #[test]
+    fn denied_failure_does_not_retry() {
+        with_retry_env("deny", |daemon| {
+            retry_test_automation("retry-deny", vec!["model-status".into()]);
+            set_test_plan_queue(vec![
+                Ok(r#"{"calls":[{"capability":"definitely-missing-cap","args":{}}],"summary":"n"}"#.into()),
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"should-not-run"}"#.into()),
+            ]);
+            let run = run_automation(daemon, "retry-deny", true, None).unwrap();
+            assert_eq!(run.status, RunStatus::Failed, "{run:?}");
+            assert_eq!(run.retry_count, 0);
+            assert!(!run.retried);
+            assert!(
+                run.capability_calls.iter().any(|c| c.outcome == "denied"),
+                "{run:?}"
+            );
+            assert_eq!(
+                TEST_PLAN_QUEUE.lock().len(),
+                1,
+                "denied must not consume retry plan"
+            );
+        });
+    }
+
+    #[test]
+    fn prefs_disable_skips_retry_and_keeps_fallback() {
+        with_retry_env("off", |daemon| {
+            let mut prefs = crate::core::prefs::Prefs::load();
+            prefs.automation_retry_enabled = Some(false);
+            prefs.save().unwrap();
+            retry_test_automation(
+                "retry-off",
+                vec!["model-status".into(), "context".into(), "notify".into()],
+            );
+            set_test_plan_queue(vec![
+                Err("pi exit 1: timeout".into()),
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"should-not-run"}"#.into()),
+            ]);
+            let run = run_automation(daemon, "retry-off", true, None).unwrap();
+            assert_eq!(run.retry_count, 0, "{run:?}");
+            assert!(!run.retried);
+            assert_eq!(TEST_PLAN_QUEUE.lock().len(), 1, "prefs off must not retry");
+            assert!(
+                run.output_summary
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("agent 降级"),
+                "{run:?}"
+            );
+        });
     }
 }

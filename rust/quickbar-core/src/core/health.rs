@@ -173,6 +173,7 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
     auto.insert("needsConfirmation".into(), Value::Null);
     auto.insert("expiredPending".into(), Value::Null);
     auto.insert("lastRunAt".into(), Value::Null);
+    auto.insert("lastRetryAt".into(), Value::Null);
 
     if !db_path.exists() {
         auto.insert("enabled".into(), json!(0));
@@ -220,6 +221,15 @@ fn collect_automation(db_path: &Path, problems: &mut Vec<String>) -> Value {
                     );
                 }
                 Err(e) => problems.push(format!("读取最近运行时间失败：{e}")),
+            }
+            match last_retry_at(&conn) {
+                Ok(ts) => {
+                    auto.insert(
+                        "lastRetryAt".into(),
+                        ts.map(|n| json!(n)).unwrap_or(Value::Null),
+                    );
+                }
+                Err(e) => problems.push(format!("读取最近重试时间失败：{e}")),
             }
         }
         Ok(false) => {
@@ -419,6 +429,17 @@ fn last_run_at(conn: &Connection) -> Result<Option<u64>, String> {
     Ok(ts.filter(|n| *n > 0).map(|n| n as u64))
 }
 
+fn last_retry_at(conn: &Connection) -> Result<Option<u64>, String> {
+    let ts: Option<i64> = conn
+        .query_row(
+            "SELECT MAX(CAST(json_extract(payload, '$.lastRetryAt') AS INTEGER)) FROM runs",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(ts.filter(|n| *n > 0).map(|n| n as u64))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,6 +506,9 @@ mod tests {
             previous_run_summary: None,
             pending_confirmations: pending,
             remaining_calls: vec![],
+            retry_count: 0,
+            retried: false,
+            last_retry_at: None,
         }
     }
 
@@ -577,6 +601,7 @@ mod tests {
             assert_eq!(v["automation"]["needsConfirmation"], 1);
             assert_eq!(v["automation"]["expiredPending"], 0);
             assert_eq!(v["automation"]["lastRunAt"], now);
+            assert_eq!(v["automation"]["lastRetryAt"], Value::Null);
             assert!(v["db"]["sizeBytes"].as_u64().unwrap_or(0) > 0);
         });
     }
@@ -612,6 +637,29 @@ mod tests {
             let parsed: AutomationRun = serde_json::from_str(&still).unwrap();
             assert_eq!(parsed.status, RunStatus::NeedsConfirmation);
             assert_eq!(parsed.pending_confirmations.len(), 1);
+        });
+    }
+
+    #[test]
+    fn last_retry_at_reads_run_payload() {
+        with_temp_data("retry-at", |_tmp| {
+            store::init().unwrap();
+            let auto = Automation::new("retry", "Retry", "p");
+            store::upsert_automation_payload("retry", &serde_json::to_string(&auto).unwrap())
+                .unwrap();
+            let now = now_ms();
+            let mut run = sample_run("retry", "run-retried", RunStatus::Succeeded, now, vec![]);
+            run.retry_count = 1;
+            run.retried = true;
+            run.last_retry_at = Some(now);
+            store::upsert_run_payload(
+                &run.run_id,
+                &run.automation_id,
+                &serde_json::to_string(&run).unwrap(),
+            )
+            .unwrap();
+            let v = collect(identity());
+            assert_eq!(v["automation"]["lastRetryAt"], now);
         });
     }
 
