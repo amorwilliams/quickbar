@@ -53,6 +53,12 @@ final class TabBarView: NSView {
         }
     }
 
+    /// Freeze/unfreeze tab switching (used while a modal panel covers the body,
+    /// so a stray click can never land on a tab behind it).
+    func setInteractionEnabled(_ enabled: Bool) {
+        for btn in buttons { btn.isEnabled = enabled }
+    }
+
     func select(_ index: Int) {
         selectedIndex = max(0, min(index, buttons.count - 1))
         refreshStyle()
