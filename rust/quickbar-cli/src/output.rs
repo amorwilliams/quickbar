@@ -506,6 +506,28 @@ pub fn print_doctor(v: &Value) {
     if let Some(prefs) = v.get("prefsPath").or_else(|| v.get("prefs_path")).and_then(|x| x.as_str()) {
         println!("prefs      {prefs}");
     }
+    if let Some(store) = v.get("store") {
+        let path = store
+            .get("path")
+            .and_then(|x| x.as_str())
+            .unwrap_or("(unknown)");
+        let schema = store
+            .get("schema")
+            .and_then(|x| x.as_str())
+            .unwrap_or("?");
+        let autos = store
+            .get("automations")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0);
+        let runs = store.get("runs").and_then(|x| x.as_i64()).unwrap_or(0);
+        let meta = store.get("meta").and_then(|x| x.as_i64()).unwrap_or(0);
+        println!("state_db   {path}");
+        println!("schema     {schema}");
+        println!("store      automations={autos}  runs={runs}  meta={meta}");
+        if let Some(err) = store.get("error").and_then(|x| x.as_str()) {
+            println!("store_err  {err}");
+        }
+    }
     if let Some(logs) = v
         .get("splashLogs")
         .or_else(|| v.get("splash_logs"))

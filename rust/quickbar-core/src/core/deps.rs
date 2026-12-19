@@ -151,6 +151,9 @@ pub struct DoctorReport {
     /// Successfully loaded tool count (filled by daemon when available).
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub tool_count: usize,
+    /// SQLite store path, schema version, and table row counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<crate::core::store::StoreDoctor>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {
@@ -495,6 +498,7 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
         splash_logs: splash::list_splash_log_paths(),
         load_errors,
         tool_count: 0,
+        store: Some(crate::core::store::doctor_store()),
     }
 }
 

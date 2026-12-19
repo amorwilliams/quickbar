@@ -171,6 +171,7 @@ ToolPlugin（调度面；各后端实现）
 | 路径 | 说明 |
 |---|---|
 | `audit.jsonl` | 动作审计 JSONL（5MB×3 轮转） |
+| `state.db` | 自动化配置与运行记录（SQLite，WAL）；旧 `automations/` / `automation-runs/` 首次启动导入后归档 |
 | `logs/daemon.log` | daemon 结构化事件（启动、动作起止/失败、reload…；同时 stderr） |
 | `logs/crash.log` | panic hook 追加 |
 
