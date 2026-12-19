@@ -31,6 +31,7 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("QuartzCore"),
+                .linkedFramework("UserNotifications"),
             ]
         ),
         .testTarget(

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController!
     private var wizard: WizardWindowController!
     private var updateController: QuickbarUpdateController!
+    private var notifications: AutomationNotificationCenter!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
@@ -21,6 +22,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spotlight = SpotlightPanelController(viewModel: viewModel)
         settings = SettingsWindowController(client: daemon.client)
         wizard = WizardWindowController(client: daemon.client)
+        notifications = AutomationNotificationCenter(client: daemon.client)
+        notifications.onOpenRun = { [weak self] target in
+            Task { @MainActor in
+                self?.spotlight.openAutomationRun(
+                    automationId: target.automationId,
+                    runId: target.runId
+                )
+            }
+        }
+        notifications.onAuthorizationDenied = { [weak self] in
+            self?.settings.viewModel.markNotificationPermissionDenied()
+        }
+        notifications.refreshAuthorizationStatus()
+        PolishEvidenceDump.writeJSON(
+            "empty-state.json",
+            object: AutomationEmptyStateLogic.dumpPayload()
+        )
 
         updateController = QuickbarUpdateController()
         updateController.attach(settings: settings.viewModel)
@@ -80,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 self?.viewModel.handleEvent(frame)
                 self?.settings.handleEvent(frame)
+                self?.notifications.handleEvent(frame)
             }
         }
         events.onReconnect { [weak self] in
@@ -108,7 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await maybeOpenWizard()
             await maybeSurfaceModelsAccessHint()
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SHOW"] == "1" {
-                spotlight.show(tab: .tools)
+                let tabName = ProcessInfo.processInfo.environment["QUICKBAR_AUTO_TAB"] ?? "tools"
+                let tab: SpotlightTab
+                switch tabName {
+                case "chat": tab = .chat
+                case "automation": tab = .automation
+                case "create": tab = .create
+                case "history": tab = .history
+                default: tab = .tools
+                }
+                spotlight.show(tab: tab)
             }
             if ProcessInfo.processInfo.environment["QUICKBAR_AUTO_SETTINGS"] == "1" {
                 openSettings()

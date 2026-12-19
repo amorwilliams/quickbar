@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import QuickbarKit
 import SwiftUI
+import UserNotifications
 
 @MainActor
 final class SettingsViewModel: ObservableObject {
@@ -189,6 +190,7 @@ final class SettingsViewModel: ObservableObject {
 
     @Published var metricsText = ""
     @Published var permissionsText = ""
+    @Published var notificationPermissionDenied = false
     @Published var auditText = ""
 
     /// Startup / removable-volume guidance surfaced in 维护 → 启动诊断.
@@ -247,7 +249,16 @@ final class SettingsViewModel: ObservableObject {
         setStatus(result.message, error: !result.ok)
     }
 
+    func refreshNotificationPermissionHint() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                self?.notificationPermissionDenied = settings.authorizationStatus == .denied
+            }
+        }
+    }
+
     func refreshAll() async {
+        refreshNotificationPermissionHint()
         cliStatus = CLIInstaller.status()
         async let theme = client.themeGet()
         async let opacity = client.spotlightOpacityGet()
@@ -350,6 +361,10 @@ final class SettingsViewModel: ObservableObject {
                 return "\(row.toolId)/\(row.actionId) \(mark) \(row.message ?? row.error ?? "")"
             }.joined(separator: "\n")
         }
+    }
+
+    func markNotificationPermissionDenied() {
+        notificationPermissionDenied = true
     }
 
     func handleEvent(_ frame: EventFrame) {

@@ -14,7 +14,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
     private let metaLabel = NSTextField(labelWithString: "")
-    private let emptyLabel = NSTextField(labelWithString: "在上方用自然语言描述，Enter 后在此确认草稿再加入列表。")
+    private let emptyLabel = NSTextField(labelWithString: AutomationEmptyStateLogic.hintCopy)
+    private var exampleButtons: [NSButton] = []
 
     /// Inline draft editor pinned above the automation rows (not a modal/card overlay).
     private let draftStrip = NSView()
@@ -78,6 +79,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onDismissHint: (() -> Void)?
     var onDismissRunsDetail: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onPickExample: ((String) -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
     /// List-row 确认: open the pending-confirm panel (does not execute yet).
@@ -96,7 +98,9 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     }
 
     var preferredContentHeight: CGFloat {
-        let list: CGFloat = items.isEmpty && !showingDraft ? 72 : CGFloat(items.count) * Self.rowHeight
+        let list: CGFloat = items.isEmpty && !showingDraft
+            ? SpotlightHeight.automationEmptyHeight
+            : CGFloat(items.count) * Self.rowHeight
         let draft: CGFloat = showingDraft ? Self.draftHeight + 8 : 0
         let hint: CGFloat = showingHint && !showingDraft ? Self.hintHeight + 4 : 0
         return Self.chromeHeight + draft + hint + list
@@ -111,6 +115,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         latestRuns: [String: AutomationLatestRunSummary] = [:],
         runsDetail: [AutomationRunView] = [],
         runsDetailAutomationId: String? = nil,
+        runsDetailFocusRunId: String? = nil,
         toolNames: [String: String] = [:],
         actionNames: [String: String] = [:],
         status: String?,
@@ -205,7 +210,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 resultsTo: items.first(where: { $0.id == detailId })?.resultsTo,
                 confirmingCapabilityId: confirmingCapabilityId,
                 confirmError: confirmError,
-                confirmShowRerun: confirmShowRerun
+                confirmShowRerun: confirmShowRerun,
+                focusRunId: runsDetailFocusRunId
             )
         } else {
             detailsScrim.isHidden = true
@@ -218,7 +224,24 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         } else {
             refreshSelection()
         }
-        emptyLabel.isHidden = !items.isEmpty || showingDraft || showingHint
+        let showEmpty = AutomationEmptyStateLogic.shouldShow(
+            listCount: items.count,
+            showingDraft: showingDraft,
+            showingHint: showingHint
+        )
+        emptyLabel.isHidden = !showEmpty
+        for button in exampleButtons {
+            button.isHidden = !showEmpty
+        }
+        if showEmpty {
+            PolishEvidenceDump.writeJSON(
+                "automation-empty-ui.json",
+                object: [
+                    "hint": emptyLabel.stringValue,
+                    "examples": exampleButtons.map(\.title),
+                ]
+            )
+        }
         needsLayout = true
     }
 
@@ -226,6 +249,18 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         addSubview(refreshButton)
         addSubview(metaLabel)
         addSubview(emptyLabel)
+        for (index, text) in AutomationEmptyStateLogic.examples.enumerated() {
+            let button = NSButton(title: text, target: self, action: #selector(pickExample(_:)))
+            button.tag = index
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.contentTintColor = SpotlightTokens.accent
+            button.refusesFirstResponder = true
+            button.isHidden = true
+            button.toolTip = "填入搜索框作为草稿"
+            addSubview(button)
+            exampleButtons.append(button)
+        }
         addSubview(hintStrip)
         addSubview(draftStrip)
         addSubview(draftDivider)
@@ -365,6 +400,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         emptyLabel.textColor = SpotlightTokens.muted
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 3
+        emptyLabel.isSelectable = false
+        emptyLabel.refusesFirstResponder = true
 
         detailsScrim.isHidden = true
         detailsPanel.isHidden = true
@@ -645,10 +682,20 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
         emptyLabel.frame = NSRect(
             x: pad + 20,
-            y: listTop - 76,
+            y: listTop - 40,
             width: bounds.width - pad * 2 - 40,
-            height: 64
+            height: 32
         )
+        var exampleY = emptyLabel.frame.minY - 4
+        for button in exampleButtons {
+            exampleY -= 22
+            button.frame = NSRect(
+                x: pad + 24,
+                y: exampleY,
+                width: bounds.width - pad * 2 - 48,
+                height: 20
+            )
+        }
 
         if !detailsPanel.isHidden {
             detailsScrim.frame = bounds
@@ -680,6 +727,9 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         confirmButton.contentTintColor = SpotlightTokens.accent
         metaLabel.textColor = SpotlightTokens.muted
         emptyLabel.textColor = SpotlightTokens.muted
+        for button in exampleButtons {
+            button.contentTintColor = SpotlightTokens.accent
+        }
         for field in [nameField, cronField, tzField, modelField, capsField] {
             field.textColor = SpotlightTokens.text
         }
@@ -869,6 +919,11 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     @objc private func draftFieldChanged() {
         updateDraftValidationPreview(fromFields: true)
+    }
+
+    @objc private func pickExample(_ sender: NSButton) {
+        guard let text = AutomationEmptyStateLogic.draftQuery(forExampleAt: sender.tag) else { return }
+        onPickExample?(text)
     }
 
     @objc private func refresh() { onRefresh?() }
@@ -1422,7 +1477,8 @@ private final class AutomationRunsPanelView: NSView {
         resultsTo: String? = nil,
         confirmingCapabilityId: String? = nil,
         confirmError: String? = nil,
-        confirmShowRerun: Bool = false
+        confirmShowRerun: Bool = false,
+        focusRunId: String? = nil
     ) {
         self.automationId = automationId
         self.confirmingCapabilityId = confirmingCapabilityId
@@ -1433,10 +1489,13 @@ private final class AutomationRunsPanelView: NSView {
         activeRunId = runs.first(where: {
             AutomationRunStatusKind.from(status: $0.status).isBusy
         })?.runId
-        let latestRun = runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
+        let focusedRun = focusRunId.flatMap { id in runs.first(where: { $0.runId == id }) }
+        let latestRun = focusedRun ?? runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
         let latestSummary = latestRun.map { AutomationLatestRunSummary(run: $0) }
         if let header = AutomationPanelResultLogic.detailHeader(latest: latestSummary) {
-            resultStatusLabel.stringValue = "最近结果 · \(header.status)"
+            resultStatusLabel.stringValue = focusedRun == nil
+                ? "最近结果 · \(header.status)"
+                : "此次运行 · \(header.status)"
             resultStatusLabel.textColor = {
                 switch latestSummary?.kind {
                 case .succeeded: return SpotlightTokens.statusSuccess
@@ -1463,9 +1522,18 @@ private final class AutomationRunsPanelView: NSView {
             resultStatusLabel.isHidden = resultStatusLabel.stringValue.isEmpty
             resultBodyLabel.isHidden = true
         }
+        let orderedRuns: [AutomationRunView]
+        if let focusRunId, let focused = runs.first(where: { $0.runId == focusRunId }) {
+            orderedRuns = [focused] + runs.filter { $0.runId != focusRunId }
+        } else {
+            orderedRuns = runs
+        }
         text.textStorage?.setAttributedString(
-            Self.attributedRuns(runs, toolNames: toolNames, actionNames: actionNames)
+            Self.attributedRuns(orderedRuns, toolNames: toolNames, actionNames: actionNames)
         )
+        if focusRunId != nil {
+            text.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        }
         needsConfirmation = latestRun.map {
             AutomationRunStatusKind.from(status: $0.status) == .needsConfirmation
                 || !$0.pendingConfirmations.isEmpty

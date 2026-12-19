@@ -68,6 +68,15 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
     }
 
+    func openAutomationRun(automationId: String, runId: String) {
+        show(tab: .automation)
+        Task { @MainActor in
+            await viewModel.focusAutomationRun(automationId: automationId, runId: runId)
+            render()
+            focusActiveTab()
+        }
+    }
+
     func show(tab: SpotlightTab) {
         generation &+= 1
         heightAnimGen &+= 1
@@ -762,6 +771,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
         }
+        automationTab.onPickExample = { [weak self] text in
+            guard let self else { return }
+            self.viewModel.applyDraftQuery(text)
+            self.searchField.stringValue = text
+            self.render()
+            self.searchField.focus()
+        }
     }
 
     private func currentChrome() -> SpotlightLayout.ChromeMode {
@@ -903,6 +919,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 latestRuns: viewModel.automationLatestRuns,
                 runsDetail: viewModel.automationRunsDetail,
                 runsDetailAutomationId: viewModel.visibleAutomationRunsDetailId,
+                runsDetailFocusRunId: viewModel.automationRunsFocusRunId,
                 toolNames: Dictionary(
                     uniqueKeysWithValues: viewModel.tools.map { ($0.id, $0.name) }
                 ),

@@ -18,7 +18,7 @@ final class ChatTabView: NSView {
     private let transcriptRoot = ChatTranscriptRootView()
     private var messageRows: [ChatMessageRowView] = []
     private let statusLabel = NSTextField(labelWithString: "")
-    private let emptyLabel = NSTextField(labelWithString: "在上方输入，按 Enter 发送")
+    private let emptyLabel = NSTextField(labelWithString: ChatEmptyStateLogic.emptyCopy)
     private let jumpBottomButton = NSButton(title: "回到底部", target: nil, action: nil)
 
     /// Inline actionable error strip inside the chat body (item 14).
@@ -90,6 +90,15 @@ final class ChatTabView: NSView {
         retryButton.isHidden = streaming || (!hasUser && error == nil)
         copyLastButton.isHidden = ChatMessageActions.lastAssistantContent(in: messages) == nil
         emptyLabel.isHidden = !visibleRows.isEmpty || error != nil
+        if !emptyLabel.isHidden {
+            PolishEvidenceDump.writeJSON(
+                "chat-empty-ui.json",
+                object: [
+                    "copy": emptyLabel.stringValue,
+                    "newChatTooltip": newButton.toolTip ?? "",
+                ]
+            )
+        }
 
         modelButton.removeAllItems()
         let usable = ChatErrorMapper.usableModels(models)
@@ -210,6 +219,8 @@ final class ChatTabView: NSView {
         providerStatusLabel.lineBreakMode = .byTruncatingTail
 
         styleButton(newButton, action: #selector(newChat))
+        newButton.toolTip = ChatEmptyStateLogic.newChatTooltip
+        newButton.refusesFirstResponder = true
         styleButton(copyLastButton, action: #selector(copyLastReply))
         styleButton(stopButton, action: #selector(stop))
         styleButton(retryButton, action: #selector(retry))
@@ -240,6 +251,9 @@ final class ChatTabView: NSView {
         emptyLabel.font = .systemFont(ofSize: 12)
         emptyLabel.textColor = SpotlightTokens.muted
         emptyLabel.alignment = .center
+        emptyLabel.maximumNumberOfLines = 2
+        emptyLabel.isSelectable = false
+        emptyLabel.refusesFirstResponder = true
 
         statusLabel.font = .systemFont(ofSize: 10)
         statusLabel.textColor = SpotlightTokens.muted

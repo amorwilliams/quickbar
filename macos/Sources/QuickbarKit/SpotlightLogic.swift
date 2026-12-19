@@ -156,7 +156,7 @@ public enum SpotlightHeight {
     /// Approximate vertical space claimed per message when sizing the panel.
     public static let chatMessageEstimate: CGFloat = 52
     /// Transcript floor when the session is empty (header/status still fit).
-    public static let chatTranscriptMinEmpty: CGFloat = 140
+    public static let chatTranscriptMinEmpty: CGFloat = 156
     /// Transcript floor once at least one message exists.
     public static let chatTranscriptMinWithMessages: CGFloat = 260
 
@@ -236,7 +236,7 @@ public enum SpotlightHeight {
     /// Meta row above the automation list (input is the Spotlight search field).
     public static let automationChrome: CGFloat = 28
     public static let automationRowHeight: CGFloat = 64
-    public static let automationEmptyHeight: CGFloat = 72
+    public static let automationEmptyHeight: CGFloat = 148
     /// Inline draft strip height at the top of the automation list (not a modal).
     /// Tall enough for one-field-per-row layout (no overlapping absolute rows).
     public static let automationConfirmHeight: CGFloat = 420
