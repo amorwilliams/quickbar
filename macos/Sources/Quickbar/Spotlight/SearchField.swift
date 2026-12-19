@@ -29,6 +29,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
     static let toolsPlaceholder = "搜索工具 / 动作… 输入需求可创建工具"
     static let chatPlaceholder = "问点什么… Enter 发送"
     static let automationPlaceholder = "描述自动化，Enter 生成草稿…"
+    static let chatHistoryPlaceholder = "搜索聊天记录…"
 
     var stringValue: String {
         get { field.stringValue }

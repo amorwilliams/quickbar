@@ -3,6 +3,9 @@ import QuickbarKit
 
 @MainActor
 final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    private let segmentTrack = NSView()
+    private let operationsButton = NSButton(title: "操作历史", target: nil, action: nil)
+    private let chatsButton = NSButton(title: "聊天记录", target: nil, action: nil)
     private let searchBox = CardView(cornerRadius: 10)
     private let searchIcon = NSImageView()
     private let searchField = NSTextField()
@@ -19,15 +22,22 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private let emptySubtitle = NSTextField(labelWithString: "")
 
     private var items: [HistoryListItem] = []
+    private var chatRows: [ChatHistoryRow] = []
     private var selectedIndex = 0
     private var suppressSelectionNotify = false
     private var lastQuery = ""
+    private var segment: HistoryPaneSegment = .operations
+    private var searchBoxHeight: NSLayoutConstraint?
+    private var searchBoxTop: NSLayoutConstraint?
+    private var metaTopToSearch: NSLayoutConstraint?
+    private var metaTopToSegment: NSLayoutConstraint?
 
     var onQueryChange: ((String) -> Void)?
     var onRefresh: (() -> Void)?
     var onActivate: (() -> Void)?
     var onSelectionChange: ((Int) -> Void)?
     var onEscape: (() -> Void)?
+    var onSegmentChange: ((HistoryPaneSegment) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -46,16 +56,41 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         provider: String,
         degraded: Bool,
         error: String?,
-        loading: Bool
+        loading: Bool,
+        segment: HistoryPaneSegment = .operations,
+        chatRows: [ChatHistoryRow] = [],
+        chatEmptyCopy: String? = nil
     ) {
+        let segmentChanged = self.segment != segment
+        self.segment = segment
         lastQuery = query
-        if searchField.stringValue != query {
+        applySegmentChrome()
+        if segment == .operations, searchField.stringValue != query {
             searchField.stringValue = query
         }
-        clearButton.isHidden = query.isEmpty
+        clearButton.isHidden = query.isEmpty || segment == .chats
 
-        let itemsChanged = items != self.items
+        if segment == .chats {
+            let rowsChanged = chatRows != self.chatRows || segmentChanged
+            self.chatRows = chatRows
+            self.items = []
+            selectedIndex = selected
+            if rowsChanged {
+                suppressSelectionNotify = true
+                table.reloadData()
+                suppressSelectionNotify = false
+                overlayScroller.refresh()
+            }
+            applySelection(count: chatRows.count, selected: selected, itemsChanged: rowsChanged)
+            applyLoading(loading)
+            applyChatMeta(query: query, count: chatRows.count, error: error, loading: loading)
+            applyChatEmpty(query: query, count: chatRows.count, loading: loading, copy: chatEmptyCopy)
+            return
+        }
+
+        let itemsChanged = items != self.items || segmentChanged
         self.items = items
+        self.chatRows = []
         selectedIndex = selected
         if itemsChanged {
             suppressSelectionNotify = true
@@ -63,29 +98,8 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             suppressSelectionNotify = false
             overlayScroller.refresh()
         }
-        if items.isEmpty {
-            suppressSelectionNotify = true
-            table.deselectAll(nil)
-            suppressSelectionNotify = false
-        } else {
-            let idx = min(max(0, selected), items.count - 1)
-            if table.selectedRow != idx || table.selectedRowIndexes.count != 1 {
-                suppressSelectionNotify = true
-                table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-                suppressSelectionNotify = false
-                table.scrollRowToVisible(idx)
-            } else if itemsChanged {
-                table.scrollRowToVisible(idx)
-            }
-        }
-
-        if loading {
-            loadingIndicator.startAnimation(nil)
-            loadingIndicator.isHidden = false
-        } else {
-            loadingIndicator.stopAnimation(nil)
-            loadingIndicator.isHidden = true
-        }
+        applySelection(count: items.count, selected: selected, itemsChanged: itemsChanged)
+        applyLoading(loading)
 
         var meta: [String] = []
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -141,6 +155,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         emptyTitle.textColor = SpotlightTokens.muted
         emptySubtitle.textColor = SpotlightTokens.muted
         overlayScroller.needsDisplay = true
+        applySegmentChrome()
         table.reloadData()
     }
 
@@ -150,6 +165,13 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     private func setup() {
+        segmentTrack.wantsLayer = true
+        segmentTrack.layer?.cornerRadius = 8
+        segmentTrack.translatesAutoresizingMaskIntoConstraints = false
+
+        configureSegmentButton(operationsButton, tag: 0)
+        configureSegmentButton(chatsButton, tag: 1)
+
         searchBox.translatesAutoresizingMaskIntoConstraints = false
 
         searchIcon.image = (NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil))?
@@ -228,7 +250,14 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         col.width = 640
         table.addTableColumn(col)
         table.onRowClick = { [weak self] row, clicks in
-            guard let self, row >= 0, row < self.items.count else { return }
+            guard let self else { return }
+            let count = self.segment == .chats ? self.chatRows.count : self.items.count
+            guard row >= 0, row < count else { return }
+            if self.segment == .chats {
+                self.onSelectionChange?(row)
+                self.onActivate?()
+                return
+            }
             if clicks >= 2 {
                 self.onSelectionChange?(row)
                 self.onActivate?()
@@ -252,6 +281,9 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         emptyView.addArrangedSubview(emptySubtitle)
         emptyView.isHidden = true
 
+        addSubview(segmentTrack)
+        segmentTrack.addSubview(operationsButton)
+        segmentTrack.addSubview(chatsButton)
         addSubview(searchBox)
         searchBox.addSubview(searchIcon)
         searchBox.addSubview(searchField)
@@ -263,10 +295,34 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         addSubview(overlayScroller)
         addSubview(emptyView)
 
+        let searchHeight = searchBox.heightAnchor.constraint(equalToConstant: 34)
+        let searchTop = searchBox.topAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: 6)
+        let metaToSearch = metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6)
+        let metaToSegment = metaLabel.topAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: 6)
+        searchBoxHeight = searchHeight
+        searchBoxTop = searchTop
+        metaTopToSearch = metaToSearch
+        metaTopToSegment = metaToSegment
+
         NSLayoutConstraint.activate([
+            segmentTrack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            segmentTrack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            segmentTrack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            segmentTrack.heightAnchor.constraint(equalToConstant: 28),
+
+            operationsButton.leadingAnchor.constraint(equalTo: segmentTrack.leadingAnchor, constant: 2),
+            operationsButton.topAnchor.constraint(equalTo: segmentTrack.topAnchor, constant: 2),
+            operationsButton.bottomAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: -2),
+            operationsButton.trailingAnchor.constraint(equalTo: segmentTrack.centerXAnchor, constant: -2),
+
+            chatsButton.leadingAnchor.constraint(equalTo: segmentTrack.centerXAnchor, constant: 2),
+            chatsButton.topAnchor.constraint(equalTo: segmentTrack.topAnchor, constant: 2),
+            chatsButton.bottomAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: -2),
+            chatsButton.trailingAnchor.constraint(equalTo: segmentTrack.trailingAnchor, constant: -2),
+
             searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            searchBox.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            searchBox.heightAnchor.constraint(equalToConstant: 34),
+            searchTop,
+            searchHeight,
             searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
 
             refreshButton.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -6),
@@ -288,8 +344,8 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             clearButton.widthAnchor.constraint(equalToConstant: 16),
             clearButton.heightAnchor.constraint(equalToConstant: 16),
 
-            metaLabel.leadingAnchor.constraint(equalTo: searchBox.leadingAnchor, constant: 4),
-            metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6),
+            metaLabel.leadingAnchor.constraint(equalTo: segmentTrack.leadingAnchor, constant: 4),
+            metaToSearch,
             metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: loadingIndicator.leadingAnchor, constant: -6),
 
             loadingIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -308,10 +364,13 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             emptyView.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyView.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -6),
         ])
+        applySegmentChrome()
     }
 
     func focusSearch() {
-        window?.makeFirstResponder(searchField)
+        if segment == .operations {
+            window?.makeFirstResponder(searchField)
+        }
     }
 
     @objc private func refreshClicked() { onRefresh?() }
@@ -323,7 +382,14 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         window?.makeFirstResponder(searchField)
     }
 
+    @objc private func segmentClicked(_ sender: NSButton) {
+        let next: HistoryPaneSegment = sender.tag == 1 ? .chats : .operations
+        guard next != segment else { return }
+        onSegmentChange?(next)
+    }
+
     func controlTextDidChange(_ obj: Notification) {
+        guard segment == .operations else { return }
         clearButton.isHidden = searchField.stringValue.isEmpty
         onQueryChange?(searchField.stringValue)
     }
@@ -350,7 +416,9 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
     // MARK: - Table
 
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        segment == .chats ? chatRows.count : items.count
+    }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 56 }
 
@@ -359,7 +427,10 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        HistoryCellView(model: rowModel(items[row]))
+        if segment == .chats {
+            return HistoryCellView(model: chatRowModel(chatRows[row]))
+        }
+        return HistoryCellView(model: rowModel(items[row]))
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -378,6 +449,122 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         var badge: String
         var badgeColor: NSColor
         var time: String
+        var highlightQuery: String = ""
+    }
+
+    private func applySelection(count: Int, selected: Int, itemsChanged: Bool) {
+        if count == 0 {
+            suppressSelectionNotify = true
+            table.deselectAll(nil)
+            suppressSelectionNotify = false
+        } else {
+            let idx = min(max(0, selected), count - 1)
+            if table.selectedRow != idx || table.selectedRowIndexes.count != 1 {
+                suppressSelectionNotify = true
+                table.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+                suppressSelectionNotify = false
+                table.scrollRowToVisible(idx)
+            } else if itemsChanged {
+                table.scrollRowToVisible(idx)
+            }
+        }
+    }
+
+    private func applyLoading(_ loading: Bool) {
+        if loading {
+            loadingIndicator.startAnimation(nil)
+            loadingIndicator.isHidden = false
+        } else {
+            loadingIndicator.stopAnimation(nil)
+            loadingIndicator.isHidden = true
+        }
+    }
+
+    private func applyChatMeta(query: String, count: Int, error: String?, loading: Bool) {
+        var meta: [String] = []
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if loading {
+            meta.append("加载中…")
+        } else if count > 0 {
+            if trimmed.isEmpty {
+                meta.append(ChatHistoryLogic.recentMetaCopy)
+                meta.append("\(count) 条")
+                meta.append("选中后 ↵ 打开")
+            } else {
+                meta.append("\(count) 个匹配")
+            }
+        }
+        if let error, !error.isEmpty { meta.append(error) }
+        metaLabel.stringValue = meta.joined(separator: " · ")
+        metaLabel.textColor = error == nil ? SpotlightTokens.muted : SpotlightTokens.statusFailure
+        metaLabel.isHidden = meta.isEmpty
+    }
+
+    private func applyChatEmpty(query: String, count: Int, loading: Bool, copy: String?) {
+        let showEmpty = count == 0 && !loading
+        emptyView.isHidden = !showEmpty
+        scroll.isHidden = showEmpty
+        overlayScroller.isHidden = showEmpty
+        overlayScroller.needsDisplay = true
+        if showEmpty {
+            let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            emptyTitle.stringValue = copy ?? (searching ? ChatHistoryLogic.emptyMatchCopy : ChatHistoryLogic.emptyRecentCopy)
+            emptySubtitle.stringValue = searching ? "换个关键词试试" : "开始对话后会出现在这里"
+            emptyIcon.image = NSImage(
+                systemSymbolName: searching ? "magnifyingglass" : "bubble.left.and.bubble.right",
+                accessibilityDescription: nil
+            )
+        }
+    }
+
+    private func applySegmentChrome() {
+        let chats = segment == .chats
+        searchBox.isHidden = chats
+        searchBoxHeight?.constant = chats ? 0 : 34
+        searchBoxTop?.constant = chats ? 0 : 6
+        metaTopToSearch?.isActive = !chats
+        metaTopToSegment?.isActive = chats
+        refreshButton.isHidden = chats
+        segmentTrack.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.tabTrack, in: self)
+        styleSegmentButton(operationsButton, active: !chats)
+        styleSegmentButton(chatsButton, active: chats)
+    }
+
+    private func configureSegmentButton(_ button: NSButton, tag: Int) {
+        button.tag = tag
+        button.isBordered = false
+        button.bezelStyle = .inline
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 6
+        button.focusRingType = .none
+        button.target = self
+        button.action = #selector(segmentClicked(_:))
+        button.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    private func styleSegmentButton(_ button: NSButton, active: Bool) {
+        let title = NSAttributedString(
+            string: button === operationsButton ? "操作历史" : "聊天记录",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: active ? SpotlightTokens.text : SpotlightTokens.muted,
+            ]
+        )
+        button.attributedTitle = title
+        button.layer?.backgroundColor = SpotlightTokens.cg(active ? SpotlightTokens.tabSelected : NSColor.clear, in: self)
+    }
+
+    private func chatRowModel(_ row: ChatHistoryRow) -> RowModel {
+        RowModel(
+            symbol: "bubble.left.and.bubble.right",
+            tileColor: SpotlightTokens.badgeColor(.aiCreate),
+            title: row.title,
+            subtitle: row.snippet,
+            badge: "",
+            badgeColor: SpotlightTokens.muted,
+            time: row.timeLabel,
+            highlightQuery: row.highlightQuery
+        )
     }
 
     private func rowModel(_ item: HistoryListItem) -> RowModel {
@@ -460,12 +647,13 @@ private final class HistoryCellView: NSView {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        let sub = NSTextField(labelWithString: model.subtitle)
+        let sub = NSTextField(labelWithString: "")
         sub.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         sub.textColor = SpotlightTokens.muted
         sub.lineBreakMode = .byTruncatingTail
         sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sub.translatesAutoresizingMaskIntoConstraints = false
+        sub.attributedStringValue = Self.highlightedSubtitle(model.subtitle, query: model.highlightQuery)
 
         let textStack = NSStackView(views: [title, sub])
         textStack.orientation = .vertical
@@ -480,6 +668,7 @@ private final class HistoryCellView: NSView {
         badge.setContentHuggingPriority(.required, for: .horizontal)
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
         badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.isHidden = model.badge.isEmpty
 
         let time = NSTextField(labelWithString: model.time)
         time.font = NSFont.systemFont(ofSize: 11, weight: .regular)
@@ -514,6 +703,24 @@ private final class HistoryCellView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private static func highlightedSubtitle(_ text: String, query: String) -> NSAttributedString {
+        let base: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: SpotlightTokens.muted,
+        ]
+        let attr = NSMutableAttributedString(string: text, attributes: base)
+        let ranges = ChatHistoryLogic.highlightRanges(in: text, query: query)
+        let hi: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: SpotlightTokens.text,
+            .backgroundColor: SpotlightTokens.badgeColor(.aiCreate).withAlphaComponent(0.28),
+        ]
+        for range in ranges {
+            attr.addAttributes(hi, range: range)
+        }
+        return attr
+    }
 }
 
 private final class HistoryIconTile: NSView {

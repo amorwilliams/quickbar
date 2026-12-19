@@ -51,6 +51,9 @@ public struct IPCClientConfiguration: Sendable {
             "pull_embedding_model": 300,
             "automation_run": 360,
             "chat_complete": 180,
+            "chat_search": 8,
+            "chat_list": 8,
+            "chat_show": 8,
             "capability_invoke": 120,
             // Agent probe / model discovery can take longer than the 5s default.
             "get_agents": 30,
@@ -708,6 +711,22 @@ public final class IPCClient: @unchecked Sendable {
         if let limit { params["limit"] = limit }
         if let sinceTs { params["sinceTs"] = sinceTs }
         return try await call("search_history", params: params)
+    }
+
+    public func listChats(query: String? = nil) async throws -> [ChatSessionSummaryView] {
+        var params: [String: Any] = [:]
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            params["query"] = query
+        }
+        return try await call("chat_list", params: params)
+    }
+
+    public func searchChats(query: String, limit: Int = ChatHistoryLogic.listLimit) async throws -> [ChatSearchHit] {
+        try await call("chat_search", params: ["query": query, "limit": limit])
+    }
+
+    public func showChat(id: String) async throws -> ChatSessionView {
+        try await call("chat_show", params: ["id": id])
     }
 
     public func shutdown() async throws {
