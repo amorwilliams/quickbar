@@ -65,4 +65,51 @@ final class EventStreamTests: XCTestCase {
         stream.stop()
         XCTAssertGreaterThanOrEqual(subscribeCount, 2)
     }
+
+    func testConnectionPhasesOnDropAndReconnect() async throws {
+        let server = MockUnixServer()
+        server.handler = { line in
+            let id = (try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])?["id"] as? String ?? ""
+            return #"{"id":"\#(id)","ok":true,"result":{"subscribed":["tools-changed"]}}"#
+        }
+        server.dropAfterSubscribe = true
+        try server.start()
+        defer { server.stop() }
+
+        let stream = EventStream(configuration: .init(
+            socketPath: server.path,
+            connectTimeout: 1,
+            readTimeout: 1,
+            backoff: [0.05, 0.1]
+        ))
+
+        let sawConnected = expectation(description: "phase connected")
+        sawConnected.assertForOverFulfill = false
+        let sawReconnect = expectation(description: "phase reconnecting")
+        sawReconnect.assertForOverFulfill = false
+        let lock = NSLock()
+        var phases: [String] = []
+        stream.onConnectionChange { phase in
+            lock.lock()
+            phases.append(phase.rawValue)
+            lock.unlock()
+            if phase == .connected {
+                sawConnected.fulfill()
+            }
+            if phase == .reconnecting {
+                sawReconnect.fulfill()
+            }
+        }
+        stream.start()
+        await fulfillment(of: [sawConnected, sawReconnect], timeout: 3)
+        stream.stop()
+        lock.lock()
+        let snapshot = phases
+        lock.unlock()
+        XCTAssertTrue(snapshot.contains("connected"), "phases=\(snapshot)")
+        XCTAssertTrue(
+            snapshot.contains("disconnected") || snapshot.contains("reconnecting"),
+            "phases=\(snapshot)"
+        )
+    }
 }

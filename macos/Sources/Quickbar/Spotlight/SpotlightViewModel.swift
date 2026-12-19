@@ -33,6 +33,10 @@ final class SpotlightViewModel {
     private(set) var emptyPlaceholder: String = "输入以搜索动作"
     private(set) var lastMessage: String?
     private(set) var toastMessage: String?
+    /// In-panel event-stream banner (disconnect / reconnect). Nil when hidden.
+    private(set) var eventStreamBanner: String?
+    private var eventStreamBannerMachine = EventStreamBannerMachine()
+    private var eventStreamBannerHideTask: Task<Void, Never>?
     private(set) var isRunning = false
     private(set) var ghost: GhostSuggestion?
     private(set) var theme: ThemeStatus?
@@ -557,6 +561,52 @@ final class SpotlightViewModel {
             lastMessage = error.localizedDescription
             toastMessage = error.localizedDescription
             notify()
+        }
+    }
+
+    /// Drive the disconnect / reconnect banner from `EventStream` phases.
+    func handleEventStreamConnection(_ phase: EventStreamConnectionPhase) {
+        eventStreamBannerHideTask?.cancel()
+        eventStreamBannerHideTask = nil
+        eventStreamBannerMachine.apply(connection: phase)
+        eventStreamBanner = eventStreamBannerMachine.message
+        notify()
+        if eventStreamBannerMachine.phase == .connected,
+           let duration = eventStreamBannerMachine.visibleDuration
+        {
+            eventStreamBannerHideTask = Task { @MainActor [weak self] in
+                let nanos = UInt64(duration * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+                guard !Task.isCancelled, let self else { return }
+                self.eventStreamBannerMachine.handle(.flashElapsed)
+                self.eventStreamBanner = self.eventStreamBannerMachine.message
+                self.notify()
+            }
+        }
+    }
+
+    /// After resubscribe: refresh automations + chat run status. Keep a live transcript.
+    func refreshAfterEventStreamReconnect() async {
+        await refreshAll()
+        await refreshAutomations()
+        await refreshChatRuntimeStatus()
+        if EventStreamRefreshLogic.shouldReplaceChatTranscript(streaming: chatStreaming) {
+            await refreshChatModels()
+            if let sessionId = chatSessionId {
+                await refreshChatShowQuietly(sessionId: sessionId)
+            } else if !chatStreaming {
+                chatStatus = chatProviderHeaderStatus
+                notify()
+            }
+        } else {
+            // Streaming: only status fields, leave chatMessages / chatItems alone.
+            if chatStatus == nil || chatStatus?.isEmpty == true {
+                chatStatus = "生成中…"
+            }
+            notify()
+        }
+        if let detailId = automationRunsDetailId {
+            await loadAutomationRunsQuietly(id: detailId)
         }
     }
 
@@ -2518,6 +2568,13 @@ final class SpotlightViewModel {
     func loadAutomationRuns(id: String) async {
         // Explicit reopen clears sticky dismissal for this surface.
         panelDismissal.clear(.automationRunsDetail)
+        await loadAutomationRunsQuietly(id: id, toastOnError: true)
+        automationRunsFocusRunId = nil
+        notify()
+    }
+
+    /// Refresh an already-open runs pane without reopening sticky dismissal.
+    private func loadAutomationRunsQuietly(id: String, toastOnError: Bool = false) async {
         do {
             let runs: [AutomationRunView] = try await client.call(
                 "automation_runs",
@@ -2526,12 +2583,12 @@ final class SpotlightViewModel {
             )
             automationRunsDetail = runs
             automationRunsDetailId = id
-            automationRunsFocusRunId = nil
         } catch {
-            toast(error.localizedDescription)
-            automationRunsDetail = []
-            automationRunsDetailId = id
-            automationRunsFocusRunId = nil
+            if toastOnError {
+                toast(error.localizedDescription)
+                automationRunsDetail = []
+                automationRunsDetailId = id
+            }
         }
         notify()
     }

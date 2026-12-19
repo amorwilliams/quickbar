@@ -45,6 +45,8 @@ final class SettingsViewModel: ObservableObject {
     @Published var creatorShortcut = ""
     @Published var creatorShortcutDisplay = Accelerator.defaultCreator
     @Published var recordingKind: ShortcutKind?
+    @Published var globalShortcutConflict: String?
+    @Published var creatorShortcutConflict: String?
 
     @Published var semantic = SemanticSettingsSnapshot()
     @Published var pullBusy = false
@@ -349,6 +351,7 @@ final class SettingsViewModel: ObservableObject {
             creatorShortcut = c.accelerator ?? ""
             creatorShortcutDisplay = c.display.isEmpty ? c.default : c.display
         }
+        refreshShortcutConflicts()
         if let s = try? await sem {
             var snap = semantic
             snap.apply(s)
@@ -508,6 +511,7 @@ final class SettingsViewModel: ObservableObject {
             globalShortcut = g.accelerator ?? ""
             creatorShortcut = c.accelerator ?? ""
             onPrefsApplied?(nil, nil, g, c)
+            refreshShortcutConflicts()
         }
         if let a = try? await client.getAiSuggestions() {
             applyAiSuggestions(a)
@@ -604,7 +608,12 @@ final class SettingsViewModel: ObservableObject {
                 creatorShortcutDisplay = st.display
                 onPrefsApplied?(nil, nil, nil, st)
             }
-            setStatus("快捷键已保存")
+            refreshShortcutConflicts()
+            if let hint = shortcutConflictMessage(for: kind) {
+                setStatus("快捷键已保存 · \(hint)", error: true)
+            } else {
+                setStatus("快捷键已保存")
+            }
         } catch {
             setStatus("快捷键失败：\(error.localizedDescription)", error: true)
         }
@@ -622,6 +631,7 @@ final class SettingsViewModel: ObservableObject {
                 creatorShortcut = st.accelerator ?? ""
                 onPrefsApplied?(nil, nil, nil, st)
             }
+            refreshShortcutConflicts()
             setStatus("已重置快捷键")
         } catch {
             setStatus("重置失败：\(error.localizedDescription)", error: true)
@@ -640,10 +650,36 @@ final class SettingsViewModel: ObservableObject {
                 creatorShortcut = st.accelerator ?? ""
                 onPrefsApplied?(nil, nil, nil, st)
             }
+            refreshShortcutConflicts()
             setStatus("已清除快捷键")
         } catch {
             setStatus("清除失败：\(error.localizedDescription)", error: true)
         }
+    }
+
+    func shortcutConflictMessage(for kind: ShortcutKind) -> String? {
+        switch kind {
+        case .global: return globalShortcutConflict
+        case .creator: return creatorShortcutConflict
+        }
+    }
+
+    func refreshShortcutConflicts() {
+        let actions = [
+            ShortcutConflictLogic.Action(
+                id: "global",
+                title: "打开 Quickbar 面板",
+                accelerator: globalShortcut
+            ),
+            ShortcutConflictLogic.Action(
+                id: "creator",
+                title: "用 AI 创建工具",
+                accelerator: creatorShortcut
+            ),
+        ]
+        let found = ShortcutConflictLogic.detectAll(actions)
+        globalShortcutConflict = found["global"].flatMap { ShortcutConflictLogic.message(for: $0) }
+        creatorShortcutConflict = found["creator"].flatMap { ShortcutConflictLogic.message(for: $0) }
     }
 
     // MARK: - Semantic

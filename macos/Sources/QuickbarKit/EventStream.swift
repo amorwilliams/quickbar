@@ -8,6 +8,7 @@ public final class EventStream: @unchecked Sendable {
         public var connectTimeout: TimeInterval
         public var writeTimeout: TimeInterval
         public var readTimeout: TimeInterval
+        /// Optional fixed delay table (tests). Empty → exponential 0.5s…15s.
         public var backoff: [TimeInterval]
 
         public init(
@@ -24,7 +25,7 @@ public final class EventStream: @unchecked Sendable {
             connectTimeout: TimeInterval = 1,
             writeTimeout: TimeInterval = 5,
             readTimeout: TimeInterval = 60,
-            backoff: [TimeInterval] = [0.2, 0.5, 1, 2, 5]
+            backoff: [TimeInterval] = []
         ) {
             self.socketPath = socketPath
             self.events = events
@@ -42,6 +43,10 @@ public final class EventStream: @unchecked Sendable {
     private var worker: Thread?
     private var handlers: [(EventFrame) -> Void] = []
     private var reconnectHandlers: [() -> Void] = []
+    private var connectionHandlers: [(EventStreamConnectionPhase) -> Void] = []
+    /// Single-flight: only the worker thread attaches / reconnects.
+    private var connectInFlight = false
+    private var lastPhase: EventStreamConnectionPhase = .idle
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -62,6 +67,12 @@ public final class EventStream: @unchecked Sendable {
     public func onReconnect(_ handler: @escaping () -> Void) {
         lock.lock()
         reconnectHandlers.append(handler)
+        lock.unlock()
+    }
+
+    public func onConnectionChange(_ handler: @escaping (EventStreamConnectionPhase) -> Void) {
+        lock.lock()
+        connectionHandlers.append(handler)
         lock.unlock()
     }
 
@@ -106,31 +117,75 @@ public final class EventStream: @unchecked Sendable {
     }
 
     private func runLoop() {
-        var attempt = 0
+        var backoff = EventStreamReconnectBackoff()
+        var overrideIndex = 0
         var hadSession = false
         while !shouldStop() {
+            lock.lock()
+            if connectInFlight {
+                lock.unlock()
+                Thread.sleep(forTimeInterval: 0.05)
+                continue
+            }
+            connectInFlight = true
+            lock.unlock()
+
+            emitPhase(hadSession ? .reconnecting : .connecting)
             do {
-                try attachOnce(isReconnect: hadSession)
+                try attachOnce(isReconnect: hadSession) {
+                    backoff.reset()
+                    overrideIndex = 0
+                }
+                lock.lock()
+                connectInFlight = false
+                lock.unlock()
                 // Clean exit (stop requested during read loop).
                 break
             } catch {
                 hadSession = true
-                if shouldStop() { break }
-                let delays: [TimeInterval]
                 lock.lock()
-                delays = configuration.backoff
+                connectInFlight = false
                 lock.unlock()
-                let delay = delays[min(attempt, delays.count - 1)]
-                attempt += 1
-                Thread.sleep(forTimeInterval: delay)
+                emitPhase(.disconnected)
+                if shouldStop() { break }
+                emitPhase(.reconnecting)
+                let delay = nextDelay(backoff: &backoff, overrideIndex: &overrideIndex)
+                NSLog("quickbar event-stream: disconnected, retry in %.1fs", delay)
+                sleepInterruptible(delay)
             }
         }
+        emitPhase(.idle)
         lock.lock()
         running = false
+        connectInFlight = false
         lock.unlock()
     }
 
-    private func attachOnce(isReconnect: Bool) throws {
+    private func nextDelay(
+        backoff: inout EventStreamReconnectBackoff,
+        overrideIndex: inout Int
+    ) -> TimeInterval {
+        lock.lock()
+        let table = configuration.backoff
+        lock.unlock()
+        if table.isEmpty {
+            return backoff.nextDelay()
+        }
+        let delay = table[min(overrideIndex, table.count - 1)]
+        overrideIndex += 1
+        _ = backoff.nextDelay()
+        return delay
+    }
+
+    private func sleepInterruptible(_ delay: TimeInterval) {
+        let deadline = Date().addingTimeInterval(delay)
+        while Date() < deadline {
+            if shouldStop() { return }
+            Thread.sleep(forTimeInterval: min(0.05, deadline.timeIntervalSinceNow))
+        }
+    }
+
+    private func attachOnce(isReconnect: Bool, onSubscribed: () -> Void) throws {
         let cfg: Configuration
         lock.lock()
         cfg = configuration
@@ -160,7 +215,10 @@ public final class EventStream: @unchecked Sendable {
             throw IPCError.remote("subscribe failed", code: nil)
         }
 
+        onSubscribed()
+        emitPhase(.connected)
         if isReconnect {
+            NSLog("quickbar event-stream: reconnected, resubscribed")
             emitReconnect()
         }
 
@@ -193,6 +251,16 @@ public final class EventStream: @unchecked Sendable {
         lock.unlock()
         for h in copy {
             h()
+        }
+    }
+
+    private func emitPhase(_ phase: EventStreamConnectionPhase) {
+        lock.lock()
+        lastPhase = phase
+        let copy = connectionHandlers
+        lock.unlock()
+        for h in copy {
+            h(phase)
         }
     }
 

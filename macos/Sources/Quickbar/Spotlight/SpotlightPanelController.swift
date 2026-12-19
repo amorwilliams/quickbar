@@ -17,6 +17,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private let createTab = CreateTabView()
     private let historyTab = HistoryTabView()
     private let toast = ToastView()
+    private let connectionHintLabel = NSTextField(labelWithString: "")
     private let loadingIndicator = NSProgressIndicator()
     private let contentHost = NSView()
     private let viewModel: SpotlightViewModel
@@ -479,6 +480,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         let hintClick = NSClickGestureRecognizer(target: self, action: #selector(dismissToolsSelectionHint))
         selectionHintLabel.addGestureRecognizer(hintClick)
         toast.translatesAutoresizingMaskIntoConstraints = false
+        connectionHintLabel.translatesAutoresizingMaskIntoConstraints = true
+        connectionHintLabel.autoresizingMask = []
+        connectionHintLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        connectionHintLabel.textColor = SpotlightTokens.muted
+        connectionHintLabel.alignment = .center
+        connectionHintLabel.isHidden = true
+        connectionHintLabel.lineBreakMode = .byTruncatingTail
         loadingIndicator.style = .spinning
         loadingIndicator.controlSize = .small
         loadingIndicator.isDisplayedWhenStopped = false
@@ -496,6 +504,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         bodyView.addSubview(createTab)
         bodyView.addSubview(historyTab)
         root.addSubview(toast)
+        root.addSubview(connectionHintLabel)
         root.addSubview(loadingIndicator)
 
         NSLayoutConstraint.activate([
@@ -990,6 +999,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             viewModel.clearToast()
         }
 
+        if let banner = viewModel.eventStreamBanner, !banner.isEmpty {
+            connectionHintLabel.stringValue = banner
+            connectionHintLabel.isHidden = false
+        } else {
+            connectionHintLabel.stringValue = ""
+            connectionHintLabel.isHidden = true
+        }
+
         setContentHeight(viewModel.contentHeight())
         panel.layoutIfNeeded()
         layoutPanes()
@@ -1018,6 +1035,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         searchField.frame = layout.capsule
         divider.frame = layout.divider
         bodyView.frame = layout.body
+        layoutConnectionHint(layout: layout)
         // Tabs and content are already in body-local coordinates.
         tabBar.frame = layout.tabs
         let showHint = !selectionHintLabel.isHidden
@@ -1044,6 +1062,23 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         automationTab.frame = layout.content
         createTab.frame = layout.content
         historyTab.frame = layout.content
+    }
+
+    /// One-line hint on the search row / status area; does not change panel height.
+    private func layoutConnectionHint(layout: SpotlightLayout.PaneLayout) {
+        guard !connectionHintLabel.isHidden else {
+            connectionHintLabel.frame = .zero
+            return
+        }
+        let capsule = layout.capsule
+        let hintH: CGFloat = 14
+        let trailingReserve: CGFloat = 36
+        connectionHintLabel.frame = NSRect(
+            x: capsule.minX + 18,
+            y: capsule.minY + 3,
+            width: max(0, capsule.width - 36 - trailingReserve),
+            height: hintH
+        )
     }
 
     /// Fade the body content in when the panel expands or the active tab changes,
