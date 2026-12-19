@@ -51,6 +51,9 @@ final class SpotlightSurfaceView: NSView {
     }
 
     func configure(cornerRadius: CGFloat, opacityPercent: UInt8, solid: Bool) {
+        if corner == cornerRadius, self.opacityPercent == opacityPercent, solidFallback == solid {
+            return
+        }
         corner = cornerRadius
         self.opacityPercent = opacityPercent
         solidFallback = solid

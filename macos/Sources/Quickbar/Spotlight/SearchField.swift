@@ -25,6 +25,8 @@ final class SearchField: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let ghostLabel = NSTextField(labelWithString: "")
     private var placeholder = "搜索工具 / 动作… 输入需求可创建工具"
+    private var appliedPlaceholder: String?
+    private var appliedAppearance: String?
 
     static let toolsPlaceholder = "搜索工具 / 动作… 输入需求可创建工具"
     static let chatPlaceholder = "问点什么… Enter 发送"
@@ -56,6 +58,7 @@ final class SearchField: NSView, NSTextFieldDelegate {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
+        field.isAutomaticTextCompletionEnabled = false
         field.font = NSFont.systemFont(ofSize: SpotlightLayout.searchFontSize, weight: .regular)
         field.textColor = SpotlightTokens.text
         field.placeholderString = placeholder
@@ -102,6 +105,10 @@ final class SearchField: NSView, NSTextFieldDelegate {
     }
 
     func setPlaceholder(_ text: String) {
+        guard SearchFieldChromeLogic.shouldApplyPlaceholder(
+            currentPlaceholder: placeholder,
+            nextPlaceholder: text
+        ) else { return }
         placeholder = text
         field.placeholderString = text
         refreshColors()
@@ -109,10 +116,18 @@ final class SearchField: NSView, NSTextFieldDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        refreshColors()
+        refreshColors(force: true)
     }
 
-    func refreshColors() {
+    func refreshColors(force: Bool = false) {
+        let appearance = effectiveAppearance.name.rawValue
+        guard SearchFieldChromeLogic.shouldRefreshChrome(
+            appliedPlaceholder: appliedPlaceholder,
+            placeholder: placeholder,
+            appliedAppearance: appliedAppearance,
+            appearance: appearance,
+            force: force
+        ) else { return }
         field.textColor = SpotlightTokens.text
         iconView.contentTintColor = SpotlightTokens.muted
         if let cell = field.cell as? NSTextFieldCell {
@@ -125,6 +140,8 @@ final class SearchField: NSView, NSTextFieldDelegate {
             )
         }
         ghostLabel.textColor = SpotlightTokens.muted
+        appliedPlaceholder = placeholder
+        appliedAppearance = appearance
         needsLayout = true
     }
 

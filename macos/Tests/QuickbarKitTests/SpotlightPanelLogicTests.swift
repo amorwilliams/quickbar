@@ -96,4 +96,12 @@ final class SpotlightPanelLogicTests: XCTestCase {
         XCTAssertFalse(SpotlightPanelLogic.shouldAnimateHeightDuringReveal(true))
         XCTAssertTrue(SpotlightPanelLogic.shouldAnimateHeightDuringReveal(false))
     }
+
+    func testPrepareForShowDoesNotPaint() {
+        XCTAssertFalse(SpotlightPanelLogic.paintsDuringPrepareForShow)
+    }
+
+    func testKeyActivationFollowsFirstFrame() {
+        XCTAssertTrue(SpotlightPanelLogic.activatesKeyAfterFirstFrame)
+    }
 }
