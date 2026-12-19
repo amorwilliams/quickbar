@@ -67,3 +67,18 @@
 - run 记录新增 `pendingConfirmations[]`：`{ capabilityId, argsHash, tokenId, confirmationToken, issuedAt, expiresAt }`
 - 新 IPC：`automation_confirm_run { runId, capabilityId, confirmationToken }`
 - 处理完所有 pending 才收尾 run；once 收尾后 `enabled=false`、`next_run_at` 清空
+
+## 健康摘要（v0.12，进行中）
+`health_summary {}` → 供「设置 → 维护 / 依赖」显示，全部只读：
+```json
+{ "daemon": { "pid": 1, "version": "0.12.0", "uptimeSecs": 12, "protocol": 2 },
+  "db": { "path": "…/state.db", "schema": 3, "sizeBytes": 512000,
+          "rows": { "automations": 1, "runs": 19, "chat_sessions": 3,
+                    "chat_messages": 12, "audit_log": 64, "confirmation_tokens": 0 } },
+  "automation": { "enabled": 1, "needsConfirmation": 0, "expiredPending": 0, "lastRunAt": 1797… },
+  "engines": { "splash": "running|stopped|unknown", "ollama": "running|stopped|unknown" },
+  "problems": ["…"] }
+```
+- `problems` 是给用户看的短句数组（可为空），例如「有 2 条过期的待确认已被清理」
+- 失败也要返回结构（`db` 部分可能为空），不要抛错
+
