@@ -82,3 +82,19 @@
 - `problems` 是给用户看的短句数组（可为空），例如「有 2 条过期的待确认已被清理」
 - 失败也要返回结构（`db` 部分可能为空），不要抛错
 
+## 消息替换 / 重新生成（v0.12，进行中）
+聊天 journal 是追加型；「重新生成」必须让旧回复在**重新加载后也不再显示**（否则会出现两条助手回复）。
+
+### 存储
+`chat_messages` 增加 `superseded_by_ordinal INTEGER NULL`（被哪条新消息取代）。
+- 非空 = 该条不再展示（软隐藏，保留审计/事件完整性）
+- 迁移：加法式，旧行为 NULL
+
+### IPC
+1. `chat_supersede_message { id, ordinal, supersededBy }` → `{ ok: true }`
+   - `id` 会话 id；`ordinal` 被替换的消息；`supersededBy` 替换它的新消息 ordinal
+   - 校验：会话存在、两条消息都存在、`supersededBy > ordinal`
+2. `chat_show` 的 `items[]` / `messages[]` 默认**不返回** `superseded_by_ordinal` 非空的条目
+   - 新增可选参数 `includeSuperseded: true` 时才返回，并在 item 上加 `supersededBy: <ordinal>`
+3. `chat_search` 不返回被 supersede 的消息
+
