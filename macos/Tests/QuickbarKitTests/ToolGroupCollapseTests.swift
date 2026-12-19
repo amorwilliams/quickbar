@@ -55,4 +55,16 @@ final class ToolGroupCollapseTests: XCTestCase {
         XCTAssertNil(ToolGroupCollapse.parentGroupIndex(rows: rows(), selectedIndex: 99))
         XCTAssertNil(ToolGroupCollapse.parentGroupIndex(rows: rows(), selectedIndex: -1))
     }
+
+    func testActionRowCollapsesItsToolOneLevelAtATime() {
+        // ← from an action must close the tool it belongs to, not the whole group.
+        XCTAssertEqual(
+            ToolGroupCollapse.parentToolIndex(rows: rows(), selectedIndex: 2),
+            1
+        )
+        // Rows that are not actions have no parent tool.
+        XCTAssertNil(ToolGroupCollapse.parentToolIndex(rows: rows(), selectedIndex: 1))
+        XCTAssertNil(ToolGroupCollapse.parentToolIndex(rows: rows(), selectedIndex: 0))
+        XCTAssertNil(ToolGroupCollapse.parentToolIndex(rows: [], selectedIndex: 0))
+    }
 }
