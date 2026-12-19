@@ -140,11 +140,32 @@ pub struct Prefs {
     /// Retry a transient automation failure once (default true when missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_retry_enabled: Option<bool>,
+    /// Hard cap for one automation run in seconds (default 600, clamped 30–3600).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_timeout_secs: Option<u64>,
 }
 
 /// Missing / unset → retry transient automation failures once.
 pub fn automation_retry_enabled(prefs: &Prefs) -> bool {
     prefs.automation_retry_enabled.unwrap_or(true)
+}
+
+pub const DEFAULT_AUTOMATION_TIMEOUT_SECS: u64 = 600;
+pub const MIN_AUTOMATION_TIMEOUT_SECS: u64 = 30;
+pub const MAX_AUTOMATION_TIMEOUT_SECS: u64 = 3600;
+
+/// Clamp a raw timeout into the allowed 30–3600 second window.
+pub fn clamp_automation_timeout_secs(raw: u64) -> u64 {
+    raw.clamp(MIN_AUTOMATION_TIMEOUT_SECS, MAX_AUTOMATION_TIMEOUT_SECS)
+}
+
+/// Resolved hard timeout for one automation run.
+pub fn automation_timeout_secs(prefs: &Prefs) -> u64 {
+    clamp_automation_timeout_secs(
+        prefs
+            .automation_timeout_secs
+            .unwrap_or(DEFAULT_AUTOMATION_TIMEOUT_SECS),
+    )
 }
 
 /// Default Spotlight fill opacity (near-opaque, slight translucency).
@@ -687,6 +708,19 @@ mod tests {
         let mut prefs = Prefs::default();
         prefs.automation_retry_enabled = Some(false);
         assert!(!automation_retry_enabled(&prefs));
+    }
+
+    #[test]
+    fn automation_timeout_defaults_and_clamps() {
+        let prefs = Prefs::default();
+        assert_eq!(automation_timeout_secs(&prefs), DEFAULT_AUTOMATION_TIMEOUT_SECS);
+        let mut prefs = Prefs::default();
+        prefs.automation_timeout_secs = Some(10);
+        assert_eq!(automation_timeout_secs(&prefs), MIN_AUTOMATION_TIMEOUT_SECS);
+        prefs.automation_timeout_secs = Some(9999);
+        assert_eq!(automation_timeout_secs(&prefs), MAX_AUTOMATION_TIMEOUT_SECS);
+        prefs.automation_timeout_secs = Some(120);
+        assert_eq!(automation_timeout_secs(&prefs), 120);
     }
 
     #[test]

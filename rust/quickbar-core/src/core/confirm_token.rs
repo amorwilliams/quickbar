@@ -16,6 +16,11 @@ pub fn consume(
     history::consume_token(token, capability_id, args, context)
 }
 
+/// Invalidate a previously issued confirmation token so it cannot be consumed.
+pub fn revoke(token: &str) -> Result<(), String> {
+    history::revoke_token(token)
+}
+
 pub fn bind_context(automation_id: Option<&str>, run_id: Option<&str>) -> String {
     format!(
         "{}:{}",

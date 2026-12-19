@@ -16,6 +16,8 @@ use std::path::PathBuf;
 
 /// Run error stored when every pending confirmation token has expired.
 pub const CONFIRMATION_EXPIRED_ERROR: &str = "confirmation expired";
+/// Run error stored when daemon startup finds leftover `running` records.
+pub const INTERRUPTED_BY_RESTART_ERROR: &str = "运行被中断（daemon 重启）";
 
 pub fn automations_dir() -> PathBuf {
     resolve_data_dir().join("automations")
@@ -376,6 +378,49 @@ fn expire_run_pending(run: &mut AutomationRun, now: u64) -> bool {
         run.pending_confirmations.clear();
     }
     true
+}
+
+/// Mark leftover `running` runs as failed after a daemon restart.
+pub fn recover_interrupted_runs() -> Result<usize, String> {
+    ensure_store()?;
+    let payloads = store::list_run_payloads(None)?;
+    let mut changed = 0usize;
+    for payload in payloads {
+        let Ok(mut run) = serde_json::from_str::<AutomationRun>(&payload) else {
+            continue;
+        };
+        if run.status != RunStatus::Running {
+            continue;
+        }
+        mark_run_status(&mut run, RunStatus::Failed);
+        run.error = Some(INTERRUPTED_BY_RESTART_ERROR.into());
+        run.pending_confirmations.clear();
+        run.remaining_calls.clear();
+        save_run(&run)?;
+        audit_interrupted_run(&run);
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+fn audit_interrupted_run(run: &AutomationRun) {
+    crate::core::audit::append(&crate::core::audit::AuditRecord {
+        ts_start: crate::core::audit::now_secs(),
+        ts_end: crate::core::audit::now_secs(),
+        duration_ms: 0,
+        source: crate::core::audit::ActionSource::Internal,
+        tool_id: run.automation_id.clone(),
+        action_id: "automation.interrupt".into(),
+        args_summary: vec![format!("runId={}", run.run_id)],
+        requires_confirm: false,
+        confirmed: false,
+        outcome: "error".into(),
+        error: Some(INTERRUPTED_BY_RESTART_ERROR.into()),
+        message: Some(INTERRUPTED_BY_RESTART_ERROR.into()),
+        ai_initiated: Some(true),
+        run_id: Some(run.run_id.clone()),
+        ..Default::default()
+    });
 }
 
 fn audit_expired_confirmation(run: &AutomationRun, pending: &PendingConfirmation) {

@@ -82,8 +82,17 @@ fn is_non_retryable(lower: &str, raw: &str) -> bool {
     if lower.contains("cancelled")
         || lower.contains("canceled")
         || raw.contains("自动化已取消")
+        || raw.contains("已取消")
         || lower.trim() == "cancelled"
     {
+        return true;
+    }
+    // Hard run timeout is terminal; retrying would stack more wait.
+    if raw.contains("运行超时") {
+        return true;
+    }
+    // Daemon restart leftover running is not a transient agent failure.
+    if raw.contains("运行被中断") {
         return true;
     }
     // Capability id is not in the catalog.
@@ -233,6 +242,18 @@ mod tests {
         );
         assert_eq!(
             classify_failure_text("cancelled"),
+            FailureClass::NonRetryable
+        );
+        assert_eq!(
+            classify_failure_text("已取消"),
+            FailureClass::NonRetryable
+        );
+        assert_eq!(
+            classify_failure_text("运行超时：已超过 600 秒上限（不重试）"),
+            FailureClass::NonRetryable
+        );
+        assert_eq!(
+            classify_failure_text("运行被中断（daemon 重启）"),
             FailureClass::NonRetryable
         );
         assert_eq!(
