@@ -101,7 +101,11 @@ final class SpotlightPanelLogicTests: XCTestCase {
         XCTAssertFalse(SpotlightPanelLogic.paintsDuringPrepareForShow)
     }
 
-    func testKeyActivationFollowsFirstFrame() {
-        XCTAssertTrue(SpotlightPanelLogic.activatesKeyAfterFirstFrame)
+    func testShowMakesPanelKeyImmediately() {
+        XCTAssertTrue(SpotlightPanelLogic.makesKeyDuringShow)
+    }
+
+    func testAppActivationAndImeFocusFollowFirstFrame() {
+        XCTAssertTrue(SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame)
     }
 }

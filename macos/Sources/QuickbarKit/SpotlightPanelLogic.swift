@@ -91,8 +91,11 @@ public enum SpotlightPanelLogic {
     /// settled frame is applied, so show does not layout the tree twice.
     public static let paintsDuringPrepareForShow = false
 
-    /// First visible frame does not wait for key-window / IME activation.
-    public static let activatesKeyAfterFirstFrame = true
+    /// `show()` makes the panel key immediately so the next keystroke is not lost.
+    public static let makesKeyDuringShow = true
+
+    /// App activation and search-field IME focus wait until the first visible frame.
+    public static let activatesAppAndFocusAfterFirstFrame = true
 }
 
 /// Skip redundant search-field chrome writes. Rewriting `placeholderAttributedString`

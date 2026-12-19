@@ -139,9 +139,13 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.layoutIfNeeded()
         panel.displayIfNeeded()
 
-        // Order front and start the fade before key/IME activation so the first
-        // composite is not blocked on makeFirstResponder / input-method XPC.
+        // Make the panel key before returning so an immediate keystroke is not
+        // delivered to the previous app. App activation and IME focus still wait
+        // until the first visible frame.
         panel.orderFrontRegardless()
+        if SpotlightPanelLogic.makesKeyDuringShow {
+            panel.makeKeyAndOrderFront(nil)
+        }
         animateShow()
         suppressHeightAnimation = false
 
@@ -149,7 +153,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             cancelPanelOpenPerfIfPending(token: gen)
             return
         }
-        if !SpotlightPanelLogic.activatesKeyAfterFirstFrame {
+        if !SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
             applyRevealFocus(token: gen)
         }
         measurePanelOpenPerfOverhead {
@@ -157,12 +161,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
     }
 
-    /// Make the panel key and focus the active tab. Safe to call more than once per show.
+    /// Activate the app and focus the active tab. Safe to call more than once per show.
     private func applyRevealFocus(token: UInt64) {
         guard generation == token, panel.isVisible else { return }
         guard revealFocusToken != token else { return }
         revealFocusToken = token
-        panel.makeKeyAndOrderFront(nil)
+        if !panel.isKeyWindow {
+            panel.makeKeyAndOrderFront(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
         focusActiveTab()
     }
@@ -512,19 +518,19 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         if let sample {
             sendPanelOpenPerf(sample)
-            if SpotlightPanelLogic.activatesKeyAfterFirstFrame {
+            if SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
                 applyRevealFocus(token: token)
             }
             return
         }
         if failIfHidden, !panel.isVisible {
             panelOpenPerf.fail()
-            if SpotlightPanelLogic.activatesKeyAfterFirstFrame {
+            if SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
                 applyRevealFocus(token: token)
             }
             return
         }
-        if failIfHidden, SpotlightPanelLogic.activatesKeyAfterFirstFrame {
+        if failIfHidden, SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
             applyRevealFocus(token: token)
         }
     }
