@@ -6,7 +6,7 @@ use super::model::{
 use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
     latest_run, list_automations, load_automation, mark_run_status, new_run_id, save_automation,
-    save_run,
+    save_run, save_run_and_automation,
 };
 use crate::core::capabilities::{
     build_ai_guide, is_capability_allowed, list_capabilities, show_capability, Capability,
@@ -423,8 +423,8 @@ pub fn run_automation(
                         manual,
                         previous_run_summary: previous_summary.clone(),
                     };
-                    save_run(&run)?;
-                    advance_schedule_after_run(&mut automation);
+                    apply_schedule_after_run(&mut automation);
+                    let _ = save_run_and_automation(&run, automation)?;
                     return Ok(run);
                 }
             }
@@ -595,15 +595,14 @@ pub fn run_automation(
         let _ = deliver_results(&automation, &delivered);
     }
 
-    save_run(&run)?;
     clear_cancel_flag(&run.run_id);
     if !manual {
-        advance_schedule_after_run(&mut automation);
+        apply_schedule_after_run(&mut automation);
     } else {
         // still refresh nextRunAt for display
         refresh_trigger(&mut automation.trigger, None);
-        let _ = save_automation(automation);
     }
+    let _ = save_run_and_automation(&run, automation)?;
 
     crate::core::logging::info(
         "automation.run.finish",
@@ -626,7 +625,7 @@ pub fn run_automation(
     Ok(run)
 }
 
-fn advance_schedule_after_run(automation: &mut Automation) {
+fn apply_schedule_after_run(automation: &mut Automation) {
     let now = now_ms();
     let is_once = matches!(
         automation.trigger.kind,
@@ -637,7 +636,6 @@ fn advance_schedule_after_run(automation: &mut Automation) {
         automation.trigger.next_run_at = None;
         automation.enabled = false;
         automation.updated_at = now;
-        let _ = save_automation(automation.clone());
         return;
     }
     // Move past the due slot then recompute.
@@ -647,6 +645,10 @@ fn advance_schedule_after_run(automation: &mut Automation) {
         }
     }
     refresh_trigger(&mut automation.trigger, Some(now));
+}
+
+fn advance_schedule_after_run(automation: &mut Automation) {
+    apply_schedule_after_run(automation);
     let _ = save_automation(automation.clone());
 }
 

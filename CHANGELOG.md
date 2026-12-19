@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **统一默认本地模型**：聊天 / 自动化 / AI 草稿与意图 / AI 建议 / 工具创建共用同一套优先级（显式覆盖 → 设置 `default_llm_model` → Splash/Ollama 发现）；`local/default` 仅作别名。设置里「AI 建议」改为开关（开启即跟随默认模型）；旧 `splash`/`splash:<model>` prefs 幂等迁移为 `on`（并在需要时写入默认模型）；`pi:…` 仍可作为高级可选覆盖保留。
+- **自动化存储迁到 SQLite**：automations / runs 只写入 `<data>/state.db`；首次启动导入旧 JSON 并把 `automations/`、`automation-runs/` 改名为 `*.migrated-<ts>`；一次运行的 run 写入与 `next_run_at`/`enabled` 更新走同一事务；每个 automation 最多保留 500 条 run。
 
 ## 0.7.0
 

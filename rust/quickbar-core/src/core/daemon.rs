@@ -197,6 +197,9 @@ impl Daemon {
                 load_errors: vec![],
             }
         });
+        if let Err(e) = crate::core::store::init() {
+            logging::error("store_init_failed", json!({ "error": e }));
+        }
         logging::info(
             "daemon_boot",
             json!({
@@ -986,6 +989,7 @@ impl Daemon {
             })
             .collect();
         report.tool_count = reg.tools.len();
+        report.store = Some(crate::core::store::doctor_store());
         report
     }
 
@@ -1481,6 +1485,14 @@ impl Daemon {
         ));
         out.push_str(&format!("data_dir: {}\n", doctor.data_dir));
         out.push_str(&format!("prefs: {}\n", doctor.prefs_path));
+        if let Some(store) = &doctor.store {
+            out.push_str(&format!("state_db: {}\n", store.path));
+            out.push_str(&format!("schema: {}\n", store.schema));
+            out.push_str(&format!(
+                "store: automations={} runs={} meta={}\n",
+                store.automations, store.runs, store.meta
+            ));
+        }
         out.push_str(&format!(
             "home_tools: {}\n",
             doctor.tools.home_dir_display
