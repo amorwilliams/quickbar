@@ -49,8 +49,6 @@ public enum SpotlightLayout {
     public static let listTextStackSpacing: CGFloat = 2
     /// Automation / chat action strip reserved width.
     public static let listActionsColumnWidth: CGFloat = 168
-    /// Chat session rename+delete strip.
-    public static let listChatActionsWidth: CGFloat = 80
 
     /// Left edge of the icon column (after optional chevron gutter).
     /// When `hasChevron` is true, reserves the disclosure column even if empty
