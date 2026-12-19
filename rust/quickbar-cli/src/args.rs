@@ -213,6 +213,12 @@ pub enum CapabilityCmd {
         yes: bool,
         #[arg(long)]
         unattended: bool,
+        /// Mark the invoke as AI-initiated (same gate as unattended)
+        #[arg(long)]
+        ai: bool,
+        /// One-time confirmation token from a prior needs_confirmation result
+        #[arg(long)]
+        token: Option<String>,
     },
 }
 

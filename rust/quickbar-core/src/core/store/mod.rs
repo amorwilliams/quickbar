@@ -1,5 +1,6 @@
-//! Durable application state for automations and runs (`<data>/state.db`).
+//! Durable application state (`<data>/state.db`): automations, runs, chats, audit, confirmation tokens.
 
+pub mod history;
 pub mod sqlite;
 
 pub use sqlite::{

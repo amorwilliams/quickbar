@@ -6,8 +6,9 @@ pub mod schedule;
 pub mod store;
 
 pub use executor::{
-    build_run_context, invoke_capability, invoke_capability_with_provider, request_cancel_run,
-    run_automation, scheduler_tick, scheduler_tick_at, spawn_scheduler, InvokeResult,
+    build_run_context, invoke_capability, invoke_capability_full, invoke_capability_with_provider,
+    request_cancel_run, run_automation, scheduler_tick, scheduler_tick_at, spawn_scheduler,
+    InvokeExtras, InvokeResult,
 };
 pub use model::{
     now_ms, sanitize_id, Automation, AutomationAgent, AutomationRun, AutomationTrigger,

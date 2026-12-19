@@ -1048,6 +1048,7 @@ impl Daemon {
                 Some(result.message.clone())
             },
             message: Some(result.message.clone()),
+            ..Default::default()
         });
         if result.ok {
             self.bump();
@@ -1199,6 +1200,7 @@ impl Daemon {
                 exit_code: None,
                 error: Some(err.clone()),
                 message: None,
+                ..Default::default()
             });
             self.actions_denied.fetch_add(1, Ordering::Relaxed);
             *self.last_action_unix.lock() = Some(ts_end);
@@ -1242,6 +1244,7 @@ impl Daemon {
                     exit_code: None,
                     error: None,
                     message: Some(res.message.clone()),
+                    ..Default::default()
                 });
                 self.actions_ok.fetch_add(1, Ordering::Relaxed);
                 logging::info(
@@ -1281,6 +1284,7 @@ impl Daemon {
                     exit_code,
                     error: Some(err_s.clone()),
                     message: None,
+                    ..Default::default()
                 });
                 self.actions_fail.fetch_add(1, Ordering::Relaxed);
                 logging::error(
@@ -1315,8 +1319,8 @@ impl Daemon {
             actions_fail: self.actions_fail.load(Ordering::Relaxed),
             actions_denied: self.actions_denied.load(Ordering::Relaxed),
             last_action_at: *self.last_action_unix.lock(),
-            audit_path: audit::audit_path().to_string_lossy().into_owned(),
-            audit_bytes: rotate::file_size(&audit::audit_path()),
+            audit_path: audit::audit_store_path().to_string_lossy().into_owned(),
+            audit_bytes: rotate::file_size(&audit::audit_store_path()),
             daemon_log_path: logging::daemon_log_path().to_string_lossy().into_owned(),
             daemon_log_bytes: rotate::file_size(&logging::daemon_log_path()),
             crash_log_path: logging::crash_log_path().to_string_lossy().into_owned(),
@@ -1831,7 +1835,28 @@ impl Daemon {
         confirmed: bool,
         provider_id: Option<&str>,
     ) -> crate::core::automation::InvokeResult {
-        crate::core::automation::invoke_capability_with_provider(
+        self.capability_invoke_full(
+            id,
+            args,
+            allowed,
+            unattended,
+            confirmed,
+            provider_id,
+            crate::core::automation::InvokeExtras::default(),
+        )
+    }
+
+    pub fn capability_invoke_full(
+        &self,
+        id: &str,
+        args: serde_json::Value,
+        allowed: Option<&[String]>,
+        unattended: bool,
+        confirmed: bool,
+        provider_id: Option<&str>,
+        extras: crate::core::automation::InvokeExtras<'_>,
+    ) -> crate::core::automation::InvokeResult {
+        crate::core::automation::invoke_capability_full(
             self,
             id,
             args,
@@ -1839,6 +1864,7 @@ impl Daemon {
             unattended,
             confirmed,
             provider_id,
+            extras,
         )
     }
 
@@ -2630,6 +2656,14 @@ impl Daemon {
         self.events
             .broadcast("chats-changed", json!({ "op": "effort", "id": session.id }));
         Ok(session)
+    }
+
+    pub fn chat_search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::core::store::history::ChatSearchHit>, String> {
+        crate::core::chat::search_sessions(query, limit)
     }
 
     pub fn chat_append(

@@ -49,21 +49,25 @@ pub fn capability(
             args,
             yes,
             unattended,
+            ai,
+            token,
         } => {
             let args_v: Value = match args {
                 Some(s) => serde_json::from_str(s)
                     .map_err(|e| ApiError::Message(format!("--args JSON: {e}")))?,
                 None => json!({}),
             };
-            let v = client.call(
-                "capability_invoke",
-                json!({
-                    "id": id,
-                    "args": args_v,
-                    "confirmed": yes,
-                    "unattended": unattended,
-                }),
-            )?;
+            let mut params = json!({
+                "id": id,
+                "args": args_v,
+                "confirmed": yes,
+                "unattended": *unattended || *ai,
+                "ai": *ai,
+            });
+            if let Some(t) = token {
+                params["confirmationToken"] = json!(t);
+            }
+            let v = client.call("capability_invoke", params)?;
             if cli.json {
                 println!("{}", pretty(&v));
             } else {

@@ -1,10 +1,11 @@
-//! Quick Chat session storage: one JSONL file per session under `<data>/chats/`.
+//! Quick Chat session storage in `<data>/state.db`.
+//!
+//! Legacy `chats/*.jsonl` files are imported on first open and archived.
 
 use crate::core::paths::resolve_data_dir;
+use crate::core::store::history;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -103,62 +104,17 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Keep at most this many chat session files under `<data>/chats/`.
+/// Keep at most this many chat sessions in `<data>/state.db`.
 pub const MAX_RETAINED_SESSIONS: usize = 20;
 
-fn session_recency(session: &ChatSession) -> u64 {
-    session.created_at.max(session.updated_at)
-}
-
-/// Delete oldest session files so only the newest [`MAX_RETAINED_SESSIONS`] remain.
-/// Recency is `max(createdAt, updatedAt)`. Returns how many files were removed.
+/// Delete oldest sessions so only the newest [`MAX_RETAINED_SESSIONS`] remain.
+/// Recency is `max(createdAt, updatedAt)`. Returns how many sessions were removed.
 pub fn prune_old_sessions() -> Result<usize, String> {
     prune_old_sessions_keeping(MAX_RETAINED_SESSIONS)
 }
 
 pub fn prune_old_sessions_keeping(keep: usize) -> Result<usize, String> {
-    let dir = chats_dir();
-    if !dir.exists() {
-        return Ok(0);
-    }
-    let mut ranked: Vec<(u64, String, PathBuf)> = Vec::new();
-    let entries = fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
-    for ent in entries.filter_map(|e| e.ok()) {
-        let path = ent.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let recency = match read_lines(&path)
-            .ok()
-            .and_then(|lines| session_from_lines(&lines, Some(&path)))
-        {
-            Some(session) => session_recency(&session),
-            None => fs::metadata(&path)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0),
-        };
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        ranked.push((recency, name, path));
-    }
-    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    let mut removed = 0usize;
-    for (_, _, path) in ranked.into_iter().skip(keep) {
-        if fs::remove_file(&path).is_ok() {
-            removed += 1;
-        }
-    }
-    Ok(removed)
-}
-
-fn prune_old_sessions_best_effort() {
-    let _ = prune_old_sessions();
+    history::prune_sessions_keeping(keep)
 }
 
 pub fn chats_dir() -> PathBuf {
@@ -183,50 +139,9 @@ pub fn sanitize_session_id(raw: &str) -> String {
     }
 }
 
-fn ensure_chats_dir() -> Result<PathBuf, String> {
-    let dir = chats_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    Ok(dir)
-}
-
-fn append_line(path: &Path, line: &ChatLine) -> Result<(), String> {
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| format!("open {}: {e}", path.display()))?;
-    let raw = serde_json::to_string(line).map_err(|e| format!("serialize: {e}"))?;
-    writeln!(f, "{raw}").map_err(|e| format!("write {}: {e}", path.display()))?;
-    Ok(())
-}
-
-fn read_lines(path: &Path) -> Result<Vec<ChatLine>, String> {
-    if !path.exists() {
-        return Err(format!("session not found: {}", path.display()));
-    }
-    let f = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let reader = BufReader::new(f);
-    let mut lines = Vec::new();
-    for raw in reader.lines() {
-        let Ok(raw) = raw else { continue };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        // Ignore trailing incomplete JSON (crash-safe append).
-        match serde_json::from_str::<ChatLine>(trimmed) {
-            Ok(line) => lines.push(line),
-            Err(_) => {
-                // Also accept loosely typed objects with "type"
-                if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-                    if let Ok(line) = serde_json::from_value::<ChatLine>(v) {
-                        lines.push(line);
-                    }
-                }
-            }
-        }
-    }
-    Ok(lines)
+/// Reconstruct a session from legacy JSONL lines (migration / tests).
+pub fn session_from_imported_lines(lines: &[ChatLine], path: &Path) -> Option<ChatSession> {
+    session_from_lines(lines, Some(path))
 }
 
 fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSession> {
@@ -354,110 +269,19 @@ pub fn create_session(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<ChatSession, String> {
-    ensure_chats_dir()?;
-    let created = now_ms();
-    let mut id = format!("chat-{created}");
-    let mut n = 1u32;
-    while session_path(&id).exists() {
-        id = format!("chat-{created}-{n}");
-        n += 1;
-    }
-    let path = session_path(&id);
     let effort = effort
         .as_deref()
         .map(normalize_effort)
         .or_else(|| Some(default_chat_effort()));
-    append_line(
-        &path,
-        &ChatLine::Session {
-            id: id.clone(),
-            created_at: created,
-            model: model.clone(),
-            effort: effort.clone(),
-        },
-    )?;
-    prune_old_sessions_best_effort();
-    Ok(ChatSession {
-        id,
-        title: "新聊天".into(),
-        created_at: created,
-        updated_at: created,
-        model,
-        effort,
-        messages: vec![],
-        path: Some(path.display().to_string()),
-    })
+    history::create_session(model, effort)
 }
 
 pub fn load_session(id: &str) -> Result<ChatSession, String> {
-    let path = session_path(id);
-    let lines = read_lines(&path)?;
-    session_from_lines(&lines, Some(&path)).ok_or_else(|| format!("invalid session `{id}`"))
+    history::load_session(&sanitize_session_id(id))
 }
 
 pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, String> {
-    let dir = ensure_chats_dir()?;
-    let mut out = Vec::new();
-    let mut entries: Vec<_> = fs::read_dir(&dir)
-        .map_err(|e| format!("read {}: {e}", dir.display()))?
-        .filter_map(|e| e.ok())
-        .collect();
-    entries.sort_by_key(|e| e.file_name());
-    for ent in entries {
-        let path = ent.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let Ok(lines) = read_lines(&path) else {
-            continue;
-        };
-        let Some(session) = session_from_lines(&lines, Some(&path)) else {
-            continue;
-        };
-        if let Some(q) = query {
-            let q = q.trim().to_ascii_lowercase();
-            if !q.is_empty() {
-                let hay = format!(
-                    "{} {}",
-                    session.title,
-                    session
-                        .messages
-                        .iter()
-                        .map(|m| m.content.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                )
-                .to_ascii_lowercase();
-                if !hay.contains(&q) {
-                    continue;
-                }
-            }
-        }
-        let preview = session
-            .messages
-            .last()
-            .map(|m| {
-                let t = m.content.trim();
-                if t.chars().count() > 80 {
-                    format!("{}…", t.chars().take(80).collect::<String>())
-                } else {
-                    t.to_string()
-                }
-            })
-            .filter(|s| !s.is_empty());
-        out.push(ChatSessionSummary {
-            id: session.id,
-            title: session.title,
-            created_at: session.created_at,
-            updated_at: session.updated_at,
-            model: session.model,
-            effort: session.effort,
-            message_count: session.messages.len(),
-            preview,
-        });
-    }
-    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    Ok(out)
+    history::list_sessions(query)
 }
 
 pub fn append_message(
@@ -466,135 +290,31 @@ pub fn append_message(
     content: String,
     message_id: Option<String>,
 ) -> Result<ChatMessage, String> {
-    let path = session_path(id);
-    if !path.exists() {
-        return Err(format!("session not found: {id}"));
-    }
-    let created = now_ms();
-    let msg = ChatMessage {
-        role: role.clone(),
-        content: content.clone(),
-        created_at: created,
-        id: message_id.clone(),
-    };
-    append_line(
-        &path,
-        &ChatLine::Message {
-            role,
-            content,
-            created_at: created,
-            id: message_id,
-        },
-    )?;
-    // Auto-title from first user message if no title line yet.
-    if matches!(msg.role, ChatRole::User) {
-        if let Ok(session) = load_session(id) {
-            if session.title == "新聊天" || session.title.is_empty() {
-                let title = if msg.content.chars().count() > 36 {
-                    format!("{}…", msg.content.chars().take(36).collect::<String>())
-                } else {
-                    msg.content.trim().to_string()
-                };
-                let _ = rename_session(id, &title);
-            }
-        }
-    }
-    prune_old_sessions_best_effort();
-    Ok(msg)
+    history::append_message(&sanitize_session_id(id), role, content, message_id)
 }
 
 pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
-    let path = session_path(id);
-    if !path.exists() {
-        return Err(format!("session not found: {id}"));
-    }
-    append_line(
-        &path,
-        &ChatLine::Title {
-            title: title.trim().to_string(),
-            updated_at: now_ms(),
-        },
-    )?;
-    prune_old_sessions_best_effort();
-    load_session(id)
+    history::rename_session(&sanitize_session_id(id), title)
 }
 
 pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
-    let path = session_path(id);
-    if !path.exists() {
-        return Err(format!("session not found: {id}"));
-    }
-    append_line(
-        &path,
-        &ChatLine::Model {
-            model: model.to_string(),
-            updated_at: now_ms(),
-        },
-    )?;
-    prune_old_sessions_best_effort();
-    load_session(id)
+    history::set_session_model(&sanitize_session_id(id), model)
 }
 
 pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String> {
-    let path = session_path(id);
-    if !path.exists() {
-        return Err(format!("session not found: {id}"));
-    }
-    append_line(
-        &path,
-        &ChatLine::Effort {
-            effort: normalize_effort(effort),
-            updated_at: now_ms(),
-        },
-    )?;
-    prune_old_sessions_best_effort();
-    load_session(id)
+    history::set_session_effort(&sanitize_session_id(id), &normalize_effort(effort))
 }
 
 pub fn delete_session(id: &str) -> Result<bool, String> {
-    let path = session_path(id);
-    if !path.exists() {
-        return Ok(false);
-    }
-    fs::remove_file(&path).map_err(|e| format!("delete {}: {e}", path.display()))?;
-    Ok(true)
+    history::delete_session(&sanitize_session_id(id))
 }
 
 pub fn clear_session(id: &str) -> Result<ChatSession, String> {
-    let session = load_session(id)?;
-    let path = session_path(id);
-    // Rewrite with session header (+ model/title), drop messages.
-    let tmp = path.with_extension("jsonl.tmp");
-    {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        let header = ChatLine::Session {
-            id: session.id.clone(),
-            created_at: session.created_at,
-            model: session.model.clone(),
-            effort: session.effort.clone(),
-        };
-        writeln!(
-            f,
-            "{}",
-            serde_json::to_string(&header).map_err(|e| e.to_string())?
-        )
-        .map_err(|e| e.to_string())?;
-        if session.title != "新聊天" {
-            let title = ChatLine::Title {
-                title: session.title.clone(),
-                updated_at: now_ms(),
-            };
-            writeln!(
-                f,
-                "{}",
-                serde_json::to_string(&title).map_err(|e| e.to_string())?
-            )
-            .map_err(|e| e.to_string())?;
-        }
-    }
-    fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display()))?;
-    prune_old_sessions_best_effort();
-    load_session(id)
+    history::clear_session(&sanitize_session_id(id))
+}
+
+pub fn search_sessions(query: &str, limit: usize) -> Result<Vec<history::ChatSearchHit>, String> {
+    history::search_messages(query, limit)
 }
 
 /// Non-streaming chat completion against Splash / Ollama OpenAI-compatible APIs.
@@ -734,112 +454,109 @@ pub fn resolve_provider_base(model: &str) -> (&'static str, String, &'static str
 mod tests {
     use super::*;
     use crate::core::paths::TEST_ENV_LOCK;
+    use crate::core::store::sqlite;
     use std::env;
+    use std::fs;
 
-    #[test]
-    fn jsonl_session_roundtrip() {
+    fn with_temp_data<R>(name: &str, f: impl FnOnce(&std::path::Path) -> R) -> R {
         let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = env::temp_dir().join(format!("qb-chat-{}", std::process::id()));
+        let tmp = env::temp_dir().join(format!("qb-chat-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
-
-        let session =
-            create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
-        append_message(&session.id, ChatRole::User, "你好世界".into(), None).unwrap();
-        append_message(&session.id, ChatRole::Assistant, "你好！".into(), None).unwrap();
-        let loaded = load_session(&session.id).unwrap();
-        assert_eq!(loaded.messages.len(), 2);
-        assert!(loaded.title.contains("你好") || loaded.title == "新聊天");
-        let listed = list_sessions(Some("你好")).unwrap();
-        assert_eq!(listed.len(), 1);
-        rename_session(&session.id, "测试会话").unwrap();
-        assert_eq!(load_session(&session.id).unwrap().title, "测试会话");
-        clear_session(&session.id).unwrap();
-        assert!(load_session(&session.id).unwrap().messages.is_empty());
-        assert!(delete_session(&session.id).unwrap());
-
+        sqlite::reset_for_tests();
+        let out = f(&tmp);
+        sqlite::reset_for_tests();
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
         }
         let _ = fs::remove_dir_all(&tmp);
+        out
     }
 
     #[test]
-    fn ignores_truncated_trailing_line() {
-        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = env::temp_dir().join(format!("qb-chat2-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("chats")).unwrap();
-        let prev = env::var_os("QUICKBAR_DATA");
-        env::set_var("QUICKBAR_DATA", &tmp);
-        let path = tmp.join("chats/chat-x.jsonl");
-        fs::write(
-            &path,
-            "{\"type\":\"session\",\"id\":\"chat-x\",\"createdAt\":1,\"model\":\"m\"}\n{\"type\":\"message\",\"role\":\"user\",\"content\":\"hi\",\"createdAt\":2}\n{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"",
-        )
-        .unwrap();
-        let session = load_session("chat-x").unwrap();
-        assert_eq!(session.messages.len(), 1);
-        assert_eq!(session.effort, None);
+    fn sqlite_session_roundtrip() {
+        with_temp_data("roundtrip", |_| {
+            let session =
+                create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
+            append_message(&session.id, ChatRole::User, "你好世界".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "你好！".into(), None).unwrap();
+            let loaded = load_session(&session.id).unwrap();
+            assert_eq!(loaded.messages.len(), 2);
+            assert!(loaded.title.contains("你好") || loaded.title == "新聊天");
+            let listed = list_sessions(Some("你好")).unwrap();
+            assert_eq!(listed.len(), 1);
+            rename_session(&session.id, "测试会话").unwrap();
+            assert_eq!(load_session(&session.id).unwrap().title, "测试会话");
+            clear_session(&session.id).unwrap();
+            assert!(load_session(&session.id).unwrap().messages.is_empty());
+            assert!(delete_session(&session.id).unwrap());
+        });
+    }
 
-        match prev {
-            Some(v) => env::set_var("QUICKBAR_DATA", v),
-            None => env::remove_var("QUICKBAR_DATA"),
-        }
-        let _ = fs::remove_dir_all(&tmp);
+    #[test]
+    fn migrates_legacy_jsonl_skips_bad_lines_and_archives() {
+        with_temp_data("migrate", |tmp| {
+            fs::create_dir_all(tmp.join("chats")).unwrap();
+            fs::write(
+                tmp.join("chats/chat-x.jsonl"),
+                "{\"type\":\"session\",\"id\":\"chat-x\",\"createdAt\":1,\"model\":\"m\"}\nnot-json\n{\"type\":\"message\",\"role\":\"user\",\"content\":\"hi\",\"createdAt\":2}\n{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"",
+            )
+            .unwrap();
+            let session = load_session("chat-x").unwrap();
+            assert_eq!(session.messages.len(), 1);
+            assert_eq!(session.effort, None);
+            assert!(!tmp.join("chats").exists());
+            let archived = fs::read_dir(tmp).unwrap().filter_map(|e| e.ok()).any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("chats.migrated-")
+            });
+            assert!(archived);
+
+            sqlite::reset_for_tests();
+            let again = load_session("chat-x").unwrap();
+            assert_eq!(again.messages.len(), 1);
+        });
     }
 
     #[test]
     fn session_effort_roundtrip_and_legacy_fallback() {
-        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = env::temp_dir().join(format!("qb-chat-effort-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("chats")).unwrap();
-        let prev = env::var_os("QUICKBAR_DATA");
-        env::set_var("QUICKBAR_DATA", &tmp);
+        with_temp_data("effort", |tmp| {
+            fs::create_dir_all(tmp.join("chats")).unwrap();
+            fs::write(
+                tmp.join("chats/chat-legacy.jsonl"),
+                "{\"type\":\"session\",\"id\":\"chat-legacy\",\"createdAt\":1,\"model\":\"m\"}\n",
+            )
+            .unwrap();
 
-        let created = create_session(Some("pi:splash/local".into()), Some("high".into())).unwrap();
-        assert_eq!(created.effort.as_deref(), Some("high"));
-        let loaded = load_session(&created.id).unwrap();
-        assert_eq!(loaded.model.as_deref(), Some("pi:splash/local"));
-        assert_eq!(loaded.effort.as_deref(), Some("high"));
+            let created =
+                create_session(Some("pi:splash/local".into()), Some("high".into())).unwrap();
+            assert_eq!(created.effort.as_deref(), Some("high"));
+            let loaded = load_session(&created.id).unwrap();
+            assert_eq!(loaded.model.as_deref(), Some("pi:splash/local"));
+            assert_eq!(loaded.effort.as_deref(), Some("high"));
 
-        let updated = set_session_effort(&created.id, "low").unwrap();
-        assert_eq!(updated.effort.as_deref(), Some("low"));
-        set_session_model(&created.id, "pi:ollama/qwen").unwrap();
-        let again = load_session(&created.id).unwrap();
-        assert_eq!(again.model.as_deref(), Some("pi:ollama/qwen"));
-        assert_eq!(again.effort.as_deref(), Some("low"));
+            let updated = set_session_effort(&created.id, "low").unwrap();
+            assert_eq!(updated.effort.as_deref(), Some("low"));
+            set_session_model(&created.id, "pi:ollama/qwen").unwrap();
+            let again = load_session(&created.id).unwrap();
+            assert_eq!(again.model.as_deref(), Some("pi:ollama/qwen"));
+            assert_eq!(again.effort.as_deref(), Some("low"));
 
-        let raw = fs::read_to_string(session_path(&created.id)).unwrap();
-        assert!(raw.contains("\"effort\":\"high\"") || raw.contains("\"effort\": \"high\""));
-        assert!(raw.contains("\"type\":\"effort\"") || raw.contains("\"type\": \"effort\""));
+            clear_session(&created.id).unwrap();
+            let cleared = load_session(&created.id).unwrap();
+            assert!(cleared.messages.is_empty());
+            assert_eq!(cleared.effort.as_deref(), Some("low"));
+            assert_eq!(cleared.model.as_deref(), Some("pi:ollama/qwen"));
 
-        clear_session(&created.id).unwrap();
-        let cleared = load_session(&created.id).unwrap();
-        assert!(cleared.messages.is_empty());
-        assert_eq!(cleared.effort.as_deref(), Some("low"));
-        assert_eq!(cleared.model.as_deref(), Some("pi:ollama/qwen"));
-
-        let legacy = tmp.join("chats/chat-legacy.jsonl");
-        fs::write(
-            &legacy,
-            "{\"type\":\"session\",\"id\":\"chat-legacy\",\"createdAt\":1,\"model\":\"m\"}\n",
-        )
-        .unwrap();
-        let old = load_session("chat-legacy").unwrap();
-        assert_eq!(old.effort, None);
-        let filled = set_session_effort("chat-legacy", "high").unwrap();
-        assert_eq!(filled.effort.as_deref(), Some("high"));
-
-        match prev {
-            Some(v) => env::set_var("QUICKBAR_DATA", v),
-            None => env::remove_var("QUICKBAR_DATA"),
-        }
-        let _ = fs::remove_dir_all(&tmp);
+            let old = load_session("chat-legacy").unwrap();
+            assert_eq!(old.effort, None);
+            let filled = set_session_effort("chat-legacy", "high").unwrap();
+            assert_eq!(filled.effort.as_deref(), Some("high"));
+        });
     }
 
     fn write_session_file(dir: &std::path::Path, id: &str, created_at: u64, updated_at: u64) {
@@ -857,81 +574,73 @@ mod tests {
 
     #[test]
     fn prune_keeps_newest_twenty_sessions() {
-        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = env::temp_dir().join(format!("qb-chat-prune-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("chats")).unwrap();
-        let prev = env::var_os("QUICKBAR_DATA");
-        env::set_var("QUICKBAR_DATA", &tmp);
-
-        let chats = tmp.join("chats");
-        for i in 1..=25u64 {
-            // Mix createdAt/updatedAt so recency is max(created, updated).
-            write_session_file(&chats, &format!("chat-{i:02}"), i * 1000, i * 1000 + 10);
-        }
-        assert_eq!(fs::read_dir(&chats).unwrap().count(), 25);
-
-        let removed = prune_old_sessions().unwrap();
-        assert_eq!(removed, 5);
-
-        let mut remaining: Vec<String> = fs::read_dir(&chats)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        remaining.sort();
-        assert_eq!(remaining.len(), MAX_RETAINED_SESSIONS);
-        for i in 1..=5u64 {
-            assert!(
-                !chats.join(format!("chat-{i:02}.jsonl")).exists(),
-                "oldest session chat-{i:02} should be deleted"
+        with_temp_data("prune", |tmp| {
+            fs::create_dir_all(tmp.join("chats")).unwrap();
+            let chats = tmp.join("chats");
+            for i in 1..=25u64 {
+                write_session_file(&chats, &format!("chat-{i:02}"), i * 1000, i * 1000 + 10);
+            }
+            let removed = prune_old_sessions().unwrap();
+            assert_eq!(removed, 5);
+            assert_eq!(
+                history::session_count().unwrap(),
+                MAX_RETAINED_SESSIONS as i64
             );
-        }
-        for i in 6..=25u64 {
-            assert!(
-                chats.join(format!("chat-{i:02}.jsonl")).exists(),
-                "recent session chat-{i:02} should remain"
-            );
-        }
-
-        match prev {
-            Some(v) => env::set_var("QUICKBAR_DATA", v),
-            None => env::remove_var("QUICKBAR_DATA"),
-        }
-        let _ = fs::remove_dir_all(&tmp);
+            assert_eq!(history::message_count().unwrap(), 20);
+            for i in 1..=5u64 {
+                assert!(
+                    load_session(&format!("chat-{i:02}")).is_err(),
+                    "oldest session chat-{i:02} should be deleted"
+                );
+            }
+            for i in 6..=25u64 {
+                let s = load_session(&format!("chat-{i:02}")).unwrap();
+                assert_eq!(s.messages.len(), 1);
+            }
+        });
     }
 
     #[test]
     fn create_session_prunes_to_retention_limit() {
-        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = env::temp_dir().join(format!("qb-chat-prune-create-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("chats")).unwrap();
-        let prev = env::var_os("QUICKBAR_DATA");
-        env::set_var("QUICKBAR_DATA", &tmp);
+        with_temp_data("prune-create", |tmp| {
+            fs::create_dir_all(tmp.join("chats")).unwrap();
+            let chats = tmp.join("chats");
+            for i in 1..=20u64 {
+                write_session_file(&chats, &format!("old-{i:02}"), i * 1000, i * 1000);
+            }
+            let created =
+                create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
+            assert_eq!(
+                history::session_count().unwrap(),
+                MAX_RETAINED_SESSIONS as i64
+            );
+            load_session(&created.id).unwrap();
+            assert!(
+                load_session("old-01").is_err(),
+                "creating a 21st session should drop the oldest"
+            );
+        });
+    }
 
-        let chats = tmp.join("chats");
-        for i in 1..=20u64 {
-            write_session_file(&chats, &format!("old-{i:02}"), i * 1000, i * 1000);
-        }
-        let created =
-            create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
-        let remaining: Vec<_> = fs::read_dir(&chats)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("jsonl"))
-            .collect();
-        assert_eq!(remaining.len(), MAX_RETAINED_SESSIONS);
-        assert!(session_path(&created.id).exists());
-        assert!(
-            !chats.join("old-01.jsonl").exists(),
-            "creating a 21st session should drop the oldest file"
-        );
-
-        match prev {
-            Some(v) => env::set_var("QUICKBAR_DATA", v),
-            None => env::remove_var("QUICKBAR_DATA"),
-        }
-        let _ = fs::remove_dir_all(&tmp);
+    #[test]
+    fn search_hits_and_limit() {
+        with_temp_data("search", |_| {
+            let a = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&a.id, ChatRole::User, "alpha unique-token-xyz".into(), None).unwrap();
+            append_message(
+                &a.id,
+                ChatRole::Assistant,
+                "reply about unique-token-xyz".into(),
+                None,
+            )
+            .unwrap();
+            let b = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&b.id, ChatRole::User, "unrelated chatter".into(), None).unwrap();
+            let hits = search_sessions("unique-token-xyz", 10).unwrap();
+            assert!(hits.len() >= 2, "{hits:?}");
+            assert!(hits.iter().all(|h| h.session_id == a.id));
+            let limited = search_sessions("unique-token-xyz", 1).unwrap();
+            assert_eq!(limited.len(), 1);
+        });
     }
 }

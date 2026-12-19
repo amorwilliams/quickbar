@@ -335,6 +335,7 @@ impl CreatorService {
             exit_code: None,
             error: None,
             message: Some(format!("draft {draft_id}")),
+            ..Default::default()
         });
 
         Ok(view)
@@ -471,6 +472,7 @@ impl CreatorService {
             exit_code: None,
             error: None,
             message: Some("installed from creator".into()),
+            ..Default::default()
         });
         let mut guard = self.draft.lock();
         if let Some(d) = guard.as_mut() {
