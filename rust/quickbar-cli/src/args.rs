@@ -16,8 +16,9 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub data_dir: Option<String>,
 
-    /// Do not auto-launch the tray app if the daemon is down
-    #[arg(long, global = true)]
+    /// Deprecated no-op: the CLI never launches the tray app (kept so existing
+    /// scripts that pass `--no-spawn` keep working).
+    #[arg(long, global = true, hide = true)]
     pub no_spawn: bool,
 
     #[command(subcommand)]

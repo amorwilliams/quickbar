@@ -36,7 +36,7 @@ docs/ scripts/ .github/
   `~/Library/Application Support/com.quickbar.app/runtime.json`  
   （`pid` / `socket` / `started_at`，文件模式 `0600`）。鉴权依赖 socket 文件权限。
 - 退出时清理**本进程**写的 runtime 与 socket；已有可达 daemon 时再开托盘会直接退出（单实例）。
-- CLI 若发现 daemon 未运行：`setsid` 拉起 `Quickbar.app` / `quickbar-daemon`（可用 `QUICKBAR_APP`）；`--no-spawn` 可禁止拉起。
+- CLI **不拉起** daemon：daemon 生命周期由托盘 App 掌握（启动、就绪超时、ping 守护、版本重启）。CLI 探测失败时直接报错并区分「daemon 没在跑」与「被沙箱挡了 socket」——沙箱里拉起来的 daemon 继承调用方的受限权限，还不如没有。
 - Splash 由 daemon `setsid` 独立会话启动：daemon 退出/重启**不会**停 Splash；只有显式 `stop` / 切模型才会停。
 
 环境变量：`QUICKBAR_DATA`（数据目录 / socket）、`QUICKBAR_USER_TOOLS`（家目录扩展工具，默认 `~/.quickbar/tools`）、  
@@ -313,7 +313,7 @@ quickbar uninstall my-tool --json                 # 不能删 builtin
 
 `doctor` 额外打印 `data_dir`、prefs、`splash_log[*]`。设置窗口 **诊断/维护** 可打开目录、导出诊断 txt、重置偏好。
 
-全局：`--json`、`--data-dir`、`--no-spawn`。
+全局：`--json`、`--data-dir`（`--no-spawn` 已废弃为空操作，保留兼容）。
 
 ## 自组织 / Splash / 测试工具
 

@@ -1,4 +1,4 @@
-use crate::paths::{resolve_data_dir, runtime_path};
+use crate::paths::runtime_path;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -6,8 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeInfo {
@@ -96,51 +95,92 @@ impl ApiClient {
     }
 }
 
-pub fn ensure_daemon(allow_spawn: bool) -> Result<ApiClient, ApiError> {
-    if let Some(client) = try_connect(Duration::from_millis(400)) {
-        return Ok(client);
-    }
-    if !allow_spawn {
-        return Err(ApiError::Message(format!(
-            "Quickbar daemon not running (no healthy runtime at {}). Start Quickbar.app or quickbar-daemon first.",
-            runtime_path().display()
-        )));
-    }
-    let app = resolve_app_binary()?;
-    spawn_daemon(&app)?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        if let Some(client) = try_connect(Duration::from_millis(300)) {
-            return Ok(client);
+/// Why the daemon could not be reached.
+///
+/// The CLI never launches the tray app: a daemon spawned from an agent's shell
+/// inherits that shell's sandbox (no TCC, no external-volume access) and is
+/// worse than none. Callers get a precise reason instead of a hidden spawn.
+pub enum ProbeFailure {
+    /// Runtime file missing / stale pid / socket gone: the app is just not running.
+    NotRunning { runtime: PathBuf },
+    /// Socket rejected the connection (sandbox EPERM). Spawning cannot fix it.
+    SandboxBlocked { socket: String, error: String },
+    /// Something is listening but not answering like a Quickbar daemon.
+    Unresponsive { socket: String, error: String },
+}
+
+impl ProbeFailure {
+    pub fn message(&self) -> String {
+        match self {
+            ProbeFailure::NotRunning { runtime } => format!(
+                "Quickbar daemon is not running (no healthy runtime at {}).\nStart Quickbar.app (⌘⇧Space) or run `quickbar-daemon` first; the CLI never launches it for you.",
+                runtime.display()
+            ),
+            ProbeFailure::SandboxBlocked { socket, error } => format!(
+                "Quickbar daemon socket {} is blocked by the calling environment ({error}).\nThis usually means the caller runs sandboxed (agent/CLI sandbox without socket access); launching the app from here would not help, so start Quickbar.app from your own session instead.",
+                socket
+            ),
+            ProbeFailure::Unresponsive { socket, error } => format!(
+                "Quickbar daemon at {} did not answer ({error}). Is the tray app stuck? Restart Quickbar.app.",
+                socket
+            ),
         }
-        thread::sleep(Duration::from_millis(200));
     }
-    Err(ApiError::Message(format!(
-        "started {} but daemon IPC did not become ready within 8s (expected {}). Is the tray app stuck?",
-        app.display(),
-        runtime_path().display()
-    )))
 }
 
-/// Connect if a healthy daemon is already running (does not spawn).
+/// Connect to the running daemon, or explain why we cannot.
+pub fn ensure_daemon() -> Result<ApiClient, ApiError> {
+    match probe(Duration::from_millis(400)) {
+        Ok(client) => Ok(client),
+        Err(failure) => Err(ApiError::Message(failure.message())),
+    }
+}
+
+/// Connect if a healthy daemon is already running (never spawns).
 pub fn try_daemon() -> Option<ApiClient> {
-    try_connect(Duration::from_millis(400))
+    probe(Duration::from_millis(400)).ok()
 }
 
-fn try_connect(timeout: Duration) -> Option<ApiClient> {
-    let info = read_runtime()?;
+fn probe(timeout: Duration) -> Result<ApiClient, ProbeFailure> {
+    let runtime = runtime_path();
+    let info = match read_runtime() {
+        Some(info) => info,
+        None => return Err(ProbeFailure::NotRunning { runtime }),
+    };
     if !pid_alive(info.pid) {
-        return None;
+        return Err(ProbeFailure::NotRunning { runtime });
     }
     let sock = Path::new(&info.socket);
     if !sock.exists() {
-        return None;
+        return Err(ProbeFailure::NotRunning { runtime });
     }
+
     let client = ApiClient { info };
     match client.call_with_timeout("ping", json!({}), timeout.max(Duration::from_millis(200))) {
-        Ok(_) => Some(client),
-        Err(_) => None,
+        Ok(_) => Ok(client),
+        Err(ApiError::Message(msg)) => {
+            let socket = client.info().socket.clone();
+            if classify_connect_error(&msg) {
+                Err(ProbeFailure::SandboxBlocked { socket, error: msg })
+            } else {
+                Err(ProbeFailure::Unresponsive { socket, error: msg })
+            }
+        }
     }
+}
+
+/// True when a connect failure looks like an environment (sandbox) block rather
+/// than a stopped daemon: EPERM/EACCES from the socket, or another policy error.
+fn classify_connect_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "operation not permitted",
+        "permission denied",
+        "denied by policy",
+        "sandbox",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 fn read_runtime() -> Option<RuntimeInfo> {
@@ -169,139 +209,50 @@ fn pid_alive(pid: u32) -> bool {
     }
 }
 
-fn resolve_app_binary() -> Result<PathBuf, ApiError> {
-    if let Ok(p) = std::env::var("QUICKBAR_APP") {
-        let path = PathBuf::from(p);
-        if path.exists() {
-            return Ok(path);
-        }
-        return Err(ApiError::Message(format!(
-            "QUICKBAR_APP not found: {}",
-            path.display()
-        )));
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let exe = std::env::current_exe().map_err(|e| ApiError::Message(e.to_string()))?;
-    if let Some(dir) = exe.parent() {
-        // Prefer Swift app / headless daemon (same cargo target dir as CLI).
-        for name in ["Quickbar", "Quickbar.app", "quickbar-daemon"] {
-            let cand = dir.join(name);
-            if cand.exists() {
-                return Ok(cand);
-            }
-        }
-        if dir.ends_with("Contents/MacOS") {
-            if let Some(bundle) = dir.parent().and_then(|p| p.parent()) {
-                if bundle.extension().and_then(|e| e.to_str()) == Some("app") {
-                    return Ok(bundle.to_path_buf());
-                }
-            }
-        }
-        for rel in [
-            "../release/quickbar-daemon",
-            "../debug/quickbar-daemon",
-            "../../target/release/quickbar-daemon",
-            "../../target/debug/quickbar-daemon",
-            "bundle/macos/Quickbar.app",
-            "../bundle/macos/Quickbar.app",
+    #[test]
+    fn sandbox_errors_are_classified_as_blocked() {
+        for msg in [
+            "connect /tmp/q.sock: Operation not permitted (os error 1)",
+            "connect /tmp/q.sock: Permission denied (os error 13)",
+            "denied by policy",
         ] {
-            let cand = dir.join(rel);
-            if cand.exists() {
-                return Ok(cand);
-            }
+            assert!(classify_connect_error(msg), "{msg}");
         }
     }
 
-    let apps = PathBuf::from("/Applications/Quickbar.app");
-    if apps.exists() {
-        return Ok(apps);
-    }
-
-    Err(ApiError::Message(
-        "could not locate Quickbar.app / quickbar-daemon (set QUICKBAR_APP)".into(),
-    ))
-}
-
-fn spawn_daemon(app: &Path) -> Result<(), ApiError> {
-    let _ = fs::create_dir_all(resolve_data_dir());
-
-    // Prefer the Mach-O inside the .app with setsid: inherits QUICKBAR_* and
-    // the caller's disk/volume access (LaunchServices `open -g` often stalls
-    // on external volumes). New session so shell/session cleanup cannot take
-    // the daemon (or its Splash children) with it.
-    let exe = if app.extension().and_then(|e| e.to_str()) == Some("app") {
-        let macos = app.join("Contents/MacOS");
-        ["Quickbar", "quickbar-daemon"]
-            .iter()
-            .map(|n| macos.join(n))
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| app.to_path_buf())
-    } else {
-        app.to_path_buf()
-    };
-
-    if exe.is_file() {
-        let mut cmd = Command::new(&exe);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            unsafe {
-                cmd.pre_exec(|| {
-                    let _ = libc::setsid();
-                    Ok(())
-                });
-            }
-        }
-        cmd.spawn()
-            .map_err(|e| ApiError::Message(format!("spawn {}: {e}", exe.display())))?;
-        eprintln!(
-            "quickbar-cli: spawned {} with setsid (detached from CLI session)",
-            exe.display()
-        );
-        return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        if app.extension().and_then(|e| e.to_str()) == Some("app") {
-            let mut cmd = Command::new("open");
-            cmd.args(["-g", "-a"]).arg(app);
-            for key in [
-                "QUICKBAR_TOOLS",
-                "QUICKBAR_USER_TOOLS",
-                "QUICKBAR_DATA",
-                "QUICKBAR_APP",
-            ] {
-                if let Ok(val) = std::env::var(key) {
-                    if !val.is_empty() {
-                        cmd.arg("--env").arg(format!("{key}={val}"));
-                    }
-                }
-            }
-            let status = cmd
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|e| ApiError::Message(format!("open {}: {e}", app.display())))?;
-            if status.success() {
-                eprintln!(
-                    "quickbar-cli: launched {} via open -g --env (fallback)",
-                    app.display()
-                );
-                return Ok(());
-            }
-            return Err(ApiError::Message(format!(
-                "open -g failed for {}",
-                app.display()
-            )));
+    #[test]
+    fn ordinary_connect_errors_are_not_sandbox_blocks() {
+        for msg in [
+            "connect /tmp/q.sock: Connection refused (os error 61)",
+            "connect /tmp/q.sock: No such file or directory (os error 2)",
+            "read: unexpected EOF",
+        ] {
+            assert!(!classify_connect_error(msg), "{msg}");
         }
     }
 
-    Err(ApiError::Message(format!(
-        "could not spawn daemon from {}",
-        app.display()
-    )))
+    #[test]
+    fn missing_runtime_reports_not_running_without_spawning() {
+        // Point the runtime at an empty temp dir: the CLI must fail fast with a
+        // clear message and never try to launch the app (owner's rule: a daemon
+        // started from a sandboxed caller is worse than none).
+        let dir = std::env::temp_dir().join(format!("qb-cli-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("QUICKBAR_DATA", &dir);
+        let started = std::time::Instant::now();
+        let err = ensure_daemon().err().expect("expected an error");
+        let elapsed = started.elapsed();
+        std::env::remove_var("QUICKBAR_DATA");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let text = err.to_string();
+        assert!(text.contains("not running"), "{text}");
+        assert!(text.contains("never launches"), "{text}");
+        assert!(elapsed < Duration::from_secs(3), "probe should fail fast, took {elapsed:?}");
+    }
 }

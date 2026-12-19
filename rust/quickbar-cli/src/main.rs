@@ -80,7 +80,7 @@ fn main() -> ExitCode {
         _ => {}
     }
 
-    let client = match ensure_daemon(!cli.no_spawn) {
+    let client = match ensure_daemon() {
         Ok(c) => c,
         Err(e) => {
             emit_err(&cli, &e.to_string());
