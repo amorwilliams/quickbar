@@ -122,6 +122,9 @@ final class SpotlightViewModel {
     private(set) var automationConfirmError: String?
     /// After a confirm failure, offer the existing rerun path.
     private(set) var automationConfirmShowRerun = false
+    /// Newly cloned row id; cleared after a short highlight.
+    private(set) var automationHighlightedId: String?
+    private var automationHighlightClearWork: DispatchWorkItem?
     /// Shown in-tab when Enter on automation was not classified as create.
     private(set) var automationChatHint: String?
     /// Event id paired with the current automation chat hint (for sticky dismissal).
@@ -1233,7 +1236,7 @@ final class SpotlightViewModel {
 
     // MARK: - Run
 
-    func runSelected(confirmHandler: @escaping (String) -> Bool) async {
+    func runSelected(confirmHandler: @escaping (DangerCopy.Request) -> Bool) async {
         switch tab {
         case .tools:
             switch mode {
@@ -1266,7 +1269,7 @@ final class SpotlightViewModel {
         }
     }
 
-    func run(match: ActionMatch, confirmHandler: @escaping (String) -> Bool) async {
+    func run(match: ActionMatch, confirmHandler: @escaping (DangerCopy.Request) -> Bool) async {
         if match.kind == .aiCreate {
             transferQueryToCreator()
             selectTab(.create)
@@ -1284,7 +1287,7 @@ final class SpotlightViewModel {
         }
         var confirmed: Bool? = nil
         if match.requiresConfirm {
-            let ok = confirmHandler("确认执行 \(match.label)？")
+            let ok = confirmHandler(dangerRequest(for: match))
             guard ok else { return }
             confirmed = true
         }
@@ -1317,7 +1320,7 @@ final class SpotlightViewModel {
             }
             notify()
         } catch let IPCError.remote(msg, _) where msg.lowercased().contains("confirm") {
-            let ok = confirmHandler(msg)
+            let ok = confirmHandler(dangerRequest(for: match))
             guard ok else { return }
             onActionWillRun?()
             do {
@@ -1336,6 +1339,20 @@ final class SpotlightViewModel {
         } catch {
             toast(error.localizedDescription)
         }
+    }
+
+    private func dangerRequest(for match: ActionMatch) -> DangerCopy.Request {
+        dangerRequest(toolId: match.toolId, actionId: match.actionId, label: match.label)
+    }
+
+    private func dangerRequest(toolId: String, actionId: String, label: String) -> DangerCopy.Request {
+        let permissions = tools.first(where: { $0.id == toolId })?.permissions ?? []
+        return DangerCopy.request(
+            toolId: toolId,
+            actionId: actionId,
+            permissions: permissions,
+            actionLabel: label
+        )
     }
 
     // MARK: - Create
@@ -1805,7 +1822,7 @@ final class SpotlightViewModel {
         }
     }
 
-    func rerunSelectedHistory(confirmHandler: @escaping (String) -> Bool) async {
+    func rerunSelectedHistory(confirmHandler: @escaping (DangerCopy.Request) -> Bool) async {
         if historySegment == .chats {
             await openSelectedChatHistory()
             return
@@ -1834,10 +1851,10 @@ final class SpotlightViewModel {
         }
         var confirmed: Bool? = nil
         if requires {
-            guard confirmHandler("确认重新执行 \(label)？") else { return }
+            guard confirmHandler(dangerRequest(toolId: toolId, actionId: actionId, label: label)) else { return }
             confirmed = true
         } else {
-            guard confirmHandler("重新执行 \(label)？") else { return }
+            guard confirmHandler(dangerRequest(toolId: toolId, actionId: actionId, label: label)) else { return }
         }
         onActionWillRun?()
         isRunning = true
@@ -2021,7 +2038,7 @@ final class SpotlightViewModel {
         toolId: String,
         actionId: String,
         label: String,
-        confirmHandler: @escaping (String) -> Bool
+        confirmHandler: @escaping (DangerCopy.Request) -> Bool
     ) async {
         let match = ActionMatch(
             toolId: toolId,
@@ -2036,7 +2053,7 @@ final class SpotlightViewModel {
         )
         var confirmed: Bool? = nil
         if match.requiresConfirm {
-            let ok = confirmHandler("确认执行 \(match.label)？")
+            let ok = confirmHandler(dangerRequest(for: match))
             guard ok else { return }
             confirmed = true
         }
@@ -2116,7 +2133,7 @@ final class SpotlightViewModel {
             )
             notify()
         } catch let IPCError.remote(msg, _) where msg.lowercased().contains("confirm") {
-            let ok = confirmHandler(msg)
+            let ok = confirmHandler(dangerRequest(for: match))
             guard ok else {
                 await finishResult(ok: false, summary: nil, error: "已取消")
                 return
@@ -2886,6 +2903,7 @@ final class SpotlightViewModel {
             ]
             if let id = draft["id"] as? String, !id.isEmpty {
                 createParams["id"] = id
+                createParams["enabled"] = automations.first(where: { $0.id == id })?.enabled ?? true
             }
             let created: AutomationView = try await client.call(
                 "automation_create",
@@ -3080,6 +3098,61 @@ final class SpotlightViewModel {
             toast(error.localizedDescription)
             await refreshAutomationLatestRuns()
         }
+    }
+
+    func cloneAutomation(id: String) async {
+        guard let source = automations.first(where: { $0.id == id }) else {
+            toast(AutomationCloneLogic.missingSourceMessage)
+            return
+        }
+        guard !automationBusy else {
+            toast("正在处理自动化，请稍后再复制")
+            return
+        }
+        automationBusy = true
+        notify()
+        defer { automationBusy = false; notify() }
+        do {
+            let params = AutomationCloneLogic.createParams(
+                from: source,
+                existingNames: automations.map(\.name)
+            )
+            let created: AutomationView = try await client.call(
+                "automation_create",
+                params: params,
+                as: AutomationView.self
+            )
+            await refreshAutomations()
+            guard automations.contains(where: { $0.id == created.id }) else {
+                toast("复制自动化失败：列表里没有出现新副本")
+                return
+            }
+            if let idx = automations.firstIndex(where: { $0.id == created.id }) {
+                automationSelectedIndex = idx
+            }
+            highlightClonedAutomation(created.id)
+            beginEditAutomation(id: created.id)
+            toast("已复制为「\(created.name)」并暂停")
+        } catch {
+            toast(AutomationCloneLogic.userFacingError(error))
+        }
+    }
+
+    private func highlightClonedAutomation(_ id: String) {
+        automationHighlightClearWork?.cancel()
+        automationHighlightedId = id
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.automationHighlightedId == id {
+                self.automationHighlightedId = nil
+                self.notify()
+            }
+        }
+        automationHighlightClearWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + AutomationCloneLogic.highlightDuration,
+            execute: work
+        )
     }
 
     func toggleAutomation(id: String, enabled: Bool) async {

@@ -719,6 +719,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.viewModel.beginEditAutomation(id: id)
             self?.render()
         }
+        automationTab.onClone = { [weak self] id in
+            Task {
+                await self?.viewModel.cloneAutomation(id: id)
+                self?.render()
+            }
+        }
         automationTab.onShowRuns = { [weak self] id in
             Task {
                 await self?.viewModel.loadAutomationRuns(id: id)
@@ -945,7 +951,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 chatHint: viewModel.visibleAutomationChatHint,
                 confirmingCapabilityId: viewModel.automationConfirmingCapabilityId,
                 confirmError: viewModel.automationConfirmError,
-                confirmShowRerun: viewModel.automationConfirmShowRerun
+                confirmShowRerun: viewModel.automationConfirmShowRerun,
+                highlightedId: viewModel.automationHighlightedId
             )
             tabBar.setInteractionEnabled(viewModel.visibleAutomationRunsDetailId == nil)
         case .create:
@@ -1308,14 +1315,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
-    private func confirm(_ message: String) -> Bool {
+    private func confirm(_ request: DangerCopy.Request) -> Bool {
         performWithResignSuppressed {
             let alert = NSAlert()
-            alert.messageText = "确认执行"
-            alert.informativeText = message
+            alert.messageText = request.entry.title
+            alert.informativeText = request.informativeText
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "执行")
-            alert.addButton(withTitle: "取消")
+            alert.addButton(withTitle: request.entry.confirmTitle)
+            alert.addButton(withTitle: request.entry.cancelTitle)
             return alert.runModal() == .alertFirstButtonReturn
         }
     }

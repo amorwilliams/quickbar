@@ -12,6 +12,10 @@ public struct AutomationPendingConfirmRow: Equatable, Sendable {
     public let confirmEnabled: Bool
     public let confirmationToken: String
     public let expired: Bool
+    public let confirmTitle: String
+    public let cancelTitle: String
+    public let dangerTitle: String
+    public let dangerBody: String
 
     public init(
         runId: String,
@@ -23,7 +27,11 @@ public struct AutomationPendingConfirmRow: Equatable, Sendable {
         countdownLabel: String,
         confirmEnabled: Bool,
         confirmationToken: String,
-        expired: Bool
+        expired: Bool,
+        confirmTitle: String = DangerCopy.entry(for: .other).confirmTitle,
+        cancelTitle: String = DangerCopy.entry(for: .other).cancelTitle,
+        dangerTitle: String = DangerCopy.entry(for: .other).title,
+        dangerBody: String = DangerCopy.entry(for: .other).body
     ) {
         self.runId = runId
         self.capabilityId = capabilityId
@@ -35,6 +43,10 @@ public struct AutomationPendingConfirmRow: Equatable, Sendable {
         self.confirmEnabled = confirmEnabled
         self.confirmationToken = confirmationToken
         self.expired = expired
+        self.confirmTitle = confirmTitle
+        self.cancelTitle = cancelTitle
+        self.dangerTitle = dangerTitle
+        self.dangerBody = dangerBody
     }
 }
 
@@ -90,8 +102,8 @@ public struct AutomationPendingConfirmPanelState: Equatable {
 public enum AutomationPendingConfirmLogic {
     public static let listStatusLabel = "待确认"
     public static let listConfirmTitle = "确认"
-    public static let panelConfirmTitle = "确认执行"
-    public static let panelCancelTitle = "取消"
+    public static let panelConfirmTitle = DangerCopy.entry(for: .other).confirmTitle
+    public static let panelCancelTitle = DangerCopy.entry(for: .other).cancelTitle
     public static let rerunTitle = "重新运行"
     public static let confirmingTitle = "确认中…"
 
@@ -226,6 +238,7 @@ public enum AutomationPendingConfirmLogic {
             let expires = pending.expiresAt > 0
                 ? TimeDisplay.formatClock(pending.expiresAt, timeZone: timeZone)
                 : "—"
+            let copy = DangerCopy.entry(forCapabilityId: pending.capabilityId)
             return AutomationPendingConfirmRow(
                 runId: run.runId,
                 capabilityId: pending.capabilityId,
@@ -244,7 +257,11 @@ public enum AutomationPendingConfirmLogic {
                     now: now
                 ),
                 confirmationToken: pending.confirmationToken,
-                expired: expired
+                expired: expired,
+                confirmTitle: copy.confirmTitle,
+                cancelTitle: copy.cancelTitle,
+                dangerTitle: copy.title,
+                dangerBody: copy.body
             )
         }
     }
