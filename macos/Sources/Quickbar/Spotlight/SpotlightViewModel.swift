@@ -73,6 +73,7 @@ final class SpotlightViewModel {
     private(set) var chatModel: String = ""
     private(set) var chatLocality: String = "本地"
     private(set) var chatMessages: [ChatMessageView] = []
+    private(set) var chatItems: [ChatEventItemView] = []
     private(set) var chatStreaming = false
     private(set) var chatStatus: String?
     /// Populated from Splash/Ollama `/v1/models` (and splash discover); never hardcodes local/default.
@@ -1152,7 +1153,9 @@ final class SpotlightViewModel {
             )
         case .chat:
             return SpotlightHeight.chatHeight(
-                messageCount: chatMessages.count,
+                messageCount: ChatEventLog.visibleRows(from: chatItems.isEmpty
+                    ? ChatEventLog.items(fromMessages: chatMessages)
+                    : chatItems).count,
                 visibleHeight: visibleHeight
             )
         case .automation:
@@ -1908,7 +1911,193 @@ final class SpotlightViewModel {
             source: .aiSuggest,
             requiresConfirm: true
         )
-        await run(match: match, confirmHandler: confirmHandler)
+        var confirmed: Bool? = nil
+        if match.requiresConfirm {
+            let ok = confirmHandler("确认执行 \(match.label)？")
+            guard ok else { return }
+            confirmed = true
+        }
+
+        let sessionId = chatSessionId
+        let callPayload = ChatEventLog.toolCallPayload(
+            toolId: toolId,
+            actionId: actionId,
+            label: label
+        )
+        if let sessionId {
+            await logChatEventQuietly(
+                sessionId: sessionId,
+                kind: "tool_call",
+                payload: callPayload
+            )
+        }
+        appendLocalChatEvent(kind: "tool_call", content: nil, payload: callPayload)
+        notify()
+
+        onActionWillRun?()
+        isRunning = true
+        notify()
+        let started = Date()
+        defer {
+            isRunning = false
+            notify()
+        }
+
+        func durationMs() -> Int {
+            max(0, Int(Date().timeIntervalSince(started) * 1000))
+        }
+
+        func finishResult(ok: Bool, summary: String?, error: String?) async {
+            let payload = ChatEventLog.toolResultPayload(
+                toolId: toolId,
+                actionId: actionId,
+                ok: ok,
+                summary: summary,
+                error: error,
+                durationMs: durationMs()
+            )
+            if let sessionId {
+                await logChatEventQuietly(
+                    sessionId: sessionId,
+                    kind: "tool_result",
+                    content: ok ? summary : error,
+                    payload: payload
+                )
+            }
+            appendLocalChatEvent(
+                kind: "tool_result",
+                content: ok ? summary : error,
+                payload: payload
+            )
+            if let sessionId {
+                await refreshChatShowQuietly(sessionId: sessionId)
+            }
+        }
+
+        do {
+            let result = try await client.run(
+                tool: match.toolId,
+                action: match.actionId,
+                model: match.modelId,
+                confirmed: confirmed,
+                source: "panel"
+            )
+            lastMessage = result.message
+            if !result.ok {
+                toast(result.message)
+            }
+            await finishResult(
+                ok: result.ok,
+                summary: result.ok ? result.message : nil,
+                error: result.ok ? nil : result.message
+            )
+            notify()
+        } catch let IPCError.remote(msg, _) where msg.lowercased().contains("confirm") {
+            let ok = confirmHandler(msg)
+            guard ok else {
+                await finishResult(ok: false, summary: nil, error: "已取消")
+                return
+            }
+            onActionWillRun?()
+            do {
+                let result = try await client.run(
+                    tool: match.toolId,
+                    action: match.actionId,
+                    model: match.modelId,
+                    confirmed: true,
+                    source: "panel"
+                )
+                lastMessage = result.message
+                await finishResult(
+                    ok: result.ok,
+                    summary: result.ok ? result.message : nil,
+                    error: result.ok ? nil : result.message
+                )
+                notify()
+            } catch {
+                toast(error.localizedDescription)
+                await finishResult(ok: false, summary: nil, error: error.localizedDescription)
+                if let sessionId {
+                    await logRecoverableChatErrorQuietly(
+                        sessionId: sessionId,
+                        message: error.localizedDescription
+                    )
+                }
+            }
+        } catch {
+            toast(error.localizedDescription)
+            await finishResult(ok: false, summary: nil, error: error.localizedDescription)
+            if let sessionId {
+                await logRecoverableChatErrorQuietly(
+                    sessionId: sessionId,
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    /// Persist a chat event; failures stay silent so the user is never interrupted.
+    private func logChatEventQuietly(
+        sessionId: String,
+        kind: String,
+        content: String? = nil,
+        payload: [String: Any]
+    ) async {
+        let params = ChatEventLog.logEventParams(
+            sessionId: sessionId,
+            kind: kind,
+            content: content,
+            payload: payload
+        )
+        _ = try? await client.call(
+            "chat_log_event",
+            params: params,
+            as: ChatLogEventResult.self
+        )
+    }
+
+    private func logRecoverableChatErrorQuietly(sessionId: String, message: String) async {
+        let presentation = ChatErrorMapper.map(
+            message: message,
+            provider: ChatClient.recoveryProvider(for: chatModel),
+            model: chatModel
+        )
+        switch presentation.kind {
+        case .unknown:
+            return
+        default:
+            await logChatEventQuietly(
+                sessionId: sessionId,
+                kind: "error",
+                content: presentation.displayText,
+                payload: ["code": String(describing: presentation.kind)]
+            )
+        }
+    }
+
+    private func appendLocalChatEvent(kind: String, content: String?, payload: [String: Any]) {
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        if chatItems.isEmpty, !chatMessages.isEmpty {
+            chatItems = ChatEventLog.items(fromMessages: chatMessages)
+        }
+        chatItems.append(
+            ChatEventLog.localEventItem(
+                after: chatItems,
+                kind: kind,
+                content: content,
+                payload: payload,
+                createdAt: now
+            )
+        )
+    }
+
+    private func refreshChatShowQuietly(sessionId: String) async {
+        guard let session: ChatSessionView = try? await client.call(
+            "chat_show",
+            params: ["id": sessionId],
+            as: ChatSessionView.self
+        ) else { return }
+        applyChatSession(session, replaceMessages: true, reconcileLocalEvents: true)
     }
 
     /// Tools tab with a matched/selected row keeps Enter → run tool; otherwise chat.
@@ -1945,6 +2134,10 @@ final class SpotlightViewModel {
         // Optimistic first paint: user bubble + thinking placeholder before any daemon/model I/O.
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         ChatOptimisticSend.applyOptimisticMessages(to: &chatMessages, text: trimmed, now: now)
+        if chatItems.isEmpty, chatMessages.count > 2 {
+            chatItems = ChatEventLog.items(fromMessages: Array(chatMessages.dropLast(2)))
+        }
+        ChatEventLog.appendOptimisticMessages(to: &chatItems, text: trimmed, now: now)
         chatStreaming = true
         chatStatus = "生成中…"
         notify()
@@ -1957,6 +2150,7 @@ final class SpotlightViewModel {
             if chatMessages.count >= 2 {
                 chatMessages = Array(chatMessages.suffix(2))
             }
+            ChatEventLog.keepSuffixForIdleSplit(items: &chatItems)
             chatSessionId = nil
             notify()
         }
@@ -1966,6 +2160,7 @@ final class SpotlightViewModel {
         }
         guard let sessionId = chatSessionId else {
             ChatOptimisticSend.retainUserDropEmptyAssistant(messages: &chatMessages)
+            ChatEventLog.retainUserDropEmptyAssistant(items: &chatItems)
             chatStreaming = false
             if chatError == nil {
                 let provider = ChatClient.resolve(model: chatModel).0
@@ -2005,12 +2200,14 @@ final class SpotlightViewModel {
                     guard let self, !self.chatMessages.isEmpty else { return }
                     let last = self.chatMessages.count - 1
                     let prev = self.chatMessages[last]
+                    let next = prev.content + piece
                     self.chatMessages[last] = ChatMessageView(
                         role: "assistant",
-                        content: prev.content + piece,
+                        content: next,
                         createdAt: prev.createdAt,
                         id: prev.messageId
                     )
+                    ChatEventLog.updateLastAssistantContent(in: &self.chatItems, content: next)
                     self.notify()
                 }
             }
@@ -2027,6 +2224,7 @@ final class SpotlightViewModel {
         } catch {
             if chatMessages.last?.content.isEmpty == true {
                 chatMessages.removeLast()
+                ChatEventLog.retainUserDropEmptyAssistant(items: &chatItems)
             }
             // Keep the failure visible in the transcript (not only toast/status).
             let presentation = ChatErrorMapper.map(
@@ -2034,13 +2232,28 @@ final class SpotlightViewModel {
                 provider: ChatClient.recoveryProvider(for: chatModel),
                 model: route.storageLabel
             )
+            let errorAt = UInt64(Date().timeIntervalSince1970 * 1000)
+            let errorText = "⚠️ \(presentation.displayText)"
             chatMessages.append(
                 ChatMessageView(
                     role: "assistant",
-                    content: "⚠️ \(presentation.displayText)",
-                    createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
+                    content: errorText,
+                    createdAt: errorAt
                 )
             )
+            if chatItems.isEmpty {
+                chatItems = ChatEventLog.items(fromMessages: chatMessages)
+            } else {
+                chatItems.append(
+                    ChatEventItemView(
+                        ordinal: (chatItems.last?.ordinal ?? -1) + 1,
+                        kind: "message",
+                        role: "assistant",
+                        content: errorText,
+                        createdAt: errorAt
+                    )
+                )
+            }
             presentChatError(presentation)
         }
         chatStreaming = false
@@ -2062,10 +2275,15 @@ final class SpotlightViewModel {
         if chatMessages.last?.role == "user" {
             chatMessages.removeLast()
         }
+        ChatEventLog.dropLastAssistantMessages(items: &chatItems)
         await sendChat(lastUser.content)
     }
 
-    private func applyChatSession(_ session: ChatSessionView, replaceMessages: Bool = true) {
+    private func applyChatSession(
+        _ session: ChatSessionView,
+        replaceMessages: Bool = true,
+        reconcileLocalEvents: Bool = false
+    ) {
         chatSessionId = session.id
         chatTitle = session.title
         if let model = session.model, !ChatClient.isPlaceholderModel(model) {
@@ -2078,7 +2296,16 @@ final class SpotlightViewModel {
         }
         rememberChatSessionActivity(session)
         if replaceMessages {
-            chatMessages = session.messages
+            if reconcileLocalEvents {
+                chatItems = ChatEventLog.reconcile(session: session, localItems: chatItems)
+            } else {
+                chatItems = ChatEventLog.resolvedItems(from: session)
+            }
+            if session.itemsFieldPresent, !(session.items.isEmpty && !session.messages.isEmpty) {
+                chatMessages = ChatEventLog.messages(from: chatItems)
+            } else {
+                chatMessages = session.messages
+            }
             chatStatus = session.title
         } else if !chatStreaming {
             chatStatus = session.title
@@ -2092,7 +2319,9 @@ final class SpotlightViewModel {
         chatSessionLastActivityAt = ChatSessionIdlePolicy.lastActivityAt(
             createdAt: session.createdAt,
             updatedAt: session.updatedAt,
-            lastMessageAt: session.messages.last?.createdAt
+            lastMessageAt: (session.itemsFieldPresent
+                ? ChatEventLog.messages(from: session.items).last?.createdAt
+                : session.messages.last?.createdAt)
         )
     }
 
