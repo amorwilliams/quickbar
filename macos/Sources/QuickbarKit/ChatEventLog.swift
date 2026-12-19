@@ -68,7 +68,8 @@ public enum ChatEventLog {
                 kind: "message",
                 role: msg.role,
                 content: msg.content,
-                createdAt: msg.createdAt
+                createdAt: msg.createdAt,
+                ordinalPresent: false
             )
         }
     }
@@ -264,7 +265,8 @@ public enum ChatEventLog {
             role: prev.role,
             content: content,
             payload: prev.payload,
-            createdAt: prev.createdAt
+            createdAt: prev.createdAt,
+            ordinalPresent: prev.ordinalPresent
         )
     }
 

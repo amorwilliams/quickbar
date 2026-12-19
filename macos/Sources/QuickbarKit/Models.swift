@@ -2286,6 +2286,8 @@ public struct ChatMessageView: Decodable, Equatable, Identifiable {
 /// One ordered chat event from `chat_show.items[]` (v0.12).
 public struct ChatEventItemView: Decodable, Equatable, Identifiable {
     public let ordinal: Int
+    /// `false` when the payload omitted `ordinal` (legacy / degraded rows).
+    public let ordinalPresent: Bool
     public let kind: String
     public let role: String?
     public let content: String?
@@ -2311,9 +2313,11 @@ public struct ChatEventItemView: Decodable, Equatable, Identifiable {
         role: String? = nil,
         content: String? = nil,
         payload: [String: Any]? = nil,
-        createdAt: UInt64
+        createdAt: UInt64,
+        ordinalPresent: Bool = true
     ) {
         self.ordinal = ordinal
+        self.ordinalPresent = ordinalPresent
         self.kind = kind
         self.role = role
         self.content = content
@@ -2325,10 +2329,13 @@ public struct ChatEventItemView: Decodable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let n = try c.decodeIfPresent(Int.self, forKey: .ordinal) {
             ordinal = n
+            ordinalPresent = true
         } else if let n = try c.decodeIfPresent(UInt64.self, forKey: .ordinal) {
             ordinal = Int(n)
+            ordinalPresent = true
         } else {
             ordinal = 0
+            ordinalPresent = false
         }
         kind = (try c.decodeIfPresent(String.self, forKey: .kind) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2342,6 +2349,7 @@ public struct ChatEventItemView: Decodable, Equatable, Identifiable {
 
     public static func == (lhs: ChatEventItemView, rhs: ChatEventItemView) -> Bool {
         lhs.ordinal == rhs.ordinal
+            && lhs.ordinalPresent == rhs.ordinalPresent
             && lhs.kind == rhs.kind
             && lhs.role == rhs.role
             && lhs.content == rhs.content
