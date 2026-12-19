@@ -55,6 +55,7 @@ public struct IPCClientConfiguration: Sendable {
             "chat_search": 8,
             "chat_list": 8,
             "chat_show": 8,
+            "chat_supersede_message": 8,
             "capability_invoke": 120,
             // Agent probe / model discovery can take longer than the 5s default.
             "get_agents": 30,
@@ -732,6 +733,17 @@ public final class IPCClient: @unchecked Sendable {
 
     public func showChat(id: String) async throws -> ChatSessionView {
         try await call("chat_show", params: ["id": id])
+    }
+
+    public func supersedeChatMessage(id: String, ordinal: Int, supersededBy: Int) async throws {
+        let _: EmptyResult = try await call(
+            "chat_supersede_message",
+            params: [
+                "id": id,
+                "ordinal": ordinal,
+                "supersededBy": supersededBy,
+            ]
+        )
     }
 
     public func shutdown() async throws {

@@ -2273,6 +2273,7 @@ final class SpotlightViewModel {
             sessionId: chatSessionId,
             now: now
         ) else { return }
+        let oldMessage = chatMessages[index]
         clearChatError()
         ChatRegenerateLogic.apply(plan, to: &chatMessages)
         if chatItems.isEmpty {
@@ -2291,7 +2292,49 @@ final class SpotlightViewModel {
             notify()
             return
         }
-        await finishAssistantStream(sessionId: sessionId)
+        let succeeded = await finishAssistantStream(sessionId: sessionId)
+        if succeeded {
+            let newContent = chatMessages.last(where: { $0.role == "assistant" })?.content ?? ""
+            await persistRegenerateSupersede(
+                sessionId: sessionId,
+                oldMessage: oldMessage,
+                newContent: newContent
+            )
+        }
+    }
+
+    /// After a successful regenerate, hide the old assistant row so reload does not show two replies.
+    /// Missing ordinals (legacy sessions) skip the call. Failures stay silent.
+    private func persistRegenerateSupersede(
+        sessionId: String,
+        oldMessage: ChatMessageView,
+        newContent: String
+    ) async {
+        let shown: ChatSessionView?
+        do {
+            shown = try await client.showChat(id: sessionId)
+        } catch {
+            shown = nil
+        }
+        let resolved: ChatSupersedeLogic.ResolveResult
+        if let shown {
+            resolved = ChatSupersedeLogic.resolve(
+                sessionId: sessionId,
+                itemsFieldPresent: shown.itemsFieldPresent,
+                items: shown.items,
+                oldMessage: oldMessage,
+                newContent: newContent
+            )
+        } else {
+            resolved = .skip(.missingItems)
+        }
+        _ = await ChatSupersedeLogic.persist(resolved: resolved) { [client] request in
+            try await client.supersedeChatMessage(
+                id: request.sessionId,
+                ordinal: request.ordinal,
+                supersededBy: request.supersededBy
+            )
+        }
     }
 
     func stopChat() {
@@ -2302,12 +2345,14 @@ final class SpotlightViewModel {
     }
 
     /// Stream into the trailing assistant placeholder. Does not append a user turn.
-    private func finishAssistantStream(sessionId: String) async {
+    @discardableResult
+    private func finishAssistantStream(sessionId: String) async -> Bool {
         let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
         await ensureChatContext()
         let systemPrompt = chatContextPrompt
         let effortForSend = chatEffort
+        var succeeded = false
         do {
             let full = try await chatClient.streamRoute(
                 route,
@@ -2338,6 +2383,7 @@ final class SpotlightViewModel {
             clearChatError()
             chatStatus = "\(route.locality) · \(chatModel)"
             chatSessionLastActivityAt = UInt64(Date().timeIntervalSince1970 * 1000)
+            succeeded = true
         } catch is CancellationError {
             chatStatus = "已停止"
         } catch {
@@ -2377,6 +2423,7 @@ final class SpotlightViewModel {
         }
         chatStreaming = false
         notify()
+        return succeeded
     }
 
     func retryLastChat() async {

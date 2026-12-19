@@ -130,7 +130,8 @@ public enum ChatRegenerateLogic {
                 kind: "message",
                 role: "assistant",
                 content: "",
-                createdAt: now
+                createdAt: now,
+                ordinalPresent: kept.last?.ordinalPresent ?? false
             )
         )
         items = kept
