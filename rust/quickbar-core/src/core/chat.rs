@@ -74,6 +74,9 @@ pub struct ChatItem {
     pub content: Option<String>,
     pub payload: Option<Value>,
     pub created_at: u64,
+    /// Set when `chat_show` is called with `includeSuperseded: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -261,6 +264,7 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
                 content: Some(m.content.clone()),
                 payload: None,
                 created_at: m.created_at,
+                superseded_by: None,
             })
             .collect(),
         messages,
@@ -387,7 +391,15 @@ pub fn create_session(
 }
 
 pub fn load_session(id: &str) -> Result<ChatSession, String> {
-    history::load_session(&sanitize_session_id(id))
+    load_session_opts(id, false)
+}
+
+pub fn load_session_opts(id: &str, include_superseded: bool) -> Result<ChatSession, String> {
+    history::load_session(&sanitize_session_id(id), include_superseded)
+}
+
+pub fn supersede_message(id: &str, ordinal: i64, superseded_by: i64) -> Result<(), String> {
+    history::supersede_message(&sanitize_session_id(id), ordinal, superseded_by)
 }
 
 pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, String> {
@@ -860,7 +872,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(schema, "3");
+            assert_eq!(schema, "4");
             let loaded = load_session("chat-old").unwrap();
             assert_eq!(loaded.messages.len(), 1);
             assert_eq!(loaded.messages[0].content, "legacy hello");
@@ -1119,6 +1131,201 @@ mod tests {
                 display_session_title("已经生成的标题", &shown.messages),
                 "已经生成的标题"
             );
+        });
+    }
+
+    fn write_schema3_store_without_supersede(tmp: &std::path::Path) {
+        let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta (key, value) VALUES ('schema', '3');
+            CREATE TABLE chat_sessions (
+              id TEXT PRIMARY KEY,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              model TEXT,
+              effort TEXT,
+              title TEXT NOT NULL,
+              message_count INTEGER NOT NULL DEFAULT 0,
+              payload_json TEXT
+            );
+            CREATE TABLE chat_messages (
+              id TEXT PRIMARY KEY,
+              session_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              content TEXT NOT NULL,
+              created_at INTEGER NOT NULL,
+              ordinal INTEGER NOT NULL,
+              kind TEXT NOT NULL DEFAULT 'message',
+              payload_json TEXT
+            );
+            INSERT INTO chat_sessions
+              (id, created_at, updated_at, model, effort, title, message_count, payload_json)
+              VALUES ('chat-s3', 1, 2, 'm', 'low', '旧会话', 1, NULL);
+            INSERT INTO chat_messages
+              (id, session_id, role, content, created_at, ordinal, kind, payload_json)
+              VALUES ('chat-s3-0', 'chat-s3', 'user', 'legacy visible', 2, 0, 'message', NULL);
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn migrate_chat_supersede_column_is_idempotent() {
+        with_temp_data("migrate-supersede", |tmp| {
+            write_schema3_store_without_supersede(tmp);
+            sqlite::init().unwrap();
+            let cols = column_names(tmp, "chat_messages");
+            assert_eq!(
+                cols.iter()
+                    .filter(|c| *c == "superseded_by_ordinal")
+                    .count(),
+                1,
+                "{cols:?}"
+            );
+            let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+            let hidden: Option<i64> = conn
+                .query_row(
+                    "SELECT superseded_by_ordinal FROM chat_messages WHERE id = 'chat-s3-0'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(hidden, None);
+            drop(conn);
+
+            sqlite::reset_for_tests();
+            sqlite::init().unwrap();
+            let cols2 = column_names(tmp, "chat_messages");
+            assert_eq!(
+                cols2
+                    .iter()
+                    .filter(|c| *c == "superseded_by_ordinal")
+                    .count(),
+                1,
+                "{cols2:?}"
+            );
+            let conn = rusqlite::Connection::open(tmp.join("state.db")).unwrap();
+            let schema: String = conn
+                .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(schema, "4");
+            let loaded = load_session("chat-s3").unwrap();
+            assert_eq!(loaded.messages.len(), 1);
+            assert_eq!(loaded.messages[0].content, "legacy visible");
+        });
+    }
+
+    #[test]
+    fn supersede_message_ok_and_rejects_invalid() {
+        with_temp_data("supersede-validate", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&session.id, ChatRole::User, "q".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "old".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "new".into(), None).unwrap();
+
+            supersede_message(&session.id, 1, 2).unwrap();
+            supersede_message(&session.id, 1, 2).unwrap();
+
+            let missing_ordinal = supersede_message(&session.id, 99, 100).unwrap_err();
+            assert!(
+                missing_ordinal.contains("message not found"),
+                "{missing_ordinal}"
+            );
+            let missing_by = supersede_message(&session.id, 0, 99).unwrap_err();
+            assert!(missing_by.contains("message not found"), "{missing_by}");
+            let bad_order = supersede_message(&session.id, 2, 1).unwrap_err();
+            assert!(
+                bad_order.contains("supersededBy must be greater than ordinal"),
+                "{bad_order}"
+            );
+            let equal = supersede_message(&session.id, 2, 2).unwrap_err();
+            assert!(
+                equal.contains("supersededBy must be greater than ordinal"),
+                "{equal}"
+            );
+            let missing_session = supersede_message("chat-missing", 0, 1).unwrap_err();
+            assert!(
+                missing_session.contains("session not found"),
+                "{missing_session}"
+            );
+        });
+    }
+
+    #[test]
+    fn chat_show_filters_superseded_unless_requested() {
+        with_temp_data("show-supersede", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "old-reply".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "new-reply".into(), None).unwrap();
+            supersede_message(&session.id, 0, 1).unwrap();
+
+            let shown = load_session(&session.id).unwrap();
+            assert_eq!(shown.messages.len(), 1);
+            assert_eq!(shown.messages[0].content, "new-reply");
+            assert_eq!(shown.items.len(), 1);
+            assert_eq!(shown.items[0].ordinal, 1);
+            assert!(shown.items[0].superseded_by.is_none());
+
+            let all = load_session_opts(&session.id, true).unwrap();
+            assert_eq!(all.messages.len(), 2);
+            assert_eq!(all.items.len(), 2);
+            assert_eq!(all.items[0].ordinal, 0);
+            assert_eq!(all.items[0].superseded_by, Some(1));
+            assert_eq!(all.items[1].ordinal, 1);
+            assert!(all.items[1].superseded_by.is_none());
+        });
+    }
+
+    #[test]
+    fn chat_search_skips_superseded_messages() {
+        with_temp_data("search-supersede", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(
+                &session.id,
+                ChatRole::Assistant,
+                "hidden-token-supersede-aaa".into(),
+                None,
+            )
+            .unwrap();
+            append_message(
+                &session.id,
+                ChatRole::Assistant,
+                "visible-token-supersede-bbb".into(),
+                None,
+            )
+            .unwrap();
+            supersede_message(&session.id, 0, 1).unwrap();
+
+            let hidden = search_sessions("hidden-token-supersede-aaa", 10).unwrap();
+            assert!(
+                hidden.is_empty(),
+                "superseded message should not be searchable: {hidden:?}"
+            );
+            let visible = search_sessions("visible-token-supersede-bbb", 10).unwrap();
+            assert_eq!(visible.len(), 1, "{visible:?}");
+            assert_eq!(visible[0].session_id, session.id);
+        });
+    }
+
+    #[test]
+    fn chat_list_message_count_excludes_superseded() {
+        with_temp_data("list-supersede", |_| {
+            let session = create_session(Some("m".into()), Some("default".into())).unwrap();
+            append_message(&session.id, ChatRole::User, "hello".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "old".into(), None).unwrap();
+            append_message(&session.id, ChatRole::Assistant, "new".into(), None).unwrap();
+            let before = list_sessions(None).unwrap();
+            let row = before.iter().find(|s| s.id == session.id).unwrap();
+            assert_eq!(row.message_count, 3);
+
+            supersede_message(&session.id, 1, 2).unwrap();
+            let after = list_sessions(None).unwrap();
+            let row = after.iter().find(|s| s.id == session.id).unwrap();
+            assert_eq!(row.message_count, 2);
         });
     }
 }
