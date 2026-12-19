@@ -201,9 +201,17 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
     func applyTheme(_ theme: ThemeStatus) {
         panel.appearance = SpotlightChrome.appearance(for: theme)
+        chromeSurface.applyAppearance()
         searchField.refreshColors()
         tabBar.refreshStyle()
-        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
+        divider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.line, in: divider)
+        selectionHintLabel.textColor = SpotlightTokens.muted
+        toast.refreshTheme()
+        results.reloadDataForTheme()
+        chatTab.refreshTheme()
+        automationTab.refreshTheme()
+        createTab.refreshTheme()
+        historyTab.refreshTheme()
         render()
     }
 
@@ -435,7 +443,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         bodyView.wantsLayer = true
         bodyView.layer?.backgroundColor = NSColor.clear.cgColor
         divider.wantsLayer = true
-        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
+        divider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.line, in: divider)
         selectionHintLabel.font = .systemFont(ofSize: 11, weight: .regular)
         selectionHintLabel.textColor = SpotlightTokens.muted
         selectionHintLabel.alignment = .center
@@ -771,7 +779,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             opacityPercent: opacityPercent,
             solid: solidFallback
         )
-        divider.layer?.backgroundColor = SpotlightTokens.line.cgColor
+        divider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.line, in: divider)
         tabBar.refreshStyle()
         animateBodyTransitionIfNeeded(
             chrome: chrome,

@@ -87,7 +87,7 @@ final class TabBarView: NSView {
     }
 
     func refreshStyle() {
-        layer?.backgroundColor = SpotlightTokens.tabTrack.cgColor
+        layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.tabTrack, in: self)
         for (i, btn) in buttons.enumerated() {
             let active = i == selectedIndex
             let title = NSMutableAttributedString()
@@ -104,11 +104,11 @@ final class TabBarView: NSView {
                 string: shortcuts[i],
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 10, weight: .regular),
-                    .foregroundColor: SpotlightTokens.muted.withAlphaComponent(0.45),
+                    .foregroundColor: SpotlightTokens.muted,
                 ]
             ))
             btn.attributedTitle = title
-            btn.layer?.backgroundColor = (active ? SpotlightTokens.tabSelected : NSColor.clear).cgColor
+            btn.layer?.backgroundColor = SpotlightTokens.cg(active ? SpotlightTokens.tabSelected : NSColor.clear, in: self)
             btn.layer?.borderWidth = 0
             btn.layer?.borderColor = nil
         }
@@ -116,6 +116,11 @@ final class TabBarView: NSView {
 
     override func updateLayer() {
         super.updateLayer()
+        refreshStyle()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
         refreshStyle()
     }
 

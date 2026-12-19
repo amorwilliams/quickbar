@@ -63,15 +63,23 @@ final class SpotlightSurfaceView: NSView {
             effectView.material = .windowBackground
             effectView.blendingMode = .withinWindow
             effectView.alphaValue = 1
-            tintView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            tintView.layer?.backgroundColor = SpotlightTokens.cg(SettingsTheme.windowBackground, in: self)
             tintView.alphaValue = 1
         } else {
             effectView.material = .hudWindow
             effectView.blendingMode = .behindWindow
             effectView.alphaValue = 1
-            tintView.layer?.backgroundColor = SpotlightTokens.surfaceFill(opacityPercent: opacityPercent).cgColor
+            tintView.layer?.backgroundColor = SpotlightTokens.cg(
+                SpotlightTokens.surfaceFill(opacityPercent: opacityPercent),
+                in: self
+            )
             tintView.alphaValue = 1
         }
-        borderLayer.borderColor = SpotlightTokens.line.withAlphaComponent(0.65).cgColor
+        borderLayer.borderColor = SpotlightTokens.cg(SpotlightTokens.line.withAlphaComponent(0.65), in: self)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
     }
 }

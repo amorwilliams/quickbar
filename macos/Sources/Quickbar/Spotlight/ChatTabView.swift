@@ -135,6 +135,32 @@ final class ChatTabView: NSView {
         needsLayout = true
     }
 
+    func refreshTheme() {
+        localityLabel.textColor = SpotlightTokens.muted
+        providerStatusLabel.textColor = SpotlightTokens.muted
+        emptyLabel.textColor = SpotlightTokens.muted
+        statusLabel.textColor = SpotlightTokens.muted
+        errorTitle.textColor = SpotlightTokens.text
+        errorDetail.textColor = SpotlightTokens.muted
+        dismissErrorButton.contentTintColor = SpotlightTokens.muted
+        jumpBottomButton.contentTintColor = SpotlightTokens.accent
+        jumpBottomButton.layer?.backgroundColor = SpotlightTokens.cg(
+            SpotlightTokens.surfaceElevated(opacityPercent: 96),
+            in: jumpBottomButton
+        )
+        errorStrip.layer?.backgroundColor = SpotlightTokens.cg(
+            SpotlightTokens.accent.withAlphaComponent(0.10),
+            in: errorStrip
+        )
+        sessionsPanel.refreshTheme()
+        rebuildTranscript()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     private func renderError(_ error: ChatErrorPresentation?, busy: Bool) {
         let show = error != nil
         errorStrip.isHidden = !show
@@ -200,7 +226,10 @@ final class ChatTabView: NSView {
         jumpBottomButton.contentTintColor = SpotlightTokens.accent
         jumpBottomButton.wantsLayer = true
         jumpBottomButton.layer?.cornerRadius = 10
-        jumpBottomButton.layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
+        jumpBottomButton.layer?.backgroundColor = SpotlightTokens.cg(
+            SpotlightTokens.surfaceElevated(opacityPercent: 96),
+            in: jumpBottomButton
+        )
         jumpBottomButton.isHidden = true
 
         scroll.hasVerticalScroller = true
@@ -219,7 +248,10 @@ final class ChatTabView: NSView {
 
         errorStrip.wantsLayer = true
         errorStrip.layer?.cornerRadius = 8
-        errorStrip.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.10).cgColor
+        errorStrip.layer?.backgroundColor = SpotlightTokens.cg(
+            SpotlightTokens.accent.withAlphaComponent(0.10),
+            in: errorStrip
+        )
         errorStrip.addSubview(errorTitle)
         errorStrip.addSubview(errorDetail)
         errorStrip.addSubview(errorActions)
@@ -725,11 +757,7 @@ private final class ChatMessageRowView: NSView {
             color = SpotlightTokens.text
         } else if side == .trailing {
             // Slight accent tint distinguishes user lines without a bubble.
-            color = SpotlightTokens.isDark
-                ? SpotlightTokens.accent.blended(withFraction: 0.35, of: SpotlightTokens.text)
-                    ?? SpotlightTokens.text
-                : SpotlightTokens.accent.blended(withFraction: 0.45, of: SpotlightTokens.text)
-                    ?? SpotlightTokens.text
+            color = SpotlightTokens.userMessageText
         } else {
             color = SpotlightTokens.text
         }
@@ -863,9 +891,8 @@ private final class ChatSessionsPanelView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
         layer?.borderWidth = 1
-        layer?.borderColor = SpotlightTokens.lineStrong.cgColor
+        refreshTheme()
 
         addSubview(searchField)
         addSubview(scroll)
@@ -915,6 +942,19 @@ private final class ChatSessionsPanelView: NSView {
         self.busy = busy
         rebuildRows()
         needsLayout = true
+    }
+
+    func refreshTheme() {
+        layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.surfaceElevated(opacityPercent: 96), in: self)
+        layer?.borderColor = SpotlightTokens.cg(SpotlightTokens.lineStrong, in: self)
+        emptyLabel.textColor = SpotlightTokens.muted
+        newButton.contentTintColor = SpotlightTokens.accent
+        rebuildRows()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
     }
 
     override func layout() {
@@ -1051,8 +1091,12 @@ private final class ChatSessionRowView: NSView {
             ? TimeDisplay.formatRelativePast(session.updatedAt)
             : ""
         metaLabel.stringValue = [when, session.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        titleLabel.textColor = SpotlightTokens.text
+        metaLabel.textColor = SpotlightTokens.muted
+        renameButton.contentTintColor = SpotlightTokens.muted
+        deleteButton.contentTintColor = SpotlightTokens.muted
         layer?.backgroundColor = selected
-            ? SpotlightTokens.accent.withAlphaComponent(0.14).cgColor
+            ? SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.14), in: self)
             : NSColor.clear.cgColor
         renameButton.isEnabled = !busy
         deleteButton.isEnabled = !busy

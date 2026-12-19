@@ -121,7 +121,7 @@ struct SettingsRootView: View {
                 if !model.status.isEmpty {
                     Text(model.status)
                         .font(.system(size: 11))
-                        .foregroundStyle(model.statusError ? Color.red : SettingsTheme.secondaryLabel)
+                        .foregroundStyle(model.statusError ? SettingsTheme.statusFailure : SettingsTheme.secondaryLabel)
                         .lineLimit(2)
                 }
                 Text("v\(model.version)")
@@ -156,7 +156,7 @@ struct SettingsRootView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.primary.opacity(0.08))
+        .background(SettingsTheme.secondaryButtonFill)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
@@ -477,7 +477,7 @@ struct SettingsRootView: View {
                     if model.updateStatusError && !model.updateStatus.isEmpty {
                         Text(model.updateStatus)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(SettingsTheme.statusFailure)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 10)
@@ -576,7 +576,7 @@ struct SettingsRootView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.primary.opacity(0.08))
+        .background(SettingsTheme.secondaryButtonFill)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
@@ -771,11 +771,11 @@ struct SettingsRootView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.08))
+                .background(SettingsTheme.secondaryButtonFill)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(SettingsTheme.divider, lineWidth: 1)
                 )
                 .contextMenu {
                     Button("重置为默认") {
@@ -794,11 +794,11 @@ struct SettingsRootView: View {
                 .foregroundStyle(SettingsTheme.secondaryLabel)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.06))
+                .background(SettingsTheme.inputFill)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                        .strokeBorder(SettingsTheme.divider, lineWidth: 1)
                 )
         }
     }
@@ -894,7 +894,7 @@ struct SettingsRootView: View {
     private func engineStatusBadge(_ engine: EngineProviderView) -> some View {
         settingsTag(
             EngineSettingsLogic.singleLineTag(SettingsLogic.runStateLabel(engine.runState)),
-            foreground: engine.runState == "running" ? Color.green : SettingsTheme.secondaryLabel,
+            foreground: engine.runState == "running" ? SettingsTheme.statusSuccess : SettingsTheme.secondaryLabel,
             filled: true
         )
     }
@@ -1093,7 +1093,7 @@ struct SettingsRootView: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .frame(height: SettingsLogic.formEnvEditorHeight)
-                    .background(Color.primary.opacity(0.05))
+                    .background(SettingsTheme.inputFill)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -1440,7 +1440,7 @@ struct SettingsRootView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(!editable)
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(SettingsTheme.statusFailure)
             }
         }
     }
@@ -1576,7 +1576,7 @@ struct SettingsRootView: View {
     private func agentStatusBadge(_ agent: AgentProviderView) -> some View {
         settingsTag(
             EngineSettingsLogic.singleLineTag(SettingsLogic.detectStatusLabel(agent.detectStatus)),
-            foreground: agent.available ? Color.green : SettingsTheme.secondaryLabel,
+            foreground: agent.available ? SettingsTheme.statusSuccess : SettingsTheme.secondaryLabel,
             filled: true
         )
     }
@@ -1752,7 +1752,7 @@ struct SettingsRootView: View {
                         .scrollContentBackground(.hidden)
                         .padding(4)
                         .frame(height: SettingsLogic.formEnvEditorHeight)
-                        .background(Color.primary.opacity(0.05))
+                        .background(SettingsTheme.inputFill)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)

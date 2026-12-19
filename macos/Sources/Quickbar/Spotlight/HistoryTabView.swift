@@ -103,13 +103,14 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         }
         if let error, !error.isEmpty { meta.append(error) }
         metaLabel.stringValue = meta.joined(separator: " · ")
-        metaLabel.textColor = error == nil ? .secondaryLabelColor : .systemRed
+        metaLabel.textColor = error == nil ? SpotlightTokens.muted : SpotlightTokens.statusFailure
         metaLabel.isHidden = meta.isEmpty
 
         let showEmpty = items.isEmpty && !loading
         emptyView.isHidden = !showEmpty
         scroll.isHidden = showEmpty
         overlayScroller.isHidden = showEmpty
+        overlayScroller.needsDisplay = true
         if showEmpty {
             let searching = !trimmed.isEmpty
             emptyTitle.stringValue = searching ? "无匹配历史" : "暂无历史记录"
@@ -121,12 +122,39 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         }
     }
 
+    func refreshTheme() {
+        searchField.textColor = SpotlightTokens.text
+        searchIcon.contentTintColor = SpotlightTokens.muted
+        refreshButton.contentTintColor = SpotlightTokens.muted
+        clearButton.contentTintColor = SpotlightTokens.muted
+        if let cell = searchField.cell as? NSTextFieldCell {
+            cell.placeholderAttributedString = NSAttributedString(
+                string: searchField.placeholderString ?? "",
+                attributes: [
+                    .foregroundColor: SpotlightTokens.placeholder,
+                    .font: searchField.font as Any,
+                ]
+            )
+        }
+        metaLabel.textColor = SpotlightTokens.muted
+        emptyIcon.contentTintColor = SpotlightTokens.muted
+        emptyTitle.textColor = SpotlightTokens.muted
+        emptySubtitle.textColor = SpotlightTokens.muted
+        overlayScroller.needsDisplay = true
+        table.reloadData()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     private func setup() {
         searchBox.translatesAutoresizingMaskIntoConstraints = false
 
         searchIcon.image = (NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
-        searchIcon.contentTintColor = .secondaryLabelColor
+        searchIcon.contentTintColor = SpotlightTokens.muted
         searchIcon.imageScaling = .scaleProportionallyDown
         searchIcon.translatesAutoresizingMaskIntoConstraints = false
 
@@ -141,7 +169,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             cell.placeholderAttributedString = NSAttributedString(
                 string: searchField.placeholderString ?? "",
                 attributes: [
-                    .foregroundColor: NSColor.tertiaryLabelColor,
+                    .foregroundColor: SpotlightTokens.placeholder,
                     .font: searchField.font as Any,
                 ]
             )
@@ -152,7 +180,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "清除搜索")
         clearButton.isBordered = false
         clearButton.imagePosition = .imageOnly
-        clearButton.contentTintColor = .tertiaryLabelColor
+        clearButton.contentTintColor = SpotlightTokens.muted
         clearButton.target = self
         clearButton.action = #selector(clearClicked)
         clearButton.toolTip = "清除搜索"
@@ -163,14 +191,14 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .medium))
         refreshButton.isBordered = false
         refreshButton.imagePosition = .imageOnly
-        refreshButton.contentTintColor = .secondaryLabelColor
+        refreshButton.contentTintColor = SpotlightTokens.muted
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
         refreshButton.toolTip = "刷新 (⌘R)"
         refreshButton.translatesAutoresizingMaskIntoConstraints = false
 
         metaLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.textColor = SpotlightTokens.muted
         metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -209,12 +237,12 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         scroll.documentView = table
         overlayScroller.attach(to: scroll)
 
-        emptyIcon.contentTintColor = .tertiaryLabelColor
+        emptyIcon.contentTintColor = SpotlightTokens.muted
         emptyIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
         emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        emptyTitle.textColor = .secondaryLabelColor
+        emptyTitle.textColor = SpotlightTokens.muted
         emptySubtitle.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        emptySubtitle.textColor = .tertiaryLabelColor
+        emptySubtitle.textColor = SpotlightTokens.muted
         emptyView.orientation = .vertical
         emptyView.alignment = .centerX
         emptyView.spacing = 6
@@ -361,11 +389,11 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             if r.durationMs > 0 { sub += " · \(r.durationMs)ms" }
             return RowModel(
                 symbol: failed ? "xmark" : "checkmark",
-                tileColor: failed ? .systemRed : .systemGreen,
+                tileColor: failed ? SpotlightTokens.statusFailure : SpotlightTokens.statusSuccess,
                 title: title,
                 subtitle: sub,
                 badge: failed ? "失败" : "成功",
-                badgeColor: failed ? .systemRed : .systemGreen,
+                badgeColor: failed ? SpotlightTokens.statusFailure : SpotlightTokens.statusSuccess,
                 time: Self.relativeTime(r.tsStart)
             )
         case .hit(let h):
@@ -383,11 +411,11 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             let isSemantic = h.matchKind == "semantic"
             return RowModel(
                 symbol: isSemantic ? "sparkles" : "magnifyingglass",
-                tileColor: isSemantic ? .systemPurple : .systemCyan,
+                tileColor: isSemantic ? SpotlightTokens.badgeColor(.aiCreate) : SpotlightTokens.badgeColor(.localSemantic),
                 title: "\(toolTitle) · \(actionTitle)",
                 subtitle: sub,
                 badge: isSemantic ? "语义" : (h.matchKind == "keyword" ? "关键词" : h.matchKind),
-                badgeColor: isSemantic ? .systemPurple : .systemCyan,
+                badgeColor: isSemantic ? SpotlightTokens.badgeColor(.aiCreate) : SpotlightTokens.badgeColor(.localSemantic),
                 time: Self.relativeTime(h.tsStart)
             )
         }
@@ -427,14 +455,14 @@ private final class HistoryCellView: NSView {
 
         let title = NSTextField(labelWithString: model.title)
         title.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        title.textColor = .labelColor
+        title.textColor = SpotlightTokens.text
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let sub = NSTextField(labelWithString: model.subtitle)
         sub.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        sub.textColor = .secondaryLabelColor
+        sub.textColor = SpotlightTokens.muted
         sub.lineBreakMode = .byTruncatingTail
         sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sub.translatesAutoresizingMaskIntoConstraints = false
@@ -455,7 +483,7 @@ private final class HistoryCellView: NSView {
 
         let time = NSTextField(labelWithString: model.time)
         time.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        time.textColor = .tertiaryLabelColor
+        time.textColor = SpotlightTokens.muted
         time.alignment = .right
         time.translatesAutoresizingMaskIntoConstraints = false
 
@@ -493,7 +521,7 @@ private final class HistoryIconTile: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 7
-        layer?.backgroundColor = color.withAlphaComponent(0.22).cgColor
+        layer?.backgroundColor = SpotlightTokens.cg(color.withAlphaComponent(0.22), in: self)
         let image = NSImageView()
         image.image = (NSImage(systemSymbolName: symbol, accessibilityDescription: nil))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold))

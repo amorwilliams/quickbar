@@ -96,6 +96,27 @@ final class CreateTabView: NSView {
         layoutChatIfNeeded(force: false)
     }
 
+    func refreshTheme() {
+        headerTitle.textColor = SpotlightTokens.text
+        promptField.textColor = SpotlightTokens.text
+        placeholderLabel.textColor = SpotlightTokens.muted
+        dismissErrorButton.contentTintColor = SpotlightTokens.muted
+        errorLabel.textColor = SpotlightTokens.statusFailure
+        draftErrorLabel.textColor = SpotlightTokens.statusFailure
+        promptCard.needsDisplay = true
+        promptSummaryCard.needsDisplay = true
+        guideCard.needsDisplay = true
+        progressCard.needsDisplay = true
+        chatCard.needsDisplay = true
+        draftCard.needsDisplay = true
+        chatScroller.needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
     // MARK: - Render
 
     func render(prompt: String, providers: [ProviderStatus], providerId: String,
@@ -107,7 +128,7 @@ final class CreateTabView: NSView {
         placeholderLabel.isHidden = !prompt.isEmpty
         let provider = providers.first(where: { $0.id == providerId })
         providerLabel.stringValue = provider?.pillText ?? "Pi"
-        providerLabel.textColor = (provider?.available ?? false) ? .secondaryLabelColor : .systemOrange
+        providerLabel.textColor = (provider?.available ?? false) ? .secondaryLabelColor : SpotlightTokens.statusWarning
 
         phase = CreatorChat.uiPhase(for: draft)
         let running = busy || phase == .running
@@ -152,7 +173,7 @@ final class CreateTabView: NSView {
             let raw = latest?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "正在生成…"
             let firstLine = raw.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? raw
             activityLabel.stringValue = firstLine.count > 64 ? String(firstLine.prefix(64)) + "…" : firstLine
-            activityLabel.textColor = latest?.role == .error ? .systemRed : .secondaryLabelColor
+            activityLabel.textColor = latest?.role == .error ? SpotlightTokens.statusFailure : .secondaryLabelColor
             activityCountLabel.stringValue = "\(lines.count) 条记录"
             chatCountLabel.stringValue = "\(lines.count) 条记录 · 实时输出"
             if detailsExpanded {
@@ -216,16 +237,16 @@ final class CreateTabView: NSView {
         let invalid = draft.validate?.ok == false
         if installed {
             draftStatusLabel.stringValue = "已安装"
-            draftStatusLabel.textColor = .systemGreen
+            draftStatusLabel.textColor = SpotlightTokens.statusSuccess
         } else if failed {
             draftStatusLabel.stringValue = "生成失败"
-            draftStatusLabel.textColor = .systemRed
+            draftStatusLabel.textColor = SpotlightTokens.statusFailure
         } else if invalid {
             draftStatusLabel.stringValue = "校验失败"
-            draftStatusLabel.textColor = .systemRed
+            draftStatusLabel.textColor = SpotlightTokens.statusFailure
         } else {
             draftStatusLabel.stringValue = "待安装"
-            draftStatusLabel.textColor = .systemBlue
+            draftStatusLabel.textColor = SpotlightTokens.statusRunning
         }
 
         let actions = preview?.actions.map(\.label) ?? []
@@ -243,7 +264,7 @@ final class CreateTabView: NSView {
         } else {
             let dangerous = preview?.dangerousPermissions ?? false
             draftPermissionLabel.stringValue = "权限：" + perms.joined(separator: "、")
-            draftPermissionLabel.textColor = dangerous ? .systemOrange : .secondaryLabelColor
+            draftPermissionLabel.textColor = dangerous ? SpotlightTokens.statusWarning : .secondaryLabelColor
             draftPermissionLabel.isHidden = false
         }
 
@@ -335,7 +356,7 @@ final class CreateTabView: NSView {
 
         // Prompt card
         placeholderLabel.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-        placeholderLabel.textColor = .tertiaryLabelColor
+        placeholderLabel.textColor = SpotlightTokens.muted
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         promptField.font = NSFont.systemFont(ofSize: 13.5, weight: .regular)
         promptField.textColor = .labelColor
@@ -373,7 +394,7 @@ final class CreateTabView: NSView {
 
         // Prompt summary card (running / result)
         promptSummaryLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        promptSummaryLabel.textColor = .secondaryLabelColor
+        promptSummaryLabel.textColor = SpotlightTokens.muted
         promptSummaryLabel.maximumNumberOfLines = 2
         promptSummaryLabel.usesSingleLineMode = false
         promptSummaryLabel.lineBreakMode = .byTruncatingTail
@@ -383,7 +404,7 @@ final class CreateTabView: NSView {
         let quoteIcon = NSImageView()
         quoteIcon.image = (NSImage(systemSymbolName: "text.bubble", accessibilityDescription: nil))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .medium))
-        quoteIcon.contentTintColor = .tertiaryLabelColor
+        quoteIcon.contentTintColor = SpotlightTokens.muted
         quoteIcon.translatesAutoresizingMaskIntoConstraints = false
         promptSummaryCard.addSubview(quoteIcon)
         promptSummaryCard.addSubview(promptSummaryLabel)
@@ -430,7 +451,7 @@ final class CreateTabView: NSView {
         activityLabel.lineBreakMode = .byTruncatingTail
         activityLabel.translatesAutoresizingMaskIntoConstraints = false
         activityCountLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        activityCountLabel.textColor = .tertiaryLabelColor
+        activityCountLabel.textColor = SpotlightTokens.muted
         activityCountLabel.translatesAutoresizingMaskIntoConstraints = false
         activityCountLabel.setContentHuggingPriority(.required, for: .horizontal)
         activityCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -464,7 +485,7 @@ final class CreateTabView: NSView {
         chatHeaderTitle.textColor = .secondaryLabelColor
         chatHeaderTitle.translatesAutoresizingMaskIntoConstraints = false
         chatCountLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-        chatCountLabel.textColor = .tertiaryLabelColor
+        chatCountLabel.textColor = SpotlightTokens.muted
         chatCountLabel.translatesAutoresizingMaskIntoConstraints = false
         collapseButton.bezelStyle = .rounded
         collapseButton.controlSize = .small
@@ -553,12 +574,12 @@ final class CreateTabView: NSView {
 
         let separator = NSView()
         separator.wantsLayer = true
-        separator.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        separator.layer?.backgroundColor = SpotlightTokens.cg(NSColor.labelColor.withAlphaComponent(0.08), in: separator)
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.heightAnchor.constraint(equalToConstant: 1).isActive = true
 
         draftErrorLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        draftErrorLabel.textColor = .systemRed
+        draftErrorLabel.textColor = SpotlightTokens.statusFailure
         draftErrorLabel.maximumNumberOfLines = 3
 
         let draftStack = NSStackView(views: [
@@ -606,7 +627,7 @@ final class CreateTabView: NSView {
 
         // Error banner
         errorLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-        errorLabel.textColor = .systemRed
+        errorLabel.textColor = SpotlightTokens.statusFailure
         errorLabel.maximumNumberOfLines = 2
         errorLabel.preferredMaxLayoutWidth = 600
         dismissErrorButton.isBordered = false
@@ -725,7 +746,7 @@ final class CreateTabView: NSView {
             textColor = .white
         } else if !button.isEnabled {
             button.bezelColor = nil
-            textColor = .tertiaryLabelColor
+            textColor = SpotlightTokens.muted
         } else {
             button.bezelColor = nil
             textColor = .labelColor
@@ -899,19 +920,19 @@ private final class DraftCheckRow: NSView {
         case .some(true):
             icon.image = (NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil))?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-            icon.contentTintColor = .systemGreen
+            icon.contentTintColor = SpotlightTokens.statusSuccess
         case .some(false):
             icon.image = (NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil))?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-            icon.contentTintColor = .systemRed
+            icon.contentTintColor = SpotlightTokens.statusFailure
         case .none:
             icon.image = (NSImage(systemSymbolName: "circle", accessibilityDescription: nil))?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
-            icon.contentTintColor = .tertiaryLabelColor
+            icon.contentTintColor = SpotlightTokens.muted
         }
         titleLabel.stringValue = fixedTitle
         detailLabel.stringValue = detail
-        detailLabel.textColor = ok == false ? .systemRed : .secondaryLabelColor
+        detailLabel.textColor = ok == false ? SpotlightTokens.statusFailure : .secondaryLabelColor
     }
 }
 
@@ -957,9 +978,9 @@ private final class ChatDocumentView: NSView {
         let bubble = NSView(frame: .zero)
         bubble.wantsLayer = true
         bubble.layer?.cornerRadius = 10
-        bubble.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+        bubble.layer?.backgroundColor = SpotlightTokens.cg(NSColor.labelColor.withAlphaComponent(0.04), in: bubble)
         bubble.layer?.borderWidth = 1
-        bubble.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+        bubble.layer?.borderColor = SpotlightTokens.cg(NSColor.labelColor.withAlphaComponent(0.05), in: bubble)
 
         let tile = GradientIconTile(
             symbol: "sparkles",
@@ -971,7 +992,7 @@ private final class ChatDocumentView: NSView {
         let bubbleX: CGFloat = 28
         let textWidth = max(120, width - bubbleX - 20)
         let font = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
+        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: SpotlightTokens.muted])
         let bounds = attr.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -998,7 +1019,7 @@ private final class ChatDocumentView: NSView {
 
     private func makeSystemLine(_ text: String, width: CGFloat) -> NSView {
         let font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
+        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: SpotlightTokens.muted])
         let textWidth = max(120, width - 14)
         let bounds = attr.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
@@ -1009,11 +1030,11 @@ private final class ChatDocumentView: NSView {
         let dot = NSView(frame: NSRect(x: 0, y: 7, width: 5, height: 5))
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 2.5
-        dot.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+        dot.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.muted, in: dot)
 
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = font
-        label.textColor = .tertiaryLabelColor
+        label.textColor = SpotlightTokens.muted
         label.maximumNumberOfLines = 0
         label.frame = NSRect(x: 12, y: 0, width: textWidth, height: textHeight)
 
@@ -1026,7 +1047,7 @@ private final class ChatDocumentView: NSView {
     private func makeErrorBubble(_ text: String, width: CGFloat) -> NSView {
         let font = NSFont.systemFont(ofSize: 12, weight: .regular)
         let textWidth = max(120, width - 36)
-        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.systemRed])
+        let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: SpotlightTokens.statusFailure])
         let bounds = attr.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -1037,18 +1058,18 @@ private final class ChatDocumentView: NSView {
         let icon = NSImageView(frame: NSRect(x: 2, y: 10, width: 14, height: 14))
         icon.image = (NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil))?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-        icon.contentTintColor = .systemRed
+        icon.contentTintColor = SpotlightTokens.statusFailure
 
         let bubble = NSView(frame: NSRect(x: 22, y: 0, width: min(width - 22, textWidth + 20), height: bubbleHeight))
         bubble.wantsLayer = true
         bubble.layer?.cornerRadius = 10
-        bubble.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.12).cgColor
+        bubble.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.statusFailure.withAlphaComponent(0.12), in: bubble)
         bubble.layer?.borderWidth = 1
-        bubble.layer?.borderColor = NSColor.systemRed.withAlphaComponent(0.25).cgColor
+        bubble.layer?.borderColor = SpotlightTokens.cg(SpotlightTokens.statusFailure.withAlphaComponent(0.25), in: bubble)
 
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = font
-        label.textColor = .systemRed
+        label.textColor = SpotlightTokens.statusFailure
         label.maximumNumberOfLines = 0
         label.frame = NSRect(x: 10, y: 8, width: textWidth, height: textHeight)
         bubble.addSubview(label)

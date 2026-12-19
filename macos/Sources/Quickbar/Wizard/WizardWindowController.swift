@@ -18,6 +18,7 @@ final class WizardWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.backgroundColor = SettingsTheme.windowBackground
+        window.appearance = NSApp.appearance
         window.contentViewController = hosting
         window.setContentSize(NSSize(width: 720, height: 680))
         window.minSize = NSSize(width: 660, height: 600)
@@ -34,6 +35,12 @@ final class WizardWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     var viewModel: WizardViewModel { model }
+
+    func applyTheme(_ theme: ThemeStatus) {
+        window?.appearance = SpotlightChrome.appearance(for: theme)
+        window?.backgroundColor = SettingsTheme.windowBackground
+        window?.contentView?.needsDisplay = true
+    }
 
     func showWizard() {
         NSApp.setActivationPolicy(.regular)

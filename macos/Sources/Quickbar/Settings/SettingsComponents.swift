@@ -22,7 +22,8 @@ struct SettingsOverlayScrollConfigurator: NSViewRepresentable {
             if let scroll = node as? NSScrollView {
                 scroll.scrollerStyle = .overlay
                 scroll.autohidesScrollers = true
-                scroll.scrollerKnobStyle = .light
+                let isDark = scroll.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                scroll.scrollerKnobStyle = isDark ? .light : .dark
                 return
             }
             current = node.superview
@@ -113,14 +114,13 @@ struct SettingsAlignedRow<Icon: View, TextColumn: View, Trailing: View>: View {
 }
 
 struct SettingsCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
             content()
         }
-        .background(SettingsTheme.cardBackground(for: colorScheme))
+        .background(SettingsTheme.cardFill)
         .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.cornerCard, style: .continuous))
     }
 }
@@ -331,7 +331,7 @@ struct SettingsActionRow: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(actionDisabled)
-                .foregroundStyle(destructive ? Color.red : Color.primary)
+                .foregroundStyle(destructive ? SettingsTheme.statusFailure : Color.primary)
         }
     }
 }
@@ -451,11 +451,11 @@ struct SettingsKeycap: View {
             .font(.system(size: 12, weight: .medium, design: .monospaced))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.08))
+            .background(SettingsTheme.secondaryButtonFill)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(SettingsTheme.divider, lineWidth: 1)
             )
     }
 }
@@ -466,11 +466,11 @@ struct SettingsSecondaryButtonStyle: ButtonStyle {
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.12 : 0.08))
+            .background(SettingsTheme.secondaryButtonFill.opacity(configuration.isPressed ? 1 : 0.85))
             .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.cornerButton, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: SettingsTheme.cornerButton, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(SettingsTheme.divider, lineWidth: 1)
             )
     }
 }
@@ -502,11 +502,11 @@ struct SettingsTextField: View {
                 .font(.system(size: 13))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06))
+                .background(SettingsTheme.inputFill)
                 .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.cornerInput, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: SettingsTheme.cornerInput, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(SettingsTheme.divider, lineWidth: 1)
                 )
         }
     }
@@ -553,20 +553,20 @@ struct SettingsMonoBlock: View {
             if compactLog {
                 Text(displayText)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(isError ? Color.red : SettingsTheme.secondaryLabel)
+                    .foregroundStyle(isError ? SettingsTheme.statusFailure : SettingsTheme.secondaryLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.disabled)
             } else {
                 Text(displayText)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(isError ? Color.red : SettingsTheme.secondaryLabel)
+                    .foregroundStyle(isError ? SettingsTheme.statusFailure : SettingsTheme.secondaryLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
         }
         .frame(maxHeight: maxHeight)
         .padding(10)
-        .background(Color.primary.opacity(0.05))
+        .background(SettingsTheme.inputFill)
         .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.cornerInput, style: .continuous))
     }
 }
@@ -576,7 +576,7 @@ struct SettingsStatusDot: View {
 
     var body: some View {
         Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-            .foregroundStyle(ok ? Color.green : Color.secondary)
+            .foregroundStyle(ok ? SettingsTheme.statusSuccess : SettingsTheme.secondaryLabel)
             .font(.system(size: 16))
     }
 }

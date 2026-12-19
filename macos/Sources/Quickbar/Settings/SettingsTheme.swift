@@ -2,17 +2,117 @@ import AppKit
 import QuickbarKit
 import SwiftUI
 
+enum ThemeAppearance {
+    static func pair(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
+    }
+
+    static func nsColor(_ rgb: ThemeColorLogic.RGB, calibrated: Bool = false) -> NSColor {
+        if calibrated {
+            return NSColor(calibratedRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: rgb.a)
+        }
+        return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: rgb.a)
+    }
+
+    static func dynamic(
+        light: ThemeColorLogic.RGB,
+        dark: ThemeColorLogic.RGB,
+        darkCalibrated: Bool = false
+    ) -> NSColor {
+        pair(light: nsColor(light), dark: nsColor(dark, calibrated: darkCalibrated))
+    }
+
+    static func cgColor(_ color: NSColor, appearance: NSAppearance) -> CGColor {
+        var resolved = color.cgColor
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.cgColor
+        }
+        return resolved
+    }
+}
+
 enum SettingsTheme {
-    static let windowBackground = NSColor(calibratedRed: 0.10, green: 0.10, blue: 0.11, alpha: 1)
-    static let sidebarBackground = Color.white.opacity(0.03)
-    static let contentBackground = Color(nsColor: windowBackground)
-    static let cardFill = Color.white.opacity(0.055)
-    static let cardFillLight = Color(nsColor: .controlBackgroundColor)
-    static let rowHover = Color.white.opacity(0.06)
-    static let selectionFill = Color.white.opacity(0.12)
-    static let divider = Color.white.opacity(0.08)
-    static let sidebarDivider = Color.white.opacity(0.06)
-    static let secondaryLabel = Color.secondary
+    private static let light = ThemeColorLogic.settings(.light)
+    private static let dark = ThemeColorLogic.settings(.dark)
+
+    static let windowBackground = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.windowBackground),
+        dark: NSColor(calibratedRed: 0.10, green: 0.10, blue: 0.11, alpha: 1)
+    )
+    static let sidebarBackgroundNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.sidebarBackground),
+        dark: NSColor.white.withAlphaComponent(0.03)
+    )
+    static let contentBackgroundNS = windowBackground
+    static let cardFillNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.cardFill),
+        dark: NSColor.white.withAlphaComponent(0.055)
+    )
+    static let cardFillLightNS = ThemeAppearance.nsColor(light.cardFill)
+    static let rowHoverNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.rowHover),
+        dark: NSColor.white.withAlphaComponent(0.06)
+    )
+    static let selectionFillNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.selectionFill),
+        dark: NSColor.white.withAlphaComponent(0.12)
+    )
+    static let dividerNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.divider),
+        dark: NSColor.white.withAlphaComponent(0.08)
+    )
+    static let sidebarDividerNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.sidebarDivider),
+        dark: NSColor.white.withAlphaComponent(0.06)
+    )
+    static let secondaryLabelNS = ThemeAppearance.dynamic(
+        light: light.secondaryText,
+        dark: dark.secondaryText
+    )
+    static let inputFillNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.inputFill),
+        dark: NSColor.white.withAlphaComponent(0.06)
+    )
+    static let secondaryButtonFillNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.secondaryButtonFill),
+        dark: NSColor.white.withAlphaComponent(0.08)
+    )
+    static let hintFillNS = ThemeAppearance.dynamic(light: light.hintFill, dark: dark.hintFill)
+    static let statusSuccessNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.statusSuccess),
+        dark: .systemGreen
+    )
+    static let statusFailureNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.statusFailure),
+        dark: .systemRed
+    )
+    static let statusWarningNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.statusWarning),
+        dark: .systemOrange
+    )
+    static let statusRunningNS = ThemeAppearance.pair(
+        light: ThemeAppearance.nsColor(light.statusRunning),
+        dark: .systemBlue
+    )
+
+    static let sidebarBackground = Color(nsColor: sidebarBackgroundNS)
+    static let contentBackground = Color(nsColor: contentBackgroundNS)
+    static let cardFill = Color(nsColor: cardFillNS)
+    static let cardFillLight = Color(nsColor: cardFillLightNS)
+    static let rowHover = Color(nsColor: rowHoverNS)
+    static let selectionFill = Color(nsColor: selectionFillNS)
+    static let divider = Color(nsColor: dividerNS)
+    static let sidebarDivider = Color(nsColor: sidebarDividerNS)
+    static let secondaryLabel = Color(nsColor: secondaryLabelNS)
+    static let inputFill = Color(nsColor: inputFillNS)
+    static let secondaryButtonFill = Color(nsColor: secondaryButtonFillNS)
+    static let hintFill = Color(nsColor: hintFillNS)
+    static let statusSuccess = Color(nsColor: statusSuccessNS)
+    static let statusFailure = Color(nsColor: statusFailureNS)
+    static let statusWarning = Color(nsColor: statusWarningNS)
+    static let statusRunning = Color(nsColor: statusRunningNS)
     static let switchTint = Color.accentColor
     static let cornerCard: CGFloat = 12
     static let cornerIcon: CGFloat = 7

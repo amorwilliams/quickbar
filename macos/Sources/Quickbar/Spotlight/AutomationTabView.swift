@@ -49,6 +49,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     /// Run details overlay. While visible it is modal: this tab's hitTest
     /// delivers events to the panel and swallows everything else.
+    private let detailsScrim = NSView()
     private let detailsPanel = AutomationRunsPanelView()
 
     private var items: [AutomationView] = []
@@ -182,8 +183,10 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         let detailsOpen = runsDetailAutomationId != nil
         rowViews.forEach { $0.interactionsEnabled = !detailsOpen }
         if let detailId = runsDetailAutomationId {
+            detailsScrim.isHidden = false
             detailsPanel.isHidden = false
-            addSubview(detailsPanel, positioned: .above, relativeTo: nil)
+            addSubview(detailsScrim, positioned: .above, relativeTo: nil)
+            addSubview(detailsPanel, positioned: .above, relativeTo: detailsScrim)
             let name = items.first(where: { $0.id == detailId })?.name ?? detailId
             detailsPanel.render(
                 automationId: detailId,
@@ -194,6 +197,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 actionNames: actionNames
             )
         } else {
+            detailsScrim.isHidden = true
             detailsPanel.isHidden = true
         }
 
@@ -213,6 +217,9 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         addSubview(hintStrip)
         addSubview(draftStrip)
         addSubview(draftDivider)
+        detailsScrim.wantsLayer = true
+        detailsScrim.isHidden = true
+        addSubview(detailsScrim)
         addSubview(detailsPanel)
 
         hintStrip.addSubview(hintLabel)
@@ -221,7 +228,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         hintStrip.isHidden = true
         hintStrip.wantsLayer = true
         hintStrip.layer?.cornerRadius = 8
-        hintStrip.layer?.backgroundColor = SpotlightTokens.accent.withAlphaComponent(0.08).cgColor
+        hintStrip.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.08), in: hintStrip)
         hintLabel.font = .systemFont(ofSize: 11)
         hintLabel.textColor = SpotlightTokens.text
         hintLabel.maximumNumberOfLines = 2
@@ -249,7 +256,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         draftStrip.isHidden = true
         draftDivider.isHidden = true
         draftDivider.wantsLayer = true
-        draftDivider.layer?.backgroundColor = SpotlightTokens.muted.withAlphaComponent(0.22).cgColor
+        draftDivider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.muted.withAlphaComponent(0.22), in: draftDivider)
 
         draftTitle.font = .systemFont(ofSize: 12, weight: .semibold)
         draftTitle.textColor = SpotlightTokens.text
@@ -295,7 +302,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         schedulePreviewLabel.usesSingleLineMode = false
         schedulePreviewLabel.cell?.wraps = true
         validationLabel.font = .systemFont(ofSize: 10)
-        validationLabel.textColor = NSColor.systemOrange
+        validationLabel.textColor = SpotlightTokens.statusWarning
         validationLabel.lineBreakMode = .byWordWrapping
         validationLabel.maximumNumberOfLines = 2
         validationLabel.usesSingleLineMode = false
@@ -347,6 +354,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         emptyLabel.alignment = .center
         emptyLabel.maximumNumberOfLines = 3
 
+        detailsScrim.isHidden = true
         detailsPanel.isHidden = true
         detailsPanel.onClose = { [weak self] in
             self?.dismissDetails()
@@ -627,8 +635,41 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         )
 
         if !detailsPanel.isHidden {
+            detailsScrim.frame = bounds
+            detailsScrim.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.modalScrim, in: detailsScrim)
             detailsPanel.frame = AutomationRunDetailLayout.panelFrame(in: bounds, padding: pad)
         }
+    }
+
+    func refreshTheme() {
+        hintStrip.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.08), in: hintStrip)
+        hintLabel.textColor = SpotlightTokens.text
+        goChatButton.contentTintColor = SpotlightTokens.accent
+        dismissHintButton.contentTintColor = SpotlightTokens.muted
+        draftDivider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.muted.withAlphaComponent(0.22), in: draftDivider)
+        draftTitle.textColor = SpotlightTokens.text
+        sourceLabel.textColor = SpotlightTokens.muted
+        for caption in [nameCaption, cronCaption, tzCaption, modelCaption, capsCaption, resultsCaption] {
+            caption.textColor = SpotlightTokens.muted
+        }
+        schedulePreviewLabel.textColor = SpotlightTokens.muted
+        validationLabel.textColor = SpotlightTokens.statusWarning
+        promptView.textColor = SpotlightTokens.text
+        shortcutHintLabel.textColor = SpotlightTokens.muted
+        confirmButton.contentTintColor = SpotlightTokens.accent
+        metaLabel.textColor = SpotlightTokens.muted
+        emptyLabel.textColor = SpotlightTokens.muted
+        for field in [nameField, cronField, tzField, modelField, capsField] {
+            field.textColor = SpotlightTokens.text
+        }
+        detailsScrim.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.modalScrim, in: detailsScrim)
+        detailsPanel.refreshTheme()
+        refreshSelection()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
     }
 
     private func layoutHintStrip() {
@@ -876,6 +917,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     }
 
     func dismissDetails() {
+        detailsScrim.isHidden = true
         detailsPanel.isHidden = true
         rowViews.forEach { $0.interactionsEnabled = true }
         needsLayout = true
@@ -947,7 +989,7 @@ private final class AutomationRowView: NSView {
 
         failDot.wantsLayer = true
         failDot.layer?.cornerRadius = 3
-        failDot.layer?.backgroundColor = NSColor.systemRed.cgColor
+        failDot.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.statusFailure, in: failDot)
         failDot.isHidden = true
 
         for label in [flagLabel, titleLabel, subtitleLabel, statusLabel] {
@@ -1020,14 +1062,17 @@ private final class AutomationRowView: NSView {
             statusLabel.stringValue = latest.rowSubtitle()
             statusLabel.toolTip = latest.rowTooltip()
             statusLabel.textColor = latest.kind.showsFailureDot
-                ? NSColor.systemRed
+                ? SpotlightTokens.statusFailure
                 : (latest.kind.isBusy || latest.kind == .needsConfirmation
                     ? SpotlightTokens.accent
                     : SpotlightTokens.muted)
             failDot.isHidden = !latest.kind.showsAttentionDot
-            failDot.layer?.backgroundColor = (latest.kind == .needsConfirmation
-                ? NSColor.systemOrange
-                : NSColor.systemRed).cgColor
+            failDot.layer?.backgroundColor = SpotlightTokens.cg(
+                latest.kind == .needsConfirmation
+                    ? SpotlightTokens.statusWarning
+                    : SpotlightTokens.statusFailure,
+                in: failDot
+            )
         } else {
             statusLabel.stringValue = "尚无运行记录"
             statusLabel.toolTip = nil
@@ -1096,7 +1141,7 @@ private final class AutomationRowView: NSView {
 
     func setSelected(_ value: Bool) {
         layer?.backgroundColor = value
-            ? SpotlightTokens.accent.withAlphaComponent(0.12).cgColor
+            ? SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.12), in: self)
             : NSColor.clear.cgColor
     }
 
@@ -1161,9 +1206,7 @@ private final class AutomationRunsPanelView: NSView {
         layer?.cornerRadius = AutomationRunDetailLayout.cornerRadius
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = SpotlightTokens.lineStrong.cgColor
+        refreshTheme()
 
         for v in [titleLabel, scroll, rerunButton, cancelRunButton, closeButton] {
             addSubview(v)
@@ -1218,6 +1261,21 @@ private final class AutomationRunsPanelView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func refreshTheme() {
+        layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.surfaceElevated(opacityPercent: 96), in: self)
+        layer?.borderWidth = 1
+        layer?.borderColor = SpotlightTokens.cg(SpotlightTokens.lineStrong, in: self)
+        titleLabel.textColor = SpotlightTokens.text
+        text.textColor = SpotlightTokens.text
+        rerunButton.contentTintColor = SpotlightTokens.accent
+        cancelRunButton.contentTintColor = SpotlightTokens.statusFailure
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
     }
 
     func render(
@@ -1281,9 +1339,9 @@ private final class AutomationRunsPanelView: NSView {
             let kind = AutomationRunStatusKind.from(status: run.status)
             let statusColor: NSColor = {
                 switch kind {
-                case .succeeded: return NSColor.systemGreen
-                case .failed: return NSColor.systemRed
-                case .needsConfirmation: return NSColor.systemOrange
+                case .succeeded: return SpotlightTokens.statusSuccess
+                case .failed: return SpotlightTokens.statusFailure
+                case .needsConfirmation: return SpotlightTokens.statusWarning
                 case .running, .queued: return SpotlightTokens.accent
                 default: return SpotlightTokens.muted
                 }
@@ -1308,7 +1366,7 @@ private final class AutomationRunsPanelView: NSView {
                 append(outText + "\n", font: body, color: SpotlightTokens.text)
             }
             if let err = run.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
-                append(err + "\n", font: mono, color: NSColor.systemRed)
+                append(err + "\n", font: mono, color: SpotlightTokens.statusFailure)
             }
             let calls = AutomationRunDetailFormatting.capabilityLines(
                 run.capabilityCalls,
