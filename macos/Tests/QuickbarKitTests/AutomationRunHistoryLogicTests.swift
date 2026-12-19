@@ -42,4 +42,30 @@ final class AutomationRunHistoryLogicTests: XCTestCase {
         XCTAssertEqual(AutomationRunStatusKind.from(status: "cancelled").label, "已取消")
         XCTAssertFalse(AutomationRunStatusKind.from(status: "cancelled").showsFailureDot)
     }
+
+    func testCancelledDetailDoesNotRepeatStatusError() {
+        let cancelled = AutomationRunHistoryLogic.detailStatusBlock(
+            status: "cancelled",
+            error: "已取消"
+        )
+        XCTAssertEqual(cancelled, "已取消")
+        XCTAssertEqual(cancelled.components(separatedBy: "已取消").count - 1, 1)
+        XCTAssertNil(
+            AutomationRunHistoryLogic.detailErrorLine(status: "cancelled", error: " 已取消 ")
+        )
+
+        let failed = AutomationRunHistoryLogic.detailStatusBlock(
+            status: "failed",
+            error: "运行超时：超过 30 秒"
+        )
+        XCTAssertTrue(failed.contains("失败"))
+        XCTAssertTrue(failed.contains("运行超时：超过 30 秒"))
+        XCTAssertEqual(
+            AutomationRunHistoryLogic.detailErrorLine(
+                status: "failed",
+                error: "运行超时：超过 30 秒"
+            ),
+            "运行超时：超过 30 秒"
+        )
+    }
 }

@@ -1805,7 +1805,7 @@ private final class AutomationRunsPanelView: NSView {
             ) {
                 append(outText + "\n", font: body, color: SpotlightTokens.text)
             }
-            if let err = run.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
+            if let err = AutomationRunHistoryLogic.detailErrorLine(status: run.status, error: run.error) {
                 let errColor: NSColor = {
                     switch AutomationRunHistoryLogic.errorColorRole(for: run.status) {
                     case .failure: return SpotlightTokens.statusFailure

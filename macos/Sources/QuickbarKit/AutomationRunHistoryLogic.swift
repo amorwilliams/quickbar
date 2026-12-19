@@ -55,6 +55,27 @@ public enum AutomationRunHistoryLogic {
         return colorRole(for: kind)
     }
 
+    /// Extra error line under a run. Cancelled never prints `error` (the status
+    /// label is already 「已取消」). Other statuses omit blank text and text that
+    /// only repeats the status label after trimming.
+    public static func detailErrorLine(status: String, error: String?) -> String? {
+        let kind = AutomationRunStatusKind.from(status: status)
+        if kind == .cancelled { return nil }
+        let trimmed = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed == kind.label { return nil }
+        return trimmed
+    }
+
+    /// Status label plus optional error line, used by run-detail rendering tests.
+    public static func detailStatusBlock(status: String, error: String?) -> String {
+        let label = AutomationRunStatusKind.from(status: status).label
+        if let err = detailErrorLine(status: status, error: error) {
+            return "\(label)\n\(err)"
+        }
+        return label
+    }
+
     public static func matches(_ run: AutomationRunView, filter: Filter) -> Bool {
         let kind = AutomationRunStatusKind.from(status: run.status)
         switch filter {

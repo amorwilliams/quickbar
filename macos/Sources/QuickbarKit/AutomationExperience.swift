@@ -190,11 +190,14 @@ public struct AutomationLatestRunSummary: Equatable, Sendable {
             parts.append(TimeDisplay.formatClock(at, timeZone: timeZone))
         }
         parts.append(kind.label)
-        if let result = capabilityResultText {
+        if kind == .cancelled {
+            return parts.joined(separator: " · ")
+        }
+        if let result = capabilityResultText, result != kind.label {
             parts.append(result)
-        } else if let reason = reasonSummary, !reason.isEmpty {
+        } else if let reason = reasonSummary, !reason.isEmpty, reason != kind.label {
             parts.append(reason)
-        } else if let outputSummary, !outputSummary.isEmpty {
+        } else if let outputSummary, !outputSummary.isEmpty, outputSummary != kind.label {
             parts.append(outputSummary)
         }
         return parts.joined(separator: " · ")
