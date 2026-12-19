@@ -7,6 +7,12 @@ protocol SearchFieldDelegate: AnyObject {
     func searchFieldDidSubmit()
     func searchFieldDidCancel()
     func searchFieldMoveSelection(delta: Int)
+    /// `true` when history browsing consumed the arrow.
+    func searchFieldHandleHistoryArrow(
+        delta: Int,
+        hasTextSelection: Bool,
+        caretOnFirstLine: Bool
+    ) -> Bool
     func searchFieldMoveHorizontal(delta: Int) -> Bool
     func searchFieldAcceptGhostOrExpand()
     func searchFieldSelectTab(_ index: Int)
@@ -149,6 +155,17 @@ final class SearchField: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(field)
     }
 
+    /// Replace the field text and leave the caret at the end (no select-all).
+    func setTextKeepingCaretAtEnd(_ text: String) {
+        field.stringValue = text
+        layoutGhost()
+        let length = (text as NSString).length
+        if let editor = field.currentEditor() as? NSTextView {
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: length, length: 0))
+        }
+    }
+
     private func layoutGhost() {
         ghostLabel.alphaValue = field.stringValue.isEmpty ? 0 : 0.55
     }
@@ -170,10 +187,12 @@ final class SearchField: NSView, NSTextFieldDelegate {
             return true
         }
         if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            if handleHistoryArrow(delta: 1, textView: textView) { return true }
             searchDelegate?.searchFieldMoveSelection(delta: 1)
             return true
         }
         if commandSelector == #selector(NSResponder.moveUp(_:)) {
+            if handleHistoryArrow(delta: -1, textView: textView) { return true }
             searchDelegate?.searchFieldMoveSelection(delta: -1)
             return true
         }
@@ -190,6 +209,20 @@ final class SearchField: NSView, NSTextFieldDelegate {
             return true
         }
         return false
+    }
+
+    private func handleHistoryArrow(delta: Int, textView: NSTextView) -> Bool {
+        let range = textView.selectedRange()
+        let hasTextSelection = range.length > 0
+        let caretOnFirstLine = InputHistoryNavLogic.isCaretOnFirstLine(
+            text: textView.string,
+            selectedLocation: range.location
+        )
+        return searchDelegate?.searchFieldHandleHistoryArrow(
+            delta: delta,
+            hasTextSelection: hasTextSelection,
+            caretOnFirstLine: caretOnFirstLine
+        ) == true
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

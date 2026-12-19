@@ -43,6 +43,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var panelOpenPerfOverheadMs: Double = 0
     /// Token of the show whose key/IME activation already ran.
     private var revealFocusToken: UInt64 = 0
+    /// Global in-memory prompt history for this app run.
+    private var inputHistory = InputHistoryLogic()
+    /// Ignore text-change callbacks while history writes the field.
+    private var applyingInputHistory = false
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -270,6 +274,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     // MARK: - SearchFieldDelegate
 
     func searchFieldQueryDidChange(_ query: String) {
+        if !applyingInputHistory {
+            inputHistory.noteEdited()
+        }
         if viewModel.isChatHistorySearchActive() {
             viewModel.setChatHistoryQuery(query)
             return
@@ -299,6 +306,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 }
                 return
             }
+
+            inputHistory.push(text)
 
             // Instant feedback: clear Spotlight input before any await (intent / model / daemon).
             if ChatOptimisticSend.clearsInputBeforeModel {
@@ -349,6 +358,52 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             viewModel.moveSelection(delta: delta)
         }
         render()
+    }
+
+    func searchFieldHandleHistoryArrow(
+        delta: Int,
+        hasTextSelection: Bool,
+        caretOnFirstLine: Bool
+    ) -> Bool {
+        let direction: InputHistoryArrowDirection = delta < 0 ? .up : .down
+        let decision = InputHistoryNavLogic.decide(
+            direction: direction,
+            hasSelectedListItem: viewModel.hasSelectedListItemForArrows(),
+            hasTextSelection: hasTextSelection,
+            caretOnFirstLine: caretOnFirstLine,
+            isBrowsingHistory: inputHistory.isBrowsing,
+            historyCount: inputHistory.count,
+            historyBrowseEnabled: viewModel.allowsInputHistoryBrowse()
+        )
+        switch decision {
+        case .listNavigation, .passThrough:
+            return false
+        case .historyUp:
+            guard let text = inputHistory.up(savingDraftIfNeeded: searchField.stringValue) else {
+                return false
+            }
+            applyInputHistoryText(text)
+            return true
+        case .historyDown:
+            guard let text = inputHistory.down() else {
+                return false
+            }
+            applyInputHistoryText(text)
+            return true
+        }
+    }
+
+    private func applyInputHistoryText(_ text: String) {
+        applyingInputHistory = true
+        searchField.setTextKeepingCaretAtEnd(text)
+        if viewModel.isChatHistorySearchActive() {
+            viewModel.setChatHistoryQuery(text)
+        } else {
+            viewModel.setQuery(text)
+        }
+        render()
+        searchField.setTextKeepingCaretAtEnd(text)
+        applyingInputHistory = false
     }
 
     func searchFieldMoveHorizontal(delta: Int) -> Bool {
