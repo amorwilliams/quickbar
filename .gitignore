@@ -18,3 +18,6 @@ tmp/
 __pycache__/
 .vscode/
 .idea/
+
+# Local verification screenshots stay on disk, never in the repo
+docs/screenshots/
