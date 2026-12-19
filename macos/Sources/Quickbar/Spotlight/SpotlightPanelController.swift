@@ -647,6 +647,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         chatTab.onRetry = { [weak self] in
             Task { await self?.viewModel.retryLastChat() }
         }
+        chatTab.onRegenerate = { [weak self] index in
+            Task { await self?.viewModel.regenerateAssistant(at: index) }
+        }
         chatTab.onNewChat = { [weak self] in
             Task { await self?.viewModel.newChat() }
         }

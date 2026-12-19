@@ -2257,6 +2257,52 @@ final class SpotlightViewModel {
         )
         chatSessionLastActivityAt = now
 
+        await finishAssistantStream(sessionId: sessionId)
+    }
+
+    /// Replace an assistant reply using the conversation before it. Session / model / effort stay put.
+    func regenerateAssistant(at index: Int) async {
+        guard !chatStreaming else { return }
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        guard let plan = ChatRegenerateLogic.plan(
+            messages: chatMessages,
+            assistantIndex: index,
+            streaming: chatStreaming,
+            model: chatModel,
+            effort: chatEffort,
+            sessionId: chatSessionId,
+            now: now
+        ) else { return }
+        clearChatError()
+        ChatRegenerateLogic.apply(plan, to: &chatMessages)
+        if chatItems.isEmpty {
+            chatItems = ChatEventLog.items(fromMessages: chatMessages)
+        } else {
+            ChatRegenerateLogic.applyToItems(plan, items: &chatItems, now: now)
+        }
+        chatStreaming = true
+        chatStatus = "生成中…"
+        notify()
+
+        guard let sessionId = plan.preservedSessionId ?? chatSessionId else {
+            ChatOptimisticSend.retainUserDropEmptyAssistant(messages: &chatMessages)
+            ChatEventLog.retainUserDropEmptyAssistant(items: &chatItems)
+            chatStreaming = false
+            notify()
+            return
+        }
+        await finishAssistantStream(sessionId: sessionId)
+    }
+
+    func stopChat() {
+        chatClient.cancel()
+        chatStreaming = false
+        chatStatus = "已停止"
+        notify()
+    }
+
+    /// Stream into the trailing assistant placeholder. Does not append a user turn.
+    private func finishAssistantStream(sessionId: String) async {
         let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
         await ensureChatContext()
@@ -2330,13 +2376,6 @@ final class SpotlightViewModel {
             presentChatError(presentation)
         }
         chatStreaming = false
-        notify()
-    }
-
-    func stopChat() {
-        chatClient.cancel()
-        chatStreaming = false
-        chatStatus = "已停止"
         notify()
     }
 
