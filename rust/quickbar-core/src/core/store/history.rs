@@ -33,6 +33,8 @@ pub struct ChatSearchHit {
 pub struct IssuedToken {
     pub token_id: String,
     pub token: String,
+    pub issued_at: u64,
+    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -882,7 +884,12 @@ pub fn issue_token(
         .map_err(map_sql)?;
         Ok(())
     })?;
-    Ok(IssuedToken { token_id, token })
+    Ok(IssuedToken {
+        token_id,
+        token,
+        issued_at: created.max(0) as u64,
+        expires_at: expires.max(0) as u64,
+    })
 }
 
 /// Consume a one-time token. Uses `BEGIN IMMEDIATE` so concurrent IPC

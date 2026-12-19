@@ -1964,6 +1964,15 @@ impl Daemon {
         Ok(json!({ "ok": ok, "runId": run_id }))
     }
 
+    pub fn automation_confirm_run(
+        &self,
+        run_id: &str,
+        capability_id: &str,
+        confirmation_token: &str,
+    ) -> Result<crate::core::automation::AutomationRun, String> {
+        crate::core::automation::confirm_run(self, run_id, capability_id, confirmation_token)
+    }
+
     pub fn automation_runs(
         &self,
         automation_id: Option<&str>,

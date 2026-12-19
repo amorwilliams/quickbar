@@ -124,6 +124,21 @@ pub fn automation(
             let v = client.call("automation_cancel", json!({ "runId": run_id }))?;
             println!("{}", pretty(&v));
         }
+        AutomationCmd::Confirm {
+            run_id,
+            capability_id,
+            token,
+        } => {
+            let v = client.call(
+                "automation_confirm_run",
+                json!({
+                    "runId": run_id,
+                    "capabilityId": capability_id,
+                    "confirmationToken": token,
+                }),
+            )?;
+            println!("{}", pretty(&v));
+        }
     }
     Ok(())
 }

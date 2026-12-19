@@ -1,10 +1,13 @@
 //! Automation run executor: prompt → agent → capability calls (permission-gated).
 
-use super::model::{now_ms, Automation, AutomationRun, CapabilityCallRecord, ResultsTo, RunStatus};
+use super::model::{
+    now_ms, Automation, AutomationRun, CapabilityCallRecord, PendingConfirmation,
+    PlannedCapabilityCall, ResultsTo, RunStatus,
+};
 use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
-    latest_run, list_automations, load_automation, mark_run_status, new_run_id, save_automation,
-    save_run, save_run_and_automation,
+    latest_run, list_automations, load_automation, load_run_by_id, mark_run_status, new_run_id,
+    save_automation, save_run, save_run_and_automation,
 };
 use crate::core::capabilities::{
     build_ai_guide, is_capability_allowed, list_capabilities, show_capability, Capability,
@@ -81,6 +84,10 @@ pub struct InvokeExtras<'a> {
     pub confirmation_token: Option<&'a str>,
     pub automation_id: Option<&'a str>,
     pub run_id: Option<&'a str>,
+    /// Automation executor: apply the AI permission gate even when an
+    /// allow-list is present, and turn out-of-list confirmable calls into
+    /// `needs_confirmation` instead of a silent deny.
+    pub automation_gate: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -154,6 +161,7 @@ fn audit_permission_decision(
     decision: &str,
     token_id: Option<&str>,
     error: Option<String>,
+    run_id: Option<&str>,
 ) {
     crate::core::audit::append(&crate::core::audit::AuditRecord {
         ts_start: crate::core::audit::now_secs(),
@@ -174,6 +182,7 @@ fn audit_permission_decision(
         decision: Some(decision.into()),
         token_id: token_id.map(|s| s.to_string()),
         ai_initiated: Some(ai_initiated),
+        run_id: run_id.map(|s| s.to_string()),
         ..Default::default()
     });
 }
@@ -185,6 +194,7 @@ fn deny_result(
     permission_mode: Option<String>,
     ai_initiated: bool,
     token_id: Option<String>,
+    run_id: Option<&str>,
 ) -> InvokeResult {
     audit_permission_decision(
         capability_id,
@@ -193,6 +203,7 @@ fn deny_result(
         "deny",
         token_id.as_deref(),
         Some(error.clone()),
+        run_id,
     );
     InvokeResult {
         ok: false,
@@ -225,8 +236,11 @@ pub fn invoke_capability_full(
     let context = crate::core::confirm_token::bind_context(extras.automation_id, extras.run_id);
 
     let scoped_allow_list = allowed.is_some();
-    if let Some(allowed) = allowed {
-        if !is_capability_allowed(capability_id, allowed) {
+    let in_allow_list = allowed
+        .map(|list| is_capability_allowed(capability_id, list))
+        .unwrap_or(true);
+    if let Some(allowed_list) = allowed {
+        if !is_capability_allowed(capability_id, allowed_list) && !extras.automation_gate {
             let error = format!("capability `{capability_id}` not in allowedCapabilities");
             audit_permission_decision(
                 capability_id,
@@ -235,6 +249,7 @@ pub fn invoke_capability_full(
                 "deny",
                 None,
                 Some(error.clone()),
+                extras.run_id,
             );
             return InvokeResult {
                 ok: false,
@@ -264,6 +279,7 @@ pub fn invoke_capability_full(
                 None,
                 true,
                 None,
+                extras.run_id,
             );
         }
         return InvokeResult {
@@ -285,7 +301,15 @@ pub fn invoke_capability_full(
         if let Some(reason) =
             crate::core::capability_bridge::deny_reason(&tools, &cap, &args, allowed)
         {
-            return deny_result(capability_id, started, reason, None, true, None);
+            return deny_result(
+                capability_id,
+                started,
+                reason,
+                None,
+                true,
+                None,
+                extras.run_id,
+            );
         }
     }
 
@@ -301,9 +325,11 @@ pub fn invoke_capability_full(
             .unwrap_or("pi");
         let mode = crate::core::agent::resolve_effective_for_provider(&prefs, pid);
         permission_mode = Some(mode.as_str().into());
-        // Explicit allow-list (automation agent.allowedCapabilities) is the
-        // user's approval for this run — do not soft-block with needs_confirmation.
-        if scoped_allow_list {
+        // Non-automation callers still treat an explicit allow-list as approval.
+        // Automation runs apply the AI permission gate even inside the list, and
+        // convert out-of-list confirmable calls into needs_confirmation.
+        let apply_gate = extras.automation_gate || !scoped_allow_list;
+        if !apply_gate {
             permission_decision = Some("allow".into());
             audit_permission_decision(
                 capability_id,
@@ -312,6 +338,7 @@ pub fn invoke_capability_full(
                 "allow",
                 None,
                 None,
+                extras.run_id,
             );
         } else {
             // Do not treat bare `confirmed=true` as approval; require a live token.
@@ -331,6 +358,7 @@ pub fn invoke_capability_full(
                                 "allow",
                                 token_id.as_deref(),
                                 None,
+                                extras.run_id,
                             );
                         }
                         Err(e) => {
@@ -341,14 +369,15 @@ pub fn invoke_capability_full(
                                 permission_mode,
                                 true,
                                 None,
+                                extras.run_id,
                             );
                         }
                     }
                 } else {
                     permission_decision = Some("needs_confirmation".into());
                     let issued = crate::core::confirm_token::issue(capability_id, &args, &context);
-                    let (confirmation_token, issued_id) = match issued {
-                        Ok(t) => (Some(t.token), Some(t.token_id)),
+                    let issued = match issued {
+                        Ok(t) => t,
                         Err(e) => {
                             return deny_result(
                                 capability_id,
@@ -357,9 +386,12 @@ pub fn invoke_capability_full(
                                 permission_mode,
                                 true,
                                 None,
+                                extras.run_id,
                             );
                         }
                     };
+                    let confirmation_token = Some(issued.token.clone());
+                    let issued_id = Some(issued.token_id.clone());
                     audit_permission_decision(
                         capability_id,
                         true,
@@ -367,6 +399,7 @@ pub fn invoke_capability_full(
                         "needs_confirmation",
                         issued_id.as_deref(),
                         None,
+                        extras.run_id,
                     );
                     return InvokeResult {
                         ok: false,
@@ -381,6 +414,10 @@ pub fn invoke_capability_full(
                             "requiresConfirmation": cap.requires_confirmation,
                             "confirmationToken": confirmation_token,
                             "tokenId": issued_id,
+                            "argsHash": crate::core::store::history::args_hash(&args),
+                            "argsJson": args,
+                            "issuedAt": issued.issued_at,
+                            "expiresAt": issued.expires_at,
                         })),
                         error: None,
                         needs_confirmation: Some(true),
@@ -391,6 +428,17 @@ pub fn invoke_capability_full(
                         token_id: issued_id,
                     };
                 }
+            } else if extras.automation_gate && !in_allow_list {
+                let error = format!("capability `{capability_id}` not in allowedCapabilities");
+                return deny_result(
+                    capability_id,
+                    started,
+                    error,
+                    permission_mode,
+                    true,
+                    None,
+                    extras.run_id,
+                );
             } else {
                 permission_decision = Some(decision.as_str().into());
                 audit_permission_decision(
@@ -400,6 +448,7 @@ pub fn invoke_capability_full(
                     "allow",
                     None,
                     None,
+                    extras.run_id,
                 );
             }
         }
@@ -609,9 +658,12 @@ pub fn run_automation(
         return Err(format!("automation `{automation_id}` is disabled"));
     }
 
-    // Concurrency lock: refuse if a run is already marked running.
+    // Concurrency lock: refuse if a run is already active or waiting on confirmation.
     if let Some(prev) = latest_run(automation_id) {
-        if matches!(prev.status, RunStatus::Running | RunStatus::Queued) {
+        if matches!(
+            prev.status,
+            RunStatus::Running | RunStatus::Queued | RunStatus::NeedsConfirmation
+        ) {
             return Err(format!(
                 "automation `{automation_id}` already has an active run {}",
                 prev.run_id
@@ -641,6 +693,8 @@ pub fn run_automation(
                         error: Some("precheck failed".into()),
                         manual,
                         previous_run_summary: previous_summary.clone(),
+                        pending_confirmations: vec![],
+                        remaining_calls: vec![],
                     };
                     apply_schedule_after_run(&mut automation);
                     let _ = save_run_and_automation(&run, automation)?;
@@ -664,6 +718,8 @@ pub fn run_automation(
         error: None,
         manual,
         previous_run_summary: previous_summary.clone(),
+        pending_confirmations: vec![],
+        remaining_calls: vec![],
     };
     save_run(&run)?;
     let cancel = {
@@ -736,20 +792,266 @@ pub fn run_automation(
         return Ok(run);
     }
 
-    let mut needs_confirm = false;
-    for call in &plan.calls {
+    let planned: Vec<PlannedCapabilityCall> = plan
+        .calls
+        .into_iter()
+        .map(|c| PlannedCapabilityCall {
+            capability: c.capability,
+            args: c.args,
+        })
+        .collect();
+    let summary = plan
+        .summary
+        .unwrap_or_else(|| format!("完成 {} 次能力调用", planned.len()));
+    run.output_summary = Some(summary);
+
+    execute_planned_calls(daemon, &automation, &mut run, &planned, &allowed, &cancel)?;
+
+    finish_or_pause_run(daemon, &mut automation, run, manual)
+}
+
+/// Confirm one pending capability on a paused run and resume remaining work.
+pub fn confirm_run(
+    daemon: &Daemon,
+    run_id: &str,
+    capability_id: &str,
+    confirmation_token: &str,
+) -> Result<AutomationRun, String> {
+    let mut run = load_run_by_id(run_id)?;
+    let token = confirmation_token.trim();
+    let context = crate::core::confirm_token::bind_context(
+        Some(run.automation_id.as_str()),
+        Some(run.run_id.as_str()),
+    );
+    if run.status != RunStatus::NeedsConfirmation {
+        // Surface used/expired/mismatch even after the run has already finished.
+        let args = run
+            .pending_confirmations
+            .iter()
+            .find(|p| p.capability_id == capability_id)
+            .map(|p| p.args_json.clone())
+            .unwrap_or_else(|| json!({}));
+        return Err(
+            crate::core::confirm_token::consume(token, capability_id, &args, &context)
+                .err()
+                .map(|e| e.message().to_string())
+                .unwrap_or_else(|| {
+                    format!(
+                        "run `{run_id}` is not waiting for confirmation (status={:?})",
+                        run.status
+                    )
+                }),
+        );
+    }
+    let pending_idx = run
+        .pending_confirmations
+        .iter()
+        .position(|p| p.capability_id == capability_id && p.confirmation_token == token)
+        .or_else(|| {
+            run.pending_confirmations
+                .iter()
+                .position(|p| p.capability_id == capability_id)
+        })
+        .ok_or_else(|| {
+            format!("run `{run_id}` has no pending confirmation for `{capability_id}`")
+        })?;
+    let pending = run.pending_confirmations[pending_idx].clone();
+    if pending.confirmation_token != token {
+        return Err("confirmation token does not match capability, arguments, or context".into());
+    }
+
+    let mut automation = load_automation(&run.automation_id)?;
+    let allowed = automation.agent.allowed_capabilities.clone();
+    let token_id = crate::core::confirm_token::consume(
+        confirmation_token,
+        capability_id,
+        &pending.args_json,
+        &context,
+    )
+    .map_err(|e| e.message().to_string())?;
+
+    let prefs = crate::core::prefs::Prefs::load();
+    let mode = crate::core::agent::resolve_effective_for_provider(
+        &prefs,
+        automation.agent.provider.as_str(),
+    );
+    audit_permission_decision(
+        capability_id,
+        true,
+        Some(mode.as_str()),
+        "allow",
+        Some(&token_id),
+        None,
+        Some(run.run_id.as_str()),
+    );
+
+    let started = now_ms();
+    let tools = daemon.registry.read().tools.clone();
+    let exec = match show_capability(&tools, capability_id) {
+        Some(cap) => execute_capability(daemon, &tools, &cap, pending.args_json.clone()),
+        None => Err(format!("unknown capability `{capability_id}`")),
+    };
+    let ended = now_ms();
+    let record = capability_record_from_exec(capability_id, started, ended, exec);
+    if let Some(existing) = run
+        .capability_calls
+        .iter_mut()
+        .rev()
+        .find(|c| c.capability_id == capability_id && c.outcome == "needs_confirmation")
+    {
+        *existing = record;
+    } else {
+        run.capability_calls.push(record);
+    }
+    run.pending_confirmations.remove(pending_idx);
+
+    if !run.pending_confirmations.is_empty() {
+        run.status = RunStatus::NeedsConfirmation;
+        save_run(&run)?;
+        return Ok(run);
+    }
+
+    run.status = RunStatus::Running;
+    run.error = None;
+    let remaining = std::mem::take(&mut run.remaining_calls);
+    let manual = run.manual;
+    if !remaining.is_empty() {
+        let cancel = register_cancel_flag(&run.run_id);
+        execute_planned_calls(daemon, &automation, &mut run, &remaining, &allowed, &cancel)?;
+        clear_cancel_flag(&run.run_id);
+    }
+
+    finish_or_pause_run(daemon, &mut automation, run, manual)
+}
+
+fn capability_record_from_invoke(
+    capability_id: &str,
+    started: u64,
+    inv: &InvokeResult,
+) -> CapabilityCallRecord {
+    CapabilityCallRecord {
+        capability_id: capability_id.into(),
+        started_at: started,
+        ended_at: now_ms(),
+        duration_ms: inv.duration_ms,
+        outcome: inv.outcome.clone().unwrap_or_else(|| "unknown".into()),
+        summary: inv
+            .result
+            .as_ref()
+            .and_then(|v| {
+                v.get("message")
+                    .and_then(|m| m.as_str())
+                    .map(|s| s.to_string())
+            })
+            .or_else(|| inv.error.clone()),
+        error: inv.error.clone(),
+        result: inv.result.clone(),
+    }
+}
+
+fn capability_record_from_exec(
+    capability_id: &str,
+    started: u64,
+    ended: u64,
+    exec: Result<Value, String>,
+) -> CapabilityCallRecord {
+    match exec {
+        Ok(v) => CapabilityCallRecord {
+            capability_id: capability_id.into(),
+            started_at: started,
+            ended_at: ended,
+            duration_ms: ended.saturating_sub(started),
+            outcome: "ok".into(),
+            summary: v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| Some(v.to_string())),
+            error: None,
+            result: Some(v),
+        },
+        Err(e) => CapabilityCallRecord {
+            capability_id: capability_id.into(),
+            started_at: started,
+            ended_at: ended,
+            duration_ms: ended.saturating_sub(started),
+            outcome: "error".into(),
+            summary: Some(e.clone()),
+            error: Some(e),
+            result: None,
+        },
+    }
+}
+
+fn pending_from_invoke(call: &PlannedCapabilityCall, inv: &InvokeResult) -> PendingConfirmation {
+    let result = inv.result.clone().unwrap_or(json!({}));
+    PendingConfirmation {
+        capability_id: call.capability.clone(),
+        args_hash: result
+            .get("argsHash")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| crate::core::store::history::args_hash(&call.args)),
+        args_json: call.args.clone(),
+        token_id: inv.token_id.clone().unwrap_or_default(),
+        confirmation_token: inv.confirmation_token.clone().unwrap_or_default(),
+        issued_at: result
+            .get("issuedAt")
+            .and_then(|v| v.as_u64())
+            .unwrap_or_else(now_ms),
+        expires_at: result
+            .get("expiresAt")
+            .and_then(|v| v.as_u64())
+            .unwrap_or_else(|| now_ms() + crate::core::store::history::TOKEN_TTL_MS as u64),
+        outcome: Some("needs_confirmation".into()),
+    }
+}
+
+fn call_needs_confirmation(
+    daemon: &Daemon,
+    automation: &Automation,
+    call: &PlannedCapabilityCall,
+    allowed: &[String],
+) -> bool {
+    let tools = daemon.registry.read().tools.clone();
+    let Some(cap) = show_capability(&tools, &call.capability) else {
+        return false;
+    };
+    if crate::core::capability_bridge::deny_reason(&tools, &cap, &call.args, Some(allowed))
+        .is_some()
+    {
+        return false;
+    }
+    let prefs = crate::core::prefs::Prefs::load();
+    let mode = crate::core::agent::resolve_effective_for_provider(
+        &prefs,
+        automation.agent.provider.as_str(),
+    );
+    crate::core::agent::decide_capability_permission(mode, &cap, false)
+        == crate::core::agent::PermissionDecision::NeedsConfirmation
+}
+
+fn execute_planned_calls(
+    daemon: &Daemon,
+    automation: &Automation,
+    run: &mut AutomationRun,
+    calls: &[PlannedCapabilityCall],
+    allowed: &[String],
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    for (idx, call) in calls.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
-            mark_run_status(&mut run, RunStatus::Cancelled);
-            save_run(&run)?;
-            clear_cancel_flag(&run.run_id);
-            return Ok(run);
+            mark_run_status(run, RunStatus::Cancelled);
+            run.error = Some("cancelled".into());
+            save_run(run)?;
+            return Ok(());
         }
         let started = now_ms();
         let inv = invoke_capability_full(
             daemon,
             &call.capability,
             call.args.clone(),
-            Some(&allowed),
+            Some(allowed),
             true,
             false,
             Some(automation.agent.provider.as_str()),
@@ -757,50 +1059,112 @@ pub fn run_automation(
                 confirmation_token: None,
                 automation_id: Some(automation.id.as_str()),
                 run_id: Some(run.run_id.as_str()),
+                automation_gate: true,
             },
         );
+        run.capability_calls.push(capability_record_from_invoke(
+            &call.capability,
+            started,
+            &inv,
+        ));
         if inv.needs_confirmation == Some(true) {
-            needs_confirm = true;
+            run.pending_confirmations
+                .push(pending_from_invoke(call, &inv));
+            // Stop executing later calls. Queue any later confirmable calls as
+            // pending so the panel can confirm them independently.
+            let mut remaining = Vec::new();
+            for later in calls.iter().skip(idx + 1) {
+                if call_needs_confirmation(daemon, automation, later, allowed) {
+                    let later_started = now_ms();
+                    let later_inv = invoke_capability_full(
+                        daemon,
+                        &later.capability,
+                        later.args.clone(),
+                        Some(allowed),
+                        true,
+                        false,
+                        Some(automation.agent.provider.as_str()),
+                        InvokeExtras {
+                            confirmation_token: None,
+                            automation_id: Some(automation.id.as_str()),
+                            run_id: Some(run.run_id.as_str()),
+                            automation_gate: true,
+                        },
+                    );
+                    run.capability_calls.push(capability_record_from_invoke(
+                        &later.capability,
+                        later_started,
+                        &later_inv,
+                    ));
+                    if later_inv.needs_confirmation == Some(true) {
+                        run.pending_confirmations
+                            .push(pending_from_invoke(later, &later_inv));
+                    } else {
+                        remaining.push(later.clone());
+                    }
+                } else {
+                    remaining.push(later.clone());
+                }
+            }
+            run.remaining_calls = remaining;
+            mark_run_status(run, RunStatus::NeedsConfirmation);
+            let reason = run
+                .pending_confirmations
+                .first()
+                .map(|p| format!("capability `{}` needs confirmation", p.capability_id))
+                .unwrap_or_else(|| "capability needs confirmation".into());
+            run.error = Some(reason);
+            return Ok(());
         }
-        run.capability_calls.push(CapabilityCallRecord {
-            capability_id: call.capability.clone(),
-            started_at: started,
-            ended_at: now_ms(),
-            duration_ms: inv.duration_ms,
-            outcome: inv.outcome.clone().unwrap_or_else(|| "unknown".into()),
-            summary: inv
-                .result
-                .as_ref()
-                .and_then(|v| {
-                    v.get("message")
-                        .and_then(|m| m.as_str())
-                        .map(|s| s.to_string())
-                })
-                .or_else(|| inv.error.clone()),
-            error: inv.error.clone(),
-            result: inv.result.clone(),
-        });
+    }
+    Ok(())
+}
+
+fn finish_or_pause_run(
+    daemon: &Daemon,
+    automation: &mut Automation,
+    mut run: AutomationRun,
+    manual: bool,
+) -> Result<AutomationRun, String> {
+    if run.status == RunStatus::Cancelled {
+        clear_cancel_flag(&run.run_id);
+        save_run(&run)?;
+        return Ok(run);
     }
 
-    let summary = plan
-        .summary
-        .unwrap_or_else(|| format!("完成 {} 次能力调用", run.capability_calls.len()));
-    run.output_summary = Some(summary.clone());
-
-    if needs_confirm {
+    if !run.pending_confirmations.is_empty() {
         mark_run_status(&mut run, RunStatus::NeedsConfirmation);
-        let reason = run
-            .capability_calls
-            .iter()
-            .find(|c| c.outcome == "needs_confirmation")
-            .and_then(|c| c.summary.clone().or_else(|| c.error.clone()))
-            .unwrap_or_else(|| "capability needs confirmation".into());
-        run.error = Some(reason.clone());
         let _ = deliver_results(
-            &automation,
+            automation,
             &format!("自动化「{}」需要确认后才能继续危险操作", automation.name),
         );
-    } else if run
+        save_run(&run)?;
+        crate::core::logging::info(
+            "automation.run.needs_confirmation",
+            json!({
+                "automationId": run.automation_id,
+                "runId": run.run_id,
+                "pending": run.pending_confirmations.len(),
+            }),
+        );
+        daemon.events().broadcast(
+            "automation-run-finished",
+            json!({
+                "runId": run.run_id,
+                "automationId": run.automation_id,
+                "status": run.status,
+            }),
+        );
+        clear_cancel_flag(&run.run_id);
+        return Ok(run);
+    }
+
+    let summary = run
+        .output_summary
+        .clone()
+        .unwrap_or_else(|| format!("完成 {} 次能力调用", run.capability_calls.len()));
+
+    if run
         .capability_calls
         .iter()
         .any(|c| c.outcome == "error" || c.outcome == "denied")
@@ -812,23 +1176,23 @@ pub fn run_automation(
             .find(|c| c.outcome == "error" || c.outcome == "denied")
             .and_then(|c| c.error.clone().or_else(|| c.summary.clone()))
             .unwrap_or_else(|| "one or more capability calls failed".into());
-        let _ = deliver_results(&automation, &format!("自动化失败：{reason}"));
+        let _ = deliver_results(automation, &format!("自动化失败：{reason}"));
         run.error = Some(reason);
     } else {
         mark_run_status(&mut run, RunStatus::Succeeded);
-        // Deliver the real tool output, not the agent's plan text.
-        let delivered = result_summary(&run).unwrap_or_else(|| summary.clone());
-        let _ = deliver_results(&automation, &delivered);
+        run.error = None;
+        let delivered = result_summary(&run).unwrap_or(summary);
+        let _ = deliver_results(automation, &delivered);
     }
 
+    run.remaining_calls.clear();
     clear_cancel_flag(&run.run_id);
     if !manual {
-        apply_schedule_after_run(&mut automation);
+        apply_schedule_after_run(automation);
     } else {
-        // still refresh nextRunAt for display
         refresh_trigger(&mut automation.trigger, None);
     }
-    let _ = save_run_and_automation(&run, automation)?;
+    let _ = save_run_and_automation(&run, automation.clone())?;
 
     crate::core::logging::info(
         "automation.run.finish",
@@ -1268,6 +1632,8 @@ mod tests {
             error: None,
             manual: true,
             previous_run_summary: None,
+            pending_confirmations: vec![],
+            remaining_calls: vec![],
         };
         // No capability calls yet: nothing better than the plan text.
         assert_eq!(result_summary(&run), None);
@@ -1925,6 +2291,7 @@ mod tests {
                 confirmation_token: Some(token.as_str()),
                 automation_id: None,
                 run_id: None,
+                automation_gate: false,
             },
         );
         assert_ne!(ok.needs_confirmation, Some(true), "{ok:?}");
@@ -1942,6 +2309,7 @@ mod tests {
                 confirmation_token: Some(token.as_str()),
                 automation_id: None,
                 run_id: None,
+                automation_gate: false,
             },
         );
         assert_eq!(reuse.outcome.as_deref(), Some("denied"), "{reuse:?}");
@@ -2072,5 +2440,316 @@ mod tests {
         automation.results_to = ResultsTo::Reminder;
         deliver_results(&automation, "done").unwrap();
         assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 2);
+    }
+
+    struct PendingEnv {
+        tmp: std::path::PathBuf,
+        prev_data: Option<std::ffi::OsString>,
+        prev_fix: Option<std::ffi::OsString>,
+    }
+
+    impl Drop for PendingEnv {
+        fn drop(&mut self) {
+            match self.prev_fix.take() {
+                Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+                None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+            }
+            crate::core::store::sqlite::reset_for_tests();
+            match self.prev_data.take() {
+                Some(v) => env::set_var("QUICKBAR_DATA", v),
+                None => env::remove_var("QUICKBAR_DATA"),
+            }
+            let _ = fs::remove_dir_all(&self.tmp);
+            *super::NOTIFY_HOOK.lock() = None;
+        }
+    }
+
+    fn setup_pending_env(label: &str, plan: &str) -> (PendingEnv, Daemon) {
+        let tmp = env::temp_dir().join(format!(
+            "qb-pending-{label}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev_data = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+        crate::core::store::sqlite::reset_for_tests();
+        let fixture = tmp.join("plan.json");
+        fs::write(&fixture, plan).unwrap();
+        let prev_fix = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &fixture);
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
+        use crate::core::agent::apply_agent_permissions;
+        use crate::core::prefs::Prefs;
+        let mut prefs = Prefs::load();
+        apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+        prefs.save().unwrap();
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        (
+            PendingEnv {
+                tmp,
+                prev_data,
+                prev_fix,
+            },
+            daemon,
+        )
+    }
+
+    fn create_pending_automation(id: &str, allowed: Vec<String>) {
+        create_automation(CreateAutomationInput {
+            id: Some(id.into()),
+            name: id.into(),
+            prompt: "notify me".into(),
+            agent: Some(super::super::model::AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: allowed,
+                effort: None,
+            }),
+            results_to: Some(ResultsTo::None),
+            overwrite: true,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn needs_confirmation_persists_pending_token() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "persist",
+            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("needs-confirm", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "needs-confirm", true, None).unwrap();
+        assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
+        assert_eq!(run.pending_confirmations.len(), 1, "{run:?}");
+        let pending = &run.pending_confirmations[0];
+        assert_eq!(pending.capability_id, "notify");
+        assert!(!pending.token_id.is_empty());
+        assert!(!pending.confirmation_token.is_empty());
+        assert!(pending.expires_at > pending.issued_at);
+        assert!(run
+            .capability_calls
+            .iter()
+            .any(|c| c.outcome == "needs_confirmation"));
+        assert!(!run.capability_calls.iter().any(|c| c.outcome == "denied"));
+        let loaded = crate::core::automation::store::load_run_by_id(&run.run_id).unwrap();
+        assert_eq!(loaded.pending_confirmations.len(), 1);
+        assert_eq!(loaded.pending_confirmations[0].token_id, pending.token_id);
+    }
+
+    #[test]
+    fn confirm_run_executes_and_finishes() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "confirm-ok",
+            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("confirm-ok", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "confirm-ok", true, None).unwrap();
+        let pending = run.pending_confirmations[0].clone();
+        let done = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap();
+        assert!(done.pending_confirmations.is_empty(), "{done:?}");
+        assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
+        assert!(done
+            .capability_calls
+            .iter()
+            .any(|c| c.capability_id == "notify" && c.outcome == "ok"));
+    }
+
+    #[test]
+    fn confirm_run_rejects_reused_token() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "reuse",
+            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("reuse-token", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "reuse-token", true, None).unwrap();
+        let pending = run.pending_confirmations[0].clone();
+        confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap();
+        let err = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("already used") || err.contains("已用"),
+            "{err}"
+        );
+        let loaded = crate::core::automation::store::load_run_by_id(&run.run_id).unwrap();
+        assert!(loaded.pending_confirmations.is_empty());
+        assert_eq!(loaded.status, RunStatus::Succeeded);
+    }
+
+    #[test]
+    fn confirm_run_reuse_before_finish_keeps_pending() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "reuse-pending",
+            r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"notify","args":{"title":"b","body":"2"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("reuse-pending", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "reuse-pending", true, None).unwrap();
+        assert_eq!(run.pending_confirmations.len(), 2, "{run:?}");
+        let first = run.pending_confirmations[0].clone();
+        confirm_run(
+            &daemon,
+            &run.run_id,
+            &first.capability_id,
+            &first.confirmation_token,
+        )
+        .unwrap();
+        let err = confirm_run(
+            &daemon,
+            &run.run_id,
+            &first.capability_id,
+            &first.confirmation_token,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("already used") || err.contains("does not match"),
+            "{err}"
+        );
+        let loaded = crate::core::automation::store::load_run_by_id(&run.run_id).unwrap();
+        assert_eq!(loaded.status, RunStatus::NeedsConfirmation, "{loaded:?}");
+        assert_eq!(loaded.pending_confirmations.len(), 1, "{loaded:?}");
+    }
+
+    #[test]
+    fn confirm_run_rejects_expired_token() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "expired",
+            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("expired-token", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "expired-token", true, None).unwrap();
+        let pending = run.pending_confirmations[0].clone();
+        crate::core::store::history::force_expire_token(&pending.confirmation_token).unwrap();
+        let err = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap_err();
+        assert!(err.contains("expired"), "{err}");
+        let loaded = crate::core::automation::store::load_run_by_id(&run.run_id).unwrap();
+        assert_eq!(loaded.status, RunStatus::NeedsConfirmation);
+        assert_eq!(loaded.pending_confirmations.len(), 1);
+        assert_eq!(
+            loaded.pending_confirmations[0].confirmation_token,
+            pending.confirmation_token
+        );
+    }
+
+    #[test]
+    fn two_pending_confirmations_finish_after_both() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "two",
+            r#"{"calls":[{"capability":"notify","args":{"title":"a","body":"1"}},{"capability":"reminder","args":{"title":"x"}}],"summary":"n"}"#,
+        );
+        create_pending_automation("two-pending", vec!["model-status".into()]);
+        let run = run_automation(&daemon, "two-pending", true, None).unwrap();
+        assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
+        assert_eq!(run.pending_confirmations.len(), 2, "{run:?}");
+        let first = run
+            .pending_confirmations
+            .iter()
+            .find(|p| p.capability_id == "notify")
+            .cloned()
+            .unwrap();
+        let mid = confirm_run(
+            &daemon,
+            &run.run_id,
+            &first.capability_id,
+            &first.confirmation_token,
+        )
+        .unwrap();
+        assert_eq!(mid.status, RunStatus::NeedsConfirmation, "{mid:?}");
+        assert_eq!(mid.pending_confirmations.len(), 1, "{mid:?}");
+        let second = mid.pending_confirmations[0].clone();
+        let done = confirm_run(
+            &daemon,
+            &run.run_id,
+            &second.capability_id,
+            &second.confirmation_token,
+        )
+        .unwrap();
+        assert!(done.pending_confirmations.is_empty(), "{done:?}");
+        assert!(
+            matches!(done.status, RunStatus::Succeeded | RunStatus::Failed),
+            "{done:?}"
+        );
+    }
+
+    #[test]
+    fn once_automation_disables_only_after_confirm() {
+        use super::super::model::{AutomationAgent, AutomationTrigger, ScheduleKind, TriggerType};
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (_env, daemon) = setup_pending_env(
+            "once",
+            r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#,
+        );
+        let at = now_ms() + 60_000;
+        create_automation(CreateAutomationInput {
+            id: Some("once-confirm".into()),
+            name: "once confirm".into(),
+            prompt: "notify".into(),
+            enabled: Some(true),
+            trigger: Some(AutomationTrigger {
+                trigger_type: TriggerType::Schedule,
+                kind: Some(ScheduleKind::Once),
+                at: Some(at),
+                next_run_at: Some(at),
+                timezone: "UTC".into(),
+                ..AutomationTrigger::default()
+            }),
+            agent: Some(AutomationAgent {
+                provider: "pi".into(),
+                model: None,
+                allowed_capabilities: vec!["model-status".into()],
+                effort: None,
+            }),
+            results_to: Some(ResultsTo::None),
+            overwrite: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let run = run_automation(&daemon, "once-confirm", false, None).unwrap();
+        assert_eq!(run.status, RunStatus::NeedsConfirmation, "{run:?}");
+        let paused = load_automation("once-confirm").unwrap();
+        assert!(paused.enabled, "once must stay enabled while waiting");
+        assert_eq!(paused.trigger.next_run_at, Some(at));
+        let pending = run.pending_confirmations[0].clone();
+        let done = confirm_run(
+            &daemon,
+            &run.run_id,
+            &pending.capability_id,
+            &pending.confirmation_token,
+        )
+        .unwrap();
+        assert_eq!(done.status, RunStatus::Succeeded, "{done:?}");
+        let after = load_automation("once-confirm").unwrap();
+        assert!(!after.enabled, "once must disable after confirmation");
+        assert!(after.trigger.next_run_at.is_none());
     }
 }
