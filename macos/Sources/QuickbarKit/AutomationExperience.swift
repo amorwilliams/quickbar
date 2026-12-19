@@ -515,6 +515,55 @@ public enum AutomationRunDetailFormatting {
         capabilityResultText(calls) ?? trimmed(outputSummary)
     }
 
+    /// Friendly label for a capability id.
+    ///
+    /// `tool:us-time-notify:notify-ny` → `美国时间通知 · 纽约时间`; core ids such
+    /// as `notify` → `系统通知`. Unknown parts fall back to the raw id so nothing
+    /// is silently hidden.
+    public static func capabilityLabel(
+        _ capabilityId: String,
+        toolNames: [String: String] = [:],
+        actionNames: [String: String] = [:]
+    ) -> String {
+        let parts = capabilityId.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 3, parts[0] == "tool" {
+            let toolId = parts[1]
+            let actionId = parts[2]
+            let tool = toolNames[toolId].flatMap { $0.isEmpty ? nil : $0 } ?? toolId
+            let action = actionNames["\(toolId)/\(actionId)"].flatMap { $0.isEmpty ? nil : $0 }
+                ?? actionId
+            return "\(tool) · \(action)"
+        }
+        switch capabilityId {
+        case "notify": return "系统通知"
+        case "chat": return "聊天"
+        default: return capabilityId.isEmpty ? "未知能力" : capabilityId
+        }
+    }
+
+    /// Short, localised outcome word for a capability call.
+    public static func outcomeLabel(_ outcome: String) -> String {
+        switch outcome.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "ok", "success", "succeeded": return "成功"
+        case "error", "failed": return "失败"
+        case "denied": return "已拒绝"
+        case "needs_confirmation": return "待确认"
+        case "cancelled", "canceled": return "已取消"
+        default: return outcome.isEmpty ? "未知" : outcome
+        }
+    }
+
+    /// One human line per capability call, e.g. `美国时间通知 · 纽约时间 成功`.
+    public static func capabilityLines(
+        _ calls: [AutomationCapabilityCallView],
+        toolNames: [String: String] = [:],
+        actionNames: [String: String] = [:]
+    ) -> [String] {
+        calls.map { call in
+            "\(capabilityLabel(call.capabilityId, toolNames: toolNames, actionNames: actionNames)) \(outcomeLabel(call.outcome))"
+        }
+    }
+
     public static func capabilityTrail(_ calls: [AutomationCapabilityCallView]) -> String {
         guard !calls.isEmpty else { return "无能力调用" }
         return calls.map { call in

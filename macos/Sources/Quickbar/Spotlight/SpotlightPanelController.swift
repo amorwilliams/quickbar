@@ -790,6 +790,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
 
         switch viewModel.tab {
         case .tools:
+            tabBar.setInteractionEnabled(true)
             // While collapsing, keep the previous result rows visible so they
             // fade and clip out with the panel instead of vanishing instantly.
             if collapsingToCapsule && !showBody {
@@ -815,6 +816,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             selectionHintLabel.textColor = SpotlightTokens.muted
         case .chat:
             selectionHintLabel.isHidden = true
+            tabBar.setInteractionEnabled(true)
             chatTab.render(
                 title: viewModel.chatTitle,
                 model: viewModel.chatModel,
@@ -844,12 +846,22 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 latestRuns: viewModel.automationLatestRuns,
                 runsDetail: viewModel.automationRunsDetail,
                 runsDetailAutomationId: viewModel.visibleAutomationRunsDetailId,
+                toolNames: Dictionary(
+                    uniqueKeysWithValues: viewModel.tools.map { ($0.id, $0.name) }
+                ),
+                actionNames: Dictionary(
+                    uniqueKeysWithValues: viewModel.tools.flatMap { tool in
+                        tool.actions.map { ("\(tool.id)/\($0.id)", $0.label) }
+                    }
+                ),
                 status: viewModel.automationStatus,
                 busy: viewModel.automationBusy,
                 chatHint: viewModel.visibleAutomationChatHint
             )
+            tabBar.setInteractionEnabled(viewModel.visibleAutomationRunsDetailId == nil)
         case .create:
             selectionHintLabel.isHidden = true
+            tabBar.setInteractionEnabled(true)
             createTab.render(
                 prompt: viewModel.creatorPrompt,
                 providers: viewModel.creatorProviders,
@@ -862,6 +874,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             )
         case .history:
             selectionHintLabel.isHidden = true
+            tabBar.setInteractionEnabled(true)
             historyTab.render(
                 query: viewModel.historyQuery,
                 items: viewModel.historyDisplayRows(),

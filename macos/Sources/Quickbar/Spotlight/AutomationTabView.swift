@@ -47,7 +47,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     private let goChatButton = NSButton(title: "去聊天", target: nil, action: nil)
     private let dismissHintButton = NSButton(title: "关闭", target: nil, action: nil)
 
-    /// Run details overlay.
+    /// Run details overlay. While visible it is modal: this tab's hitTest
+    /// delivers events to the panel and swallows everything else.
     private let detailsPanel = AutomationRunsPanelView()
 
     private var items: [AutomationView] = []
@@ -105,6 +106,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         latestRuns: [String: AutomationLatestRunSummary] = [:],
         runsDetail: [AutomationRunView] = [],
         runsDetailAutomationId: String? = nil,
+        toolNames: [String: String] = [:],
+        actionNames: [String: String] = [:],
         status: String?,
         busy: Bool,
         chatHint: String? = nil
@@ -176,10 +179,20 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             draftEdit = edit
         }
 
+        let detailsOpen = runsDetailAutomationId != nil
+        rowViews.forEach { $0.interactionsEnabled = !detailsOpen }
         if let detailId = runsDetailAutomationId {
             detailsPanel.isHidden = false
+            addSubview(detailsPanel, positioned: .above, relativeTo: nil)
             let name = items.first(where: { $0.id == detailId })?.name ?? detailId
-            detailsPanel.render(automationId: detailId, name: name, runs: runsDetail, busy: busy)
+            detailsPanel.render(
+                automationId: detailId,
+                name: name,
+                runs: runsDetail,
+                busy: busy,
+                toolNames: toolNames,
+                actionNames: actionNames
+            )
         } else {
             detailsPanel.isHidden = true
         }
@@ -336,9 +349,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
         detailsPanel.isHidden = true
         detailsPanel.onClose = { [weak self] in
-            self?.detailsPanel.isHidden = true
-            self?.needsLayout = true
-            self?.onDismissRunsDetail?()
+            self?.dismissDetails()
         }
         detailsPanel.onRerun = { [weak self] automationId in
             self?.onRerun?(automationId)
@@ -424,9 +435,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         if Self.isCommandReturn(event), handleCommandReturn() { return }
         if event.keyCode == 53 {
             if !detailsPanel.isHidden {
-                detailsPanel.isHidden = true
-                needsLayout = true
-                onDismissRunsDetail?()
+                dismissDetails()
                 return
             }
             if showingHint {
@@ -466,6 +475,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             row.onDetails = { [weak self] in self?.onShowRuns?(item.id) }
             row.onEdit = { [weak self] in self?.onEdit?(item.id) }
             row.onDelete = { [weak self] in self?.confirmDelete(item) }
+            row.interactionsEnabled = detailsPanel.isHidden
             addSubview(row, positioned: .below, relativeTo: detailsPanel)
             rowViews.append(row)
         }
@@ -492,6 +502,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard detailsPanel.isHidden else { return }
         let loc = convert(event.locationInWindow, from: nil)
         var hit: Int?
         for (idx, row) in rowViews.enumerated() {
@@ -501,6 +512,62 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             hoveredRow = hit
             refreshSelection()
         }
+    }
+
+    /// Modal hit routing. `point` is in the superview's coordinates.
+    /// The panel (and its 关闭 / 重跑 buttons) wins; every other click in this
+    /// tab is claimed here so it cannot reach a row underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0.01 else { return nil }
+        let local: NSPoint
+        if let superview {
+            local = convert(point, from: superview)
+        } else {
+            local = point
+        }
+        guard bounds.contains(local) else { return nil }
+        if !detailsPanel.isHidden {
+            if let hit = detailsPanel.hitTest(local) {
+                return hit
+            }
+            return self
+        }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if !detailsPanel.isHidden { return }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !detailsPanel.isHidden {
+            let loc = convert(event.locationInWindow, from: nil)
+            if AutomationRunDetailModal.clickOutsidePanelShouldDismiss(
+                panelFrame: detailsPanel.frame,
+                point: loc
+            ) {
+                dismissDetails()
+            }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if !detailsPanel.isHidden { return }
+        super.rightMouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if !detailsPanel.isHidden {
+            let loc = convert(event.locationInWindow, from: nil)
+            if detailsPanel.frame.contains(loc) {
+                detailsPanel.scrollWheel(with: event)
+            }
+            return
+        }
+        super.scrollWheel(with: event)
     }
 
     override func layout() {
@@ -560,14 +627,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         )
 
         if !detailsPanel.isHidden {
-            let panelW = min(420, bounds.width - pad * 2)
-            let panelH = min(300, max(180, bounds.height - 40))
-            detailsPanel.frame = NSRect(
-                x: (bounds.width - panelW) / 2,
-                y: (bounds.height - panelH) / 2,
-                width: panelW,
-                height: panelH
-            )
+            detailsPanel.frame = AutomationRunDetailLayout.panelFrame(in: bounds, padding: pad)
         }
     }
 
@@ -817,6 +877,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     func dismissDetails() {
         detailsPanel.isHidden = true
+        rowViews.forEach { $0.interactionsEnabled = true }
         needsLayout = true
         onDismissRunsDetail?()
     }
@@ -1060,15 +1121,20 @@ private final class AutomationRowView: NSView {
         )
     }
 
+    /// False while the run-detail panel is open: its click shield may miss by a
+    /// pixel, and a stray press must never activate a row behind it.
+    var interactionsEnabled = true
+
     override func mouseDown(with event: NSEvent) {
+        guard interactionsEnabled else { return }
         onActivate?()
     }
 
-    @objc private func runTapped() { onRun?() }
-    @objc private func toggleTapped() { onToggle?() }
-    @objc private func detailsTapped() { onDetails?() }
-    @objc private func editTapped() { onEdit?() }
-    @objc private func deleteTapped() { onDelete?() }
+    @objc private func runTapped() { guard interactionsEnabled else { return }; onRun?() }
+    @objc private func toggleTapped() { guard interactionsEnabled else { return }; onToggle?() }
+    @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
+    @objc private func editTapped() { guard interactionsEnabled else { return }; onEdit?() }
+    @objc private func deleteTapped() { guard interactionsEnabled else { return }; onDelete?() }
 }
 
 // MARK: - Runs panel
@@ -1092,12 +1158,14 @@ private final class AutomationRunsPanelView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = AutomationRunDetailLayout.cornerRadius
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
         layer?.backgroundColor = SpotlightTokens.surfaceElevated(opacityPercent: 96).cgColor
         layer?.borderWidth = 1
         layer?.borderColor = SpotlightTokens.lineStrong.cgColor
 
-        for v in [titleLabel, closeButton, scroll, rerunButton, cancelRunButton] {
+        for v in [titleLabel, scroll, rerunButton, cancelRunButton, closeButton] {
             addSubview(v)
         }
         titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -1110,10 +1178,27 @@ private final class AutomationRunsPanelView: NSView {
 
         scroll.documentView = text
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = false
+        scroll.scrollerStyle = .legacy
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 6
+        scroll.layer?.masksToBounds = true
+        scroll.verticalScrollElasticity = .allowed
         text.isEditable = false
-        text.isRichText = false
+        text.isSelectable = true
+        text.isRichText = true
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.minSize = .zero
+        text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.textContainer?.heightTracksTextView = false
+        text.textContainer?.lineBreakMode = .byCharWrapping
+        text.textContainer?.lineFragmentPadding = 4
         text.font = .systemFont(ofSize: 11)
         text.textColor = SpotlightTokens.text
         text.drawsBackground = false
@@ -1135,63 +1220,182 @@ private final class AutomationRunsPanelView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func render(automationId: String, name: String, runs: [AutomationRunView], busy: Bool) {
+    func render(
+        automationId: String,
+        name: String,
+        runs: [AutomationRunView],
+        busy: Bool,
+        toolNames: [String: String] = [:],
+        actionNames: [String: String] = [:]
+    ) {
         self.automationId = automationId
         titleLabel.stringValue = "运行详情 · \(name)"
         activeRunId = runs.first(where: {
             AutomationRunStatusKind.from(status: $0.status).isBusy
         })?.runId
-
-        var lines: [String] = []
-        if runs.isEmpty {
-            lines.append("暂无运行记录")
-        } else {
-            for run in runs.prefix(20) {
-                let kind = AutomationRunStatusKind.from(status: run.status)
-                let when = run.triggeredAt.map { TimeDisplay.formatRelativePast($0) } ?? "—"
-                let dur = AutomationRunDetailFormatting.durationLabel(
-                    startedAt: run.startedAt,
-                    endedAt: run.endedAt
-                )
-                let trigger = AutomationRunDetailFormatting.triggerLabel(manual: run.manual)
-                lines.append("• \(kind.label) · \(when) · \(dur) · \(trigger)")
-                if let out = AutomationRunDetailFormatting.outputLine(
-                    calls: run.capabilityCalls,
-                    outputSummary: run.outputSummary
-                ) {
-                    lines.append("  输出：\(out)")
-                }
-                if let err = run.error, !err.isEmpty {
-                    lines.append("  错误：\(err)")
-                }
-                let trail = AutomationRunDetailFormatting.capabilityTrail(run.capabilityCalls)
-                if trail != "无能力调用" {
-                    lines.append("  轨迹：\(trail)")
-                }
-                lines.append("")
-            }
-        }
-        text.string = lines.joined(separator: "\n")
+        text.textStorage?.setAttributedString(
+            Self.attributedRuns(runs, toolNames: toolNames, actionNames: actionNames)
+        )
         rerunButton.isEnabled = !busy
         cancelRunButton.isEnabled = !busy && activeRunId != nil
         cancelRunButton.isHidden = activeRunId == nil
         needsLayout = true
     }
 
+    /// Structured run list: status/time/duration chips, the real output, and
+    /// humanised capability calls — instead of a raw text dump.
+    static func attributedRuns(
+        _ runs: [AutomationRunView],
+        toolNames: [String: String] = [:],
+        actionNames: [String: String] = [:]
+    ) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let body = NSFont.systemFont(ofSize: 11.5)
+        let small = NSFont.systemFont(ofSize: 10.5)
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+
+        let wrap = NSMutableParagraphStyle()
+        wrap.lineBreakMode = .byCharWrapping
+        wrap.lineSpacing = 1
+
+        func append(_ string: String, font: NSFont, color: NSColor) {
+            out.append(NSAttributedString(
+                string: string,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: color,
+                    .paragraphStyle: wrap,
+                ]
+            ))
+        }
+
+        if runs.isEmpty {
+            append("暂无运行记录\n还没有跑过这个自动化。", font: body, color: SpotlightTokens.muted)
+            return out
+        }
+
+        for (index, run) in runs.prefix(AutomationRunDetailLayout.displayedRunLimit).enumerated() {
+            if index > 0 {
+                append("\n", font: small, color: SpotlightTokens.muted)
+            }
+            let kind = AutomationRunStatusKind.from(status: run.status)
+            let statusColor: NSColor = {
+                switch kind {
+                case .succeeded: return NSColor.systemGreen
+                case .failed: return NSColor.systemRed
+                case .needsConfirmation: return NSColor.systemOrange
+                case .running, .queued: return SpotlightTokens.accent
+                default: return SpotlightTokens.muted
+                }
+            }()
+            append("\(kind.label)", font: .systemFont(ofSize: 11.5, weight: .semibold), color: statusColor)
+
+            var meta: [String] = []
+            if let at = run.triggeredAt {
+                meta.append(TimeDisplay.formatRelativePast(at))
+            }
+            meta.append(AutomationRunDetailFormatting.durationLabel(
+                startedAt: run.startedAt,
+                endedAt: run.endedAt
+            ))
+            meta.append(AutomationRunDetailFormatting.triggerLabel(manual: run.manual))
+            append("   " + meta.joined(separator: " · ") + "\n", font: small, color: SpotlightTokens.muted)
+
+            if let outText = AutomationRunDetailFormatting.outputLine(
+                calls: run.capabilityCalls,
+                outputSummary: run.outputSummary
+            ) {
+                append(outText + "\n", font: body, color: SpotlightTokens.text)
+            }
+            if let err = run.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
+                append(err + "\n", font: mono, color: NSColor.systemRed)
+            }
+            let calls = AutomationRunDetailFormatting.capabilityLines(
+                run.capabilityCalls,
+                toolNames: toolNames,
+                actionNames: actionNames
+            )
+            if !calls.isEmpty {
+                append("调用 " + calls.joined(separator: " · ") + "\n", font: small, color: SpotlightTokens.muted)
+            }
+        }
+        if runs.count > AutomationRunDetailLayout.displayedRunLimit {
+            append(
+                "\n仅显示最近 \(AutomationRunDetailLayout.displayedRunLimit) 次运行",
+                font: small,
+                color: SpotlightTokens.muted
+            )
+        }
+        return out
+    }
+
     override func layout() {
         super.layout()
-        let pad: CGFloat = 8
-        closeButton.frame = NSRect(x: bounds.width - pad - 40, y: bounds.height - 28, width: 40, height: 20)
-        titleLabel.frame = NSRect(x: pad, y: bounds.height - 28, width: bounds.width - 60, height: 18)
-        rerunButton.frame = NSRect(x: pad, y: 6, width: 48, height: 22)
-        cancelRunButton.frame = NSRect(x: pad + 56, y: 6, width: 72, height: 22)
+        let pad: CGFloat = 10
+        closeButton.frame = NSRect(x: bounds.width - pad - 44, y: bounds.height - 30, width: 44, height: 22)
+        titleLabel.frame = NSRect(x: pad, y: bounds.height - 28, width: bounds.width - 68, height: 18)
+        rerunButton.frame = NSRect(x: pad, y: 10, width: 48, height: 22)
+        cancelRunButton.frame = NSRect(x: pad + 56, y: 10, width: 72, height: 22)
         scroll.frame = NSRect(
             x: pad,
-            y: 32,
+            y: 38,
             width: bounds.width - pad * 2,
-            height: max(40, bounds.height - 64)
+            height: max(40, bounds.height - 74)
         )
-        text.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        layoutDocument()
+        addSubview(closeButton, positioned: .above, relativeTo: nil)
+    }
+
+    /// Size the document view from the laid-out text so a long run list scrolls
+    /// and wrapped lines are not clipped.
+    private func layoutDocument() {
+        let visible = scroll.contentSize
+        guard visible.width > 1, visible.height > 1 else { return }
+        if let container = text.textContainer {
+            container.widthTracksTextView = true
+            container.containerSize = NSSize(
+                width: max(1, visible.width - text.textContainerInset.width * 2),
+                height: CGFloat.greatestFiniteMagnitude
+            )
+        }
+        let needed = Self.textHeight(text, width: visible.width)
+        let height = AutomationRunDetailLayout.documentHeight(
+            contentHeight: needed,
+            visibleHeight: visible.height
+        )
+        let origin = scroll.contentView.bounds.origin
+        text.frame = NSRect(x: 0, y: 0, width: visible.width, height: height)
+        let needsScroller = AutomationRunDetailLayout.needsVerticalScroller(
+            contentHeight: needed,
+            visibleHeight: visible.height
+        )
+        if scroll.hasVerticalScroller != needsScroller {
+            scroll.hasVerticalScroller = needsScroller
+        }
+        if needsScroller {
+            scroll.autohidesScrollers = false
+            scroll.flashScrollers()
+        }
+        let maxY = max(0, height - visible.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(origin.y, maxY)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        scroll.scrollWheel(with: event)
+    }
+
+    /// Laid-out height of the current run list at `width` (document view sizing).
+    static func textHeight(_ textView: NSTextView, width: CGFloat) -> CGFloat {
+        guard let container = textView.textContainer,
+              let layout = textView.layoutManager
+        else { return 0 }
+        let inset = textView.textContainerInset
+        let usable = max(1, width - inset.width * 2)
+        container.containerSize = NSSize(width: usable, height: .greatestFiniteMagnitude)
+        container.widthTracksTextView = true
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).height + inset.height * 2
     }
 
     @objc private func close() { onClose?() }
@@ -1200,3 +1404,4 @@ private final class AutomationRunsPanelView: NSView {
         if let activeRunId { onCancelRun?(activeRunId) }
     }
 }
+
