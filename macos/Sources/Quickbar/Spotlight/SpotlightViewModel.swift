@@ -796,9 +796,20 @@ final class SpotlightViewModel {
                 collapseEnclosingGroup(rows: rows)
             }
         case .action:
-            // ← from a row inside a group collapses that group and puts the
-            // selection on its header.
-            if delta < 0 { collapseEnclosingGroup(rows: rows) }
+            // ← collapses one level at a time: the tool that owns this action
+            // first, then (on the next ←) the group around it.
+            if delta < 0 {
+                if let toolIndex = ToolGroupCollapse.parentToolIndex(
+                    rows: rows,
+                    selectedIndex: selectedIndex
+                ), case .toolHeader(let tool, let expanded) = rows[toolIndex] {
+                    if expanded { toggleToolExpand(tool.id) }
+                    selectedIndex = toolIndex
+                    notify()
+                } else {
+                    collapseEnclosingGroup(rows: rows)
+                }
+            }
         default:
             return
         }
