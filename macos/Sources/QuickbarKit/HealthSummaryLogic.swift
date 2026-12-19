@@ -51,6 +51,7 @@ public struct HealthSummaryDisplay: Equatable, Sendable {
     public var lastRunAt: String
     public var splashDot: HealthEngineDot
     public var ollamaDot: HealthEngineDot
+    public var panelOpenLatency: String
     public var problems: [String]
     public var showProblemsBanner: Bool
 
@@ -69,6 +70,7 @@ public struct HealthSummaryDisplay: Equatable, Sendable {
         lastRunAt: String,
         splashDot: HealthEngineDot,
         ollamaDot: HealthEngineDot,
+        panelOpenLatency: String,
         problems: [String],
         showProblemsBanner: Bool
     ) {
@@ -86,6 +88,7 @@ public struct HealthSummaryDisplay: Equatable, Sendable {
         self.lastRunAt = lastRunAt
         self.splashDot = splashDot
         self.ollamaDot = ollamaDot
+        self.panelOpenLatency = panelOpenLatency
         self.problems = problems
         self.showProblemsBanner = showProblemsBanner
     }
@@ -221,6 +224,10 @@ public enum HealthSummaryLogic {
             lastRunAt: lastRun,
             splashDot: engineDot(summary.engines.splash),
             ollamaDot: engineDot(summary.engines.ollama),
+            panelOpenLatency: PanelOpenPerfLogic.formatLatency(
+                p50: summary.perf.panelOpenP50,
+                p95: summary.perf.panelOpenP95
+            ),
             problems: problems,
             showProblemsBanner: !problems.isEmpty
         )
@@ -246,6 +253,7 @@ public enum HealthSummaryLogic {
         lines.append(
             "引擎 Splash \(view.splashDot.glyph) \(view.splashDot.label) · Ollama \(view.ollamaDot.glyph) \(view.ollamaDot.label)"
         )
+        lines.append("\(PanelOpenPerfLogic.latencyTitle) \(view.panelOpenLatency)")
         if view.showProblemsBanner {
             lines.append("problems:")
             for problem in view.problems {

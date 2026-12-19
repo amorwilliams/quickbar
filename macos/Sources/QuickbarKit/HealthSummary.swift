@@ -6,6 +6,7 @@ public struct HealthSummary: Decodable, Equatable, Sendable {
     public var db: HealthDatabaseInfo
     public var automation: HealthAutomationInfo
     public var engines: HealthEngineInfo
+    public var perf: HealthPerfInfo
     public var problems: [String]
 
     public init(
@@ -13,12 +14,14 @@ public struct HealthSummary: Decodable, Equatable, Sendable {
         db: HealthDatabaseInfo = HealthDatabaseInfo(),
         automation: HealthAutomationInfo = HealthAutomationInfo(),
         engines: HealthEngineInfo = HealthEngineInfo(),
+        perf: HealthPerfInfo = HealthPerfInfo(),
         problems: [String] = []
     ) {
         self.daemon = daemon
         self.db = db
         self.automation = automation
         self.engines = engines
+        self.perf = perf
         self.problems = problems
     }
 
@@ -29,11 +32,33 @@ public struct HealthSummary: Decodable, Equatable, Sendable {
         automation = try c.decodeIfPresent(HealthAutomationInfo.self, forKey: .automation)
             ?? HealthAutomationInfo()
         engines = try c.decodeIfPresent(HealthEngineInfo.self, forKey: .engines) ?? HealthEngineInfo()
+        perf = try c.decodeIfPresent(HealthPerfInfo.self, forKey: .perf) ?? HealthPerfInfo()
         problems = try c.decodeIfPresent([String].self, forKey: .problems) ?? []
     }
 
     enum CodingKeys: String, CodingKey {
-        case daemon, db, automation, engines, problems
+        case daemon, db, automation, engines, perf, problems
+    }
+}
+
+/// `health_summary.perf` percentiles for panel open. Missing / null means no samples.
+public struct HealthPerfInfo: Decodable, Equatable, Sendable {
+    public var panelOpenP50: Int?
+    public var panelOpenP95: Int?
+
+    public init(panelOpenP50: Int? = nil, panelOpenP95: Int? = nil) {
+        self.panelOpenP50 = panelOpenP50
+        self.panelOpenP95 = panelOpenP95
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        panelOpenP50 = try c.decodeIfPresent(Int.self, forKey: .panelOpenP50)
+        panelOpenP95 = try c.decodeIfPresent(Int.self, forKey: .panelOpenP95)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case panelOpenP50, panelOpenP95
     }
 }
 

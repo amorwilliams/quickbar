@@ -586,6 +586,18 @@ public final class IPCClient: @unchecked Sendable {
         try await call("health_summary")
     }
 
+    /// Fire-and-forget friendly recorder. Callers should ignore errors so sampling never blocks UI.
+    public func perfRecord(kind: String, durationMs: Int, detail: String? = nil) async throws {
+        var params: [String: Any] = [
+            "kind": kind,
+            "durationMs": durationMs,
+        ]
+        if let detail, !detail.isEmpty {
+            params["detail"] = detail
+        }
+        let _: EmptyResult = try await call("perf_record", params: params)
+    }
+
     public func getPermissionsReport() async throws -> [PermissionRow] {
         try await call("get_permissions_report")
     }
