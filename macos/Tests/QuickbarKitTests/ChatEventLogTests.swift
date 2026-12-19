@@ -29,9 +29,10 @@ final class ChatEventLogTests: XCTestCase {
         XCTAssertEqual(session.items[2].payloadBool("ok"), true)
 
         let rows = ChatEventLog.visibleRows(from: session.items)
-        XCTAssertEqual(rows.map(\.item.kind), ["message", "tool_call", "tool_result", "tool_result", "error"])
+        XCTAssertEqual(rows.map(\.item.kind), ["message", "tool_call", "tool_result", "tool_result", "error", "meta"])
         XCTAssertFalse(rows.contains(where: { $0.item.kind == "future_kind" }))
-        XCTAssertFalse(rows.contains(where: { $0.item.kind == "meta" }))
+        XCTAssertEqual(rows.last?.kind, .meta)
+        XCTAssertEqual(rows.last?.line.display, "模型/强度已切换：pi:x · low")
     }
 
     func testLegacyMessagesOnlyFallsBackToMessageRows() throws {
@@ -242,6 +243,7 @@ final class ChatEventLogTests: XCTestCase {
                 "✓ 纽约 (美东) 下午 3:00  18ms",
                 "▸ 会失败的动作",
                 "✗ 工具未安装",
+                "模型/强度已切换：pi:demo · high",
             ]
         )
 

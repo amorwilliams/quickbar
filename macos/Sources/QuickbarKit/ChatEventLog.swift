@@ -26,6 +26,7 @@ public enum ChatEventLog {
         case toolCall
         case toolResult(ok: Bool)
         case error
+        case meta
     }
 
     public struct VisibleRow: Equatable {
@@ -96,7 +97,27 @@ public enum ChatEventLog {
     }
 
     public static func visibleRows(from items: [ChatEventItemView]) -> [VisibleRow] {
-        items.compactMap(visibleRow(for:))
+        var rows: [VisibleRow] = []
+        var pendingMeta: [ChatEventItemView] = []
+
+        func flushMeta() {
+            guard !pendingMeta.isEmpty else { return }
+            rows.append(metaVisibleRow(from: pendingMeta))
+            pendingMeta.removeAll(keepingCapacity: true)
+        }
+
+        for item in items {
+            if item.kind == "meta" {
+                pendingMeta.append(item)
+                continue
+            }
+            guard let row = visibleRow(for: item) else { continue }
+            // Consecutive metas (nothing visible in between) collapse to one line.
+            flushMeta()
+            rows.append(row)
+        }
+        flushMeta()
+        return rows
     }
 
     public static func visibleRow(for item: ChatEventItemView) -> VisibleRow? {
@@ -122,11 +143,50 @@ public enum ChatEventLog {
         case "error":
             return VisibleRow(item: item, kind: .error, line: errorLine(for: item))
         case "meta":
-            return nil
+            return metaVisibleRow(from: [item])
         default:
             // Unknown kinds are ignored (forward compatible).
             return nil
         }
+    }
+
+    /// Combined model / effort from a run of consecutive `meta` events.
+    public static func mergedMetaFields(
+        from items: [ChatEventItemView]
+    ) -> (model: String?, effort: String?) {
+        var model: String?
+        var effort: String?
+        for item in items where item.kind == "meta" {
+            if let next = item.payloadString("model") { model = next }
+            if let next = item.payloadString("effort") { effort = next }
+        }
+        return (model, effort)
+    }
+
+    public static func metaLineCopy(model: String?, effort: String?) -> String {
+        let m = nonEmpty(model)
+        let e = nonEmpty(effort)
+        switch (m, e) {
+        case let (model?, effort?):
+            return "模型/强度已切换：\(model) · \(effort)"
+        case let (model?, nil):
+            return "模型/强度已切换：\(model)"
+        case let (nil, effort?):
+            return "模型/强度已切换：\(effort)"
+        default:
+            return "模型/强度已切换"
+        }
+    }
+
+    public static func metaLine(for items: [ChatEventItemView]) -> LineText {
+        let fields = mergedMetaFields(from: items)
+        let text = metaLineCopy(model: fields.model, effort: fields.effort)
+        return LineText(display: text, full: text, truncated: false)
+    }
+
+    private static func metaVisibleRow(from items: [ChatEventItemView]) -> VisibleRow {
+        let last = items.last ?? ChatEventItemView(ordinal: 0, kind: "meta", createdAt: 0)
+        return VisibleRow(item: last, kind: .meta, line: metaLine(for: items))
     }
 
     // MARK: - Line copy

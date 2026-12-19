@@ -59,6 +59,8 @@ final class SpotlightViewModel {
     private(set) var historySelectedIndex: Int = 0
     /// Default stays on 操作历史 so existing history-tab behavior is unchanged.
     private(set) var historySegment: HistoryPaneSegment = .operations
+    /// Local status / time / tool filters. Retained when switching to 聊天记录.
+    private(set) var historyFilters = HistoryFilterLogic.State()
     private(set) var chatHistoryQuery: String = ""
     private(set) var chatRecentSessions: [ChatSessionSummaryView] = []
     private(set) var chatSearchHits: [ChatSearchHit] = []
@@ -1511,7 +1513,7 @@ final class SpotlightViewModel {
                 historyHits = []
             }
             historySelectedIndex = SpotlightKeyboard.clampSelection(
-                historySelectedIndex, count: historyDisplayRows().count
+                historySelectedIndex, count: max(historyDisplayRows().count, 1)
             )
         } catch {
             historyError = error.localizedDescription
@@ -1546,12 +1548,66 @@ final class SpotlightViewModel {
         notify()
     }
 
-    func historyDisplayRows() -> [HistoryListItem] {
+    func historyFetchedRows() -> [HistoryListItem] {
         let trimmed = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return auditTail.map { .audit($0, title: historyTitle(for: $0)) }
         }
         return historyHits.map { .hit($0) }
+    }
+
+    func historyFilterEntries() -> [HistoryFilterLogic.Entry] {
+        historyFetchedRows().map(historyFilterEntry(for:))
+    }
+
+    func historyToolChips() -> [HistoryFilterLogic.ToolChip] {
+        HistoryFilterLogic.topToolChips(
+            from: historyFilterEntries(),
+            selectedToolId: historyFilters.toolId
+        )
+    }
+
+    func historyDisplayRows() -> [HistoryListItem] {
+        let fetched = historyFetchedRows()
+        let indices = HistoryFilterLogic.applyIndices(
+            count: fetched.count,
+            filters: historyFilters,
+            entryAt: { [self] i in historyFilterEntry(for: fetched[i]) }
+        )
+        return indices.map { fetched[$0] }
+    }
+
+    func setHistoryStatusFilter(_ status: HistoryFilterLogic.Status) {
+        guard historyFilters.status != status else { return }
+        historyFilters.status = status
+        historySelectedIndex = 0
+        notify()
+    }
+
+    func setHistoryTimeFilter(_ range: HistoryFilterLogic.TimeRange) {
+        guard historyFilters.time != range else { return }
+        historyFilters.time = range
+        historySelectedIndex = 0
+        notify()
+    }
+
+    func setHistoryToolFilter(_ toolId: String?) {
+        let next = (toolId?.isEmpty == false) ? toolId : nil
+        guard historyFilters.toolId != next else { return }
+        historyFilters.toolId = next
+        historySelectedIndex = 0
+        notify()
+    }
+
+    private func historyFilterEntry(for item: HistoryListItem) -> HistoryFilterLogic.Entry {
+        switch item {
+        case .audit(let record, let title):
+            let registry = tools.first(where: { $0.id == record.toolId })?.name
+            return HistoryFilterLogic.entry(from: record, title: title, registryName: registry)
+        case .hit(let hit):
+            let registry = tools.first(where: { $0.id == hit.toolId })?.name
+            return HistoryFilterLogic.entry(from: hit, registryName: registry)
+        }
     }
 
     /// Friendly "工具名称 · 动作名称" for a raw audit record, falling back to

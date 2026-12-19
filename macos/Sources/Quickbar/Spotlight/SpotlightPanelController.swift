@@ -619,6 +619,18 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self.render()
             self.focusActiveTab()
         }
+        historyTab.onStatusFilter = { [weak self] status in
+            self?.viewModel.setHistoryStatusFilter(status)
+            self?.render()
+        }
+        historyTab.onTimeFilter = { [weak self] range in
+            self?.viewModel.setHistoryTimeFilter(range)
+            self?.render()
+        }
+        historyTab.onToolFilter = { [weak self] toolId in
+            self?.viewModel.setHistoryToolFilter(toolId)
+            self?.render()
+        }
 
         chatTab.onStop = { [weak self] in
             self?.viewModel.stopChat()
@@ -945,7 +957,10 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                     degraded: viewModel.historyDegraded,
                     error: viewModel.historyError,
                     loading: viewModel.historyLoading,
-                    segment: .operations
+                    segment: .operations,
+                    filters: viewModel.historyFilters,
+                    toolChips: viewModel.historyToolChips(),
+                    fetchedCount: viewModel.historyFetchedRows().count
                 )
             }
         }
