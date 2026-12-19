@@ -938,7 +938,7 @@ fn wait_retry_delay(cancel: &Arc<AtomicBool>) -> bool {
 }
 
 fn fallback_agent_plan(automation: &Automation, err: &str) -> AgentPlan {
-    // Deterministic mini-agent used when retry is disabled (legacy behavior).
+    // Deterministic mini-agent used whenever the live agent cannot produce a plan.
     AgentPlan {
         calls: vec![
             AgentCall {
@@ -979,12 +979,11 @@ fn execute_run_attempt(
             return Ok(AttemptOutcome::Cancelled);
         }
         Err(e) => {
-            if retry_pref_enabled() {
-                // Surface the agent failure so the outer loop can retry once.
-                mark_run_status(run, RunStatus::Failed);
-                run.error = Some(e);
-                return Ok(AttemptOutcome::Failed);
-            }
+            // Always finish the existing mini-agent fallback before considering
+            // retry. A missing/unavailable model is not a terminal failure while
+            // this fallback can still run; retry only happens if the attempt
+            // (including fallback capability calls) then fails with a transient
+            // error.
             fallback_agent_plan(automation, &e)
         }
     };
@@ -2248,13 +2247,41 @@ mod tests {
         })
         .unwrap();
 
+        // Simulate CI hosts without Pi: empty model catalog so resolve fails
+        // and the existing mini-agent fallback must run before any retry.
+        let models = tmp.join("empty-models.txt");
+        fs::write(&models, "provider  model\n").unwrap();
+        let prev_models = env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let prev_chat = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &models);
+        env::remove_var("QUICKBAR_PI_CHAT_FIXTURE");
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
+
         let run = run_automation(&daemon, "env-check", true, None).unwrap();
-        assert!(!run.capability_calls.is_empty());
+        assert!(!run.capability_calls.is_empty(), "{run:?}");
+        assert_eq!(run.retry_count, 0, "{run:?}");
+        assert!(!run.retried, "{run:?}");
+        assert!(
+            run.output_summary
+                .as_deref()
+                .unwrap_or("")
+                .contains("agent 降级"),
+            "{run:?}"
+        );
         assert!(matches!(
             run.status,
             RunStatus::Succeeded | RunStatus::Failed | RunStatus::NeedsConfirmation
         ));
 
+        *super::NOTIFY_HOOK.lock() = None;
+        match prev_models {
+            Some(v) => env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
+        }
+        match prev_chat {
+            Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
@@ -3134,6 +3161,7 @@ mod tests {
     impl Drop for RetryEnvGuard {
         fn drop(&mut self) {
             set_test_plan_queue(vec![]);
+            *super::NOTIFY_HOOK.lock() = None;
             match self.prev.take() {
                 Some(v) => env::set_var("QUICKBAR_DATA", v),
                 None => env::remove_var("QUICKBAR_DATA"),
@@ -3159,14 +3187,72 @@ mod tests {
         f(&daemon)
     }
 
+    static NOTIFY_CALLS_RETRY: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
+
+    fn notify_network_fail_once(_title: &str, _body: &str) -> Result<(), String> {
+        let n = NOTIFY_CALLS_RETRY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            Err("connection refused (network)".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn notify_network_always(_title: &str, _body: &str) -> Result<(), String> {
+        Err("connection refused (network)".into())
+    }
+
+    fn notify_plan() -> String {
+        r#"{"calls":[{"capability":"notify","args":{"title":"t","body":"b"}}],"summary":"n"}"#
+            .into()
+    }
+
+    fn allow_unattended_writes() {
+        let mut prefs = crate::core::prefs::Prefs::load();
+        crate::core::agent::apply_agent_permissions(&mut prefs, Some("full-access"), None).unwrap();
+        prefs.save().unwrap();
+    }
+
+    #[test]
+    fn fallback_succeeds_without_retry_when_first_agent_fails() {
+        with_retry_env("fallback", |daemon| {
+            retry_test_automation(
+                "retry-fallback",
+                vec!["model-status".into(), "context".into(), "notify".into()],
+            );
+            *NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
+            set_test_plan_queue(vec![
+                Err("pi exit 1: timeout".into()),
+                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"should-not-run"}"#.into()),
+            ]);
+            let run = run_automation(daemon, "retry-fallback", true, None).unwrap();
+            assert_eq!(run.retry_count, 0, "{run:?}");
+            assert!(!run.retried, "{run:?}");
+            assert!(!run.capability_calls.is_empty(), "{run:?}");
+            assert!(
+                run.output_summary
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("agent 降级"),
+                "{run:?}"
+            );
+            assert_eq!(
+                TEST_PLAN_QUEUE.lock().len(),
+                1,
+                "fallback must not consume a retry plan"
+            );
+        });
+    }
+
     #[test]
     fn retryable_failure_keeps_run_id_and_succeeds_on_second_attempt() {
         with_retry_env("ok", |daemon| {
-            retry_test_automation("retry-ok", vec!["model-status".into()]);
-            set_test_plan_queue(vec![
-                Err("pi exit 1: timeout".into()),
-                Ok(r#"{"calls":[{"capability":"model-status","args":{}}],"summary":"ok"}"#.into()),
-            ]);
+            retry_test_automation("retry-ok", vec!["notify".into()]);
+            allow_unattended_writes();
+            NOTIFY_CALLS_RETRY.store(0, std::sync::atomic::Ordering::SeqCst);
+            *NOTIFY_HOOK.lock() = Some(notify_network_fail_once);
+            set_test_plan_queue(vec![Ok(notify_plan()), Ok(notify_plan())]);
             let run = run_automation(daemon, "retry-ok", true, None).unwrap();
             assert_eq!(run.status, RunStatus::Succeeded, "{run:?}");
             assert_eq!(run.retry_count, 1);
@@ -3190,11 +3276,10 @@ mod tests {
     #[test]
     fn retryable_failure_twice_marks_failed_with_prefix() {
         with_retry_env("fail", |daemon| {
-            retry_test_automation("retry-fail", vec!["model-status".into()]);
-            set_test_plan_queue(vec![
-                Err("connection refused (network)".into()),
-                Err("pi exit 2: still down".into()),
-            ]);
+            retry_test_automation("retry-fail", vec!["notify".into()]);
+            allow_unattended_writes();
+            *NOTIFY_HOOK.lock() = Some(notify_network_always);
+            set_test_plan_queue(vec![Ok(notify_plan()), Ok(notify_plan())]);
             let run = run_automation(daemon, "retry-fail", true, None).unwrap();
             assert_eq!(run.status, RunStatus::Failed, "{run:?}");
             assert_eq!(run.retry_count, 1);
