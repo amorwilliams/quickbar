@@ -154,6 +154,9 @@ pub struct DoctorReport {
     /// SQLite store path, schema version, and table row counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<crate::core::store::StoreDoctor>,
+    /// Same snapshot as IPC `health_summary` (filled by the daemon).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_summary: Option<serde_json::Value>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {
@@ -499,6 +502,7 @@ pub fn doctor_report(splash_tool: Option<&Tool>) -> DoctorReport {
         load_errors,
         tool_count: 0,
         store: Some(crate::core::store::doctor_store()),
+        health_summary: None,
     }
 }
 

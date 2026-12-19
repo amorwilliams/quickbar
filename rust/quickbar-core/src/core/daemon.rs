@@ -1007,7 +1007,14 @@ impl Daemon {
             .collect();
         report.tool_count = reg.tools.len();
         report.store = Some(crate::core::store::doctor_store());
+        report.health_summary = Some(self.health_summary());
         report
+    }
+
+    pub fn health_summary(&self) -> serde_json::Value {
+        crate::core::health::collect(crate::core::health::DaemonIdentity::current(
+            self.started_at.elapsed().as_secs(),
+        ))
     }
 
     pub fn load_errors(&self) -> Vec<deps::LoadErrorView> {

@@ -15,6 +15,7 @@ pub mod deps;
 pub mod detach;
 pub mod embed;
 pub mod events;
+pub mod health;
 pub mod history;
 pub mod icons;
 pub mod intent;

@@ -34,3 +34,8 @@ pub use types::{
     EngineActionResult, EngineDetectStatus, EngineModel, EngineModelKind, EngineRunState,
     EngineStatus,
 };
+
+/// Cache-only engine statuses (never probes, never kicks a refresh).
+pub(crate) fn cached_status() -> (Vec<EngineStatus>, Option<String>, bool, Option<u64>) {
+    cache::cached_status()
+}
