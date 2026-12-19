@@ -78,7 +78,7 @@ public enum SpotlightHeight {
     public static let tabChrome: CGFloat = SpotlightLayout.tabBarHeight
     public static let createInputChrome: CGFloat = 268
     /// History pane: segment + optional in-tab search + meta row.
-    public static let historyChrome: CGFloat = 146
+    public static let historyChrome: CGFloat = 202
     /// Action result row (title + subtitle), macOS Spotlight proportions.
     public static let rowHeight: CGFloat = 60
     public static let groupHeaderHeight: CGFloat = 30

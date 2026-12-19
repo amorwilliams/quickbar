@@ -11,6 +11,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private let searchField = NSTextField()
     private let clearButton = NSButton()
     private let refreshButton = NSButton()
+    private let filterBar = HistoryFilterBarView()
     private let metaLabel = NSTextField(labelWithString: "")
     private let loadingIndicator = NSProgressIndicator()
     private let scroll = NSScrollView()
@@ -29,7 +30,9 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     private var segment: HistoryPaneSegment = .operations
     private var searchBoxHeight: NSLayoutConstraint?
     private var searchBoxTop: NSLayoutConstraint?
-    private var metaTopToSearch: NSLayoutConstraint?
+    private var filterTop: NSLayoutConstraint?
+    private var filterHeight: NSLayoutConstraint?
+    private var metaTopToFilter: NSLayoutConstraint?
     private var metaTopToSegment: NSLayoutConstraint?
 
     var onQueryChange: ((String) -> Void)?
@@ -38,6 +41,9 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     var onSelectionChange: ((Int) -> Void)?
     var onEscape: (() -> Void)?
     var onSegmentChange: ((HistoryPaneSegment) -> Void)?
+    var onStatusFilter: ((HistoryFilterLogic.Status) -> Void)?
+    var onTimeFilter: ((HistoryFilterLogic.TimeRange) -> Void)?
+    var onToolFilter: ((String?) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -59,12 +65,16 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         loading: Bool,
         segment: HistoryPaneSegment = .operations,
         chatRows: [ChatHistoryRow] = [],
-        chatEmptyCopy: String? = nil
+        chatEmptyCopy: String? = nil,
+        filters: HistoryFilterLogic.State = HistoryFilterLogic.State(),
+        toolChips: [HistoryFilterLogic.ToolChip] = [],
+        fetchedCount: Int? = nil
     ) {
         let segmentChanged = self.segment != segment
         self.segment = segment
         lastQuery = query
         applySegmentChrome()
+        filterBar.render(filters: filters, toolChips: toolChips)
         if segment == .operations, searchField.stringValue != query {
             searchField.stringValue = query
         }
@@ -106,14 +116,23 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         if loading {
             meta.append("加载中…")
         } else if !items.isEmpty {
+            if filters.isActive || !trimmed.isEmpty {
+                meta.append(HistoryFilterLogic.countCopy(items.count))
+            }
             if trimmed.isEmpty {
-                meta.append("\(items.count) 条记录")
+                if !filters.isActive {
+                    meta.append("\(items.count) 条记录")
+                }
                 meta.append("选中后 ↵ 重跑")
             } else {
-                meta.append("\(items.count) 个匹配")
+                if !filters.isActive {
+                    meta.append("\(items.count) 个匹配")
+                }
                 meta.append("语义 · \(provider)")
                 if degraded { meta.append("降级") }
             }
+        } else if filters.isActive || !trimmed.isEmpty {
+            meta.append(HistoryFilterLogic.countCopy(0))
         }
         if let error, !error.isEmpty { meta.append(error) }
         metaLabel.stringValue = meta.joined(separator: " · ")
@@ -126,9 +145,19 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         overlayScroller.isHidden = showEmpty
         overlayScroller.needsDisplay = true
         if showEmpty {
-            let searching = !trimmed.isEmpty
-            emptyTitle.stringValue = searching ? "无匹配历史" : "暂无历史记录"
-            emptySubtitle.stringValue = searching ? "换个关键词，或用语义描述试试" : "执行过的工具动作会出现在这里"
+            let searching = !trimmed.isEmpty || filters.isActive
+            let fetched = fetchedCount ?? 0
+            if let copy = HistoryFilterLogic.emptyCopy(
+                fetchedCount: fetched,
+                filteredCount: items.count,
+                query: query,
+                filters: filters
+            ) {
+                emptyTitle.stringValue = copy
+            } else {
+                emptyTitle.stringValue = searching ? HistoryFilterLogic.emptyMatchCopy : "暂无历史记录"
+            }
+            emptySubtitle.stringValue = searching ? "换个关键词或过滤条件试试" : "执行过的工具动作会出现在这里"
             emptyIcon.image = NSImage(
                 systemSymbolName: searching ? "magnifyingglass" : "clock.arrow.circlepath",
                 accessibilityDescription: nil
@@ -156,6 +185,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         emptySubtitle.textColor = SpotlightTokens.muted
         overlayScroller.needsDisplay = true
         applySegmentChrome()
+        filterBar.refreshTheme()
         table.reloadData()
     }
 
@@ -289,6 +319,11 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         searchBox.addSubview(searchField)
         searchBox.addSubview(clearButton)
         searchBox.addSubview(refreshButton)
+        filterBar.translatesAutoresizingMaskIntoConstraints = false
+        filterBar.onStatus = { [weak self] status in self?.onStatusFilter?(status) }
+        filterBar.onTime = { [weak self] range in self?.onTimeFilter?(range) }
+        filterBar.onTool = { [weak self] toolId in self?.onToolFilter?(toolId) }
+        addSubview(filterBar)
         addSubview(metaLabel)
         addSubview(loadingIndicator)
         addSubview(scroll)
@@ -297,11 +332,15 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
 
         let searchHeight = searchBox.heightAnchor.constraint(equalToConstant: 34)
         let searchTop = searchBox.topAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: 6)
-        let metaToSearch = metaLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6)
+        let filtersTop = filterBar.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 6)
+        let filtersHeight = filterBar.heightAnchor.constraint(equalToConstant: 52)
+        let metaToFilter = metaLabel.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 6)
         let metaToSegment = metaLabel.topAnchor.constraint(equalTo: segmentTrack.bottomAnchor, constant: 6)
         searchBoxHeight = searchHeight
         searchBoxTop = searchTop
-        metaTopToSearch = metaToSearch
+        filterTop = filtersTop
+        filterHeight = filtersHeight
+        metaTopToFilter = metaToFilter
         metaTopToSegment = metaToSegment
 
         NSLayoutConstraint.activate([
@@ -325,6 +364,11 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             searchHeight,
             searchBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
 
+            filterBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            filterBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            filtersTop,
+            filtersHeight,
+
             refreshButton.trailingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: -6),
             refreshButton.centerYAnchor.constraint(equalTo: searchBox.centerYAnchor),
             refreshButton.widthAnchor.constraint(equalToConstant: 24),
@@ -345,7 +389,7 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             clearButton.heightAnchor.constraint(equalToConstant: 16),
 
             metaLabel.leadingAnchor.constraint(equalTo: segmentTrack.leadingAnchor, constant: 4),
-            metaToSearch,
+            metaToFilter,
             metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: loadingIndicator.leadingAnchor, constant: -6),
 
             loadingIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -522,7 +566,10 @@ final class HistoryTabView: NSView, NSTableViewDataSource, NSTableViewDelegate, 
         searchBox.isHidden = chats
         searchBoxHeight?.constant = chats ? 0 : 34
         searchBoxTop?.constant = chats ? 0 : 6
-        metaTopToSearch?.isActive = !chats
+        filterBar.isHidden = chats
+        filterHeight?.constant = chats ? 0 : 52
+        filterTop?.constant = chats ? 0 : 6
+        metaTopToFilter?.isActive = !chats
         metaTopToSegment?.isActive = chats
         refreshButton.isHidden = chats
         segmentTrack.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.tabTrack, in: self)
@@ -744,5 +791,170 @@ private final class HistoryIconTile: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+}
+
+@MainActor
+private final class HistoryFilterBarView: NSView {
+    private let statusRow = NSStackView()
+    private let toolRow = NSStackView()
+    private var statusButtons: [NSButton] = []
+    private var timeButtons: [NSButton] = []
+    private var toolButtons: [NSButton] = []
+    private var toolIds: [String?] = []
+
+    var onStatus: ((HistoryFilterLogic.Status) -> Void)?
+    var onTime: ((HistoryFilterLogic.TimeRange) -> Void)?
+    var onTool: ((String?) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .centerY
+        statusRow.spacing = 4
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+        toolRow.orientation = .horizontal
+        toolRow.alignment = .centerY
+        toolRow.spacing = 4
+        toolRow.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(statusRow)
+        addSubview(toolRow)
+        NSLayoutConstraint.activate([
+            statusRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            statusRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            statusRow.topAnchor.constraint(equalTo: topAnchor),
+            statusRow.heightAnchor.constraint(equalToConstant: 22),
+            toolRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+            toolRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            toolRow.topAnchor.constraint(equalTo: statusRow.bottomAnchor, constant: 4),
+            toolRow.heightAnchor.constraint(equalToConstant: 22),
+        ])
+        for (idx, status) in HistoryFilterLogic.Status.allCases.enumerated() {
+            let button = makeChip(title: status.title, tag: idx, action: #selector(statusClicked(_:)))
+            statusButtons.append(button)
+            statusRow.addArrangedSubview(button)
+        }
+        statusRow.addArrangedSubview(spacer())
+        for (idx, range) in HistoryFilterLogic.TimeRange.allCases.enumerated() {
+            let button = makeChip(title: range.title, tag: idx, action: #selector(timeClicked(_:)))
+            timeButtons.append(button)
+            statusRow.addArrangedSubview(button)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func render(filters: HistoryFilterLogic.State, toolChips: [HistoryFilterLogic.ToolChip]) {
+        for (idx, status) in HistoryFilterLogic.Status.allCases.enumerated() {
+            styleChip(statusButtons[idx], active: filters.status == status)
+        }
+        for (idx, range) in HistoryFilterLogic.TimeRange.allCases.enumerated() {
+            styleChip(timeButtons[idx], active: filters.time == range)
+        }
+        rebuildToolChips(toolChips, selected: filters.toolId)
+    }
+
+    func refreshTheme() {
+        render(
+            filters: currentFiltersFromButtons(),
+            toolChips: zip(toolIds, toolButtons).map { id, button in
+                HistoryFilterLogic.ToolChip(toolId: id, title: button.title, count: 0)
+            }
+        )
+    }
+
+    private func currentFiltersFromButtons() -> HistoryFilterLogic.State {
+        let statusIdx = statusButtons.firstIndex(where: { $0.layer?.borderWidth == 1 }) ?? 0
+        let timeIdx = timeButtons.firstIndex(where: { $0.layer?.borderWidth == 1 }) ?? 0
+        let toolIdx = toolButtons.firstIndex(where: { $0.layer?.borderWidth == 1 }) ?? 0
+        let status = HistoryFilterLogic.Status.allCases[min(statusIdx, HistoryFilterLogic.Status.allCases.count - 1)]
+        let time = HistoryFilterLogic.TimeRange.allCases[min(timeIdx, HistoryFilterLogic.TimeRange.allCases.count - 1)]
+        let toolId = toolIds.indices.contains(toolIdx) ? toolIds[toolIdx] : nil
+        return HistoryFilterLogic.State(status: status, time: time, toolId: toolId)
+    }
+
+    private func rebuildToolChips(_ chips: [HistoryFilterLogic.ToolChip], selected: String?) {
+        let resolved = chips.isEmpty ? [HistoryFilterLogic.ToolChip(toolId: nil, title: "全部")] : chips
+        if toolButtons.count != resolved.count {
+            for view in toolRow.arrangedSubviews {
+                toolRow.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            toolButtons.removeAll()
+            toolIds.removeAll()
+            for (idx, chip) in resolved.enumerated() {
+                let button = makeChip(title: chip.title, tag: idx, action: #selector(toolClicked(_:)))
+                toolButtons.append(button)
+                toolIds.append(chip.toolId)
+                toolRow.addArrangedSubview(button)
+            }
+        } else {
+            for (idx, chip) in resolved.enumerated() {
+                toolButtons[idx].title = chip.title
+                toolButtons[idx].tag = idx
+                toolIds[idx] = chip.toolId
+            }
+        }
+        for (idx, chip) in resolved.enumerated() {
+            styleChip(toolButtons[idx], active: chip.toolId == selected)
+        }
+    }
+
+    private func makeChip(title: String, tag: Int, action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.tag = tag
+        button.isBordered = false
+        button.bezelStyle = .inline
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 8
+        button.focusRingType = .none
+        button.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        styleChip(button, active: false)
+        return button
+    }
+
+    private func styleChip(_ button: NSButton, active: Bool) {
+        button.layer?.backgroundColor = SpotlightTokens.cg(
+            active ? SpotlightTokens.tabSelected : SpotlightTokens.tabTrack,
+            in: self
+        )
+        button.layer?.borderWidth = active ? 1 : 0
+        button.layer?.borderColor = SpotlightTokens.cg(SpotlightTokens.accent.withAlphaComponent(0.55), in: self)
+        let title = NSAttributedString(
+            string: button.title,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: active ? SpotlightTokens.text : SpotlightTokens.muted,
+            ]
+        )
+        button.attributedTitle = title
+    }
+
+    private func spacer() -> NSView {
+        let view = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.widthAnchor.constraint(equalToConstant: 8).isActive = true
+        return view
+    }
+
+    @objc private func statusClicked(_ sender: NSButton) {
+        let cases = HistoryFilterLogic.Status.allCases
+        guard sender.tag >= 0, sender.tag < cases.count else { return }
+        onStatus?(cases[sender.tag])
+    }
+
+    @objc private func timeClicked(_ sender: NSButton) {
+        let cases = HistoryFilterLogic.TimeRange.allCases
+        guard sender.tag >= 0, sender.tag < cases.count else { return }
+        onTime?(cases[sender.tag])
+    }
+
+    @objc private func toolClicked(_ sender: NSButton) {
+        guard sender.tag >= 0, sender.tag < toolIds.count else { return }
+        onTool?(toolIds[sender.tag])
     }
 }

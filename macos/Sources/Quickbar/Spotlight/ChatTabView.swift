@@ -493,6 +493,22 @@ final class ChatTabView: NSView {
                 )
                 row.onAction = nil
                 row.onDismissActions = nil
+            case .meta:
+                row.configure(
+                    text: visible.line.display,
+                    copyText: "",
+                    tooltip: nil,
+                    side: .leading,
+                    isError: false,
+                    isThinking: false,
+                    compact: true,
+                    tone: .muted,
+                    menu: NSMenu(),
+                    actions: [],
+                    selectable: false
+                )
+                row.onAction = nil
+                row.onDismissActions = nil
             }
         }
         layoutTranscriptStack()
@@ -634,6 +650,10 @@ final class ChatTabView: NSView {
         let text: String
         if idx >= 0, idx < visibleRows.count {
             let row = visibleRows[idx]
+            if row.kind == .meta {
+                copyLastReply()
+                return
+            }
             if row.kind == .message, let msg = row.message {
                 text = msg.content.isEmpty
                     ? ChatBubbleLayout.displayContent(
@@ -763,17 +783,19 @@ private final class ChatMessageRowView: NSView {
         compact: Bool = false,
         tone: Tone = .normal,
         menu: NSMenu,
-        actions: [ChatSuggestedActions.Action] = []
+        actions: [ChatSuggestedActions.Action] = [],
+        selectable: Bool = true
     ) {
         self.side = side
         cachedText = text
         self.copyText = copyText ?? text
         self.compact = compact
         self.actions = actions
-        textView.menu = menu
+        textView.isSelectable = selectable
+        textView.menu = selectable ? menu : nil
         textView.toolTip = tooltip
         toolTip = tooltip
-        textView.font = compact ? .systemFont(ofSize: 11) : .systemFont(ofSize: 13)
+        textView.font = compact ? .systemFont(ofSize: selectable ? 11 : 10) : .systemFont(ofSize: 13)
         let color: NSColor
         if isThinking {
             color = SpotlightTokens.muted
@@ -835,7 +857,7 @@ private final class ChatMessageRowView: NSView {
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.allowsDefaultTighteningForTruncation = false
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: compact ? 11 : 13),
+            .font: textView.font ?? NSFont.systemFont(ofSize: compact ? 11 : 13),
             .foregroundColor: color,
             .paragraphStyle: paragraph,
         ]
