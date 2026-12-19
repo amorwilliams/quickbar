@@ -56,9 +56,21 @@ final class CreateTabView: NSView {
 
     private let retryButton = NSButton(title: "重试", target: nil, action: nil)
     private let testButton = NSButton(title: "测试", target: nil, action: nil)
-    private let installButton = NSButton(title: "安装", target: nil, action: nil)
+    private let installButton = NSButton(title: "创建", target: nil, action: nil)
     private let discardButton = NSButton(title: "丢弃", target: nil, action: nil)
     private let finishButton = NSButton(title: "完成", target: nil, action: nil)
+    private let trialToggle = NSButton(checkboxWithTitle: "创建后立刻试跑", target: nil, action: nil)
+    private let trialStatusLabel = NSTextField(wrappingLabelWithString: "")
+    private let trialPreviewLabel = NSTextField(wrappingLabelWithString: "")
+    private let trialErrorLabel = NSTextField(wrappingLabelWithString: "")
+    private let trialHintLabel = NSTextField(wrappingLabelWithString: "")
+    private let viewFullOutputButton = NSButton(title: "查看完整输出", target: nil, action: nil)
+    private let trialFullOutputLabel = NSTextField(wrappingLabelWithString: "")
+    private let fixRetryButton = NSButton(title: "让 AI 修一下，重新生成", target: nil, action: nil)
+    private let confirmTrialButton = NSButton(title: "确认并试跑", target: nil, action: nil)
+    private let openToolButton = NSButton(title: "打开工具页", target: nil, action: nil)
+    private let createAnotherButton = NSButton(title: "再建一个", target: nil, action: nil)
+    private let trialNoteLabel = NSTextField(labelWithString: CreatorCreateFlowLogic.trialPreviewNote)
 
     private var relatedTools: [RelatedToolContext] = []
     private var chatLines: [CreatorChatLine] = []
@@ -78,6 +90,13 @@ final class CreateTabView: NSView {
     var onEscape: (() -> Void)?
     var onToggleDetails: (() -> Void)?
     var onDismissError: (() -> Void)?
+    var onTrialToggle: ((Bool) -> Void)?
+    var onViewFullOutput: (() -> Void)?
+    var onFixRetry: (() -> Void)?
+    var onConfirmTrial: (() -> Void)?
+    var onOpenTool: (() -> Void)?
+    var onCreateAnother: (() -> Void)?
+    private var installedToolId: String?
 
     // MARK: - Init
 
@@ -121,7 +140,14 @@ final class CreateTabView: NSView {
 
     func render(prompt: String, providers: [ProviderStatus], providerId: String,
                 draft: CreatorDraftView?, lines: [CreatorChatLine],
-                error: String?, busy: Bool, detailsExpanded: Bool = false) {
+                error: String?, busy: Bool, detailsExpanded: Bool = false,
+                generatingStatus: String = CreatorCreateFlowLogic.generatingText,
+                trialEnabled: Bool = true,
+                trialOutcome: CreatorCreateFlowLogic.TrialOutcome? = nil,
+                trialSkipHint: String? = nil,
+                trialNeedsConfirm: Bool = false,
+                trialFullOutputVisible: Bool = false,
+                fixRetryHint: String? = nil) {
         if promptField.string != prompt {
             promptField.string = prompt
         }
@@ -142,6 +168,9 @@ final class CreateTabView: NSView {
         promptCard.isHidden = phase != .input
         promptSummaryCard.isHidden = phase == .input
         guideCard.isHidden = phase != .input
+        trialToggle.isHidden = phase != .input
+        trialToggle.state = trialEnabled ? .on : .off
+        trialToggle.isEnabled = !running
         progressCard.isHidden = !(phase == .running && !detailsExpanded)
         chatCard.isHidden = !(phase == .running && detailsExpanded)
         draftCard.isHidden = !(phase == .result || phase == .done)
@@ -164,15 +193,23 @@ final class CreateTabView: NSView {
         if let draft {
             populateDraftCard(draft: draft)
         }
+        if phase == .done {
+            applyTrialPresentation(
+                outcome: trialOutcome,
+                skipHint: trialSkipHint,
+                fullOutputVisible: trialFullOutputVisible,
+                fixRetryHint: fixRetryHint
+            )
+        } else {
+            applyTrialPresentation(outcome: nil, skipHint: nil, fullOutputVisible: false, fixRetryHint: nil)
+        }
 
         // Chat transcript / collapsed activity line
         if phase == .running {
             chatLines = lines
             let latest = lines.last(where: { $0.role == .system && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 ?? lines.last(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-            let raw = latest?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "正在生成…"
-            let firstLine = raw.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? raw
-            activityLabel.stringValue = firstLine.count > 64 ? String(firstLine.prefix(64)) + "…" : firstLine
+            activityLabel.stringValue = generatingStatus
             activityLabel.textColor = latest?.role == .error ? SpotlightTokens.statusFailure : .secondaryLabelColor
             activityCountLabel.stringValue = "\(lines.count) 条记录"
             chatCountLabel.stringValue = "\(lines.count) 条记录 · 实时输出"
@@ -210,9 +247,17 @@ final class CreateTabView: NSView {
         testButton.isHidden = !(phase == .result && draft?.phase == .ready)
         installButton.isHidden = !(phase == .result && draft?.phase == .ready)
         discardButton.isHidden = draft == nil || phase == .input || phase == .done || running
-        finishButton.isHidden = !(phase == .done && !running)
+        let installed = phase == .done && !running
+        finishButton.isHidden = true
+        openToolButton.isHidden = !installed
+        createAnotherButton.isHidden = !installed
+        let trialFailed = trialOutcome?.kind == .failure || trialOutcome?.kind == .timeout
+        fixRetryButton.isHidden = !(installed && trialFailed)
+        confirmTrialButton.isHidden = !(installed && trialNeedsConfirm)
+        installedToolId = draft?.install?.id ?? draft?.preview?.id
 
-        let anyVisible = [finishButton, retryButton, testButton, installButton, discardButton]
+        let anyVisible = [finishButton, retryButton, testButton, installButton, discardButton,
+                          openToolButton, createAnotherButton, fixRetryButton, confirmTrialButton]
             .contains { !$0.isHidden }
         buttonContainer.isHidden = !anyVisible
         applyButtonStyles()
@@ -296,6 +341,57 @@ final class CreateTabView: NSView {
 
         draftErrorLabel.stringValue = draft.error ?? ""
         draftErrorLabel.isHidden = (draft.error ?? "").isEmpty
+    }
+
+    func applyTrialPresentation(
+        outcome: CreatorCreateFlowLogic.TrialOutcome?,
+        skipHint: String?,
+        fullOutputVisible: Bool,
+        fixRetryHint: String?
+    ) {
+        if let outcome {
+            let card = CreatorCreateFlowLogic.trialCard(outcome)
+            trialStatusLabel.stringValue = card.statusLine
+            trialStatusLabel.textColor = card.isSuccess ? SpotlightTokens.statusSuccess : SpotlightTokens.statusFailure
+            trialStatusLabel.isHidden = false
+            trialPreviewLabel.stringValue = card.previewLines.joined(separator: "\n")
+            trialPreviewLabel.isHidden = card.previewLines.isEmpty
+            trialErrorLabel.stringValue = card.errorFirstLine ?? ""
+            trialErrorLabel.isHidden = (card.errorFirstLine ?? "").isEmpty
+            viewFullOutputButton.isHidden = card.fullOutputAction == nil
+            let full = [outcome.error, outcome.output]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            trialFullOutputLabel.stringValue = full
+            trialFullOutputLabel.isHidden = !fullOutputVisible || full.isEmpty
+            trialNoteLabel.isHidden = false
+            trialHintLabel.isHidden = true
+        } else if let skipHint, !skipHint.isEmpty {
+            trialStatusLabel.isHidden = true
+            trialPreviewLabel.isHidden = true
+            trialErrorLabel.isHidden = true
+            viewFullOutputButton.isHidden = true
+            trialFullOutputLabel.isHidden = true
+            trialHintLabel.stringValue = skipHint
+            trialHintLabel.isHidden = false
+            trialNoteLabel.isHidden = true
+        } else {
+            trialStatusLabel.isHidden = true
+            trialPreviewLabel.isHidden = true
+            trialErrorLabel.isHidden = true
+            viewFullOutputButton.isHidden = true
+            trialFullOutputLabel.isHidden = true
+            trialHintLabel.isHidden = true
+            trialNoteLabel.isHidden = true
+        }
+        if let fixRetryHint, !fixRetryHint.isEmpty, outcome?.kind != .success {
+            trialHintLabel.stringValue = [trialHintLabel.isHidden ? nil : trialHintLabel.stringValue, fixRetryHint]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            trialHintLabel.isHidden = trialHintLabel.stringValue.isEmpty
+        }
     }
 
     private func rebuildRelatedTools() {
@@ -428,7 +524,7 @@ final class CreateTabView: NSView {
         guideStack.translatesAutoresizingMaskIntoConstraints = false
         guideStack.addArrangedSubview(guideColumn(symbol: "doc.text", tint: .systemBlue, title: "生成草稿", subtitle: "YAML 工具定义"))
         guideStack.addArrangedSubview(guideColumn(symbol: "checkmark.shield", tint: .systemGreen, title: "自动校验", subtitle: "schema 与权限"))
-        guideStack.addArrangedSubview(guideColumn(symbol: "play.circle", tint: .systemOrange, title: "测试后安装", subtitle: "确认才写入"))
+        guideStack.addArrangedSubview(guideColumn(symbol: "play.circle", tint: .systemOrange, title: "创建后试跑", subtitle: "马上看行不行"))
         guideCard.addSubview(guideStack)
         NSLayoutConstraint.activate([
             guideCard.heightAnchor.constraint(equalToConstant: 46),
@@ -582,9 +678,39 @@ final class CreateTabView: NSView {
         draftErrorLabel.textColor = SpotlightTokens.statusFailure
         draftErrorLabel.maximumNumberOfLines = 3
 
+        trialStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        trialStatusLabel.maximumNumberOfLines = 2
+        trialPreviewLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        trialPreviewLabel.textColor = .secondaryLabelColor
+        trialPreviewLabel.maximumNumberOfLines = 3
+        trialErrorLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        trialErrorLabel.textColor = SpotlightTokens.statusFailure
+        trialErrorLabel.maximumNumberOfLines = 2
+        trialHintLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        trialHintLabel.textColor = SpotlightTokens.statusWarning
+        trialHintLabel.maximumNumberOfLines = 2
+        trialNoteLabel.font = NSFont.systemFont(ofSize: 10, weight: .regular)
+        trialNoteLabel.textColor = SpotlightTokens.muted
+        trialFullOutputLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        trialFullOutputLabel.textColor = .secondaryLabelColor
+        trialFullOutputLabel.maximumNumberOfLines = 8
+        viewFullOutputButton.bezelStyle = .inline
+        viewFullOutputButton.controlSize = .small
+        viewFullOutputButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        viewFullOutputButton.target = self
+        viewFullOutputButton.action = #selector(viewFullOutputClicked)
+        trialToggle.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        trialToggle.target = self
+        trialToggle.action = #selector(trialToggleClicked)
+        trialToggle.state = .on
+        trialToggle.isHidden = true
+        applyTrialPresentation(outcome: nil, skipHint: nil, fullOutputVisible: false, fixRetryHint: nil)
+
         let draftStack = NSStackView(views: [
             topRow, draftDetailLabel, draftPermissionLabel, separator,
-            validateRow, testRow, installRow, draftErrorLabel
+            validateRow, testRow, installRow, draftErrorLabel,
+            trialStatusLabel, trialPreviewLabel, trialErrorLabel, trialHintLabel,
+            viewFullOutputButton, trialFullOutputLabel, trialNoteLabel
         ])
         draftStack.orientation = .vertical
         draftStack.alignment = .leading
@@ -595,7 +721,9 @@ final class CreateTabView: NSView {
         draftStack.setCustomSpacing(4, after: validateRow)
         draftStack.setCustomSpacing(4, after: testRow)
         draftCard.addSubview(draftStack)
-        for v in [topRow, draftDetailLabel, draftPermissionLabel, separator, validateRow, testRow, installRow, draftErrorLabel] {
+        for v in [topRow, draftDetailLabel, draftPermissionLabel, separator, validateRow, testRow, installRow, draftErrorLabel,
+                  trialStatusLabel, trialPreviewLabel, trialErrorLabel, trialHintLabel,
+                  viewFullOutputButton, trialFullOutputLabel, trialNoteLabel] {
             v.widthAnchor.constraint(equalTo: draftStack.widthAnchor).isActive = true
             v.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -644,11 +772,16 @@ final class CreateTabView: NSView {
         styleButton(installButton, primary: true)
         styleButton(discardButton, primary: false)
         styleButton(finishButton, primary: true)
+        styleButton(openToolButton, primary: true)
+        styleButton(createAnotherButton, primary: false)
+        styleButton(fixRetryButton, primary: true)
+        styleButton(confirmTrialButton, primary: true)
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 8
         buttonRow.alignment = .centerY
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
-        for btn in [discardButton, testButton, retryButton, installButton, finishButton] {
+        for btn in [discardButton, testButton, retryButton, installButton, finishButton,
+                    confirmTrialButton, fixRetryButton, createAnotherButton, openToolButton] {
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
             buttonRow.addArrangedSubview(btn)
@@ -658,6 +791,10 @@ final class CreateTabView: NSView {
         installButton.target = self; installButton.action = #selector(installClicked)
         discardButton.target = self; discardButton.action = #selector(discardClicked)
         finishButton.target = self; finishButton.action = #selector(finishClicked)
+        openToolButton.target = self; openToolButton.action = #selector(openToolClicked)
+        createAnotherButton.target = self; createAnotherButton.action = #selector(createAnotherClicked)
+        fixRetryButton.target = self; fixRetryButton.action = #selector(fixRetryClicked)
+        confirmTrialButton.target = self; confirmTrialButton.action = #selector(confirmTrialClicked)
         buttonContainer.addSubview(buttonRow)
         NSLayoutConstraint.activate([
             buttonContainer.heightAnchor.constraint(equalToConstant: 30),
@@ -672,7 +809,7 @@ final class CreateTabView: NSView {
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
         for view in [
-            headerRow, promptCard, promptSummaryCard, guideCard, progressCard, chatCard,
+            headerRow, promptCard, trialToggle, promptSummaryCard, guideCard, progressCard, chatCard,
             draftCard, relatedRow, errorLabel, dismissErrorButton, buttonContainer,
         ] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -763,6 +900,10 @@ final class CreateTabView: NSView {
         styleButton(testButton, primary: false)
         styleButton(discardButton, primary: false)
         styleButton(finishButton, primary: true)
+        styleButton(openToolButton, primary: true)
+        styleButton(createAnotherButton, primary: false)
+        styleButton(fixRetryButton, primary: true)
+        styleButton(confirmTrialButton, primary: true)
     }
 
     // MARK: - Chat layout
@@ -799,6 +940,12 @@ final class CreateTabView: NSView {
     @objc private func discardClicked() { onDiscard?() }
     @objc private func finishClicked() { onFinish?() }
     @objc private func dismissErrorClicked() { onDismissError?() }
+    @objc private func trialToggleClicked() { onTrialToggle?(trialToggle.state == .on) }
+    @objc private func viewFullOutputClicked() { onViewFullOutput?() }
+    @objc private func fixRetryClicked() { onFixRetry?() }
+    @objc private func confirmTrialClicked() { onConfirmTrial?() }
+    @objc private func openToolClicked() { onOpenTool?() }
+    @objc private func createAnotherClicked() { onCreateAnother?() }
 
     @objc private func relatedClicked(_ sender: NSButton) {
         onJumpTool?(sender.identifier?.rawValue ?? "")

@@ -51,6 +51,15 @@ final class SpotlightViewModel {
     private(set) var creatorBusy = false
     private(set) var creatorError: String?
     private(set) var creatorDetailsExpanded = false
+    private(set) var creatorTrialEnabled = CreatorCreateFlowLogic.trialToggleDefault
+    private(set) var creatorTrialOutcome: CreatorCreateFlowLogic.TrialOutcome?
+    private(set) var creatorTrialSkipHint: String?
+    private(set) var creatorTrialNeedsConfirm = false
+    private(set) var creatorTrialFullOutputVisible = false
+    private(set) var creatorFixRetryHint: String?
+    private(set) var creatorGenerateMachine = CreatorGenerateMachine()
+    private var creatorFixRetryGate = CreatorFixRetryGate()
+    private var creatorGenerateWatchTask: Task<Void, Never>?
 
     // History tab
     private(set) var historyQuery: String = ""
@@ -308,6 +317,7 @@ final class SpotlightViewModel {
         self.groupCollapse = GroupCollapseStore(store: store)
         self.toolExpand = ToolExpandStore(store: store)
         self.creatorPrompt = PromptDraftStore.load(from: store)
+        self.creatorTrialEnabled = CreatorTrialToggleStore.load(from: store)
     }
 
     func setVisibleHeight(_ h: CGFloat) {
@@ -1233,7 +1243,11 @@ final class SpotlightViewModel {
         case .create:
             let testLines = creatorDraft?.test?.message
                 .split(whereSeparator: { $0.isNewline }).count ?? 0
-            let extraResult = CGFloat(max(0, min(testLines - 1, 5))) * 15
+            var extraResult = CGFloat(max(0, min(testLines - 1, 5))) * 15
+            if creatorTrialOutcome != nil || creatorTrialSkipHint != nil {
+                extraResult += 56
+                if creatorTrialFullOutputVisible { extraResult += 48 }
+            }
             return SpotlightHeight.createHeight(
                 chatLines: creatorChatLines.count,
                 phase: CreatorChat.uiPhase(for: creatorDraft),
@@ -1430,6 +1444,25 @@ final class SpotlightViewModel {
         creatorChatLines = CreatorChat.eventsToChatLines(draft.events)
         creatorBusy = draft.phase == .running || draft.phase == .validating
         creatorError = draft.error
+        switch draft.phase {
+        case .running, .validating:
+            if creatorGenerateMachine.phase != .generating && creatorGenerateMachine.phase != .cancelling {
+                creatorGenerateMachine.start(now: Date().timeIntervalSince1970)
+                startCreatorGenerateWatch()
+            }
+        case .ready, .installed:
+            if creatorGenerateMachine.phase == .generating || creatorGenerateMachine.phase == .cancelling {
+                creatorGenerateMachine.succeed()
+                stopCreatorGenerateWatch()
+            }
+        case .failed:
+            if creatorGenerateMachine.phase == .generating || creatorGenerateMachine.phase == .cancelling {
+                creatorGenerateMachine.fail(draft.error ?? "生成失败")
+                stopCreatorGenerateWatch()
+            }
+        case .idle, .discarded:
+            break
+        }
         if !draft.prompt.isEmpty,
            creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            draft.phase != .idle {
@@ -1452,25 +1485,81 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func setCreatorTrialEnabled(_ enabled: Bool) {
+        creatorTrialEnabled = enabled
+        CreatorTrialToggleStore.save(enabled, into: kvStore)
+        notify()
+    }
+
+    func toggleCreatorTrialFullOutput() {
+        creatorTrialFullOutputVisible.toggle()
+        notify()
+    }
+
+    func creatorGeneratingStatusText(now: TimeInterval = Date().timeIntervalSince1970) -> String {
+        CreatorCreateFlowLogic.generatingStatus(
+            elapsed: creatorGenerateMachine.elapsed(now: now),
+            phase: creatorGenerateMachine.phase
+        )
+    }
+
     func creatorStart() async {
         let prompt = creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
             toast("请输入创建说明")
             return
         }
+        creatorFixRetryGate.reset()
+        creatorFixRetryHint = nil
+        await startCreatorGeneration(prompt: prompt, retryErrors: nil)
+    }
+
+    func creatorFixRetry() async {
+        let decision = creatorFixRetryGate.request()
+        creatorFixRetryHint = decision.hint
+        guard decision.allowed else {
+            toast(decision.hint)
+            notify()
+            return
+        }
+        let prompt = creatorPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else {
+            toast("请输入创建说明")
+            return
+        }
+        let payload: String
+        if let outcome = creatorTrialOutcome {
+            payload = CreatorCreateFlowLogic.retryErrorsPayload(from: outcome)
+        } else {
+            payload = creatorDraft?.test?.error ?? creatorDraft?.test?.message ?? creatorError ?? ""
+        }
+        toast(CreatorCreateFlowLogic.regeneratingHint)
+        await startCreatorGeneration(prompt: prompt, retryErrors: payload)
+    }
+
+    private func startCreatorGeneration(prompt: String, retryErrors: String?) async {
         creatorBusy = true
         creatorError = nil
+        resetCreatorTrialState()
         panelDismissal.clear(.createErrorBanner)
         creatorDetailsExpanded = false
         liveEvents = []
         creatorChatLines = []
+        creatorGenerateMachine.start(now: Date().timeIntervalSince1970)
+        startCreatorGenerateWatch()
         notify()
         do {
-            let draft = try await client.creatorStart(provider: creatorProviderId, prompt: prompt)
+            let draft = try await client.creatorStart(
+                provider: creatorProviderId,
+                prompt: prompt,
+                retryErrors: retryErrors
+            )
             applyDraft(draft)
             notify()
         } catch {
             creatorBusy = false
+            creatorGenerateMachine.fail(error.localizedDescription)
+            stopCreatorGenerateWatch()
             creatorError = error.localizedDescription
             toast(error.localizedDescription)
             notify()
@@ -1478,12 +1567,16 @@ final class SpotlightViewModel {
     }
 
     func creatorCancel() async {
+        _ = creatorGenerateMachine.requestCancel()
+        notify()
         do {
             if let draft = try await client.creatorCancel() {
                 applyDraft(draft)
             } else {
                 creatorBusy = false
             }
+            creatorGenerateMachine.cancelCompleted()
+            stopCreatorGenerateWatch()
             notify()
         } catch {
             toast(error.localizedDescription)
@@ -1491,9 +1584,11 @@ final class SpotlightViewModel {
     }
 
     func finishCreator() async {
+        await createAnotherTool()
+    }
+
+    func createAnotherTool() async {
         await creatorDiscard()
-        creatorPrompt = ""
-        PromptDraftStore.clear(from: kvStore)
         notify()
     }
 
@@ -1505,6 +1600,9 @@ final class SpotlightViewModel {
             creatorChatLines = []
             creatorBusy = false
             creatorError = nil
+            resetCreatorTrialState()
+            creatorGenerateMachine.reset()
+            stopCreatorGenerateWatch()
             panelDismissal.clear(.createErrorBanner)
             notify()
         } catch {
@@ -1547,13 +1645,124 @@ final class SpotlightViewModel {
         do {
             let draft = try await client.creatorInstall(force: force)
             applyDraft(draft)
-            toast(draft.install?.message ?? "安装成功")
-            PromptDraftStore.clear(from: kvStore)
+            toast(draft.install?.message ?? "创建成功")
             notify()
+            await maybeAutoTrialAfterCreate()
         } catch {
             creatorBusy = false
             toast(error.localizedDescription)
             notify()
+        }
+    }
+
+    func maybeAutoTrialAfterCreate() async {
+        guard let draft = creatorDraft, draft.phase == .installed || (draft.install?.ok ?? false) else {
+            return
+        }
+        let snapshot = draft.preview.map(CreatorCreateFlowLogic.ToolSnapshot.init(preview:))
+        let decision = CreatorCreateFlowLogic.trialDecision(
+            enabled: creatorTrialEnabled,
+            installed: true,
+            tool: snapshot
+        )
+        creatorTrialSkipHint = CreatorCreateFlowLogic.skipHint(for: decision)
+        creatorTrialNeedsConfirm = decision == .skipDangerous
+        notify()
+        guard decision == .run else { return }
+        await runCreatorPreviewTrial()
+    }
+
+    func confirmAndTrialCreator(confirmHandler: @escaping (DangerCopy.Request) -> Bool) async {
+        guard creatorTrialNeedsConfirm, let preview = creatorDraft?.preview else { return }
+        let request = DangerCopy.request(
+            toolId: preview.id,
+            actionId: preview.actions.first?.id ?? "run",
+            permissions: preview.permissions,
+            actionLabel: preview.name
+        )
+        guard confirmHandler(request) else { return }
+        creatorTrialNeedsConfirm = false
+        creatorTrialSkipHint = nil
+        await runCreatorPreviewTrial()
+    }
+
+    /// Preview trial via `creator_test` (draft dir). Does not call `run`, so it
+    /// does not write history, usage stats, or the action result cache.
+    private func runCreatorPreviewTrial() async {
+        creatorBusy = true
+        notify()
+        let started = Date()
+        do {
+            let draft = try await withThrowingTimeout(CreatorCreateFlowLogic.trialTimeoutSeconds) {
+                try await self.client.creatorTest()
+            }
+            applyDraft(draft)
+            if let test = draft.test {
+                creatorTrialOutcome = CreatorCreateFlowLogic.outcome(from: test)
+            } else {
+                creatorTrialOutcome = .init(kind: .failure, error: "试跑没有返回结果")
+            }
+            creatorTrialSkipHint = nil
+            creatorBusy = false
+            notify()
+        } catch IPCError.timeout {
+            let ms = UInt64(Date().timeIntervalSince(started) * 1000)
+            creatorTrialOutcome = .init(
+                kind: .timeout,
+                durationMs: ms,
+                error: "预览试跑超过 \(Int(CreatorCreateFlowLogic.trialTimeoutSeconds))s"
+            )
+            creatorBusy = false
+            notify()
+        } catch {
+            creatorTrialOutcome = .init(kind: .failure, error: error.localizedDescription)
+            creatorBusy = false
+            notify()
+        }
+    }
+
+    private func resetCreatorTrialState() {
+        creatorTrialOutcome = nil
+        creatorTrialSkipHint = nil
+        creatorTrialNeedsConfirm = false
+        creatorTrialFullOutputVisible = false
+    }
+
+    private func startCreatorGenerateWatch() {
+        stopCreatorGenerateWatch()
+        creatorGenerateWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { return }
+                if self.creatorGenerateMachine.phase == .generating {
+                    self.notify()
+                } else {
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopCreatorGenerateWatch() {
+        creatorGenerateWatchTask?.cancel()
+        creatorGenerateWatchTask = nil
+    }
+
+    private func withThrowingTimeout<T>(
+        _ seconds: TimeInterval,
+        operation: @escaping () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw IPCError.timeout
+            }
+            guard let result = try await group.next() else {
+                throw IPCError.timeout
+            }
+            group.cancelAll()
+            return result
         }
     }
 
