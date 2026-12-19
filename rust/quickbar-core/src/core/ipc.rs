@@ -1258,7 +1258,11 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .get("model")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            ser(daemon.chat_new(model)?)
+            let effort = params
+                .get("effort")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            ser(daemon.chat_new(model, effort)?)
         }
         "chat_delete" | "delete_chat" => {
             let id = req_str(&params, "id")?;
@@ -1277,6 +1281,11 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
             let id = req_str(&params, "id")?;
             let model = req_str(&params, "model")?;
             ser(daemon.chat_set_model(id, model)?)
+        }
+        "chat_set_effort" => {
+            let id = req_str(&params, "id")?;
+            let effort = req_str(&params, "effort")?;
+            ser(daemon.chat_set_effort(id, effort)?)
         }
         "chat_append" => {
             let id = req_str(&params, "id")?;
@@ -1516,6 +1525,65 @@ mod tests {
                 }),
             );
             assert_eq!(resp["ok"], false);
+            drop(server);
+        });
+    }
+
+    #[test]
+    fn chat_session_effort_persists_and_settings_do_not_rewrite() {
+        with_temp_daemon(|daemon, tmp| {
+            let server = start(daemon).expect("ipc start");
+            let sock = std::path::PathBuf::from(&server.info.socket);
+
+            let a = rpc(
+                &sock,
+                json!({"method":"chat_new","params":{"model":"pi:splash/a","effort":"default"}}),
+            );
+            assert_eq!(a["ok"], true, "{a}");
+            let a_id = a["result"]["id"].as_str().unwrap().to_string();
+            assert_eq!(a["result"]["effort"], "default");
+
+            let b = rpc(
+                &sock,
+                json!({"method":"chat_new","params":{"model":"pi:splash/b","effort":"high"}}),
+            );
+            assert_eq!(b["ok"], true, "{b}");
+            let b_id = b["result"]["id"].as_str().unwrap().to_string();
+            assert_ne!(a_id, b_id, "sessions created in the same millisecond must not share an id");
+            assert_eq!(b["result"]["effort"], "high");
+
+            let show_a = rpc(&sock, json!({"method":"chat_show","params":{"id": a_id}}));
+            let show_b = rpc(&sock, json!({"method":"chat_show","params":{"id": b_id}}));
+            assert_eq!(show_a["result"]["effort"], "default");
+            assert_eq!(show_b["result"]["effort"], "high");
+
+            let effort_set = rpc(
+                &sock,
+                json!({"method":"set_module_agent_effort","params":{"module":"chat","effort":"low"}}),
+            );
+            assert_eq!(effort_set["ok"], true, "{effort_set}");
+
+            let show_a2 = rpc(&sock, json!({"method":"chat_show","params":{"id": a_id}}));
+            let show_b2 = rpc(&sock, json!({"method":"chat_show","params":{"id": b_id}}));
+            assert_eq!(show_a2["result"]["effort"], "default");
+            assert_eq!(show_b2["result"]["effort"], "high");
+
+            let c = rpc(&sock, json!({"method":"chat_new","params":{}}));
+            assert_eq!(c["ok"], true, "{c}");
+            assert_eq!(c["result"]["effort"], "low");
+
+            let a_raw =
+                std::fs::read_to_string(tmp.join("chats").join(format!("{a_id}.jsonl"))).unwrap();
+            let b_raw =
+                std::fs::read_to_string(tmp.join("chats").join(format!("{b_id}.jsonl"))).unwrap();
+            assert!(
+                a_raw.contains("\"effort\":\"default\"")
+                    || a_raw.contains("\"effort\": \"default\"")
+            );
+            assert!(
+                b_raw.contains("\"effort\":\"high\"") || b_raw.contains("\"effort\": \"high\"")
+            );
+
             drop(server);
         });
     }

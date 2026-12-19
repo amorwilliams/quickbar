@@ -33,10 +33,13 @@ pub fn chat(cli: &Cli, client: &ApiClient, action: &ChatCmd) -> Result<(), ApiEr
             let v = client.call("chat_show", json!({ "id": id }))?;
             println!("{}", pretty(&v));
         }
-        ChatCmd::New { model } => {
+        ChatCmd::New { model, effort } => {
             let mut params = json!({});
             if let Some(m) = model {
                 params["model"] = json!(m);
+            }
+            if let Some(e) = effort {
+                params["effort"] = json!(e);
             }
             let v = client.call("chat_new", params)?;
             println!("{}", pretty(&v));
