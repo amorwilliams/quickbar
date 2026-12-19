@@ -678,6 +678,12 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 self?.render()
             }
         }
+        automationTab.onConfirmRun = { [weak self] id in
+            Task {
+                await self?.viewModel.confirmAutomationCapability(id: id)
+                self?.render()
+            }
+        }
         automationTab.onCancelRun = { [weak self] runId in
             Task {
                 await self?.viewModel.cancelAutomationRun(runId: runId)

@@ -80,6 +80,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onEscape: (() -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
+    var onConfirmRun: ((String) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -365,6 +366,9 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         }
         detailsPanel.onCancelRun = { [weak self] runId in
             self?.onCancelRun?(runId)
+        }
+        detailsPanel.onConfirmRun = { [weak self] automationId in
+            self?.onConfirmRun?(automationId)
         }
 
         let menu = NSMenu()
@@ -1231,15 +1235,18 @@ private final class AutomationRunsPanelView: NSView {
     private let scroll = NSScrollView()
     private let text = NSTextView()
     private let rerunButton = NSButton(title: "重跑", target: nil, action: nil)
+    private let confirmButton = NSButton(title: "确认", target: nil, action: nil)
     private let cancelRunButton = NSButton(title: "取消运行", target: nil, action: nil)
 
     private var automationId: String = ""
     private var activeRunId: String?
     private var copyableResult: String?
+    private var needsConfirmation = false
 
     var onClose: (() -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
+    var onConfirmRun: ((String) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1249,7 +1256,7 @@ private final class AutomationRunsPanelView: NSView {
         layer?.cornerCurve = .continuous
         refreshTheme()
 
-        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, cancelRunButton, closeButton] {
+        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, confirmButton, cancelRunButton, closeButton] {
             addSubview(v)
         }
         titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -1302,6 +1309,13 @@ private final class AutomationRunsPanelView: NSView {
         rerunButton.font = .systemFont(ofSize: 11, weight: .semibold)
         rerunButton.contentTintColor = SpotlightTokens.accent
 
+        confirmButton.target = self
+        confirmButton.action = #selector(confirmPending)
+        confirmButton.isBordered = false
+        confirmButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        confirmButton.contentTintColor = SpotlightTokens.accent
+        confirmButton.isHidden = true
+
         cancelRunButton.target = self
         cancelRunButton.action = #selector(cancelActive)
         cancelRunButton.isBordered = false
@@ -1321,6 +1335,7 @@ private final class AutomationRunsPanelView: NSView {
         copyResultButton.contentTintColor = SpotlightTokens.accent
         text.textColor = SpotlightTokens.text
         rerunButton.contentTintColor = SpotlightTokens.accent
+        confirmButton.contentTintColor = SpotlightTokens.accent
         cancelRunButton.contentTintColor = SpotlightTokens.statusFailure
     }
 
@@ -1377,6 +1392,11 @@ private final class AutomationRunsPanelView: NSView {
             Self.attributedRuns(runs, toolNames: toolNames, actionNames: actionNames)
         )
         rerunButton.isEnabled = !busy
+        needsConfirmation = latestRun.map {
+            AutomationRunStatusKind.from(status: $0.status) == .needsConfirmation
+        } ?? false
+        confirmButton.isHidden = !needsConfirmation
+        confirmButton.isEnabled = !busy && needsConfirmation
         cancelRunButton.isEnabled = !busy && activeRunId != nil
         cancelRunButton.isHidden = activeRunId == nil
         needsLayout = true
@@ -1495,7 +1515,14 @@ private final class AutomationRunsPanelView: NSView {
             height: 28
         )
         rerunButton.frame = NSRect(x: pad, y: 10, width: 48, height: 22)
-        cancelRunButton.frame = NSRect(x: pad + 56, y: 10, width: 72, height: 22)
+        var nextX = pad + 56
+        if needsConfirmation {
+            confirmButton.frame = NSRect(x: nextX, y: 10, width: 48, height: 22)
+            nextX += 56
+        } else {
+            confirmButton.frame = .zero
+        }
+        cancelRunButton.frame = NSRect(x: nextX, y: 10, width: 72, height: 22)
         scroll.frame = NSRect(
             x: pad,
             y: 38,
@@ -1560,6 +1587,7 @@ private final class AutomationRunsPanelView: NSView {
 
     @objc private func close() { onClose?() }
     @objc private func rerun() { onRerun?(automationId) }
+    @objc private func confirmPending() { onConfirmRun?(automationId) }
     @objc private func cancelActive() {
         if let activeRunId { onCancelRun?(activeRunId) }
     }
