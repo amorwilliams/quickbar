@@ -224,11 +224,21 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     // MARK: - SearchFieldDelegate
 
     func searchFieldQueryDidChange(_ query: String) {
+        if viewModel.isChatHistorySearchActive() {
+            viewModel.setChatHistoryQuery(query)
+            return
+        }
         viewModel.setQuery(query)
     }
 
     func searchFieldDidSubmit() {
         Task { @MainActor in
+            if viewModel.isChatHistorySearchActive() {
+                await viewModel.openSelectedChatHistory()
+                render()
+                focusActiveTab()
+                return
+            }
             let text = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return }
             if viewModel.chatStreaming || viewModel.automationBusy { return }
@@ -274,7 +284,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .hide:
             hide()
         case .clear, .collapse:
-            searchField.stringValue = viewModel.query
+            if viewModel.isChatHistorySearchActive() {
+                searchField.stringValue = viewModel.chatHistoryQuery
+            } else {
+                searchField.stringValue = viewModel.query
+            }
             render()
             if !(viewModel.tab == .create && viewModel.creatorBusy) {
                 focusActiveTab()
@@ -317,7 +331,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     func searchFieldReload() {
         Task {
             if viewModel.tab == .history {
-                await viewModel.refreshAuditTail()
+                if viewModel.historySegment == .chats {
+                    await viewModel.reloadChatHistoryPane()
+                } else {
+                    await viewModel.refreshAuditTail()
+                }
             } else {
                 try? await viewModel.reloadTools()
             }
@@ -578,13 +596,28 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             Task { await self?.viewModel.refreshAuditTail() }
         }
         historyTab.onActivate = { [weak self] in
-            Task { await self?.viewModel.rerunSelectedHistory(confirmHandler: self?.confirm ?? { _ in false }) }
+            guard let self else { return }
+            if self.viewModel.historySegment == .chats {
+                Task {
+                    await self.viewModel.openSelectedChatHistory()
+                    self.render()
+                    self.focusActiveTab()
+                }
+            } else {
+                Task { await self.viewModel.rerunSelectedHistory(confirmHandler: self.confirm) }
+            }
         }
         historyTab.onSelectionChange = { [weak self] idx in
             self?.viewModel.setHistorySelectedIndex(idx)
         }
         historyTab.onEscape = { [weak self] in
             self?.searchFieldDidCancel()
+        }
+        historyTab.onSegmentChange = { [weak self] segment in
+            guard let self else { return }
+            self.viewModel.setHistorySegment(segment)
+            self.render()
+            self.focusActiveTab()
         }
 
         chatTab.onStop = { [weak self] in
@@ -724,11 +757,16 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             searchField.setPlaceholder(SearchField.chatPlaceholder)
         case .automation:
             searchField.setPlaceholder(SearchField.automationPlaceholder)
+        case .history where viewModel.historySegment == .chats:
+            searchField.setPlaceholder(SearchField.chatHistoryPlaceholder)
         default:
             searchField.setPlaceholder(SearchField.toolsPlaceholder)
         }
-        if searchField.stringValue != viewModel.query {
-            searchField.stringValue = viewModel.query
+        let fieldQuery = viewModel.isChatHistorySearchActive()
+            ? viewModel.chatHistoryQuery
+            : viewModel.query
+        if searchField.stringValue != fieldQuery {
+            searchField.stringValue = fieldQuery
         }
 
         let showBody = SpotlightLayout.showsBody(chrome)
@@ -778,6 +816,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         )
 
         if viewModel.isRunning || viewModel.creatorBusy || viewModel.historyLoading
+            || viewModel.chatHistoryLoading
             || viewModel.chatStreaming || viewModel.automationBusy || viewModel.chatRecoveryBusy {
             loadingIndicator.startAnimation(nil)
         } else {
@@ -870,15 +909,31 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .history:
             selectionHintLabel.isHidden = true
             tabBar.setInteractionEnabled(true)
-            historyTab.render(
-                query: viewModel.historyQuery,
-                items: viewModel.historyDisplayRows(),
-                selected: viewModel.historySelectedIndex,
-                provider: viewModel.historyProvider,
-                degraded: viewModel.historyDegraded,
-                error: viewModel.historyError,
-                loading: viewModel.historyLoading
-            )
+            if viewModel.historySegment == .chats {
+                historyTab.render(
+                    query: viewModel.chatHistoryQuery,
+                    items: [],
+                    selected: viewModel.chatHistorySelectedIndex,
+                    provider: viewModel.historyProvider,
+                    degraded: false,
+                    error: viewModel.chatHistoryError,
+                    loading: viewModel.chatHistoryLoading,
+                    segment: .chats,
+                    chatRows: viewModel.chatHistoryRows(),
+                    chatEmptyCopy: viewModel.chatHistoryEmptyCopy()
+                )
+            } else {
+                historyTab.render(
+                    query: viewModel.historyQuery,
+                    items: viewModel.historyDisplayRows(),
+                    selected: viewModel.historySelectedIndex,
+                    provider: viewModel.historyProvider,
+                    degraded: viewModel.historyDegraded,
+                    error: viewModel.historyError,
+                    loading: viewModel.historyLoading,
+                    segment: .operations
+                )
+            }
         }
 
         if let toastMessage = viewModel.toastMessage {
@@ -1009,7 +1064,11 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         case .create:
             createTab.focusPrompt()
         case .history:
-            historyTab.focusSearch()
+            if viewModel.historySegment == .chats {
+                searchField.focus()
+            } else {
+                historyTab.focusSearch()
+            }
         }
     }
 

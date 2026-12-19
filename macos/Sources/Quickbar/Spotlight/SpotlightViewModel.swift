@@ -57,6 +57,14 @@ final class SpotlightViewModel {
     private(set) var historyError: String?
     private(set) var historyLoading = false
     private(set) var historySelectedIndex: Int = 0
+    /// Default stays on 操作历史 so existing history-tab behavior is unchanged.
+    private(set) var historySegment: HistoryPaneSegment = .operations
+    private(set) var chatHistoryQuery: String = ""
+    private(set) var chatRecentSessions: [ChatSessionSummaryView] = []
+    private(set) var chatSearchHits: [ChatSearchHit] = []
+    private(set) var chatHistoryError: String?
+    private(set) var chatHistoryLoading = false
+    private(set) var chatHistorySelectedIndex: Int = 0
 
     // Chat tab
     private let chatClient = ChatClient()
@@ -199,8 +207,42 @@ final class SpotlightViewModel {
     }
 
     func setHistorySelectedIndex(_ index: Int) {
-        historySelectedIndex = SpotlightKeyboard.clampSelection(index, count: max(historyDisplayRows().count, 1))
+        if historySegment == .chats {
+            chatHistorySelectedIndex = SpotlightKeyboard.clampSelection(
+                index, count: max(chatHistoryRows().count, 1)
+            )
+        } else {
+            historySelectedIndex = SpotlightKeyboard.clampSelection(index, count: max(historyDisplayRows().count, 1))
+        }
         notify()
+    }
+
+    func isChatHistorySearchActive() -> Bool {
+        tab == .history && historySegment == .chats
+    }
+
+    func historyPaneSelectedIndex() -> Int {
+        historySegment == .chats ? chatHistorySelectedIndex : historySelectedIndex
+    }
+
+    func historyPaneRowCount() -> Int {
+        historySegment == .chats ? chatHistoryRows().count : historyDisplayRows().count
+    }
+
+    func chatHistoryRows() -> [ChatHistoryRow] {
+        ChatHistoryLogic.rows(from: chatHistoryListState())
+    }
+
+    func chatHistoryListState() -> ChatHistoryListState {
+        ChatHistoryLogic.listState(
+            query: chatHistoryQuery,
+            searchHits: chatSearchHits,
+            recentSessions: chatRecentSessions
+        )
+    }
+
+    func chatHistoryEmptyCopy() -> String? {
+        ChatHistoryLogic.emptyCopy(for: chatHistoryListState())
     }
 
     var onChange: (() -> Void)?
@@ -213,6 +255,8 @@ final class SpotlightViewModel {
     private var suggestCache: [String: [ActionMatch]] = [:]
     private var suggestDebounce = DebouncedSearch()
     private var historyDebounce = DebouncedSearch()
+    private var chatHistoryDebounce = DebouncedSearch()
+    private var chatHistorySearchTask: Task<Void, Never>?
     private var liveEvents: [CreatorEvent] = []
     private var visibleHeight: CGFloat = 900
 
@@ -672,10 +716,17 @@ final class SpotlightViewModel {
                 )
             }
         case .history:
-            let count = historyDisplayRows().count
-            historySelectedIndex = SpotlightKeyboard.moveSelection(
-                current: historySelectedIndex, delta: delta, count: count
-            )
+            if historySegment == .chats {
+                let count = chatHistoryRows().count
+                chatHistorySelectedIndex = SpotlightKeyboard.moveSelection(
+                    current: chatHistorySelectedIndex, delta: delta, count: count
+                )
+            } else {
+                let count = historyDisplayRows().count
+                historySelectedIndex = SpotlightKeyboard.moveSelection(
+                    current: historySelectedIndex, delta: delta, count: count
+                )
+            }
         case .automation:
             let count = max(automations.count, 1)
             automationSelectedIndex = SpotlightKeyboard.moveSelection(
@@ -721,6 +772,21 @@ final class SpotlightViewModel {
             }
         }
         if tab == .history {
+            if historySegment == .chats {
+                if !ChatHistoryLogic.isBlankQuery(chatHistoryQuery) {
+                    chatHistoryQuery = ""
+                    chatSearchHits = []
+                    chatHistoryError = nil
+                    chatHistorySelectedIndex = 0
+                    chatHistoryDebounce.cancel()
+                    chatHistorySearchTask?.cancel()
+                    notify()
+                    Task { await refreshChatRecentSessions() }
+                } else {
+                    selectTab(.tools)
+                }
+                return .collapse
+            }
             if !historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 historyQuery = ""
                 historyHits = []
@@ -768,6 +834,7 @@ final class SpotlightViewModel {
         }
         self.tab = tab
         if tab == .history {
+            historySegment = .operations
             Task { await refreshAuditTail() }
         }
         if tab == .create {
@@ -1080,7 +1147,7 @@ final class SpotlightViewModel {
             )
         case .history:
             return SpotlightHeight.historyHeight(
-                rowCount: historyDisplayRows().count,
+                rowCount: historyPaneRowCount(),
                 visibleHeight: visibleHeight
             )
         case .chat:
@@ -1503,7 +1570,126 @@ final class SpotlightViewModel {
         return "\(toolName) · \(actionTitle)"
     }
 
+    func setHistorySegment(_ segment: HistoryPaneSegment) {
+        guard historySegment != segment else { return }
+        historySegment = segment
+        if segment == .chats {
+            chatHistorySelectedIndex = 0
+            notify()
+            Task { await reloadChatHistoryPane() }
+        } else {
+            historySelectedIndex = 0
+            notify()
+        }
+    }
+
+    func setChatHistoryQuery(_ q: String) {
+        chatHistoryQuery = q
+        chatHistorySearchTask?.cancel()
+        chatHistoryDebounce.cancel()
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            chatSearchHits = []
+            chatHistoryError = nil
+            chatHistorySelectedIndex = 0
+            notify()
+            Task { await refreshChatRecentSessions() }
+            return
+        }
+        _ = chatHistoryDebounce.schedule(delay: ChatHistoryLogic.debounceSeconds) { [weak self] gen in
+            Task { @MainActor in
+                guard let self, self.chatHistoryDebounce.isCurrent(gen) else { return }
+                await self.runChatHistorySearch(trimmed, generation: gen)
+            }
+        }
+    }
+
+    func reloadChatHistoryPane() async {
+        if ChatHistoryLogic.isBlankQuery(chatHistoryQuery) {
+            await refreshChatRecentSessions()
+        } else {
+            await runChatHistorySearch(
+                chatHistoryQuery.trimmingCharacters(in: .whitespacesAndNewlines),
+                generation: chatHistoryDebounce.generation
+            )
+        }
+    }
+
+    func refreshChatRecentSessions() async {
+        chatHistoryLoading = true
+        notify()
+        do {
+            let sessions = try await client.listChats()
+            chatRecentSessions = Array(sessions.prefix(ChatHistoryLogic.listLimit))
+            chatHistoryError = nil
+            chatHistorySelectedIndex = SpotlightKeyboard.clampSelection(
+                chatHistorySelectedIndex, count: max(chatHistoryRows().count, 1)
+            )
+        } catch {
+            chatHistoryError = error.localizedDescription
+        }
+        chatHistoryLoading = false
+        notify()
+    }
+
+    private func runChatHistorySearch(_ q: String, generation: UInt64) async {
+        chatHistoryLoading = true
+        notify()
+        do {
+            async let hitsTask = client.searchChats(query: q, limit: ChatHistoryLogic.listLimit)
+            async let sessionsTask = client.listChats()
+            let hits = try await hitsTask
+            let sessions = try await sessionsTask
+            guard chatHistoryDebounce.isCurrent(generation) else { return }
+            chatSearchHits = hits
+            chatRecentSessions = Array(sessions.prefix(ChatHistoryLogic.listLimit))
+            chatHistoryError = nil
+            chatHistorySelectedIndex = 0
+        } catch is CancellationError {
+            return
+        } catch {
+            guard chatHistoryDebounce.isCurrent(generation) else { return }
+            chatHistoryError = error.localizedDescription
+        }
+        guard chatHistoryDebounce.isCurrent(generation) else { return }
+        chatHistoryLoading = false
+        notify()
+    }
+
+    /// Open an existing chat session from history. Does not create a new chat.
+    func openSelectedChatHistory() async {
+        let rows = chatHistoryRows()
+        guard let target = ChatHistoryLogic.openTarget(
+            rows: rows,
+            selectedIndex: chatHistorySelectedIndex
+        ) else { return }
+        await openChatHistorySession(target)
+    }
+
+    func openChatHistorySession(_ target: ChatHistoryOpenTarget) async {
+        do {
+            let session = try await client.showChat(id: target.sessionId)
+            applyChatSession(session)
+            if let model = target.model, !model.isEmpty, !ChatClient.isPlaceholderModel(model) {
+                chatModel = model
+                chatLocality = ChatClient.resolve(model: model).0.locality
+            }
+            if let effort = target.effort?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
+                chatEffort = effort
+            }
+            tab = .chat
+            notify()
+            Task { await refreshChatRuntimeStatus() }
+        } catch {
+            toast(error.localizedDescription)
+        }
+    }
+
     func rerunSelectedHistory(confirmHandler: @escaping (String) -> Bool) async {
+        if historySegment == .chats {
+            await openSelectedChatHistory()
+            return
+        }
         let rows = historyDisplayRows()
         guard historySelectedIndex >= 0, historySelectedIndex < rows.count else { return }
         let item = rows[historySelectedIndex]
