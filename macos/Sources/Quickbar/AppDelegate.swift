@@ -34,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifications.onAuthorizationDenied = { [weak self] in
             self?.settings.viewModel.markNotificationPermissionDenied()
         }
+        notifications.onAuthorizationStatusChanged = { [weak self] denied in
+            self?.settings.viewModel.applyNotificationPermissionDenied(denied)
+        }
         notifications.refreshAuthorizationStatus()
 
         updateController = QuickbarUpdateController()
@@ -212,6 +215,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await MainActor.run { applyStartupGuidance(guidance) }
             }
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        settings?.viewModel.refreshNotificationPermissionHint()
+        notifications?.refreshAuthorizationStatus()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

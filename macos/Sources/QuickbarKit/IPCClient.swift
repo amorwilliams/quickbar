@@ -581,6 +581,10 @@ public final class IPCClient: @unchecked Sendable {
         try await call("get_metrics")
     }
 
+    public func healthSummary() async throws -> HealthSummary {
+        try await call("health_summary")
+    }
+
     public func getPermissionsReport() async throws -> [PermissionRow] {
         try await call("get_permissions_report")
     }

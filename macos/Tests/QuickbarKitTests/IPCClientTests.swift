@@ -17,6 +17,8 @@ final class IPCClientTests: XCTestCase {
                 return #"{"id":"\#(id)","ok":true,"result":{"service":"quickbar","version":"0.5.0","protocol":2}}"#
             case "list_tools":
                 return #"{"id":"\#(id)","ok":true,"result":[]}"#
+            case "health_summary":
+                return #"{"id":"\#(id)","ok":true,"result":{"daemon":{"pid":9,"version":"0.12.0","uptimeSecs":72,"protocol":2},"db":{"schema":3,"sizeBytes":0,"rows":{"automations":0,"runs":0,"chat_sessions":0,"chat_messages":0,"audit_log":0,"confirmation_tokens":0}},"automation":{"enabled":0,"needsConfirmation":0,"expiredPending":0,"lastRunAt":null},"engines":{"splash":"unknown","ollama":"stopped"},"problems":[]}}"#
             case "run":
                 return #"{"id":"\#(id)","ok":true,"result":{"tool_id":"t","action_id":"a","ok":true,"message":"done"}}"#
             default:
@@ -33,6 +35,11 @@ final class IPCClientTests: XCTestCase {
 
         let tools: [ToolView] = try await client.listTools()
         XCTAssertEqual(tools.count, 0)
+
+        let health = try await client.healthSummary()
+        XCTAssertEqual(health.daemon.pid, 9)
+        XCTAssertEqual(health.db.sizeBytes, 0)
+        XCTAssertEqual(health.engines.ollama, "stopped")
 
         let result = try await client.run(tool: "t", action: "a")
         XCTAssertEqual(result.message, "done")

@@ -11,6 +11,8 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
     private var authorizationDenied = false
     var onOpenRun: ((AutomationNotificationClickTarget) -> Void)?
     var onAuthorizationDenied: (() -> Void)?
+    /// Fired after every authorization query so Settings can hide the denied hint.
+    var onAuthorizationStatusChanged: ((Bool) -> Void)?
 
     init(client: IPCClient) {
         self.client = client
@@ -25,6 +27,7 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
             let denied = settings.authorizationStatus == .denied
             DispatchQueue.main.async {
                 self?.authorizationDenied = denied
+                self?.onAuthorizationStatusChanged?(denied)
                 if denied {
                     self?.onAuthorizationDenied?()
                 }
@@ -109,6 +112,7 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
             authorizationDenied = false
+            onAuthorizationStatusChanged?(false)
             return true
         case .denied:
             markDenied()
@@ -118,6 +122,7 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
                 let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
                 if granted {
                     authorizationDenied = false
+                    onAuthorizationStatusChanged?(false)
                     return true
                 }
                 markDenied()
@@ -133,6 +138,7 @@ final class AutomationNotificationCenter: NSObject, UNUserNotificationCenterDele
 
     private func markDenied() {
         authorizationDenied = true
+        onAuthorizationStatusChanged?(true)
         onAuthorizationDenied?()
     }
 

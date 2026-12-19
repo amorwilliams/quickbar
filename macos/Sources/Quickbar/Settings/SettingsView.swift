@@ -1365,6 +1365,7 @@ struct SettingsRootView: View {
                 }
             }
         }
+        .onAppear { model.onToolsTabAppear() }
     }
 
     private func toolManageRow(_ tool: ToolView, showDivider: Bool) -> some View {
@@ -1373,6 +1374,7 @@ struct SettingsRootView: View {
         // One muted line: id · description (full text in the tooltip).
         let detailLine = [tool.id, description].compactMap { $0 }.joined(separator: " · ")
         let tags = SettingsLogic.toolManageTags(tool)
+        let usageCaption = model.toolUsageCaption(tool.id)
         let metrics = SettingsLayoutLogic.rowMetrics(
             .init(
                 hasIcon: true,
@@ -1415,6 +1417,12 @@ struct SettingsRootView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(detailLine)
+                Text(ToolUsageStatsLogic.truncatedCaption(usageCaption))
+                    .font(.system(size: 11))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(usageCaption)
             }
         } trailing: {
             HStack(spacing: SettingsLayoutLogic.trailingControlSpacing) {
@@ -2167,17 +2175,18 @@ struct SettingsRootView: View {
                 }
             }
 
-            if model.notificationPermissionDenied {
+            healthStatusSection
+
+            if model.notificationDeniedHintVisible {
                 SettingsSection(title: "通知") {
-                    SettingsRow(
+                    SettingsActionRow(
                         icon: "bell.slash.fill",
                         style: .orange,
-                        title: "自动化完成通知",
-                        subtitle: AutomationNotificationLogic.permissionDeniedHint,
-                        showDivider: false,
-                        hasTrailing: false
+                        title: NotificationPermissionLogic.deniedHint,
+                        actionTitle: NotificationPermissionLogic.openSettingsTitle,
+                        showDivider: false
                     ) {
-                        EmptyView()
+                        model.openNotificationSettings()
                     }
                 }
             }
@@ -2214,6 +2223,148 @@ struct SettingsRootView: View {
                 }
                 .padding(14)
             }
+        }
+        .onAppear { model.onMaintainTabAppear() }
+    }
+
+    @ViewBuilder
+    private var healthStatusSection: some View {
+        SettingsSection(title: HealthSummaryLogic.sectionTitle) {
+            SettingsRow(
+                icon: "arrow.clockwise",
+                style: .blue,
+                title: "刷新运行状态",
+                showDivider: model.healthPresentation != .failed || model.hasCachedHealth
+            ) {
+                Button(model.healthRefreshing ? "刷新中…" : HealthSummaryLogic.refreshTitle) {
+                    Task { await model.refreshHealth(explicit: true) }
+                }
+                .buttonStyle(SettingsPrimaryButtonStyle())
+                .disabled(model.healthRefreshing)
+            }
+            switch model.healthPresentation {
+            case .failed:
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(HealthSummaryLogic.failedMessage)
+                        .font(.system(size: 13, weight: .medium))
+                    Button(HealthSummaryLogic.retryTitle) {
+                        Task { await model.refreshHealth(explicit: true) }
+                    }
+                    .buttonStyle(SettingsSecondaryButtonStyle())
+                }
+                .padding(14)
+            case .loading:
+                Text("正在读取运行状态…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+                    .padding(14)
+            case .showCached:
+                if let display = model.healthDisplay {
+                    healthSummaryBody(display)
+                }
+                if model.healthLastFetchFailed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(HealthSummaryLogic.failedMessage)
+                            .font(.system(size: 12))
+                            .foregroundStyle(SettingsTheme.statusWarning)
+                        Button(HealthSummaryLogic.retryTitle) {
+                            Task { await model.refreshHealth(explicit: true) }
+                        }
+                        .buttonStyle(SettingsSecondaryButtonStyle())
+                    }
+                    .padding(14)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func healthSummaryBody(_ display: HealthSummaryDisplay) -> some View {
+        healthValueRow(title: "daemon 版本", value: display.daemonVersion, showDivider: true)
+        healthValueRow(title: "daemon pid", value: display.daemonPid, showDivider: true)
+        healthValueRow(title: "运行时长", value: display.daemonUptime, showDivider: true)
+        healthValueRow(title: "数据库 schema", value: display.dbSchema, showDivider: true)
+        healthValueRow(title: "数据库大小", value: display.dbSize, showDivider: true)
+        ForEach(display.rowCounts, id: \.table) { row in
+            healthValueRow(
+                title: row.label,
+                value: row.countText,
+                showDivider: true
+            )
+        }
+        healthValueRow(title: "已启用自动化", value: display.automationEnabled, showDivider: true)
+        healthValueRow(
+            title: "待确认",
+            value: display.needsConfirmationText,
+            valueColor: display.needsConfirmationHighlighted ? Color.orange : Color.primary,
+            showDivider: true
+        )
+        healthValueRow(title: "过期待确认", value: display.expiredPending, showDivider: true)
+        healthValueRow(title: "最近运行", value: display.lastRunAt, showDivider: true)
+        healthEngineRow(name: "Splash", dot: display.splashDot, showDivider: true)
+        healthEngineRow(name: "Ollama", dot: display.ollamaDot, showDivider: display.showProblemsBanner)
+        if display.showProblemsBanner {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(display.problems.enumerated()), id: \.offset) { _, problem in
+                    Text(problem)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsTheme.statusWarning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(problem)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(SettingsTheme.statusWarning.opacity(0.16))
+        }
+    }
+
+    private func healthValueRow(
+        title: String,
+        value: String,
+        valueColor: Color = .primary,
+        showDivider: Bool
+    ) -> some View {
+        SettingsRow(
+            icon: "waveform.path.ecg",
+            style: .teal,
+            title: title,
+            showDivider: showDivider,
+            hasTrailing: true
+        ) {
+            Text(value)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(value)
+        }
+    }
+
+    private func healthEngineRow(name: String, dot: HealthEngineDot, showDivider: Bool) -> some View {
+        SettingsRow(
+            icon: "circle.fill",
+            style: .purple,
+            title: name,
+            showDivider: showDivider
+        ) {
+            HStack(spacing: 6) {
+                Text(dot.glyph)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(engineDotColor(dot))
+                Text(dot.label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(SettingsTheme.secondaryLabel)
+            }
+            .help("\(name) \(dot.label)")
+        }
+    }
+
+    private func engineDotColor(_ dot: HealthEngineDot) -> Color {
+        switch dot {
+        case .running: return SettingsTheme.statusSuccess
+        case .stopped: return SettingsTheme.secondaryLabel
+        case .unknown: return SettingsTheme.statusWarning
         }
     }
 }
