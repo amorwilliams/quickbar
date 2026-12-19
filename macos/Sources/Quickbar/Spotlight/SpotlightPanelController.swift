@@ -1167,7 +1167,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 confirmingCapabilityId: viewModel.automationConfirmingCapabilityId,
                 confirmError: viewModel.automationConfirmError,
                 confirmShowRerun: viewModel.automationConfirmShowRerun,
-                highlightedId: viewModel.automationHighlightedId
+                highlightedId: viewModel.automationHighlightedId,
+                cancelPhases: viewModel.automationCancelMachines.mapValues(\.phase)
             )
             tabBar.setInteractionEnabled(viewModel.visibleAutomationRunsDetailId == nil)
         case .create:

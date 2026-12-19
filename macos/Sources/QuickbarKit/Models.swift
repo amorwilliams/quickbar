@@ -322,6 +322,31 @@ public struct ActionResult: Decodable, Equatable {
 
 // MARK: - Paths / deps / splash (mixed)
 
+/// `prefs` IPC: data directory and preferences.json path.
+public struct PrefsInfoView: Decodable, Equatable, Sendable {
+    public let dataDir: String
+    public let prefs: String
+
+    public init(dataDir: String, prefs: String) {
+        self.dataDir = dataDir
+        self.prefs = prefs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case dataDir = "data_dir"
+        case prefs
+        case dataDirCamel = "dataDir"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dataDir = try c.decodeIfPresent(String.self, forKey: .dataDir)
+            ?? c.decodeIfPresent(String.self, forKey: .dataDirCamel)
+            ?? ""
+        prefs = try c.decodeIfPresent(String.self, forKey: .prefs) ?? ""
+    }
+}
+
 public struct PathResolution: Decodable, Equatable {
     public let value: String?
     public let source: String

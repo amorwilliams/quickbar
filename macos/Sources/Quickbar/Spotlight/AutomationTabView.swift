@@ -55,6 +55,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
 
     private var items: [AutomationView] = []
     private var latestRuns: [String: AutomationLatestRunSummary] = [:]
+    private var cancelPhases: [String: AutomationCancelRunLogic.Phase] = [:]
     private var selected = 0
     private var hoveredRow: Int?
     private var rowViews: [AutomationRowView] = []
@@ -84,6 +85,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onPickExample: ((String) -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
+    /// Per-run stop state (`idle` / `stopping`).
+    var cancelPhaseForRun: ((String) -> AutomationCancelRunLogic.Phase)?
     /// List-row 确认: open the pending-confirm panel (does not execute yet).
     var onConfirmRun: ((String) -> Void)?
     /// Panel 确认执行: `(automationId, runId, capabilityId)`.
@@ -126,15 +129,18 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         confirmingCapabilityId: String? = nil,
         confirmError: String? = nil,
         confirmShowRerun: Bool = false,
-        highlightedId: String? = nil
+        highlightedId: String? = nil,
+        cancelPhases: [String: AutomationCancelRunLogic.Phase] = [:]
     ) {
         let changed = items != self.items
             || latestRuns != self.latestRuns
             || highlightedId != self.highlightedAutomationId
+            || cancelPhases != self.cancelPhases
         self.items = items
         self.selected = selected
         self.busy = busy
         self.latestRuns = latestRuns
+        self.cancelPhases = cancelPhases
         self.editingAutomationId = editingId
         self.highlightedAutomationId = highlightedId
         showingDraft = draft != nil
@@ -217,7 +223,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 confirmingCapabilityId: confirmingCapabilityId,
                 confirmError: confirmError,
                 confirmShowRerun: confirmShowRerun,
-                focusRunId: runsDetailFocusRunId
+                focusRunId: runsDetailFocusRunId,
+                cancelPhases: cancelPhases
             )
         } else {
             detailsScrim.isHidden = true
@@ -526,13 +533,18 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 hovered: idx == hoveredRow,
                 highlighted: item.id == highlightedAutomationId,
                 latest: latestRuns[item.id],
-                busy: busy
+                busy: busy,
+                cancelPhase: cancelPhase(for: latestRuns[item.id])
             )
             row.onActivate = { [weak self] in self?.selectRow(idx) }
             row.onRun = { [weak self] in self?.onRun?(item.id) }
             row.onToggle = { [weak self] in self?.onToggle?(item.id, !item.enabled) }
             row.onDetails = { [weak self] in self?.onShowRuns?(item.id) }
             row.onConfirm = { [weak self] in self?.onConfirmRun?(item.id) }
+            row.onStop = { [weak self] in
+                guard let runId = self?.latestRuns[item.id]?.runId else { return }
+                self?.onCancelRun?(runId)
+            }
             row.onEdit = { [weak self] in self?.onEdit?(item.id) }
             row.onClone = { [weak self] in self?.onClone?(item.id) }
             row.onDelete = { [weak self] in self?.confirmDelete(item) }
@@ -551,10 +563,16 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                     hovered: idx == hoveredRow,
                     highlighted: items[idx].id == highlightedAutomationId,
                     latest: latestRuns[items[idx].id],
-                    busy: busy
+                    busy: busy,
+                    cancelPhase: cancelPhase(for: latestRuns[items[idx].id])
                 )
             }
         }
+    }
+
+    private func cancelPhase(for latest: AutomationLatestRunSummary?) -> AutomationCancelRunLogic.Phase {
+        guard let runId = latest?.runId else { return .idle }
+        return cancelPhases[runId] ?? cancelPhaseForRun?(runId) ?? .idle
     }
 
     private func selectRow(_ index: Int) {
@@ -1058,14 +1076,17 @@ private final class AutomationRowView: NSView {
     private let editButton = NSButton(title: "编辑", target: nil, action: nil)
     private let deleteButton = NSButton(title: "删除", target: nil, action: nil)
     private let confirmButton = NSButton(title: AutomationPendingConfirmLogic.listConfirmTitle, target: nil, action: nil)
+    private let stopButton = NSButton(title: AutomationCancelRunLogic.stopTitle, target: nil, action: nil)
     private var copyableResult: String?
     private var needsConfirmation = false
+    private var showsStop = false
 
     var onActivate: (() -> Void)?
     var onRun: (() -> Void)?
     var onToggle: (() -> Void)?
     var onDetails: (() -> Void)?
     var onConfirm: (() -> Void)?
+    var onStop: (() -> Void)?
     var onEdit: (() -> Void)?
     var onClone: (() -> Void)?
     var onDelete: (() -> Void)?
@@ -1102,6 +1123,7 @@ private final class AutomationRowView: NSView {
         actions.alignment = .centerY
         for (btn, action) in [
             (confirmButton, #selector(confirmTapped)),
+            (stopButton, #selector(stopTapped)),
             (runButton, #selector(runTapped)),
             (toggleButton, #selector(toggleTapped)),
             (detailsButton, #selector(detailsTapped)),
@@ -1118,6 +1140,9 @@ private final class AutomationRowView: NSView {
         actions.isHidden = true
         confirmButton.isHidden = true
         confirmButton.contentTintColor = SpotlightTokens.statusWarning
+        stopButton.isHidden = true
+        stopButton.isBordered = false
+        stopButton.contentTintColor = SpotlightTokens.statusFailure
     }
 
     required init?(coder: NSCoder) {
@@ -1130,7 +1155,8 @@ private final class AutomationRowView: NSView {
         hovered: Bool,
         highlighted: Bool = false,
         latest: AutomationLatestRunSummary?,
-        busy: Bool
+        busy: Bool,
+        cancelPhase: AutomationCancelRunLogic.Phase = .idle
     ) {
         self.highlighted = highlighted
         let next: String = {
@@ -1175,9 +1201,7 @@ private final class AutomationRowView: NSView {
                 statusLabel.textColor = SpotlightTokens.statusWarning
             } else {
                 statusLabel.font = .systemFont(ofSize: 10, weight: .medium)
-                statusLabel.textColor = latest.kind.showsFailureDot
-                    ? SpotlightTokens.statusFailure
-                    : (latest.kind.isBusy ? SpotlightTokens.accent : SpotlightTokens.muted)
+                statusLabel.textColor = Self.statusColor(for: latest.kind)
             }
             failDot.isHidden = !latest.kind.showsAttentionDot
             failDot.layer?.backgroundColor = SpotlightTokens.cg(
@@ -1232,7 +1256,17 @@ private final class AutomationRowView: NSView {
         confirmButton.toolTip = "查看待确认操作"
         confirmButton.setAccessibilityLabel("确认")
 
-        actions.isHidden = !(selected || hovered || needsConfirmation)
+        showsStop = latest.map { AutomationCancelRunLogic.shouldShowStop(kind: $0.kind) } ?? false
+        stopButton.isHidden = !showsStop
+        stopButton.title = AutomationCancelRunLogic.buttonTitle(phase: cancelPhase)
+        stopButton.isEnabled = latest.map {
+            AutomationCancelRunLogic.buttonEnabled(phase: cancelPhase, status: $0.status)
+        } ?? false
+        stopButton.contentTintColor = SpotlightTokens.statusFailure
+        stopButton.toolTip = stopButton.title
+        stopButton.setAccessibilityLabel(stopButton.title)
+
+        actions.isHidden = !(selected || hovered || needsConfirmation || showsStop)
         setSelected(selected, highlighted: highlighted)
         needsLayout = true
     }
@@ -1281,9 +1315,10 @@ private final class AutomationRowView: NSView {
         let textX = SpotlightLayout.listTextLeadingInset(hasChevron: false, hasIcon: true)
         let actionsW: CGFloat = {
             if actions.isHidden { return 0 }
-            return needsConfirmation
-                ? SpotlightLayout.listActionsColumnWidth + 36
-                : SpotlightLayout.listActionsColumnWidth
+            var width = SpotlightLayout.listActionsColumnWidth
+            if needsConfirmation { width += 36 }
+            if showsStop { width += stopButton.title == AutomationCancelRunLogic.stoppingTitle ? 72 : 36 }
+            return width
         }()
         let trailingPad = SpotlightLayout.listTrailingPadding
         let textW = max(40, bounds.width - textX - (actionsW > 0 ? actionsW + 8 : trailingPad))
@@ -1339,6 +1374,17 @@ private final class AutomationRowView: NSView {
     @objc private func toggleTapped() { guard interactionsEnabled else { return }; onToggle?() }
     @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
     @objc private func confirmTapped() { guard interactionsEnabled else { return }; onConfirm?() }
+    @objc private func stopTapped() { guard interactionsEnabled else { return }; onStop?() }
+
+    static func statusColor(for kind: AutomationRunStatusKind) -> NSColor {
+        switch AutomationRunHistoryLogic.colorRole(for: kind) {
+        case .success: return SpotlightTokens.statusSuccess
+        case .failure: return SpotlightTokens.statusFailure
+        case .warning: return SpotlightTokens.statusWarning
+        case .accent: return SpotlightTokens.accent
+        case .muted: return SpotlightTokens.muted
+        }
+    }
     @objc private func editTapped() { guard interactionsEnabled else { return }; onEdit?() }
     @objc private func cloneTapped() { guard interactionsEnabled else { return }; onClone?() }
     @objc private func deleteTapped() { guard interactionsEnabled else { return }; onDelete?() }
@@ -1356,7 +1402,9 @@ private final class AutomationRunsPanelView: NSView {
     private let scroll = NSScrollView()
     private let text = NSTextView()
     private let rerunButton = NSButton(title: "重跑", target: nil, action: nil)
-    private let cancelRunButton = NSButton(title: "取消运行", target: nil, action: nil)
+    private let cancelRunButton = NSButton(title: AutomationCancelRunLogic.stopTitle, target: nil, action: nil)
+    private let historyFilterPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let historyCountLabel = NSTextField(labelWithString: "")
     private let pendingTitleLabel = NSTextField(labelWithString: "待确认操作")
     private let pendingBodyLabel = NSTextField(labelWithString: "")
     private let confirmErrorLabel = NSTextField(labelWithString: "")
@@ -1373,6 +1421,8 @@ private final class AutomationRunsPanelView: NSView {
     private var lastToolNames: [String: String] = [:]
     private var lastActionNames: [String: String] = [:]
     private var countdownTimer: Timer?
+    private var historyFilter: AutomationRunHistoryLogic.Filter = .all
+    private var cancelPhases: [String: AutomationCancelRunLogic.Phase] = [:]
 
     var onClose: (() -> Void)?
     var onRerun: ((String) -> Void)?
@@ -1387,9 +1437,18 @@ private final class AutomationRunsPanelView: NSView {
         layer?.cornerCurve = .continuous
         refreshTheme()
 
-        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, cancelRunButton, closeButton, pendingTitleLabel, pendingBodyLabel, confirmErrorLabel, confirmSpinner] {
+        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, cancelRunButton, closeButton, pendingTitleLabel, pendingBodyLabel, confirmErrorLabel, confirmSpinner, historyFilterPopup, historyCountLabel] {
             addSubview(v)
         }
+        historyFilterPopup.removeAllItems()
+        for filter in AutomationRunHistoryLogic.Filter.allCases {
+            historyFilterPopup.addItem(withTitle: filter.title)
+        }
+        historyFilterPopup.target = self
+        historyFilterPopup.action = #selector(historyFilterChanged)
+        historyFilterPopup.font = .systemFont(ofSize: 11)
+        historyCountLabel.font = .systemFont(ofSize: 10.5)
+        historyCountLabel.textColor = SpotlightTokens.muted
         pendingTitleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         pendingTitleLabel.textColor = SpotlightTokens.statusWarning
         pendingTitleLabel.isHidden = true
@@ -1479,6 +1538,7 @@ private final class AutomationRunsPanelView: NSView {
         text.textColor = SpotlightTokens.text
         rerunButton.contentTintColor = SpotlightTokens.accent
         cancelRunButton.contentTintColor = SpotlightTokens.statusFailure
+        historyCountLabel.textColor = SpotlightTokens.muted
         pendingTitleLabel.textColor = SpotlightTokens.statusWarning
         pendingBodyLabel.textColor = SpotlightTokens.text
         confirmErrorLabel.textColor = SpotlightTokens.statusFailure
@@ -1500,17 +1560,20 @@ private final class AutomationRunsPanelView: NSView {
         confirmingCapabilityId: String? = nil,
         confirmError: String? = nil,
         confirmShowRerun: Bool = false,
-        focusRunId: String? = nil
+        focusRunId: String? = nil,
+        cancelPhases: [String: AutomationCancelRunLogic.Phase] = [:]
     ) {
         self.automationId = automationId
         self.confirmingCapabilityId = confirmingCapabilityId
+        self.cancelPhases = cancelPhases
         lastRuns = runs
         lastToolNames = toolNames
         lastActionNames = actionNames
         titleLabel.stringValue = "运行详情 · \(name)"
-        activeRunId = runs.first(where: {
-            AutomationRunStatusKind.from(status: $0.status).isBusy
-        })?.runId
+        activeRunId = (focusRunId.flatMap { id in runs.first(where: { $0.runId == id }) }
+            ?? runs.first(where: { AutomationCancelRunLogic.shouldShowStop(status: $0.status) }))
+            .flatMap { AutomationCancelRunLogic.shouldShowStop(status: $0.status) ? $0.runId : nil }
+            ?? runs.first(where: { AutomationCancelRunLogic.shouldShowStop(status: $0.status) })?.runId
         let focusedRun = focusRunId.flatMap { id in runs.first(where: { $0.runId == id }) }
         let latestRun = focusedRun ?? runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
         let latestSummary = latestRun.map { AutomationLatestRunSummary(run: $0) }
@@ -1518,15 +1581,9 @@ private final class AutomationRunsPanelView: NSView {
             resultStatusLabel.stringValue = focusedRun == nil
                 ? "最近结果 · \(header.status)"
                 : "此次运行 · \(header.status)"
-            resultStatusLabel.textColor = {
-                switch latestSummary?.kind {
-                case .succeeded: return SpotlightTokens.statusSuccess
-                case .failed: return SpotlightTokens.statusFailure
-                case .needsConfirmation: return SpotlightTokens.statusWarning
-                case .running, .queued: return SpotlightTokens.accent
-                default: return SpotlightTokens.muted
-                }
-            }()
+            resultStatusLabel.textColor = AutomationRowView.statusColor(
+                for: latestSummary?.kind ?? .unknown
+            )
             resultBodyLabel.stringValue = header.body
             resultBodyLabel.toolTip = header.full
             copyableResult = header.full
@@ -1550,8 +1607,13 @@ private final class AutomationRunsPanelView: NSView {
         } else {
             orderedRuns = runs
         }
+        let filteredRuns = AutomationRunHistoryLogic.apply(orderedRuns, filter: historyFilter)
+        historyCountLabel.stringValue = AutomationRunHistoryLogic.countCopy(
+            runs: runs,
+            filter: historyFilter
+        )
         text.textStorage?.setAttributedString(
-            Self.attributedRuns(orderedRuns, toolNames: toolNames, actionNames: actionNames)
+            Self.attributedRuns(filteredRuns, toolNames: toolNames, actionNames: actionNames)
         )
         if focusRunId != nil {
             text.scrollRangeToVisible(NSRange(location: 0, length: 0))
@@ -1589,7 +1651,12 @@ private final class AutomationRunsPanelView: NSView {
             : "重跑"
         rerunButton.title = rerunTitle
         rerunButton.isEnabled = !busy && confirmingCapabilityId == nil
-        cancelRunButton.isEnabled = !busy && activeRunId != nil && confirmingCapabilityId == nil
+        let stopPhase = activeRunId.flatMap { cancelPhases[$0] } ?? .idle
+        let stopStatus = activeRunId.flatMap { id in runs.first(where: { $0.runId == id })?.status } ?? ""
+        cancelRunButton.title = AutomationCancelRunLogic.buttonTitle(phase: stopPhase)
+        cancelRunButton.setAccessibilityLabel(cancelRunButton.title)
+        cancelRunButton.isEnabled = AutomationCancelRunLogic.buttonEnabled(phase: stopPhase, status: stopStatus)
+            && confirmingCapabilityId == nil
         cancelRunButton.isHidden = activeRunId == nil
         syncCountdownTimer()
         needsLayout = true
@@ -1718,15 +1785,7 @@ private final class AutomationRunsPanelView: NSView {
                 append("\n", font: small, color: SpotlightTokens.muted)
             }
             let kind = AutomationRunStatusKind.from(status: run.status)
-            let statusColor: NSColor = {
-                switch kind {
-                case .succeeded: return SpotlightTokens.statusSuccess
-                case .failed: return SpotlightTokens.statusFailure
-                case .needsConfirmation: return SpotlightTokens.statusWarning
-                case .running, .queued: return SpotlightTokens.accent
-                default: return SpotlightTokens.muted
-                }
-            }()
+            let statusColor = AutomationRowView.statusColor(for: kind)
             append("\(kind.label)", font: .systemFont(ofSize: 11.5, weight: .semibold), color: statusColor)
 
             var meta: [String] = []
@@ -1747,7 +1806,14 @@ private final class AutomationRunsPanelView: NSView {
                 append(outText + "\n", font: body, color: SpotlightTokens.text)
             }
             if let err = run.error?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty {
-                append(err + "\n", font: mono, color: SpotlightTokens.statusFailure)
+                let errColor: NSColor = {
+                    switch AutomationRunHistoryLogic.errorColorRole(for: run.status) {
+                    case .failure: return SpotlightTokens.statusFailure
+                    case .muted: return SpotlightTokens.muted
+                    default: return AutomationRowView.statusColor(for: kind)
+                    }
+                }()
+                append(err + "\n", font: mono, color: errColor)
             }
             let calls = AutomationRunDetailFormatting.capabilityLines(
                 run.capabilityCalls,
@@ -1844,7 +1910,16 @@ private final class AutomationRunsPanelView: NSView {
         let rerunW = max(48, rerunButton.frame.width + 8)
         rerunButton.frame = NSRect(x: pad, y: 10, width: rerunW, height: 22)
         let nextX = pad + rerunW + 8
-        cancelRunButton.frame = NSRect(x: nextX, y: 10, width: 72, height: 22)
+        cancelRunButton.sizeToFit()
+        let stopW = max(72, cancelRunButton.frame.width + 8)
+        cancelRunButton.frame = NSRect(x: nextX, y: 10, width: stopW, height: 22)
+        historyFilterPopup.frame = NSRect(x: bounds.width - pad - 88, y: 10, width: 88, height: 22)
+        historyCountLabel.frame = NSRect(
+            x: nextX + stopW + 8,
+            y: 12,
+            width: max(40, bounds.width - pad - 96 - (nextX + stopW + 8)),
+            height: 16
+        )
         let topUsed = (bounds.height - cursorY) + headerHeight + 8
         scroll.frame = NSRect(
             x: pad,
@@ -1918,6 +1993,23 @@ private final class AutomationRunsPanelView: NSView {
     }
     @objc private func cancelActive() {
         if let activeRunId { onCancelRun?(activeRunId) }
+    }
+
+    @objc private func historyFilterChanged() {
+        let idx = historyFilterPopup.indexOfSelectedItem
+        let cases = AutomationRunHistoryLogic.Filter.allCases
+        if idx >= 0, idx < cases.count {
+            historyFilter = cases[idx]
+        }
+        let filtered = AutomationRunHistoryLogic.apply(lastRuns, filter: historyFilter)
+        historyCountLabel.stringValue = AutomationRunHistoryLogic.countCopy(
+            runs: lastRuns,
+            filter: historyFilter
+        )
+        text.textStorage?.setAttributedString(
+            Self.attributedRuns(filtered, toolNames: lastToolNames, actionNames: lastActionNames)
+        )
+        needsLayout = true
     }
 
     @objc private func copyLatestResult() {
