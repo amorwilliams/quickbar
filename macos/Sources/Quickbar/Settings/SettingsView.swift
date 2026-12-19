@@ -696,17 +696,26 @@ struct SettingsRootView: View {
     }
 
     private func shortcutRow(_ row: ShortcutRowSpec, showDivider: Bool) -> some View {
+        let conflict = row.kind.flatMap { model.shortcutConflictMessage(for: $0) }
         let metrics = SettingsLayoutLogic.rowMetrics(
-            .init(hasIcon: false, hasTags: false, hasSubtitle: false, hasTrailing: true)
+            .init(hasIcon: false, hasTags: false, hasSubtitle: conflict != nil, hasTrailing: true)
         )
         return SettingsAlignedRow(metrics: metrics, showDivider: showDivider) {
             EmptyView()
         } textColumn: {
-            Text(row.title)
-                .font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(row.title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(row.title)
+                if let conflict {
+                    Text(conflict)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.orange)
+                        .lineLimit(1)
+                }
+            }
         } trailing: {
             shortcutChip(for: row)
         }
@@ -765,6 +774,14 @@ struct SettingsRootView: View {
                         }
                         .buttonStyle(.plain)
                         .help("清除快捷键")
+                    }
+                    if model.shortcutConflictMessage(for: kind) != nil {
+                        Button("恢复默认") {
+                            Task { await model.resetShortcut(kind: kind) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("恢复默认快捷键")
                     }
                 }
                 .padding(.horizontal, 10)

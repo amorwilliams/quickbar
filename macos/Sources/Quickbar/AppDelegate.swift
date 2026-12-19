@@ -100,9 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.notifications.handleEvent(frame)
             }
         }
+        events.onConnectionChange { [weak self] phase in
+            DispatchQueue.main.async {
+                self?.viewModel.handleEventStreamConnection(phase)
+            }
+        }
         events.onReconnect { [weak self] in
             DispatchQueue.main.async {
-                Task { await self?.viewModel.refreshAll() }
+                Task { await self?.viewModel.refreshAfterEventStreamReconnect() }
             }
         }
 
