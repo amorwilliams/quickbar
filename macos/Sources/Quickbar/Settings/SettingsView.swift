@@ -112,7 +112,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .padding(.horizontal, 8)
-                .background(SettingsOverlayScrollConfigurator())
+                .background(SettingsOverlayScrollConfigurator().allowsHitTesting(false))
             }
 
             Spacer(minLength: 8)
@@ -211,16 +211,26 @@ struct SettingsRootView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
 
-            ScrollView {
-                content
-                    .padding(.leading, SettingsTheme.contentPadding)
-                    .padding(.trailing, SettingsTheme.contentPadding + SettingsTheme.scrollGutter)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: SettingsTheme.contentMaxWidth, alignment: .leading)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    .background(SettingsOverlayScrollConfigurator())
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(SettingsScrollLogic.contentTopID)
+                        content
+                            .padding(.leading, SettingsTheme.contentPadding)
+                            .padding(.trailing, SettingsTheme.contentPadding + SettingsTheme.scrollGutter)
+                            .padding(.bottom, 28)
+                            .frame(maxWidth: SettingsTheme.contentMaxWidth, alignment: .leading)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            .background(SettingsOverlayScrollConfigurator().allowsHitTesting(false))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onChange(of: model.scrollResetGeneration) { _ in
+                    proxy.scrollTo(SettingsScrollLogic.contentTopID, anchor: .top)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

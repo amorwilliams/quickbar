@@ -9,6 +9,9 @@ final class SettingsViewModel: ObservableObject {
     let client: IPCClient
 
     @Published var tab: SettingsTabId = .general
+    /// Bumped when the Settings window hides or shows so the content pane
+    /// snaps back to the top.
+    @Published var scrollResetGeneration = 0
     @Published var status = ""
     @Published var statusError = false
     @Published var version = AppVersion.current()
@@ -259,6 +262,10 @@ final class SettingsViewModel: ObservableObject {
 
     func openPrivacySettingsFromGuidance() {
         onOpenPrivacySettings?(startupGuidance?.settingsURLString)
+    }
+
+    func resetScrollPosition() {
+        scrollResetGeneration += 1
     }
 
     func boot() async {
