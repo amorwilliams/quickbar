@@ -134,6 +134,27 @@ final class SettingsViewModel: ObservableObject {
 
     var hasCachedEngines: Bool { engines != nil }
 
+    var hasCachedHealth: Bool { healthSummary != nil }
+
+    var healthPresentation: HealthSummaryPresentation {
+        HealthSummaryLogic.presentation(
+            hasCachedSummary: hasCachedHealth,
+            lastFetchFailed: healthLastFetchFailed
+        )
+    }
+
+    var healthDisplay: HealthSummaryDisplay? {
+        healthSummary.map { HealthSummaryLogic.display($0) }
+    }
+
+    var notificationDeniedHintVisible: Bool {
+        NotificationPermissionLogic.hintVisible(denied: notificationPermissionDenied)
+    }
+
+    func toolUsageCaption(_ toolId: String) -> String {
+        ToolUsageStatsLogic.caption(toolId: toolId, stats: toolUsageStats)
+    }
+
     var engineProbePresentation: EngineProbePresentation {
         EngineSettingsLogic.probePresentation(
             hasCachedEngines: hasCachedEngines,
@@ -192,6 +213,15 @@ final class SettingsViewModel: ObservableObject {
     @Published var permissionsText = ""
     @Published var notificationPermissionDenied = false
     @Published var auditText = ""
+
+    /// Last successful `health_summary` snapshot. Painted immediately on 维护.
+    @Published var healthSummary: HealthSummary?
+    @Published var healthLastFetchFailed = false
+    @Published var healthRefreshing = false
+    private var healthRefreshTask: Task<Void, Never>?
+
+    /// Per-tool last-used / count. Display only; does not change tool order.
+    @Published var toolUsageStats: [String: ToolUsageStat] = [:]
 
     /// Startup / removable-volume guidance surfaced in 维护 → 启动诊断.
     @Published var startupGuidance: DaemonStartupGuidance.Message?
@@ -252,9 +282,22 @@ final class SettingsViewModel: ObservableObject {
     func refreshNotificationPermissionHint() {
         UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             DispatchQueue.main.async {
-                self?.notificationPermissionDenied = settings.authorizationStatus == .denied
+                self?.applyNotificationPermissionDenied(settings.authorizationStatus == .denied)
             }
         }
+    }
+
+    func applyNotificationPermissionDenied(_ denied: Bool) {
+        notificationPermissionDenied = denied
+    }
+
+    func markNotificationPermissionGranted() {
+        notificationPermissionDenied = false
+    }
+
+    func openNotificationSettings() {
+        guard let url = URL(string: NotificationPermissionLogic.settingsURLString) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func refreshAll() async {
@@ -280,6 +323,8 @@ final class SettingsViewModel: ObservableObject {
         async let metrics = client.getMetrics()
         async let perms = client.getPermissionsReport()
         async let audit = client.getAuditTail(limit: 40)
+        async let healthTask = client.healthSummary()
+        await refreshToolUsageStats()
 
         if let t = try? await theme {
             themePreference = t.preference
@@ -314,6 +359,15 @@ final class SettingsViewModel: ObservableObject {
         splashStatus = try? await splashStatusTask
         tools = (try? await toolsTask) ?? []
         toolsDirs = try? await dirs
+        do {
+            let health = try await healthTask
+            healthSummary = health
+            healthLastFetchFailed = false
+        } catch {
+            if healthSummary == nil {
+                healthLastFetchFailed = true
+            }
+        }
         deps = try? await depsTask
         pi = try? await piTask
         do {
@@ -364,7 +418,7 @@ final class SettingsViewModel: ObservableObject {
     }
 
     func markNotificationPermissionDenied() {
-        notificationPermissionDenied = true
+        applyNotificationPermissionDenied(true)
     }
 
     func handleEvent(_ frame: EventFrame) {
@@ -375,6 +429,7 @@ final class SettingsViewModel: ObservableObject {
         case "tools-changed", "status-changed":
             Task {
                 tools = (try? await client.listTools()) ?? tools
+                await refreshToolUsageStats()
                 splashStatus = try? await client.status(tool: "splash")
                 splashModels = (try? await client.models(tool: "splash")) ?? splashModels
                 splashConfig = try? await client.splashConfigGet()
@@ -1438,9 +1493,94 @@ final class SettingsViewModel: ObservableObject {
         do {
             try await client.clearUsageStats()
             setStatus("已清零 usage stats")
+            await refreshToolUsageStats()
         } catch {
             setStatus(error.localizedDescription, error: true)
         }
+    }
+
+    /// Called when 维护 becomes visible: paint cache, refresh health in background.
+    func onMaintainTabAppear() {
+        refreshNotificationPermissionHint()
+        healthRefreshTask?.cancel()
+        healthRefreshTask = Task { await ensureHealthOnAppear() }
+    }
+
+    /// Called when 工具 becomes visible so usage captions stay current.
+    func onToolsTabAppear() {
+        Task { await refreshToolUsageStats() }
+    }
+
+    private func ensureHealthOnAppear() async {
+        let hasCache = hasCachedHealth
+        let busy = healthRefreshing
+        if HealthSummaryLogic.shouldSilentRefreshOnEnter(
+            hasCachedSummary: hasCache,
+            isExplicitRefresh: false,
+            isAlreadyRefreshing: busy
+        ) {
+            await silentRefreshHealth()
+            return
+        }
+        if HealthSummaryLogic.shouldFetchOnEnter(
+            hasCachedSummary: hasCache,
+            isAlreadyRefreshing: busy
+        ) {
+            await silentRefreshHealth()
+        }
+    }
+
+    /// Cache-first health_summary: never clears the last snapshot.
+    func silentRefreshHealth() async {
+        guard !healthRefreshing else { return }
+        healthRefreshing = true
+        defer { healthRefreshing = false }
+        do {
+            let summary = try await client.healthSummary()
+            healthSummary = summary
+            healthLastFetchFailed = false
+        } catch {
+            if healthSummary == nil {
+                healthLastFetchFailed = true
+            }
+        }
+    }
+
+    func refreshHealth(explicit: Bool = true) async {
+        if explicit {
+            healthRefreshing = true
+        }
+        defer {
+            if explicit { healthRefreshing = false }
+        }
+        do {
+            let summary = try await client.healthSummary()
+            healthSummary = summary
+            healthLastFetchFailed = false
+            if explicit {
+                setStatus("已刷新运行状态")
+            }
+        } catch {
+            healthLastFetchFailed = true
+            if explicit {
+                setStatus(HealthSummaryLogic.failedMessage, error: true)
+            }
+        }
+    }
+
+    func refreshToolUsageStats() async {
+        let prefsURL = QuickbarPaths.dataDir().appendingPathComponent("preferences.json")
+        var usage: [String: ToolUsageStat] = [:]
+        if let data = try? Data(contentsOf: prefsURL) {
+            usage = ToolUsageStatsLogic.aggregateFromPreferencesJSON(data)
+        }
+        var auditStats: [String: ToolUsageStat] = [:]
+        if usage.isEmpty, let records = try? await client.getAuditTail(limit: 5000) {
+            auditStats = ToolUsageStatsLogic.aggregateFromAudit(
+                records.map { (toolId: $0.toolId, tsStart: $0.tsStart) }
+            )
+        }
+        toolUsageStats = ToolUsageStatsLogic.merged(usage: usage, audit: auditStats)
     }
 
     func resetPrefsConfirm() async {
