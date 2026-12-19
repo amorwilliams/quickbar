@@ -103,6 +103,64 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Keep at most this many chat session files under `<data>/chats/`.
+pub const MAX_RETAINED_SESSIONS: usize = 20;
+
+fn session_recency(session: &ChatSession) -> u64 {
+    session.created_at.max(session.updated_at)
+}
+
+/// Delete oldest session files so only the newest [`MAX_RETAINED_SESSIONS`] remain.
+/// Recency is `max(createdAt, updatedAt)`. Returns how many files were removed.
+pub fn prune_old_sessions() -> Result<usize, String> {
+    prune_old_sessions_keeping(MAX_RETAINED_SESSIONS)
+}
+
+pub fn prune_old_sessions_keeping(keep: usize) -> Result<usize, String> {
+    let dir = chats_dir();
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let mut ranked: Vec<(u64, String, PathBuf)> = Vec::new();
+    let entries = fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+    for ent in entries.filter_map(|e| e.ok()) {
+        let path = ent.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let recency = match read_lines(&path)
+            .ok()
+            .and_then(|lines| session_from_lines(&lines, Some(&path)))
+        {
+            Some(session) => session_recency(&session),
+            None => fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        };
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        ranked.push((recency, name, path));
+    }
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let mut removed = 0usize;
+    for (_, _, path) in ranked.into_iter().skip(keep) {
+        if fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn prune_old_sessions_best_effort() {
+    let _ = prune_old_sessions();
+}
+
 pub fn chats_dir() -> PathBuf {
     resolve_data_dir().join("chats")
 }
@@ -318,6 +376,7 @@ pub fn create_session(
             effort: effort.clone(),
         },
     )?;
+    prune_old_sessions_best_effort();
     Ok(ChatSession {
         id,
         title: "新聊天".into(),
@@ -440,6 +499,7 @@ pub fn append_message(
             }
         }
     }
+    prune_old_sessions_best_effort();
     Ok(msg)
 }
 
@@ -455,6 +515,7 @@ pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
             updated_at: now_ms(),
         },
     )?;
+    prune_old_sessions_best_effort();
     load_session(id)
 }
 
@@ -470,6 +531,7 @@ pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
             updated_at: now_ms(),
         },
     )?;
+    prune_old_sessions_best_effort();
     load_session(id)
 }
 
@@ -485,6 +547,7 @@ pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String>
             updated_at: now_ms(),
         },
     )?;
+    prune_old_sessions_best_effort();
     load_session(id)
 }
 
@@ -530,6 +593,7 @@ pub fn clear_session(id: &str) -> Result<ChatSession, String> {
         }
     }
     fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display()))?;
+    prune_old_sessions_best_effort();
     load_session(id)
 }
 
@@ -770,6 +834,99 @@ mod tests {
         assert_eq!(old.effort, None);
         let filled = set_session_effort("chat-legacy", "high").unwrap();
         assert_eq!(filled.effort.as_deref(), Some("high"));
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn write_session_file(dir: &std::path::Path, id: &str, created_at: u64, updated_at: u64) {
+        let path = dir.join(format!("{id}.jsonl"));
+        let mut body = format!(
+            "{{\"type\":\"session\",\"id\":\"{id}\",\"createdAt\":{created_at},\"model\":\"m\"}}\n"
+        );
+        if updated_at > created_at {
+            body.push_str(&format!(
+                "{{\"type\":\"message\",\"role\":\"user\",\"content\":\"hi\",\"createdAt\":{updated_at}}}\n"
+            ));
+        }
+        fs::write(&path, body).unwrap();
+    }
+
+    #[test]
+    fn prune_keeps_newest_twenty_sessions() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-chat-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("chats")).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let chats = tmp.join("chats");
+        for i in 1..=25u64 {
+            // Mix createdAt/updatedAt so recency is max(created, updated).
+            write_session_file(&chats, &format!("chat-{i:02}"), i * 1000, i * 1000 + 10);
+        }
+        assert_eq!(fs::read_dir(&chats).unwrap().count(), 25);
+
+        let removed = prune_old_sessions().unwrap();
+        assert_eq!(removed, 5);
+
+        let mut remaining: Vec<String> = fs::read_dir(&chats)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        remaining.sort();
+        assert_eq!(remaining.len(), MAX_RETAINED_SESSIONS);
+        for i in 1..=5u64 {
+            assert!(
+                !chats.join(format!("chat-{i:02}.jsonl")).exists(),
+                "oldest session chat-{i:02} should be deleted"
+            );
+        }
+        for i in 6..=25u64 {
+            assert!(
+                chats.join(format!("chat-{i:02}.jsonl")).exists(),
+                "recent session chat-{i:02} should remain"
+            );
+        }
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn create_session_prunes_to_retention_limit() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-chat-prune-create-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("chats")).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let chats = tmp.join("chats");
+        for i in 1..=20u64 {
+            write_session_file(&chats, &format!("old-{i:02}"), i * 1000, i * 1000);
+        }
+        let created =
+            create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
+        let remaining: Vec<_> = fs::read_dir(&chats)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("jsonl"))
+            .collect();
+        assert_eq!(remaining.len(), MAX_RETAINED_SESSIONS);
+        assert!(session_path(&created.id).exists());
+        assert!(
+            !chats.join("old-01.jsonl").exists(),
+            "creating a 21st session should drop the oldest file"
+        );
 
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),

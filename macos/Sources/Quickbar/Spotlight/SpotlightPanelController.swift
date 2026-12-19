@@ -596,31 +596,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         chatTab.onNewChat = { [weak self] in
             Task { await self?.viewModel.newChat() }
         }
-        chatTab.onShowSessions = { [weak self] in
-            guard let self else { return }
-            Task {
-                await self.viewModel.refreshChatSessions()
-                self.render()
-            }
-        }
-        chatTab.onSelectSession = { [weak self] id in
-            Task {
-                await self?.viewModel.openChatSession(id)
-                self?.render()
-            }
-        }
-        chatTab.onRenameSession = { [weak self] id, title in
-            Task {
-                await self?.viewModel.renameChatSession(id: id, title: title)
-                self?.render()
-            }
-        }
-        chatTab.onDeleteSession = { [weak self] id in
-            Task {
-                await self?.viewModel.deleteChatSession(id: id)
-                self?.render()
-            }
-        }
         chatTab.onModelChange = { [weak self] model in
             self?.viewModel.setChatModel(model)
         }
@@ -845,8 +820,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 error: viewModel.visibleChatError,
                 recoveryBusy: viewModel.chatRecoveryBusy,
                 focusModelPickerToken: viewModel.chatFocusModelPickerToken,
-                sessions: viewModel.chatSessions,
-                currentSessionId: viewModel.chatSessionId,
                 suggestionVisibility: { [weak self] messageId in
                     self?.viewModel.shouldShowChatSuggestions(for: messageId) ?? true
                 }

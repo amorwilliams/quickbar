@@ -1,22 +1,28 @@
 import Foundation
 
-/// Session list search/filter for the chat sessions panel (item 16).
-public enum ChatSessionFiltering {
-    /// Case-insensitive match on title, preview, model, and id.
-    public static func filter(
-        _ sessions: [ChatSessionSummaryView],
-        query: String
-    ) -> [ChatSessionSummaryView] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return sessions }
-        let needle = q.lowercased()
-        return sessions.filter { session in
-            if session.title.lowercased().contains(needle) { return true }
-            if session.id.lowercased().contains(needle) { return true }
-            if let preview = session.preview, preview.lowercased().contains(needle) { return true }
-            if let model = session.model, model.lowercased().contains(needle) { return true }
-            return false
-        }
+/// Auto-split idle chat sessions. Threshold is a named constant so it is easy to retune.
+public enum ChatSessionIdlePolicy {
+    /// Idle duration after which the next send opens a new session (30 minutes).
+    public static let idleTimeoutMs: UInt64 = 30 * 60 * 1000
+
+    /// Last activity: last message time if present, otherwise session update/create time.
+    public static func lastActivityAt(
+        createdAt: UInt64,
+        updatedAt: UInt64,
+        lastMessageAt: UInt64?
+    ) -> UInt64 {
+        max(createdAt, updatedAt, lastMessageAt ?? 0)
+    }
+
+    /// `true` when the current session has been idle long enough that the next send
+    /// should start a new session. Boundary: 29:59 stays; 30:00 and 30:01 split.
+    public static func shouldStartNewSession(
+        lastActivityAt: UInt64,
+        now: UInt64,
+        hasExistingSession: Bool
+    ) -> Bool {
+        guard hasExistingSession, lastActivityAt > 0, now >= lastActivityAt else { return false }
+        return now - lastActivityAt >= idleTimeoutMs
     }
 }
 

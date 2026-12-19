@@ -69,7 +69,8 @@ final class SpotlightViewModel {
     private(set) var chatStatus: String?
     /// Populated from Splash/Ollama `/v1/models` (and splash discover); never hardcodes local/default.
     private(set) var chatModels: [String] = []
-    private(set) var chatSessions: [ChatSessionSummaryView] = []
+    /// Last message / session activity time used for the 30-minute idle split.
+    private var chatSessionLastActivityAt: UInt64 = 0
     /// Actionable inline error (item 14); shown in transcript area with recovery buttons.
     private(set) var chatError: ChatErrorPresentation?
     private(set) var chatSplashRunning: Bool?
@@ -1558,7 +1559,6 @@ final class SpotlightViewModel {
             await refreshChatModels()
         }
         if chatSessionId != nil {
-            await refreshChatSessions()
             return
         }
         guard !chatModel.isEmpty, !ChatClient.isPlaceholderModel(chatModel) else {
@@ -1581,31 +1581,10 @@ final class SpotlightViewModel {
                 as: ChatSessionView.self
             )
             applyChatSession(session, replaceMessages: !preserveMessages)
-            await refreshChatSessions()
         } catch {
             let provider = ChatClient.resolve(model: chatModel).0
             presentChatError(ChatErrorMapper.map(error: error, provider: provider, model: chatModel))
         }
-    }
-
-    func refreshChatSessions(query: String? = nil) async {
-        do {
-            var params: [String: Any] = [:]
-            if let query {
-                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    params["query"] = trimmed
-                }
-            }
-            chatSessions = try await client.call(
-                "chat_list",
-                params: params,
-                as: [ChatSessionSummaryView].self
-            )
-        } catch {
-            // best-effort
-        }
-        notify()
     }
 
     func newChat() async {
@@ -1617,65 +1596,10 @@ final class SpotlightViewModel {
                 as: ChatSessionView.self
             )
             applyChatSession(session)
-            await refreshChatSessions()
-        } catch {
-            toast(error.localizedDescription)
-        }
-    }
-
-    func openChatSession(_ id: String) async {
-        do {
-            let session: ChatSessionView = try await client.call(
-                "chat_show",
-                params: ["id": id],
-                as: ChatSessionView.self
-            )
-            await refreshChatSessionDefaults()
-            applyChatSession(session)
             clearChatError()
         } catch {
             toast(error.localizedDescription)
         }
-    }
-
-    func renameChatSession(id: String, title: String) async {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        do {
-            let session: ChatSessionView = try await client.call(
-                "chat_rename",
-                params: ["id": id, "title": trimmed],
-                as: ChatSessionView.self
-            )
-            if chatSessionId == id {
-                chatTitle = session.title
-                chatStatus = session.title
-            }
-            await refreshChatSessions()
-        } catch {
-            toast(error.localizedDescription)
-        }
-    }
-
-    func deleteChatSession(id: String) async {
-        do {
-            let _: [String: Bool] = try await client.call(
-                "chat_delete",
-                params: ["id": id],
-                as: [String: Bool].self
-            )
-        } catch {
-            _ = try? await client.call("chat_delete", params: ["id": id], as: AnyCodable.self)
-        }
-        if chatSessionId == id {
-            chatSessionId = nil
-            chatTitle = "新聊天"
-            chatMessages = []
-            chatStatus = "新聊天"
-            chatEffort = chatDefaultEffort.isEmpty ? "default" : chatDefaultEffort
-            clearChatError()
-        }
-        await refreshChatSessions()
     }
 
     /// Persist reasoning effort on the current chat session.
@@ -1700,6 +1624,7 @@ final class SpotlightViewModel {
             } else {
                 chatEffort = next
             }
+            rememberChatSessionActivity(session)
             notify()
         } catch {
             toast("保存推理强度失败：\(error.localizedDescription)")
@@ -1719,11 +1644,13 @@ final class SpotlightViewModel {
             chatLocality = ChatClient.resolve(model: model).0.locality
             notify()
             guard let id = chatSessionId else { return }
-            _ = try? await client.call(
+            if let session: ChatSessionView = try? await client.call(
                 "chat_set_model",
                 params: ["id": id, "model": model],
                 as: ChatSessionView.self
-            )
+            ) {
+                rememberChatSessionActivity(session)
+            }
         }
         notify()
     }
@@ -1836,6 +1763,18 @@ final class SpotlightViewModel {
         chatStatus = "生成中…"
         notify()
 
+        if ChatSessionIdlePolicy.shouldStartNewSession(
+            lastActivityAt: chatSessionLastActivityAt,
+            now: now,
+            hasExistingSession: chatSessionId != nil
+        ) {
+            if chatMessages.count >= 2 {
+                chatMessages = Array(chatMessages.suffix(2))
+            }
+            chatSessionId = nil
+            notify()
+        }
+
         if chatSessionId == nil {
             await ensureChatSession(preserveMessages: true)
         }
@@ -1862,6 +1801,7 @@ final class SpotlightViewModel {
             params: ["id": sessionId, "role": "user", "content": trimmed],
             as: ChatMessageView.self
         )
+        chatSessionLastActivityAt = now
 
         let route = ChatClient.resolveRoute(model: chatModel)
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
@@ -1895,7 +1835,7 @@ final class SpotlightViewModel {
             )
             clearChatError()
             chatStatus = "\(route.locality) · \(chatModel)"
-            await refreshChatSessions()
+            chatSessionLastActivityAt = UInt64(Date().timeIntervalSince1970 * 1000)
         } catch is CancellationError {
             chatStatus = "已停止"
         } catch {
@@ -1950,6 +1890,7 @@ final class SpotlightViewModel {
         } else {
             chatEffort = chatDefaultEffort.isEmpty ? "default" : chatDefaultEffort
         }
+        rememberChatSessionActivity(session)
         if replaceMessages {
             chatMessages = session.messages
             chatStatus = session.title
@@ -1959,6 +1900,14 @@ final class SpotlightViewModel {
         let route = ChatClient.resolveRoute(model: chatModel)
         chatLocality = route.locality
         notify()
+    }
+
+    private func rememberChatSessionActivity(_ session: ChatSessionView) {
+        chatSessionLastActivityAt = ChatSessionIdlePolicy.lastActivityAt(
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            lastMessageAt: session.messages.last?.createdAt
+        )
     }
 
     // MARK: - Automation

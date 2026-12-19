@@ -2,29 +2,67 @@ import XCTest
 @testable import QuickbarKit
 
 final class ChatExperienceTests: XCTestCase {
-    func testSessionFilterMatchesTitlePreviewModelAndId() {
-        let sessions = [
-            ChatSessionSummaryView(
-                id: "s1",
-                title: "早间计划",
-                updatedAt: 1,
-                model: "qwen2.5",
-                preview: "今天做什么"
-            ),
-            ChatSessionSummaryView(
-                id: "debug-42",
-                title: "其它",
-                updatedAt: 2,
-                model: "llama",
-                preview: "hello"
-            ),
-        ]
-        XCTAssertEqual(ChatSessionFiltering.filter(sessions, query: "").count, 2)
-        XCTAssertEqual(ChatSessionFiltering.filter(sessions, query: "早间").map(\.id), ["s1"])
-        XCTAssertEqual(ChatSessionFiltering.filter(sessions, query: "qwen").map(\.id), ["s1"])
-        XCTAssertEqual(ChatSessionFiltering.filter(sessions, query: "debug").map(\.id), ["debug-42"])
-        XCTAssertEqual(ChatSessionFiltering.filter(sessions, query: "今天").map(\.id), ["s1"])
-        XCTAssertTrue(ChatSessionFiltering.filter(sessions, query: "zzz").isEmpty)
+    func testIdleTimeoutDoesNotSplitAt29m59s() {
+        let start: UInt64 = 1_000_000
+        let now = start + (29 * 60 + 59) * 1000
+        XCTAssertEqual(ChatSessionIdlePolicy.idleTimeoutMs, 30 * 60 * 1000)
+        XCTAssertFalse(
+            ChatSessionIdlePolicy.shouldStartNewSession(
+                lastActivityAt: start,
+                now: now,
+                hasExistingSession: true
+            )
+        )
+    }
+
+    func testIdleTimeoutSplitsAt30m01s() {
+        let start: UInt64 = 1_000_000
+        let now = start + (30 * 60 + 1) * 1000
+        XCTAssertTrue(
+            ChatSessionIdlePolicy.shouldStartNewSession(
+                lastActivityAt: start,
+                now: now,
+                hasExistingSession: true
+            )
+        )
+    }
+
+    func testIdleTimeoutUsesLastMessageAsActivity() {
+        let activity = ChatSessionIdlePolicy.lastActivityAt(
+            createdAt: 10,
+            updatedAt: 20,
+            lastMessageAt: 40
+        )
+        XCTAssertEqual(activity, 40)
+        XCTAssertFalse(
+            ChatSessionIdlePolicy.shouldStartNewSession(
+                lastActivityAt: activity,
+                now: activity + ChatSessionIdlePolicy.idleTimeoutMs - 1,
+                hasExistingSession: true
+            )
+        )
+        XCTAssertTrue(
+            ChatSessionIdlePolicy.shouldStartNewSession(
+                lastActivityAt: activity,
+                now: activity + ChatSessionIdlePolicy.idleTimeoutMs,
+                hasExistingSession: true
+            )
+        )
+        XCTAssertFalse(
+            ChatSessionIdlePolicy.shouldStartNewSession(
+                lastActivityAt: activity,
+                now: activity + ChatSessionIdlePolicy.idleTimeoutMs,
+                hasExistingSession: false
+            )
+        )
+    }
+
+    func testMessageRowHeightIgnoresSelectionAndHover() {
+        let textHeight: CGFloat = 18
+        let idle = ChatBubbleLayout.rowHeight(forTextHeight: textHeight)
+        let selected = ChatBubbleLayout.rowHeight(forTextHeight: textHeight)
+        XCTAssertEqual(idle, selected, accuracy: 0.01)
+        XCTAssertEqual(idle, max(28, textHeight + ChatBubbleLayout.verticalPadding * 2), accuracy: 0.01)
     }
 
     func testScrollPolicyStickiness() {
