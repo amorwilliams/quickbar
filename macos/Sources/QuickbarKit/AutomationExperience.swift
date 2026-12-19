@@ -40,7 +40,7 @@ public enum AutomationRunStatusKind: Equatable, Sendable {
         case .skipped: return "跳过"
         case .cancelled: return "已取消"
         case .queued: return "排队"
-        case .needsConfirmation: return "需要确认"
+        case .needsConfirmation: return "待确认"
         case .unknown: return "未知"
         }
     }

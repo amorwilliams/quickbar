@@ -108,6 +108,12 @@ final class SpotlightViewModel {
     private(set) var automationRunsDetailId: String?
     private(set) var automationStatus: String?
     private(set) var automationBusy = false
+    /// Capability id currently being confirmed; disables the matching button.
+    private(set) var automationConfirmingCapabilityId: String?
+    /// Chinese confirm error shown on the run-detail panel.
+    private(set) var automationConfirmError: String?
+    /// After a confirm failure, offer the existing rerun path.
+    private(set) var automationConfirmShowRerun = false
     /// Shown in-tab when Enter on automation was not classified as create.
     private(set) var automationChatHint: String?
     /// Event id paired with the current automation chat hint (for sticky dismissal).
@@ -2384,6 +2390,40 @@ final class SpotlightViewModel {
         }
         automationRunsDetailId = nil
         automationRunsDetail = []
+        automationConfirmingCapabilityId = nil
+        automationConfirmError = nil
+        automationConfirmShowRerun = false
+        notify()
+    }
+
+    /// Refresh only this automation's runs and list-row summary. Does not
+    /// reload the whole automation list or other tabs.
+    func refreshAutomationRunSlice(id: String) async {
+        do {
+            let runs: [AutomationRunView] = try await client.call(
+                "automation_runs",
+                params: ["id": id, "limit": 30],
+                as: [AutomationRunView].self
+            )
+            let slice = AutomationPendingConfirmLogic.applyTargetedRunRefresh(
+                automationId: id,
+                fetchedRuns: runs,
+                latestRuns: automationLatestRuns,
+                detailAutomationId: automationRunsDetailId,
+                detailRuns: automationRunsDetail
+            )
+            automationLatestRuns = slice.latestRuns
+            automationRunsDetail = slice.detailRuns
+        } catch {
+            // Keep the previous row / panel if the targeted refresh fails.
+        }
+        if let fresh: AutomationView = try? await client.call(
+            "automation_show",
+            params: ["id": id],
+            as: AutomationView.self
+        ), let idx = automations.firstIndex(where: { $0.id == id }) {
+            automations[idx] = fresh
+        }
         notify()
     }
 
@@ -2671,54 +2711,99 @@ final class SpotlightViewModel {
         await sendChat(q)
     }
 
-    /// Confirm the latest `needs_confirmation` capability call with its one-time token.
-    func confirmAutomationCapability(id: String) async {
-        guard !automationBusy else { return }
+    /// Open the run-detail panel so the user can inspect pending confirmations.
+    func openAutomationPendingConfirm(id: String) async {
+        automationConfirmError = nil
+        automationConfirmShowRerun = false
+        await loadAutomationRuns(id: id)
+        if let latest = AutomationLatestRuns.indexLatest(from: automationRunsDetail)[id] {
+            automationLatestRuns[id] = latest
+            notify()
+        }
+    }
+
+    /// Confirm one pending capability via `automation_confirm_run`.
+    func confirmAutomationPending(automationId: String, runId: String, capabilityId: String) async {
+        guard automationConfirmingCapabilityId == nil else { return }
         let runs: [AutomationRunView]
-        if automationRunsDetailId == id, !automationRunsDetail.isEmpty {
+        if automationRunsDetailId == automationId, !automationRunsDetail.isEmpty {
             runs = automationRunsDetail
         } else {
             runs = (try? await client.call(
                 "automation_runs",
-                params: ["id": id, "limit": 30],
+                params: ["id": automationId, "limit": 30],
                 as: [AutomationRunView].self
             )) ?? []
         }
-        guard let run = runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) }),
-              AutomationRunStatusKind.from(status: run.status) == .needsConfirmation,
-              let pending = ConfirmationTokenLogic.pendingConfirm(from: run)
+        guard let run = runs.first(where: { $0.runId == runId })
+            ?? runs.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
         else {
-            toast(ConfirmationTokenLogic.missingTokenPrompt)
+            automationConfirmError = AutomationPendingConfirmLogic.missingMessage
+            automationConfirmShowRerun = true
+            notify()
             return
         }
-        guard let params = ConfirmationTokenLogic.confirmInvokeParams(
-            pending: pending,
-            providerId: automations.first(where: { $0.id == id })?.agent?.provider
-        ) else {
-            toast(ConfirmationTokenLogic.missingTokenPrompt)
+        guard let pending = AutomationPendingConfirmLogic.pending(in: run, capabilityId: capabilityId)
+            ?? run.pendingConfirmations.first
+        else {
+            automationConfirmError = AutomationPendingConfirmLogic.missingMessage
+            automationConfirmShowRerun = true
+            notify()
             return
         }
-        automationBusy = true
+        guard let params = AutomationPendingConfirmLogic.confirmParams(runId: run.runId, pending: pending) else {
+            automationConfirmError = AutomationPendingConfirmLogic.missingMessage
+            automationConfirmShowRerun = true
+            notify()
+            return
+        }
+        automationConfirmingCapabilityId = capabilityId
+        automationConfirmError = nil
+        automationConfirmShowRerun = false
         notify()
-        defer { automationBusy = false; notify() }
+        defer {
+            automationConfirmingCapabilityId = nil
+            notify()
+        }
         do {
-            let result = try await client.capabilityInvoke(params: params)
-            if result.ok {
-                toast("已确认并执行")
-            } else {
-                let raw = result.error ?? result.outcome ?? "确认失败"
-                toast(ConfirmationTokenLogic.displayMessage(forRemoteMessage: raw))
+            let updated: AutomationRunView = try await client.call(
+                "automation_confirm_run",
+                params: params,
+                as: AutomationRunView.self
+            )
+            var state = AutomationPendingConfirmPanelState(run: run)
+            state.applyUpdatedRun(updated)
+            if automationRunsDetailId == automationId {
+                if let idx = automationRunsDetail.firstIndex(where: { $0.runId == updated.runId }) {
+                    automationRunsDetail[idx] = updated
+                } else {
+                    automationRunsDetail.insert(updated, at: 0)
+                }
             }
-            await refreshAutomations()
-            if automationRunsDetailId == id {
-                await loadAutomationRuns(id: id)
+            automationLatestRuns[automationId] = AutomationLatestRunSummary(run: updated)
+            await refreshAutomationRunSlice(id: automationId)
+            let kind = AutomationRunStatusKind.from(status: updated.status)
+            if kind == .needsConfirmation {
+                toast("已确认，仍有待确认项")
+            } else if AutomationPanelResultLogic.isPanelDestination(
+                automations.first(where: { $0.id == automationId })?.resultsTo
+            ) {
+                // Panel results stay on the detail / row; skip the extra toast.
+            } else if kind == .failed {
+                toast("运行失败：\(updated.error ?? updated.runId)")
+            } else {
+                toast("运行 \(kind.label)")
             }
         } catch let IPCError.remote(msg, _) {
-            toast(ConfirmationTokenLogic.displayMessage(forRemoteMessage: msg))
-            await refreshAutomationLatestRuns()
+            var state = AutomationPendingConfirmPanelState(run: run)
+            state.applyFailure(remoteMessage: msg)
+            automationConfirmError = state.errorMessage
+            automationConfirmShowRerun = state.showRerun
+            toast(state.errorMessage ?? msg)
         } catch {
+            automationConfirmError = error.localizedDescription
+            automationConfirmShowRerun = true
             toast(error.localizedDescription)
-            await refreshAutomationLatestRuns()
         }
     }
 

@@ -2059,6 +2059,111 @@ public struct CapabilityInvokeResult: Decodable, Equatable, Sendable {
     }
 }
 
+/// One capability call waiting for a one-time confirmation token.
+public struct PendingConfirmationView: Decodable, Equatable, Identifiable, Sendable {
+    public let capabilityId: String
+    public let argsHash: String
+    public let tokenId: String
+    public let confirmationToken: String
+    public let issuedAt: UInt64
+    public let expiresAt: UInt64
+    public let argsJSON: Data?
+    public let outcome: String?
+
+    public var id: String { "\(capabilityId)-\(tokenId)" }
+
+    enum CodingKeys: String, CodingKey {
+        case capabilityId, argsHash, tokenId, confirmationToken, issuedAt, expiresAt, outcome
+        case argsJson, args, argsJSON
+        case capability_id, args_hash, token_id, confirmation_token, issued_at, expires_at, args_json
+    }
+
+    public init(
+        capabilityId: String,
+        argsHash: String = "",
+        tokenId: String = "",
+        confirmationToken: String = "",
+        issuedAt: UInt64 = 0,
+        expiresAt: UInt64 = 0,
+        argsJSON: Data? = nil,
+        outcome: String? = nil
+    ) {
+        self.capabilityId = capabilityId
+        self.argsHash = argsHash
+        self.tokenId = tokenId
+        self.confirmationToken = confirmationToken
+        self.issuedAt = issuedAt
+        self.expiresAt = expiresAt
+        self.argsJSON = argsJSON
+        self.outcome = outcome
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        capabilityId = try c.decodeIfPresent(String.self, forKey: .capabilityId)
+            ?? c.decodeIfPresent(String.self, forKey: .capability_id)
+            ?? ""
+        argsHash = try c.decodeIfPresent(String.self, forKey: .argsHash)
+            ?? c.decodeIfPresent(String.self, forKey: .args_hash)
+            ?? ""
+        tokenId = try c.decodeIfPresent(String.self, forKey: .tokenId)
+            ?? c.decodeIfPresent(String.self, forKey: .token_id)
+            ?? ""
+        confirmationToken = try c.decodeIfPresent(String.self, forKey: .confirmationToken)
+            ?? c.decodeIfPresent(String.self, forKey: .confirmation_token)
+            ?? ""
+        issuedAt = Self.decodeMillis(c, .issuedAt, .issued_at)
+        expiresAt = Self.decodeMillis(c, .expiresAt, .expires_at)
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
+        if let args = try c.decodeIfPresent(AnyCodable.self, forKey: .argsJson)
+            ?? c.decodeIfPresent(AnyCodable.self, forKey: .argsJSON)
+            ?? c.decodeIfPresent(AnyCodable.self, forKey: .args_json)
+            ?? c.decodeIfPresent(AnyCodable.self, forKey: .args)
+        {
+            argsJSON = ConfirmationTokenLogic.jsonData(from: args.value)
+        } else {
+            argsJSON = nil
+        }
+    }
+
+    private static func decodeMillis(
+        _ c: KeyedDecodingContainer<CodingKeys>,
+        _ camel: CodingKeys,
+        _ snake: CodingKeys
+    ) -> UInt64 {
+        if let value = try? c.decodeIfPresent(UInt64.self, forKey: camel) { return value }
+        if let value = try? c.decodeIfPresent(UInt64.self, forKey: snake) { return value }
+        if let value = try? c.decodeIfPresent(Int.self, forKey: camel), value > 0 { return UInt64(value) }
+        if let value = try? c.decodeIfPresent(Int.self, forKey: snake), value > 0 { return UInt64(value) }
+        return 0
+    }
+}
+
+/// Unexecuted plan tail kept so confirm can resume after a pause.
+public struct PlannedCapabilityCallView: Decodable, Equatable, Sendable {
+    public let capability: String
+    public let argsJSON: Data?
+
+    enum CodingKeys: String, CodingKey {
+        case capability, args
+    }
+
+    public init(capability: String, argsJSON: Data? = nil) {
+        self.capability = capability
+        self.argsJSON = argsJSON
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        capability = try c.decodeIfPresent(String.self, forKey: .capability) ?? ""
+        if let args = try c.decodeIfPresent(AnyCodable.self, forKey: .args) {
+            argsJSON = ConfirmationTokenLogic.jsonData(from: args.value)
+        } else {
+            argsJSON = nil
+        }
+    }
+}
+
 public struct AutomationRunView: Decodable, Equatable, Identifiable {
     public let runId: String
     public let automationId: String
@@ -2071,14 +2176,18 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
     public let endedAt: UInt64?
     public let manual: Bool?
     public let capabilityCalls: [AutomationCapabilityCallView]
+    public let pendingConfirmations: [PendingConfirmationView]
+    public let remainingCalls: [PlannedCapabilityCallView]
 
     public var id: String { runId }
 
     enum CodingKeys: String, CodingKey {
         case runId, automationId, status, prompt, error, manual
         case outputSummary, triggeredAt, startedAt, endedAt, capabilityCalls
+        case pendingConfirmations, remainingCalls
         case run_id, automation_id, output_summary, triggered_at
         case started_at, ended_at, capability_calls
+        case pending_confirmations, remaining_calls
     }
 
     public init(
@@ -2092,7 +2201,9 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
         startedAt: UInt64? = nil,
         endedAt: UInt64? = nil,
         manual: Bool? = nil,
-        capabilityCalls: [AutomationCapabilityCallView] = []
+        capabilityCalls: [AutomationCapabilityCallView] = [],
+        pendingConfirmations: [PendingConfirmationView] = [],
+        remainingCalls: [PlannedCapabilityCallView] = []
     ) {
         self.runId = runId
         self.automationId = automationId
@@ -2105,6 +2216,8 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
         self.endedAt = endedAt
         self.manual = manual
         self.capabilityCalls = capabilityCalls
+        self.pendingConfirmations = pendingConfirmations
+        self.remainingCalls = remainingCalls
     }
 
     public init(from decoder: Decoder) throws {
@@ -2129,6 +2242,12 @@ public struct AutomationRunView: Decodable, Equatable, Identifiable {
         manual = try c.decodeIfPresent(Bool.self, forKey: .manual)
         capabilityCalls = try c.decodeIfPresent([AutomationCapabilityCallView].self, forKey: .capabilityCalls)
             ?? c.decodeIfPresent([AutomationCapabilityCallView].self, forKey: .capability_calls)
+            ?? []
+        pendingConfirmations = try c.decodeIfPresent([PendingConfirmationView].self, forKey: .pendingConfirmations)
+            ?? c.decodeIfPresent([PendingConfirmationView].self, forKey: .pending_confirmations)
+            ?? []
+        remainingCalls = try c.decodeIfPresent([PlannedCapabilityCallView].self, forKey: .remainingCalls)
+            ?? c.decodeIfPresent([PlannedCapabilityCallView].self, forKey: .remaining_calls)
             ?? []
     }
 }

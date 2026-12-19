@@ -80,7 +80,10 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     var onEscape: (() -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
+    /// List-row 确认: open the pending-confirm panel (does not execute yet).
     var onConfirmRun: ((String) -> Void)?
+    /// Panel 确认执行: `(automationId, runId, capabilityId)`.
+    var onConfirmPending: ((String, String, String) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -112,7 +115,10 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         actionNames: [String: String] = [:],
         status: String?,
         busy: Bool,
-        chatHint: String? = nil
+        chatHint: String? = nil,
+        confirmingCapabilityId: String? = nil,
+        confirmError: String? = nil,
+        confirmShowRerun: Bool = false
     ) {
         let changed = items != self.items || latestRuns != self.latestRuns
         self.items = items
@@ -196,11 +202,15 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
                 busy: busy,
                 toolNames: toolNames,
                 actionNames: actionNames,
-                resultsTo: items.first(where: { $0.id == detailId })?.resultsTo
+                resultsTo: items.first(where: { $0.id == detailId })?.resultsTo,
+                confirmingCapabilityId: confirmingCapabilityId,
+                confirmError: confirmError,
+                confirmShowRerun: confirmShowRerun
             )
         } else {
             detailsScrim.isHidden = true
             detailsPanel.isHidden = true
+            detailsPanel.stopCountdown()
         }
 
         if changed {
@@ -367,8 +377,8 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         detailsPanel.onCancelRun = { [weak self] runId in
             self?.onCancelRun?(runId)
         }
-        detailsPanel.onConfirmRun = { [weak self] automationId in
-            self?.onConfirmRun?(automationId)
+        detailsPanel.onConfirmPending = { [weak self] automationId, runId, capabilityId in
+            self?.onConfirmPending?(automationId, runId, capabilityId)
         }
 
         let menu = NSMenu()
@@ -486,6 +496,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
             row.onRun = { [weak self] in self?.onRun?(item.id) }
             row.onToggle = { [weak self] in self?.onToggle?(item.id, !item.enabled) }
             row.onDetails = { [weak self] in self?.onShowRuns?(item.id) }
+            row.onConfirm = { [weak self] in self?.onConfirmRun?(item.id) }
             row.onEdit = { [weak self] in self?.onEdit?(item.id) }
             row.onDelete = { [weak self] in self?.confirmDelete(item) }
             row.interactionsEnabled = detailsPanel.isHidden
@@ -642,7 +653,12 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         if !detailsPanel.isHidden {
             detailsScrim.frame = bounds
             detailsScrim.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.modalScrim, in: detailsScrim)
-            detailsPanel.frame = AutomationRunDetailLayout.panelFrame(in: bounds, padding: pad)
+            var frame = AutomationRunDetailLayout.panelFrame(in: bounds, padding: pad)
+            if detailsPanel.hasPendingConfirmations {
+                frame.size.height = min(bounds.height - pad * 2, max(frame.height, 340))
+                frame.origin.y = bounds.minY + (bounds.height - frame.height) / 2
+            }
+            detailsPanel.frame = frame
         }
     }
 
@@ -924,6 +940,7 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
     func dismissDetails() {
         detailsScrim.isHidden = true
         detailsPanel.isHidden = true
+        detailsPanel.stopCountdown()
         rowViews.forEach { $0.interactionsEnabled = true }
         needsLayout = true
         onDismissRunsDetail?()
@@ -979,12 +996,15 @@ private final class AutomationRowView: NSView {
     private let detailsButton = NSButton(title: "日志", target: nil, action: nil)
     private let editButton = NSButton(title: "编辑", target: nil, action: nil)
     private let deleteButton = NSButton(title: "删除", target: nil, action: nil)
+    private let confirmButton = NSButton(title: AutomationPendingConfirmLogic.listConfirmTitle, target: nil, action: nil)
     private var copyableResult: String?
+    private var needsConfirmation = false
 
     var onActivate: (() -> Void)?
     var onRun: (() -> Void)?
     var onToggle: (() -> Void)?
     var onDetails: (() -> Void)?
+    var onConfirm: (() -> Void)?
     var onEdit: (() -> Void)?
     var onDelete: (() -> Void)?
 
@@ -1019,6 +1039,7 @@ private final class AutomationRowView: NSView {
         actions.spacing = 2
         actions.alignment = .centerY
         for (btn, action) in [
+            (confirmButton, #selector(confirmTapped)),
             (runButton, #selector(runTapped)),
             (toggleButton, #selector(toggleTapped)),
             (detailsButton, #selector(detailsTapped)),
@@ -1033,6 +1054,8 @@ private final class AutomationRowView: NSView {
             actions.addArrangedSubview(btn)
         }
         actions.isHidden = true
+        confirmButton.isHidden = true
+        confirmButton.contentTintColor = SpotlightTokens.statusWarning
     }
 
     required init?(coder: NSCoder) {
@@ -1079,11 +1102,19 @@ private final class AutomationRowView: NSView {
                 statusLabel.toolTip = latest.rowTooltip()
                 copyableResult = latest.capabilityResultText ?? latest.reasonSummary
             }
-            statusLabel.textColor = latest.kind.showsFailureDot
-                ? SpotlightTokens.statusFailure
-                : (latest.kind.isBusy || latest.kind == .needsConfirmation
-                    ? SpotlightTokens.accent
-                    : SpotlightTokens.muted)
+            if latest.kind == .needsConfirmation {
+                let rest = latest.rowSubtitle()
+                statusLabel.stringValue = rest.contains(AutomationPendingConfirmLogic.listStatusLabel)
+                    ? rest
+                    : "\(AutomationPendingConfirmLogic.listStatusLabel) · \(rest)"
+                statusLabel.font = .systemFont(ofSize: 10, weight: .semibold)
+                statusLabel.textColor = SpotlightTokens.statusWarning
+            } else {
+                statusLabel.font = .systemFont(ofSize: 10, weight: .medium)
+                statusLabel.textColor = latest.kind.showsFailureDot
+                    ? SpotlightTokens.statusFailure
+                    : (latest.kind.isBusy ? SpotlightTokens.accent : SpotlightTokens.muted)
+            }
             failDot.isHidden = !latest.kind.showsAttentionDot
             failDot.layer?.backgroundColor = SpotlightTokens.cg(
                 latest.kind == .needsConfirmation
@@ -1094,6 +1125,7 @@ private final class AutomationRowView: NSView {
         } else {
             statusLabel.stringValue = "尚无运行记录"
             statusLabel.toolTip = nil
+            statusLabel.font = .systemFont(ofSize: 10, weight: .medium)
             statusLabel.textColor = SpotlightTokens.muted
             failDot.isHidden = true
             copyableResult = nil
@@ -1130,7 +1162,13 @@ private final class AutomationRowView: NSView {
         editButton.isEnabled = !busy
         deleteButton.isEnabled = !busy
 
-        actions.isHidden = !(selected || hovered)
+        needsConfirmation = latest?.kind == .needsConfirmation
+        confirmButton.isHidden = !needsConfirmation
+        confirmButton.isEnabled = !busy && needsConfirmation
+        confirmButton.toolTip = "查看待确认操作"
+        confirmButton.setAccessibilityLabel("确认")
+
+        actions.isHidden = !(selected || hovered || needsConfirmation)
         setSelected(selected)
         needsLayout = true
     }
@@ -1171,7 +1209,12 @@ private final class AutomationRowView: NSView {
         // Flag sits in the icon column; title / subtitle / status share one text leading edge.
         let iconX = SpotlightLayout.listRowHorizontalPadding
         let textX = SpotlightLayout.listTextLeadingInset(hasChevron: false, hasIcon: true)
-        let actionsW: CGFloat = actions.isHidden ? 0 : SpotlightLayout.listActionsColumnWidth
+        let actionsW: CGFloat = {
+            if actions.isHidden { return 0 }
+            return needsConfirmation
+                ? SpotlightLayout.listActionsColumnWidth + 36
+                : SpotlightLayout.listActionsColumnWidth
+        }()
         let trailingPad = SpotlightLayout.listTrailingPadding
         let textW = max(40, bounds.width - textX - (actionsW > 0 ? actionsW + 8 : trailingPad))
         flagLabel.frame = NSRect(x: iconX, y: 22, width: SpotlightLayout.listIconColumnWidth, height: 20)
@@ -1219,6 +1262,7 @@ private final class AutomationRowView: NSView {
     @objc private func runTapped() { guard interactionsEnabled else { return }; onRun?() }
     @objc private func toggleTapped() { guard interactionsEnabled else { return }; onToggle?() }
     @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
+    @objc private func confirmTapped() { guard interactionsEnabled else { return }; onConfirm?() }
     @objc private func editTapped() { guard interactionsEnabled else { return }; onEdit?() }
     @objc private func deleteTapped() { guard interactionsEnabled else { return }; onDelete?() }
 }
@@ -1235,18 +1279,28 @@ private final class AutomationRunsPanelView: NSView {
     private let scroll = NSScrollView()
     private let text = NSTextView()
     private let rerunButton = NSButton(title: "重跑", target: nil, action: nil)
-    private let confirmButton = NSButton(title: "确认", target: nil, action: nil)
     private let cancelRunButton = NSButton(title: "取消运行", target: nil, action: nil)
+    private let pendingTitleLabel = NSTextField(labelWithString: "待确认操作")
+    private let pendingBodyLabel = NSTextField(labelWithString: "")
+    private let confirmErrorLabel = NSTextField(labelWithString: "")
+    private let confirmSpinner = NSProgressIndicator()
+    private var pendingConfirmButtons: [NSButton] = []
 
     private var automationId: String = ""
     private var activeRunId: String?
     private var copyableResult: String?
     private var needsConfirmation = false
+    private var pendingRows: [AutomationPendingConfirmRow] = []
+    private var confirmingCapabilityId: String?
+    private var lastRuns: [AutomationRunView] = []
+    private var lastToolNames: [String: String] = [:]
+    private var lastActionNames: [String: String] = [:]
+    private var countdownTimer: Timer?
 
     var onClose: (() -> Void)?
     var onRerun: ((String) -> Void)?
     var onCancelRun: ((String) -> Void)?
-    var onConfirmRun: ((String) -> Void)?
+    var onConfirmPending: ((String, String, String) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1256,9 +1310,28 @@ private final class AutomationRunsPanelView: NSView {
         layer?.cornerCurve = .continuous
         refreshTheme()
 
-        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, confirmButton, cancelRunButton, closeButton] {
+        for v in [titleLabel, resultStatusLabel, resultBodyLabel, copyResultButton, scroll, rerunButton, cancelRunButton, closeButton, pendingTitleLabel, pendingBodyLabel, confirmErrorLabel, confirmSpinner] {
             addSubview(v)
         }
+        pendingTitleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        pendingTitleLabel.textColor = SpotlightTokens.statusWarning
+        pendingTitleLabel.isHidden = true
+        pendingBodyLabel.font = .systemFont(ofSize: 10.5)
+        pendingBodyLabel.textColor = SpotlightTokens.text
+        pendingBodyLabel.maximumNumberOfLines = 6
+        pendingBodyLabel.lineBreakMode = .byWordWrapping
+        pendingBodyLabel.usesSingleLineMode = false
+        pendingBodyLabel.cell?.wraps = true
+        pendingBodyLabel.isHidden = true
+        confirmErrorLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+        confirmErrorLabel.textColor = SpotlightTokens.statusFailure
+        confirmErrorLabel.maximumNumberOfLines = 2
+        confirmErrorLabel.lineBreakMode = .byWordWrapping
+        confirmErrorLabel.isHidden = true
+        confirmSpinner.style = .spinning
+        confirmSpinner.controlSize = .small
+        confirmSpinner.isDisplayedWhenStopped = false
+        confirmSpinner.isHidden = true
         titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         titleLabel.textColor = SpotlightTokens.text
         resultStatusLabel.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -1309,13 +1382,6 @@ private final class AutomationRunsPanelView: NSView {
         rerunButton.font = .systemFont(ofSize: 11, weight: .semibold)
         rerunButton.contentTintColor = SpotlightTokens.accent
 
-        confirmButton.target = self
-        confirmButton.action = #selector(confirmPending)
-        confirmButton.isBordered = false
-        confirmButton.font = .systemFont(ofSize: 11, weight: .semibold)
-        confirmButton.contentTintColor = SpotlightTokens.accent
-        confirmButton.isHidden = true
-
         cancelRunButton.target = self
         cancelRunButton.action = #selector(cancelActive)
         cancelRunButton.isBordered = false
@@ -1335,8 +1401,10 @@ private final class AutomationRunsPanelView: NSView {
         copyResultButton.contentTintColor = SpotlightTokens.accent
         text.textColor = SpotlightTokens.text
         rerunButton.contentTintColor = SpotlightTokens.accent
-        confirmButton.contentTintColor = SpotlightTokens.accent
         cancelRunButton.contentTintColor = SpotlightTokens.statusFailure
+        pendingTitleLabel.textColor = SpotlightTokens.statusWarning
+        pendingBodyLabel.textColor = SpotlightTokens.text
+        confirmErrorLabel.textColor = SpotlightTokens.statusFailure
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1351,9 +1419,16 @@ private final class AutomationRunsPanelView: NSView {
         busy: Bool,
         toolNames: [String: String] = [:],
         actionNames: [String: String] = [:],
-        resultsTo: String? = nil
+        resultsTo: String? = nil,
+        confirmingCapabilityId: String? = nil,
+        confirmError: String? = nil,
+        confirmShowRerun: Bool = false
     ) {
         self.automationId = automationId
+        self.confirmingCapabilityId = confirmingCapabilityId
+        lastRuns = runs
+        lastToolNames = toolNames
+        lastActionNames = actionNames
         titleLabel.stringValue = "运行详情 · \(name)"
         activeRunId = runs.first(where: {
             AutomationRunStatusKind.from(status: $0.status).isBusy
@@ -1391,14 +1466,126 @@ private final class AutomationRunsPanelView: NSView {
         text.textStorage?.setAttributedString(
             Self.attributedRuns(runs, toolNames: toolNames, actionNames: actionNames)
         )
-        rerunButton.isEnabled = !busy
         needsConfirmation = latestRun.map {
             AutomationRunStatusKind.from(status: $0.status) == .needsConfirmation
+                || !$0.pendingConfirmations.isEmpty
         } ?? false
-        confirmButton.isHidden = !needsConfirmation
-        confirmButton.isEnabled = !busy && needsConfirmation
-        cancelRunButton.isEnabled = !busy && activeRunId != nil
+        rebuildPendingRows(
+            latestRun: latestRun,
+            toolNames: toolNames,
+            actionNames: actionNames,
+            confirming: confirmingCapabilityId != nil
+        )
+        closeButton.title = needsConfirmation ? AutomationPendingConfirmLogic.panelCancelTitle : "关闭"
+        closeButton.setAccessibilityLabel(closeButton.title)
+        if let confirmError, !confirmError.isEmpty {
+            confirmErrorLabel.stringValue = confirmError
+            confirmErrorLabel.isHidden = false
+        } else {
+            confirmErrorLabel.stringValue = ""
+            confirmErrorLabel.isHidden = true
+        }
+        if confirmingCapabilityId != nil {
+            confirmSpinner.isHidden = false
+            confirmSpinner.startAnimation(nil)
+        } else {
+            confirmSpinner.stopAnimation(nil)
+            confirmSpinner.isHidden = true
+        }
+        let rerunTitle = confirmShowRerun
+            ? AutomationPendingConfirmLogic.rerunTitle
+            : "重跑"
+        rerunButton.title = rerunTitle
+        rerunButton.isEnabled = !busy && confirmingCapabilityId == nil
+        cancelRunButton.isEnabled = !busy && activeRunId != nil && confirmingCapabilityId == nil
         cancelRunButton.isHidden = activeRunId == nil
+        syncCountdownTimer()
+        needsLayout = true
+    }
+
+    private func rebuildPendingRows(
+        latestRun: AutomationRunView?,
+        toolNames: [String: String],
+        actionNames: [String: String],
+        confirming: Bool
+    ) {
+        pendingConfirmButtons.forEach { $0.removeFromSuperview() }
+        pendingConfirmButtons.removeAll()
+        guard let latestRun, !latestRun.pendingConfirmations.isEmpty else {
+            pendingRows = []
+            pendingTitleLabel.stringValue = ""
+            pendingBodyLabel.stringValue = ""
+            pendingTitleLabel.isHidden = true
+            pendingBodyLabel.isHidden = true
+            return
+        }
+        pendingRows = AutomationPendingConfirmLogic.rows(
+            from: latestRun,
+            toolNames: toolNames,
+            actionNames: actionNames,
+            confirmingCapabilityId: confirmingCapabilityId
+        )
+        pendingTitleLabel.isHidden = false
+        pendingBodyLabel.isHidden = false
+        pendingTitleLabel.stringValue = confirming
+            ? AutomationPendingConfirmLogic.confirmingTitle
+            : "待确认操作"
+        pendingBodyLabel.stringValue = pendingRows.map { row in
+            var parts = [row.capabilityLabel]
+            if let args = row.argsSummary { parts.append(args) }
+            parts.append(row.issuedLabel)
+            parts.append(row.expiresLabel)
+            parts.append(row.countdownLabel)
+            return parts.joined(separator: " · ")
+        }.joined(separator: "\n")
+        for (index, row) in pendingRows.enumerated() {
+            let button = NSButton(
+                title: confirming && confirmingCapabilityId == row.capabilityId
+                    ? AutomationPendingConfirmLogic.confirmingTitle
+                    : AutomationPendingConfirmLogic.panelConfirmTitle,
+                target: self,
+                action: #selector(confirmPendingRow(_:))
+            )
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 11, weight: .semibold)
+            button.contentTintColor = SpotlightTokens.statusWarning
+            button.tag = index
+            button.isEnabled = row.confirmEnabled
+            button.setAccessibilityLabel(AutomationPendingConfirmLogic.panelConfirmTitle)
+            addSubview(button)
+            pendingConfirmButtons.append(button)
+        }
+    }
+
+    var hasPendingConfirmations: Bool { !pendingRows.isEmpty }
+
+    func stopCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+    }
+
+    private func syncCountdownTimer() {
+        if pendingRows.isEmpty {
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+            return
+        }
+        guard countdownTimer == nil else { return }
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshCountdown()
+            }
+        }
+    }
+
+    private func refreshCountdown() {
+        let latestRun = lastRuns.max(by: { ($0.triggeredAt ?? 0) < ($1.triggeredAt ?? 0) })
+        rebuildPendingRows(
+            latestRun: latestRun,
+            toolNames: lastToolNames,
+            actionNames: lastActionNames,
+            confirming: confirmingCapabilityId != nil
+        )
         needsLayout = true
     }
 
@@ -1494,41 +1681,82 @@ private final class AutomationRunsPanelView: NSView {
         let pad: CGFloat = 10
         closeButton.frame = NSRect(x: bounds.width - pad - 44, y: bounds.height - 30, width: 44, height: 22)
         titleLabel.frame = NSRect(x: pad, y: bounds.height - 28, width: bounds.width - 68, height: 18)
+        var cursorY = bounds.height - 36
+        let pendingHeight: CGFloat
+        if pendingRows.isEmpty {
+            pendingHeight = 0
+            pendingTitleLabel.frame = .zero
+            pendingBodyLabel.frame = .zero
+            confirmSpinner.frame = .zero
+            pendingConfirmButtons.forEach { $0.frame = .zero }
+        } else {
+            pendingHeight = 18 + CGFloat(max(1, pendingRows.count)) * 36 + (confirmErrorLabel.isHidden ? 0 : 28)
+            pendingTitleLabel.frame = NSRect(x: pad, y: cursorY - 16, width: bounds.width - pad * 2 - 24, height: 16)
+            confirmSpinner.frame = NSRect(x: bounds.width - pad - 18, y: cursorY - 16, width: 16, height: 16)
+            cursorY -= 18
+            let bodyH = CGFloat(max(1, pendingRows.count)) * 16
+            pendingBodyLabel.frame = NSRect(
+                x: pad,
+                y: cursorY - bodyH,
+                width: bounds.width - pad * 2,
+                height: bodyH
+            )
+            cursorY -= bodyH + 4
+            for (index, button) in pendingConfirmButtons.enumerated() {
+                button.frame = NSRect(
+                    x: pad,
+                    y: cursorY - 20,
+                    width: 72,
+                    height: 20
+                )
+                _ = index
+                cursorY -= 22
+            }
+            if !confirmErrorLabel.isHidden {
+                confirmErrorLabel.frame = NSRect(
+                    x: pad,
+                    y: cursorY - 26,
+                    width: bounds.width - pad * 2,
+                    height: 26
+                )
+                cursorY -= 28
+            } else {
+                confirmErrorLabel.frame = .zero
+            }
+        }
         let headerVisible = !resultStatusLabel.isHidden
         let headerHeight: CGFloat = headerVisible ? 44 : 0
         copyResultButton.frame = NSRect(
             x: bounds.width - pad - 40,
-            y: bounds.height - 52,
+            y: cursorY - 16,
             width: 40,
             height: 18
         )
         resultStatusLabel.frame = NSRect(
             x: pad,
-            y: bounds.height - 50,
+            y: cursorY - 16,
             width: bounds.width - pad * 2 - 44,
             height: 16
         )
         resultBodyLabel.frame = NSRect(
             x: pad,
-            y: bounds.height - 50 - 28,
+            y: cursorY - 16 - 28,
             width: bounds.width - pad * 2,
             height: 28
         )
-        rerunButton.frame = NSRect(x: pad, y: 10, width: 48, height: 22)
-        var nextX = pad + 56
-        if needsConfirmation {
-            confirmButton.frame = NSRect(x: nextX, y: 10, width: 48, height: 22)
-            nextX += 56
-        } else {
-            confirmButton.frame = .zero
-        }
+        rerunButton.sizeToFit()
+        let rerunW = max(48, rerunButton.frame.width + 8)
+        rerunButton.frame = NSRect(x: pad, y: 10, width: rerunW, height: 22)
+        let nextX = pad + rerunW + 8
         cancelRunButton.frame = NSRect(x: nextX, y: 10, width: 72, height: 22)
+        let topUsed = (bounds.height - cursorY) + headerHeight + 8
         scroll.frame = NSRect(
             x: pad,
             y: 38,
             width: bounds.width - pad * 2,
-            height: max(40, bounds.height - 74 - headerHeight)
+            height: max(40, bounds.height - 38 - topUsed)
         )
+        _ = pendingHeight
         layoutDocument()
         addSubview(closeButton, positioned: .above, relativeTo: nil)
     }
@@ -1587,7 +1815,11 @@ private final class AutomationRunsPanelView: NSView {
 
     @objc private func close() { onClose?() }
     @objc private func rerun() { onRerun?(automationId) }
-    @objc private func confirmPending() { onConfirmRun?(automationId) }
+    @objc private func confirmPendingRow(_ sender: NSButton) {
+        guard sender.tag >= 0, sender.tag < pendingRows.count else { return }
+        let row = pendingRows[sender.tag]
+        onConfirmPending?(automationId, row.runId, row.capabilityId)
+    }
     @objc private func cancelActive() {
         if let activeRunId { onCancelRun?(activeRunId) }
     }
