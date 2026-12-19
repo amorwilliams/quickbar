@@ -22,6 +22,7 @@ pub mod intent;
 pub mod ipc;
 pub mod logging;
 pub mod paths;
+pub mod perf;
 pub mod pi;
 pub mod platform;
 pub mod plugin;

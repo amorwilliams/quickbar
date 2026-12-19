@@ -62,6 +62,7 @@ pub fn collect(identity: DaemonIdentity) -> Value {
     let db = collect_db(&db_path, &mut problems);
     let automation = collect_automation(&db_path, &mut problems);
     let engines = collect_engines(&data_dir, &mut problems);
+    let perf = collect_perf(&db_path, &mut problems);
 
     if let Some(n) = automation
         .get("expiredPending")
@@ -81,8 +82,29 @@ pub fn collect(identity: DaemonIdentity) -> Value {
         "db": db,
         "automation": automation,
         "engines": engines,
+        "perf": perf,
         "problems": problems,
     })
+}
+
+fn collect_perf(db_path: &Path, problems: &mut Vec<String>) -> Value {
+    let empty = json!({ "panelOpenP50": null, "panelOpenP95": null });
+    if !db_path.exists() {
+        return empty;
+    }
+    let Some(conn) = open_readonly(db_path, problems) else {
+        return empty;
+    };
+    match crate::core::perf::panel_open_percentiles_on(&conn) {
+        Ok((p50, p95)) => json!({
+            "panelOpenP50": p50,
+            "panelOpenP95": p95,
+        }),
+        Err(e) => {
+            problems.push(format!("读取性能采样失败：{e}"));
+            empty
+        }
+    }
 }
 
 fn now_ms() -> u64 {
@@ -556,6 +578,24 @@ mod tests {
             );
             assert_eq!(v["daemon"]["pid"], 4242);
             assert_eq!(v["daemon"]["uptimeSecs"], 9);
+            assert_eq!(v["perf"]["panelOpenP50"], Value::Null);
+            assert_eq!(v["perf"]["panelOpenP95"], Value::Null);
+        });
+    }
+
+    #[test]
+    fn perf_fields_from_panel_open_samples() {
+        with_temp_data("perf", |_tmp| {
+            store::init().unwrap();
+            crate::core::perf::record("panel_open", 10, None).unwrap();
+            crate::core::perf::record("panel_open", 20, None).unwrap();
+            crate::core::perf::record("panel_open", 30, None).unwrap();
+            crate::core::perf::record("panel_open", 40, None).unwrap();
+            crate::core::perf::record("first_paint", 99, None).unwrap();
+            let v = collect(identity());
+            // n=4 nearest-rank: p50 → 20, p95 → 40
+            assert_eq!(v["perf"]["panelOpenP50"], 20);
+            assert_eq!(v["perf"]["panelOpenP95"], 40);
         });
     }
 
@@ -594,7 +634,9 @@ mod tests {
             .unwrap();
 
             let v = collect(identity());
-            assert_eq!(v["db"]["schema"], 4);
+            assert_eq!(v["db"]["schema"], 5);
+            assert_eq!(v["perf"]["panelOpenP50"], Value::Null);
+            assert_eq!(v["perf"]["panelOpenP95"], Value::Null);
             assert_eq!(v["db"]["rows"]["automations"], 2);
             assert_eq!(v["db"]["rows"]["runs"], 2);
             assert_eq!(v["automation"]["enabled"], 1);

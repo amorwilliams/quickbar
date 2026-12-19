@@ -781,6 +781,32 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
         "deps_status" | "get_deps_status" => ser(daemon.deps_status()),
         "doctor" | "get_doctor_report" => ser(daemon.doctor()),
         "health_summary" => Ok(daemon.health_summary()),
+        "perf_record" => {
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let duration_ms = params
+                .get("durationMs")
+                .or_else(|| params.get("duration_ms"))
+                .and_then(json_i64)
+                .ok_or_else(|| "params.durationMs integer required".to_string())?;
+            let detail = params.get("detail").and_then(|v| v.as_str());
+            crate::core::perf::record(kind, duration_ms, detail)?;
+            Ok(json!({ "ok": true }))
+        }
+        "perf_summary" => {
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let since_ms = params
+                .get("sinceMs")
+                .or_else(|| params.get("since_ms"))
+                .and_then(json_i64);
+            let items = crate::core::perf::summary(kind, since_ms)?;
+            Ok(json!({ "items": items }))
+        }
         "deps_install" => {
             let pkg = params
                 .get("package")
@@ -1382,6 +1408,11 @@ fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("params.{key} string required"))
 }
 
+fn json_i64(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_u64().and_then(|n| i64::try_from(n).ok()))
+}
+
 fn req_i64(params: &Value, key: &str) -> Result<i64, String> {
     params
         .get(key)
@@ -1495,6 +1526,8 @@ mod tests {
                 "get_deps_status",
                 "get_doctor_report",
                 "health_summary",
+                "perf_record",
+                "perf_summary",
                 "reload_tools",
                 "list_splash_models",
                 "get_splash_config",

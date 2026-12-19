@@ -1,4 +1,4 @@
-//! Durable application state (`<data>/state.db`): automations, runs, chats, audit, confirmation tokens.
+//! Durable application state (`<data>/state.db`): automations, runs, chats, audit, confirmation tokens, perf samples.
 
 pub mod history;
 pub mod sqlite;
