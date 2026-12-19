@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+2026-12-19
 
 - **CLI 不再自行拉起 daemon**：`setsid` 拉起与 `QUICKBAR_APP` 查找全部移除，`--no-spawn` 变成兼容用的空操作；探测失败时区分「daemon 未运行」与「socket 被沙箱拦截」并直接报错（沙箱拉起的 daemon 继承受限权限，反而不如没有）。
 - **统一默认本地模型**：聊天 / 自动化 / AI 草稿与意图 / AI 建议 / 工具创建共用同一套优先级（显式覆盖 → 设置 `default_llm_model` → Splash/Ollama 发现）；`local/default` 仅作别名。设置里「AI 建议」改为开关（开启即跟随默认模型）；旧 `splash`/`splash:<model>` prefs 幂等迁移为 `on`（并在需要时写入默认模型）；`pi:…` 仍可作为高级可选覆盖保留。
 - **自动化存储迁到 SQLite**：automations / runs 只写入 `<data>/state.db`；首次启动导入旧 JSON 并把 `automations/`、`automation-runs/` 改名为 `*.migrated-<ts>`；一次运行的 run 写入与 `next_run_at`/`enabled` 更新走同一事务；每个 automation 最多保留 500 条 run。
+- **智能体权限（v0.10）**：设置 →「智能体」可选 请求批准 / 替我批准 / 完全访问 / 各智能体自带；daemon 能力调用按权限决定自动执行或 `needs_confirmation`，只约束 AI 发起的执行。
+- **Tab 模式 AI**：自动化 Tab 直接生成草稿（不再关键词路由 / 固定模板）；工具 Tab 结果默认无选中（↓/点击才选，无选中 Enter 进聊天），AI 可追加「创建自动化」建议行；聊天注入能力目录并输出 `quickbar-actions` 建议卡片。
+- **模型引擎设置页（v0.9）**：Splash / Ollama 统一为「模型引擎」；daemon 启动即后台探测并落盘 `engine-cache.json`，页面进入即渲染、后台静默刷新。
+- **智能体 Provider（v0.8）**：App AI 走 AgentProvider（当前 Pi 全部模型），聊天/建议/自动化/创建共用；退出独立 SuggestionProvider。
+- **界面**：亮/暗主题完整适配（含对比度校验）、设置页统一对齐栅格与缩放自适应（最小 820×560）、聊天去气泡（用户右对齐、即时乐观发送）、运行详情面板改模态（关闭/滚动/圆角）、`⌘W` 关闭设置窗、`⌘1…⌘5` 任意焦点切 Tab、首次唤起不再闪一下、单实例保护改为整机唯一。
+- **工具列表键盘**：分组内按 ← 逐级收起（动作 → 工具 → 分组）。
+- **本地快打包**：`./scripts/package-macos.sh --local` 只编本机架构、跳过 universal 与 dist（约 28 秒）。
 
 ## 0.7.0
 
