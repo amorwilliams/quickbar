@@ -8,6 +8,18 @@ pub fn resolve_data_dir() -> PathBuf {
             return path;
         }
     }
+    #[cfg(test)]
+    {
+        return std::env::temp_dir().join(format!("qb-cli-test-data-{}", std::process::id()));
+    }
+    #[cfg(not(test))]
+    {
+        resolve_data_dir_from_home()
+    }
+}
+
+#[cfg(not(test))]
+fn resolve_data_dir_from_home() -> PathBuf {
     let home = env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     if let Some(home) = &home {

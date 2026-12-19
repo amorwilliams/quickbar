@@ -193,10 +193,8 @@ mod tests {
         let node = resolve_binary("node");
         if let Some(p) = &node {
             assert!(p.is_file(), "{}", p.display());
-            println!("resolved node={}", p.display());
-        } else {
-            println!("node not installed on this host — skip assert");
         }
+        let _ = node;
         match prev {
             Some(v) => env::set_var("PATH", v),
             None => env::remove_var("PATH"),

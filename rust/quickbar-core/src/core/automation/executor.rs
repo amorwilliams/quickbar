@@ -636,6 +636,13 @@ fn send_notification(title: &str, body: &str) -> Result<(), String> {
         escape_applescript(body),
         escape_applescript(title)
     );
+    #[cfg(test)]
+    {
+        let _ = (title, body, script);
+        return Err("测试环境禁止调用 osascript / 真实通知".into());
+    }
+    #[cfg(not(test))]
+    {
     let status = Command::new("osascript")
         .args(["-e", &script])
         .env("PATH", enriched_path())
@@ -647,6 +654,7 @@ fn send_notification(title: &str, body: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("osascript exit {:?}", status.code()))
+    }
     }
 }
 
@@ -1689,7 +1697,7 @@ fn pi_print_plan(
                 .as_deref()
                 .and_then(parse_automation_pi_model)
         });
-    let mut cmd = Command::new(&bin);
+    let mut cmd = crate::core::pi::pi_command(&bin);
     cmd.arg("--print")
         .arg("--mode")
         .arg("text")
@@ -1711,6 +1719,7 @@ fn pi_print_plan(
         cmd.arg("--model").arg(format!("{provider}/{model_id}"));
     }
     cmd.arg("--").arg(format!("{system}\n\n{user}"));
+    crate::core::pi::guard_no_real_pi(&cmd);
     let output = cmd.output().map_err(|e| format!("pi spawn: {e}"))?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -1950,6 +1959,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let daemon = Daemon::new(ToolsPaths::resolve());
         let denied = invoke_capability(
@@ -1986,6 +1996,7 @@ mod tests {
             "{allowed_write:?}"
         );
         assert_eq!(allowed_write.permission_decision.as_deref(), Some("allow"));
+        assert_eq!(allowed_write.outcome.as_deref(), Some("ok"), "{allowed_write:?}");
 
         // Without allow-list, ask mode still gates writes.
         use crate::core::agent::apply_agent_permissions;
@@ -2004,6 +2015,7 @@ mod tests {
         assert_eq!(needs.needs_confirmation, Some(true));
         assert_eq!(needs.permission_mode.as_deref(), Some("ask"));
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
@@ -2069,6 +2081,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let daemon = Daemon::new(ToolsPaths::resolve());
         // No allow-list → AI permission modes apply.
@@ -2115,10 +2128,7 @@ mod tests {
             assert_ne!(write.needs_confirmation, Some(true), "{write:?}");
             assert_eq!(write.permission_mode.as_deref(), Some("auto"));
             assert_eq!(write.permission_decision.as_deref(), Some("allow"));
-            assert!(
-                matches!(write.outcome.as_deref(), Some("ok") | Some("error")),
-                "auto notify must pass the gate; outcome platform-dependent: {write:?}"
-            );
+            assert_eq!(write.outcome.as_deref(), Some("ok"), "{write:?}");
             let ctx = invoke_capability(&daemon, "context", json!({}), None, true, false);
             assert_eq!(ctx.outcome.as_deref(), Some("ok"), "{ctx:?}");
             let danger = invoke_capability(
@@ -2203,15 +2213,13 @@ mod tests {
             assert!(manual.permission_mode.is_none());
             assert!(manual.permission_decision.is_none());
             assert_ne!(manual.needs_confirmation, Some(true));
-            assert!(
-                matches!(manual.outcome.as_deref(), Some("ok") | Some("error")),
-                "manual notify skips AI gate: {manual:?}"
-            );
+            assert_eq!(manual.outcome.as_deref(), Some("ok"), "{manual:?}");
             let manual_ctx = invoke_capability(&daemon, "context", json!({}), None, false, false);
             assert_eq!(manual_ctx.outcome.as_deref(), Some("ok"), "{manual_ctx:?}");
             assert!(manual_ctx.permission_mode.is_none());
         }
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
@@ -2560,6 +2568,7 @@ mod tests {
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
         crate::core::store::sqlite::reset_for_tests();
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let daemon = Daemon::new(ToolsPaths::resolve());
         let mut prefs = Prefs::load();
@@ -2603,6 +2612,7 @@ mod tests {
         );
         assert_ne!(ok.needs_confirmation, Some(true), "{ok:?}");
         assert_eq!(ok.permission_decision.as_deref(), Some("allow"));
+        assert_eq!(ok.outcome.as_deref(), Some("ok"), "{ok:?}");
 
         let reuse = invoke_capability_full(
             &daemon,
@@ -2629,6 +2639,7 @@ mod tests {
             "{reuse:?}"
         );
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),
@@ -2646,6 +2657,7 @@ mod tests {
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
         crate::core::store::sqlite::reset_for_tests();
+        *super::NOTIFY_HOOK.lock() = Some(|_, _| Ok(()));
 
         let tool_dir = tmp.join("tools").join("hello-bridge");
         fs::create_dir_all(&tool_dir).unwrap();
@@ -2693,9 +2705,10 @@ mod tests {
             false,
             false,
         );
-        assert_ne!(user.outcome.as_deref(), Some("denied"), "{user:?}");
+        assert_eq!(user.outcome.as_deref(), Some("ok"), "{user:?}");
         assert!(user.permission_decision.is_none());
 
+        *super::NOTIFY_HOOK.lock() = None;
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
             None => env::remove_var("QUICKBAR_DATA"),

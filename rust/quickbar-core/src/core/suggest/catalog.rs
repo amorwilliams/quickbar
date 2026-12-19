@@ -248,14 +248,50 @@ mod tests {
     }
 
     #[test]
-    fn follow_default_errors_without_models_or_returns_agent() {
+    fn follow_default_errors_without_models() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_models = std::env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
         let prefs = Prefs::default();
-        match provider_for_target(&SuggestionTarget::FollowDefault, &prefs) {
-            Ok(p) => assert_eq!(p.id(), "pi"),
-            Err(e) => assert!(
-                e.contains("无可用") || e.contains("模型") || e.contains("智能体"),
-                "unexpected err={e}"
-            ),
+        let err = provider_for_target(&SuggestionTarget::FollowDefault, &prefs)
+            .err()
+            .expect("no catalog must fail");
+        match prev_models {
+            Some(v) => std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
         }
+        assert!(
+            err.contains("无可用") || err.contains("模型") || err.contains("智能体"),
+            "unexpected err={err}"
+        );
+    }
+
+    #[test]
+    fn follow_default_returns_agent_with_fixture() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "qb-sug-follow-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.txt");
+        fs::write(
+            &path,
+            "provider  model\ndeepseek  deepseek-flash  1M  1K  yes  yes\n",
+        )
+        .unwrap();
+        std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &path);
+        let prefs = Prefs::default();
+        let p = provider_for_target(&SuggestionTarget::FollowDefault, &prefs).unwrap();
+        std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(p.id(), "pi");
     }
 }

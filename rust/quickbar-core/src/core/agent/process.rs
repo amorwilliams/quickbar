@@ -16,6 +16,7 @@ pub fn run_command_with_timeout(
     mut cmd: Command,
     timeout: Duration,
 ) -> Result<(i32, String, String), String> {
+    crate::core::pi::guard_no_real_pi(&cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

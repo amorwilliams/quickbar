@@ -11,13 +11,13 @@ use super::provider::{AgentProvider, ProviderProbe, ProviderTestResult};
 use super::types::{
     pi_storage_label, title_case_provider, AgentModel, AgentProviderMeta, ModelLocality,
 };
-use crate::core::pi::probe_pi;
+use crate::core::pi::{guard_no_real_pi, pi_command, probe_pi};
 use crate::core::platform::enriched_path;
 use crate::core::prefs::Prefs;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -100,10 +100,11 @@ impl PiAgentProvider {
         let bin = probe
             .path
             .ok_or_else(|| "未找到 pi（请安装 pi 或检查 PATH / nvm）".to_string())?;
-        let mut cmd = Command::new(&bin);
+        let mut cmd = pi_command(&bin);
         cmd.arg("--list-models")
             .env("PATH", enriched_path())
             .env("PI_OFFLINE", "1");
+        guard_no_real_pi(&cmd);
         let (code, stdout, stderr) = run_command_with_timeout(cmd, LIST_MODELS_TIMEOUT)
             .map_err(|e| format!("pi --list-models 失败: {e}"))?;
         if code != 0 {
@@ -219,7 +220,7 @@ impl PiAgentProvider {
         let bin = probe
             .path
             .ok_or_else(|| "未找到 pi（请安装 pi 或检查 PATH / nvm）".to_string())?;
-        let mut cmd = Command::new(&bin);
+        let mut cmd = pi_command(&bin);
         cmd.env("PATH", enriched_path())
             .env("PI_OFFLINE", "1")
             .arg("--print")
@@ -244,6 +245,7 @@ impl PiAgentProvider {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        guard_no_real_pi(&cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("spawn pi: {e}"))?;

@@ -1,10 +1,12 @@
 //! Detect and configure the `pi` coding agent to use Splash as a provider.
 
+#[cfg(not(test))]
 use crate::core::platform::enriched_path;
 use crate::core::plugin::ModelListing;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,6 +59,7 @@ pub struct PiConfigureResult {
     pub status: PiStatus,
 }
 
+#[cfg(not(test))]
 fn which_in_enriched(name: &str) -> Option<PathBuf> {
     if Path::new(name).is_file() {
         return Some(PathBuf::from(name));
@@ -73,9 +76,42 @@ fn which_in_enriched(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// True when `program` is the `pi` CLI (bare name or path ending in `pi`).
+pub fn program_looks_like_pi(program: &OsStr) -> bool {
+    Path::new(program)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|n| n == "pi" || n.eq_ignore_ascii_case("pi.exe"))
+        .unwrap_or(false)
+}
+
+/// Build a `pi` process. Tests may inspect argv; spawning is rejected separately.
+pub fn pi_command(bin: impl AsRef<OsStr>) -> Command {
+    Command::new(bin.as_ref())
+}
+
+/// Panic in unit tests if a real `pi` process would be spawned.
+pub fn guard_no_real_pi(cmd: &Command) {
+    #[cfg(test)]
+    {
+        if program_looks_like_pi(cmd.get_program()) {
+            panic!(
+                "测试环境禁止调用真实 pi（program={}）",
+                cmd.get_program().to_string_lossy()
+            );
+        }
+    }
+    #[cfg(not(test))]
+    {
+        let _ = cmd;
+    }
+}
+
+#[cfg(not(test))]
 fn run_version(bin: &Path) -> Option<String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = pi_command(bin);
     cmd.arg("--version").env("PATH", enriched_path());
+    guard_no_real_pi(&cmd);
     let output = cmd.output().ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -93,6 +129,18 @@ fn run_version(bin: &Path) -> Option<String> {
 }
 
 pub fn probe_pi() -> BinaryProbe {
+    #[cfg(test)]
+    {
+        return probe_pi_for_tests();
+    }
+    #[cfg(not(test))]
+    {
+        probe_pi_live()
+    }
+}
+
+#[cfg(not(test))]
+fn probe_pi_live() -> BinaryProbe {
     let Some(path) = which_in_enriched("pi") else {
         return BinaryProbe {
             found: false,
@@ -107,6 +155,43 @@ pub fn probe_pi() -> BinaryProbe {
     }
 }
 
+/// Test probe never consults PATH / Homebrew / nvm and never runs `pi --version`.
+#[cfg(test)]
+fn probe_pi_for_tests() -> BinaryProbe {
+    if let Ok(v) = env::var("QUICKBAR_AGENT_PROBE_PI") {
+        let lower = v.to_ascii_lowercase();
+        if lower == "missing" || lower == "not_installed" {
+            return BinaryProbe {
+                found: false,
+                path: None,
+                version: None,
+            };
+        }
+        if lower == "installed" || lower == "available" {
+            return BinaryProbe {
+                found: true,
+                path: Some("pi".into()),
+                version: Some("fixture".into()),
+            };
+        }
+    }
+    // List/chat fixtures imply a fake installed agent without a host binary.
+    if env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE").is_some()
+        || env::var_os("QUICKBAR_PI_CHAT_FIXTURE").is_some()
+    {
+        return BinaryProbe {
+            found: true,
+            path: Some("pi".into()),
+            version: Some("fixture".into()),
+        };
+    }
+    BinaryProbe {
+        found: false,
+        path: None,
+        version: None,
+    }
+}
+
 /// Resolve pi agent config directory: `PI_CODING_AGENT_DIR` or `~/.pi/agent`.
 pub fn resolve_config_dir() -> (PathBuf, &'static str) {
     if let Ok(v) = env::var(ENV_PI_DIR) {
@@ -115,10 +200,29 @@ pub fn resolve_config_dir() -> (PathBuf, &'static str) {
             return (PathBuf::from(trimmed), "env");
         }
     }
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    (home.join(".pi").join("agent"), "default")
+    #[cfg(test)]
+    {
+        return (test_fallback_pi_dir(), "test");
+    }
+    #[cfg(not(test))]
+    {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        (home.join(".pi").join("agent"), "default")
+    }
+}
+
+#[cfg(test)]
+fn test_fallback_pi_dir() -> PathBuf {
+    use std::sync::OnceLock;
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = env::temp_dir().join(format!("qb-test-pi-agent-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
 }
 
 pub fn models_json_path() -> PathBuf {
@@ -617,5 +721,63 @@ mod tests {
             assert_eq!(m["extraField"], "keep-me");
             assert_eq!(m["name"], "Qwen3.8 27B Q8 (Splash)");
         });
+    }
+
+    #[test]
+    fn pi_command_records_program_without_spawning() {
+        let cmd = pi_command("pi");
+        assert_eq!(cmd.get_program(), "pi");
+        assert!(program_looks_like_pi(cmd.get_program()));
+    }
+
+    #[test]
+    #[should_panic(expected = "测试环境禁止调用真实 pi")]
+    fn spawning_real_pi_panics_in_tests() {
+        let mut cmd = pi_command("pi");
+        cmd.arg("--version");
+        guard_no_real_pi(&cmd);
+        let _ = cmd.output();
+    }
+
+    #[test]
+    fn probe_pi_ignores_host_install_without_fixture() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let prev = env::var_os("QUICKBAR_AGENT_PROBE_PI");
+        let prev_models = env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let prev_chat = env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        env::remove_var("QUICKBAR_AGENT_PROBE_PI");
+        env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        env::remove_var("QUICKBAR_PI_CHAT_FIXTURE");
+        let probe = probe_pi();
+        assert!(!probe.found, "tests must not treat a host pi install as present");
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_AGENT_PROBE_PI", v),
+            None => env::remove_var("QUICKBAR_AGENT_PROBE_PI"),
+        }
+        match prev_models {
+            Some(v) => env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
+        }
+        match prev_chat {
+            Some(v) => env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
+    }
+
+    #[test]
+    fn resolve_config_dir_does_not_use_real_home_in_tests() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let prev = env::var_os(ENV_PI_DIR);
+        env::remove_var(ENV_PI_DIR);
+        let (dir, source) = resolve_config_dir();
+        assert_eq!(source, "test");
+        if let Some(home) = env::var_os("HOME") {
+            let real = PathBuf::from(home).join(".pi").join("agent");
+            assert_ne!(dir, real, "tests must not read ~/.pi/agent");
+        }
+        match prev {
+            Some(v) => env::set_var(ENV_PI_DIR, v),
+            None => env::remove_var(ENV_PI_DIR),
+        }
     }
 }

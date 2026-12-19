@@ -81,7 +81,18 @@ impl CliAgentAdapter {
         {
             Some(command.clone())
         } else {
-            resolve_binary(&command).map(|p| p.to_string_lossy().into_owned())
+            // Unit tests must not discover a host `pi` via PATH / nvm / Homebrew.
+            #[cfg(test)]
+            if command == "pi" || crate::core::pi::program_looks_like_pi(std::ffi::OsStr::new(&command))
+            {
+                None
+            } else {
+                resolve_binary(&command).map(|p| p.to_string_lossy().into_owned())
+            }
+            #[cfg(not(test))]
+            {
+                resolve_binary(&command).map(|p| p.to_string_lossy().into_owned())
+            }
         };
         let probe = if let Some(path) = resolved_path {
             let version = if run_version {
@@ -259,8 +270,13 @@ fn run_detect(bin: &str, detect_args: &[String]) -> Option<String> {
 }
 
 fn run_detect_output(bin: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = if crate::core::pi::program_looks_like_pi(std::ffi::OsStr::new(bin)) {
+        crate::core::pi::pi_command(bin)
+    } else {
+        Command::new(bin)
+    };
     cmd.args(args).env("PATH", enriched_path());
+    crate::core::pi::guard_no_real_pi(&cmd);
     let (code, stdout, stderr) = run_command_with_timeout(cmd, DETECT_TIMEOUT)?;
     if code != 0 {
         return Err(format!(

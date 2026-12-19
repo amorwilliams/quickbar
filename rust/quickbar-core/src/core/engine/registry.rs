@@ -393,6 +393,12 @@ mod tests {
 
     #[test]
     fn default_registry_has_splash_and_ollama() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_data = env::var_os("QUICKBAR_DATA");
+        let tmp = env::temp_dir().join(format!("qb-eng-reg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var("QUICKBAR_DATA", &tmp);
         let reg = EngineRegistry::default();
         assert!(reg.get("splash").is_some());
         assert!(reg.get("ollama").is_some());
@@ -400,16 +406,39 @@ mod tests {
         assert!(statuses.iter().any(|s| s.id == "splash"));
         assert!(statuses.iter().any(|s| s.id == "ollama"));
         assert!(statuses.iter().any(|s| s.placeholder));
+        let ollama = statuses.iter().find(|s| s.id == "ollama").unwrap();
+        assert_eq!(ollama.base_url.as_deref(), Some("http://127.0.0.1:1"));
+        match prev_data {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn status_json_shape() {
+        let _g = super::super::cache::test_lock();
+        let _env = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_data = env::var_os("QUICKBAR_DATA");
+        let tmp = env::temp_dir().join(format!("qb-eng-json-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        env::set_var("QUICKBAR_DATA", &tmp);
+        super::super::cache::set_cache_path_override(Some(tmp.join("engine-cache.json")));
+        super::super::cache::clear_all();
         let v = engines_status_json();
         assert!(v.get("engines").is_some());
         assert!(v.get("catalog").is_some());
         assert!(v.get("providersConfig").is_some());
         assert!(v.as_object().unwrap().contains_key("stale"));
         assert!(v.as_object().unwrap().contains_key("updatedAt"));
+        super::super::cache::set_cache_path_override(None);
+        super::super::cache::clear_all();
+        match prev_data {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

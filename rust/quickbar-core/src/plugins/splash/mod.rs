@@ -322,7 +322,20 @@ impl ToolPlugin for SplashPlugin {
 }
 
 pub fn port_of(tool: &Tool) -> u16 {
-    tool.port.unwrap_or(DEFAULT_PORT)
+    let port = tool.port.unwrap_or(DEFAULT_PORT);
+    // Unit tests must not connect to a live Splash listener on :11435.
+    #[cfg(test)]
+    {
+        if port == DEFAULT_PORT {
+            if let Ok(v) = env::var("QUICKBAR_SPLASH_PORT") {
+                if let Ok(p) = v.trim().parse::<u16>() {
+                    return p;
+                }
+            }
+            return 1;
+        }
+    }
+    port
 }
 
 /// Expand `~` / `$HOME` prefix; trim whitespace. Empty → None.
@@ -1626,6 +1639,25 @@ mod discover_cache_tests {
         fs::write(dir.join("weights.gguf"), b"gguf").unwrap();
     }
 
+    fn discover_models_retry(tool: &Tool, label: &str) -> Vec<crate::core::registry::SplashModel> {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match discover_models(tool) {
+                Ok(models) => return models,
+                Err(e) => {
+                    let msg = e.to_string();
+                    if Instant::now() < deadline
+                        && (msg.contains("正在扫描") || discover_in_progress())
+                    {
+                        thread::sleep(Duration::from_millis(30));
+                        continue;
+                    }
+                    panic!("{label}: {msg}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn discover_models_reuses_mtime_cache() {
         let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1658,12 +1690,12 @@ mod discover_cache_tests {
         let tool = sample_tool(&tmp);
         // Bypass prefs by setting env to our temp root for the duration of the test.
         std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &tmp);
-        let first = discover_models(&tool).expect("first scan");
+        let first = discover_models_retry(&tool, "first scan");
         assert_eq!(first.len(), 1, "models={:?}", first.iter().map(|m| &m.id).collect::<Vec<_>>());
         let after_first = DISCOVER_SCAN_COUNT.load(Ordering::SeqCst);
         assert!(after_first >= 1, "first call must scan");
 
-        let second = discover_models(&tool).expect("cached scan");
+        let second = discover_models_retry(&tool, "cached scan");
         assert_eq!(second.len(), 1);
         assert_eq!(
             DISCOVER_SCAN_COUNT.load(Ordering::SeqCst),
@@ -1672,7 +1704,7 @@ mod discover_cache_tests {
         );
 
         invalidate_discover_cache();
-        let third = discover_models(&tool).expect("after invalidate");
+        let third = discover_models_retry(&tool, "after invalidate");
         assert_eq!(third.len(), 1);
         let after_third = DISCOVER_SCAN_COUNT.load(Ordering::SeqCst);
         assert!(after_third > after_first, "invalidate must force rescan");
@@ -1680,7 +1712,7 @@ mod discover_cache_tests {
         // New subdirectory changes models_root mtime → cache miss.
         std::thread::sleep(Duration::from_millis(20));
         write_model_dir(&tmp, "Another-Model");
-        let fourth = discover_models(&tool).expect("after new model dir");
+        let fourth = discover_models_retry(&tool, "after new model dir");
         assert_eq!(fourth.len(), 2);
         assert!(
             DISCOVER_SCAN_COUNT.load(Ordering::SeqCst) > after_third,

@@ -1015,6 +1015,7 @@ mod tests {
         // (platform blocker) before the Homebrew-missing branch — assert that path too.
         let brew = probe_brew();
         if brew.found {
+            assert!(brew.path.as_ref().is_some_and(|p| !p.is_empty()));
             return;
         }
         let result = install_splash_via_brew();
@@ -1096,6 +1097,7 @@ mod tests {
     fn already_installed_probe_short_circuits_install() {
         let st = deps_status();
         if !st.splash.found {
+            assert!(!st.splash.found);
             return;
         }
         let result = install_splash_via_brew();

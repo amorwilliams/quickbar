@@ -232,16 +232,56 @@ mod tests {
 
     #[test]
     fn probe_returns_splash_id() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("QUICKBAR_DATA");
+        let tmp = std::env::temp_dir().join(format!("qb-splash-probe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("QUICKBAR_DATA", &tmp);
         let eng = SplashEngine::new();
         let status = eng.probe(&EngineConfig::default());
         assert_eq!(status.id, "splash");
         assert!(!status.placeholder);
+        assert_eq!(status.port, 1, "tests must not probe live :11435");
+        assert_ne!(status.run_state, super::super::types::EngineRunState::Running);
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn list_models_does_not_panic_without_root() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_data = std::env::var_os("QUICKBAR_DATA");
+        let prev_models = std::env::var_os("QUICKBAR_SPLASH_MODELS_ROOT");
+        let tmp = std::env::temp_dir().join(format!("qb-splash-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::env::set_var("QUICKBAR_DATA", &tmp);
+        std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", &tmp);
+        crate::plugins::splash::invalidate_discover_cache();
         let eng = SplashEngine::new();
-        // May return empty or error hint — must not hang/panic.
-        let _ = eng.list_models(&EngineConfig::default());
+        match eng.list_models(&EngineConfig::default()) {
+            Ok(models) => assert!(models.is_empty(), "{models:?}"),
+            Err(e) => assert!(
+                e.contains("未找到模型") || e.contains("模型目录"),
+                "{e}"
+            ),
+        }
+        crate::plugins::splash::invalidate_discover_cache();
+        match prev_data {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        match prev_models {
+            Some(v) => std::env::set_var("QUICKBAR_SPLASH_MODELS_ROOT", v),
+            None => std::env::remove_var("QUICKBAR_SPLASH_MODELS_ROOT"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -1395,27 +1395,34 @@ mod tests {
 
     #[test]
     fn ai_draft_errors_without_model() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_models = std::env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let prev_chat = std::env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        std::env::remove_var("QUICKBAR_PI_CHAT_FIXTURE");
         // Rules helper still available for tests/compat; tab-mode AI path must not template.
         let rules = draft_automation("帮我每天检查 Splash");
         assert_eq!(rules.get("source").and_then(|v| v.as_str()), Some("rules"));
         let d = draft_automation_with_ai("帮我每天检查 Splash", Some("local/nonexistent-no-provider"));
-        // Without a usable AgentProvider, return explicit error (no silent rules template).
-        if d.source == "none" || d.value.get("error").is_some() {
-            assert!(
-                d.value
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .contains("AgentProvider")
-                    || d.source == "none"
-            );
-        } else {
-            // Live model available in this environment — either draft or clarification.
-            assert!(
-                d.value.get("name").is_some()
-                    || d.value.get("needsClarification").is_some()
-            );
+        match prev_models {
+            Some(v) => std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
         }
+        match prev_chat {
+            Some(v) => std::env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => std::env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
+        assert_eq!(d.source, "none", "{d:?}");
+        assert!(
+            d.value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .contains("AgentProvider"),
+            "{d:?}"
+        );
     }
 
     #[test]
@@ -1602,17 +1609,44 @@ mod tests {
 
     #[test]
     fn live_ai_draft_returns_short_name() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "qb-ai-draft-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let models = dir.join("models.txt");
+        std::fs::write(
+            &models,
+            "provider  model\nbailian  qwen3.8-max  128K  16K  yes  no\n",
+        )
+        .unwrap();
+        let chat = dir.join("chat.json");
+        std::fs::write(
+            &chat,
+            r#"{"kind":"automation_create","name":"早间检查","id":"morning-check","cron":"0 9 * * *","timezone":"Asia/Shanghai","prompt":"检查 Splash 是否运行，异常则通知。","allowedCapabilities":["notify","model-status"],"resultsTo":"notification"}"#,
+        )
+        .unwrap();
+        let prev_models = std::env::var_os("QUICKBAR_PI_LIST_MODELS_FIXTURE");
+        let prev_chat = std::env::var_os("QUICKBAR_PI_CHAT_FIXTURE");
+        std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", &models);
+        std::env::set_var("QUICKBAR_PI_CHAT_FIXTURE", &chat);
         let d = draft_automation_with_ai("帮我每天 9 点检查 Splash 并通知我", None);
-        eprintln!(
-            "live draft source={} warning={:?} name={:?}",
-            d.source,
-            d.warning,
-            d.value.get("name")
-        );
-        if d.source != "ai" {
-            eprintln!("skip assert: no live model ({:?})", d.warning);
-            return;
+        match prev_models {
+            Some(v) => std::env::set_var("QUICKBAR_PI_LIST_MODELS_FIXTURE", v),
+            None => std::env::remove_var("QUICKBAR_PI_LIST_MODELS_FIXTURE"),
         }
+        match prev_chat {
+            Some(v) => std::env::set_var("QUICKBAR_PI_CHAT_FIXTURE", v),
+            None => std::env::remove_var("QUICKBAR_PI_CHAT_FIXTURE"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(d.source, "ai", "{d:?}");
         let name = d.value.get("name").and_then(|v| v.as_str()).unwrap_or("");
         assert!(name.chars().count() <= 18, "name too long: {name}");
         assert_ne!(name, "帮我每天 9 点检查 Splash 并通知我");
