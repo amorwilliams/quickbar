@@ -1,12 +1,12 @@
-//! Persistent JSONL action audit log under the data directory.
+//! Persistent action audit log in `<data>/state.db`.
+//!
+//! Legacy `audit.jsonl` is imported on first open and archived.
 
 use crate::core::paths::resolve_data_dir;
 use crate::core::registry::{ScriptPermissions, Tool, ToolAction};
-use crate::core::rotate::{self, DEFAULT_KEEP, DEFAULT_MAX_BYTES};
+use crate::core::store::history;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -69,10 +69,51 @@ pub struct AuditRecord {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    /// Confirmation token id (never the token plaintext).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_initiated: Option<bool>,
 }
 
+impl Default for AuditRecord {
+    fn default() -> Self {
+        Self {
+            ts_start: 0,
+            ts_end: 0,
+            duration_ms: 0,
+            source: ActionSource::Internal,
+            tool_id: String::new(),
+            action_id: String::new(),
+            model: None,
+            args_summary: Vec::new(),
+            runtime: None,
+            declared_permissions: Vec::new(),
+            requires_confirm: false,
+            confirmed: false,
+            outcome: String::new(),
+            exit_code: None,
+            error: None,
+            message: None,
+            permission_mode: None,
+            decision: None,
+            token_id: None,
+            ai_initiated: None,
+        }
+    }
+}
+
+/// Legacy JSONL path (archived after migration). Live audit rows live in `state.db`.
 pub fn audit_path() -> PathBuf {
     resolve_data_dir().join("audit.jsonl")
+}
+
+pub fn audit_store_path() -> PathBuf {
+    crate::core::store::sqlite::store_path()
 }
 
 pub fn permissions_summary(perms: Option<&ScriptPermissions>) -> Vec<String> {
@@ -141,85 +182,22 @@ pub fn now_millis() -> u128 {
 }
 
 pub fn append(record: &AuditRecord) {
-    append_to(&audit_path(), record);
-}
-
-pub fn append_to(path: &std::path::Path, record: &AuditRecord) {
-    match serde_json::to_string(record) {
-        Ok(line) => {
-            if let Err(e) = rotate::append_line(path, &line, DEFAULT_MAX_BYTES, DEFAULT_KEEP) {
-                eprintln!("quickbar: audit write failed: {e}");
-            }
-        }
-        Err(e) => eprintln!("quickbar: audit serialize failed: {e}"),
+    if let Err(e) = history::audit_append(record) {
+        eprintln!("quickbar: audit write failed: {e}");
     }
 }
 
 pub fn tail(limit: usize) -> Result<Vec<Value>, String> {
-    tail_from(&audit_path(), limit)
+    history::audit_tail(limit)
 }
 
-pub fn tail_from(path: &std::path::Path, limit: usize) -> Result<Vec<Value>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let lines: Vec<String> = BufReader::new(f)
-        .lines()
-        .filter_map(|l| l.ok())
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    let start = lines.len().saturating_sub(limit.max(1));
-    let mut out = Vec::new();
-    for line in &lines[start..] {
-        match serde_json::from_str::<Value>(line) {
-            Ok(v) => out.push(v),
-            Err(_) => out.push(serde_json::json!({ "raw": line })),
-        }
-    }
-    Ok(out)
-}
-
-/// Tail audit records as typed [`AuditRecord`]s (bad lines skipped).
+/// Tail audit records as typed [`AuditRecord`]s (undecodable rows skipped).
 pub fn tail_records(limit: usize) -> Result<Vec<AuditRecord>, String> {
-    tail_records_from(&audit_path(), limit)
-}
-
-pub fn tail_records_from(path: &std::path::Path, limit: usize) -> Result<Vec<AuditRecord>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let lines: Vec<String> = BufReader::new(f)
-        .lines()
-        .filter_map(|l| l.ok())
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    let start = lines.len().saturating_sub(limit.max(1));
-    let mut out = Vec::new();
-    for line in &lines[start..] {
-        if let Ok(rec) = serde_json::from_str::<AuditRecord>(line) {
-            out.push(rec);
-        }
-    }
-    Ok(out)
+    history::audit_tail_records(limit)
 }
 
 pub fn clear() -> Result<(), String> {
-    clear_at(&audit_path())
-}
-
-pub fn clear_at(path: &std::path::Path) -> Result<(), String> {
-    if path.exists() {
-        fs::remove_file(path).map_err(|e| format!("remove {}: {e}", path.display()))?;
-    }
-    for i in 1..DEFAULT_KEEP {
-        let mut p = path.as_os_str().to_os_string();
-        p.push(format!(".{i}"));
-        let p = PathBuf::from(p);
-        let _ = fs::remove_file(p);
-    }
-    Ok(())
+    history::audit_clear()
 }
 
 pub fn args_summary(action: &ToolAction, model: Option<&str>) -> Vec<String> {
@@ -244,9 +222,6 @@ pub fn args_summary(action: &ToolAction, model: Option<&str>) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::core::registry::{ScriptRuntime, ToolType};
-    use std::sync::Mutex;
-
-    static LOCK: Mutex<()> = Mutex::new(());
 
     fn sample_tool(confirm: bool, dangerous: bool) -> (Tool, ToolAction) {
         let action = ToolAction {
@@ -309,58 +284,8 @@ mod tests {
         assert!(!requires_confirm(&t2, &a2, &["t1".into()]));
     }
 
-    #[test]
-    fn append_and_tail() {
-        let _g = LOCK.lock().unwrap();
-        let data = std::env::temp_dir().join(format!(
-            "qb-audit-direct-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        let _ = fs::remove_dir_all(&data);
-        fs::create_dir_all(&data).unwrap();
-        let path = data.join("audit.jsonl");
-        append_to(
-            &path,
-            &AuditRecord {
-                ts_start: 1,
-                ts_end: 2,
-                duration_ms: 1000,
-                source: ActionSource::Cli,
-                tool_id: "t".into(),
-                action_id: "a".into(),
-                model: None,
-                args_summary: vec![],
-                runtime: Some("bash".into()),
-                declared_permissions: vec![],
-                requires_confirm: false,
-                confirmed: true,
-                outcome: "ok".into(),
-                exit_code: None,
-                error: None,
-                message: Some("hi".into()),
-            },
-        );
-        let rows = tail_from(&path, 10).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["tool_id"], "t");
-        clear_at(&path).unwrap();
-        assert!(tail_from(&path, 10).unwrap().is_empty());
-        let _ = fs::remove_dir_all(data);
-    }
-
-    #[test]
-    fn tail_records_skips_bad_lines() {
-        let _g = LOCK.lock().unwrap();
-        let data = std::env::temp_dir().join(format!(
-            "qb-audit-records-{}-{}",
-            std::process::id(),
-            now_millis()
-        ));
-        let _ = fs::remove_dir_all(&data);
-        fs::create_dir_all(&data).unwrap();
-        let path = data.join("audit.jsonl");
-        let good = AuditRecord {
+    fn sample_record() -> AuditRecord {
+        AuditRecord {
             ts_start: 1,
             ts_end: 2,
             duration_ms: 1000,
@@ -369,7 +294,7 @@ mod tests {
             action_id: "a".into(),
             model: None,
             args_summary: vec![],
-            runtime: None,
+            runtime: Some("bash".into()),
             declared_permissions: vec![],
             requires_confirm: false,
             confirmed: true,
@@ -377,9 +302,57 @@ mod tests {
             exit_code: None,
             error: None,
             message: Some("hi".into()),
-        };
-        fs::write(
-            &path,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn append_and_tail() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let data = std::env::temp_dir().join(format!(
+            "qb-audit-direct-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let prev = std::env::var_os("QUICKBAR_DATA");
+        std::env::set_var("QUICKBAR_DATA", &data);
+        crate::core::store::sqlite::reset_for_tests();
+        append(&sample_record());
+        let rows = tail(10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["tool_id"], "t");
+        clear().unwrap();
+        assert!(tail(10).unwrap().is_empty());
+        crate::core::store::sqlite::reset_for_tests();
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn migrates_audit_jsonl_skips_bad_lines_and_archives() {
+        let _g = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let data = std::env::temp_dir().join(format!(
+            "qb-audit-records-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let prev = std::env::var_os("QUICKBAR_DATA");
+        std::env::set_var("QUICKBAR_DATA", &data);
+        crate::core::store::sqlite::reset_for_tests();
+        let good = sample_record();
+        std::fs::write(
+            data.join("audit.jsonl"),
             format!(
                 "{}\nnot-json\n{}\n",
                 serde_json::to_string(&good).unwrap(),
@@ -387,13 +360,26 @@ mod tests {
             ),
         )
         .unwrap();
-        let rows = tail_records_from(&path, 10).unwrap();
+        let rows = tail_records(10).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].tool_id, "t");
-        assert!(tail_records_from(&path, 1).unwrap().len() == 1);
-        let empty = data.join("empty.jsonl");
-        fs::write(&empty, "").unwrap();
-        assert!(tail_records_from(&empty, 10).unwrap().is_empty());
-        let _ = fs::remove_dir_all(data);
+        assert_eq!(tail_records(1).unwrap().len(), 1);
+        assert!(!data.join("audit.jsonl").exists());
+        let archived = std::fs::read_dir(&data)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("audit.jsonl.migrated-")
+            });
+        assert!(archived);
+        crate::core::store::sqlite::reset_for_tests();
+        assert_eq!(tail_records(10).unwrap().len(), 2);
+        match prev {
+            Some(v) => std::env::set_var("QUICKBAR_DATA", v),
+            None => std::env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = std::fs::remove_dir_all(data);
     }
 }

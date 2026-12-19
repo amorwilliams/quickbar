@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "1";
+pub const SCHEMA_VERSION: &str = "2";
 pub const BUSY_TIMEOUT_MS: i64 = 5_000;
 pub const RUN_RETENTION_PER_AUTOMATION: usize = 500;
 
@@ -106,6 +106,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
         "#,
     )
     .map_err(|e| format!("schema: {e}"))?;
+    crate::core::store::history::ensure_history_schema(conn)?;
     upsert_meta(conn, META_SCHEMA, SCHEMA_VERSION)?;
     let revision: Option<String> = conn
         .query_row(
@@ -454,10 +455,19 @@ fn open_store(data_dir: &Path) -> Result<StoreHandle, String> {
     configure(&conn)?;
     ensure_schema(&conn)?;
     import_json_if_needed(&mut conn, data_dir)?;
+    crate::core::store::history::import_legacy_if_needed(&mut conn, data_dir)?;
     Ok(StoreHandle {
         data_dir: data_dir.to_path_buf(),
         conn,
     })
+}
+
+/// Serialize access to the process SQLite connection (WAL + busy_timeout still
+/// cover a second process opening the same file).
+pub(crate) fn with_conn<T>(
+    f: impl FnOnce(&mut Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    with_store(|store| f(&mut store.conn))
 }
 
 fn with_store<T>(f: impl FnOnce(&mut StoreHandle) -> Result<T, String>) -> Result<T, String> {

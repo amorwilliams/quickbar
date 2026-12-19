@@ -60,7 +60,7 @@
 - ~~**不做**后台任务 / 定时器 / 文件系统触发器一类「常驻调度」。~~（2026-12-18 变更：v0.7 起做 Quickbar **AI-native Automation**：trigger + prompt + agent + allowedCapabilities，无写死 steps；daemon 调度执行 agent 经能力目录 CLI 自主调用；见 `V0.7_PLAN.md`）
   AI-native 用法仍保留：直接 CLI / socket 调用动作与能力。
 - 仍不做 Finder/文件系统搜索一类与 Spotlight 重叠的系统搜索。
-- 不做完整 IM 客户端；聊天为快速问答 / 本地 session（`chats/<id>.jsonl`）。
+- 不做完整 IM 客户端；聊天为快速问答 / 本地 session（`<data>/state.db` 的 `chat_sessions` / `chat_messages`）。
 
 ## 6. CI / 发布
 
@@ -90,7 +90,7 @@
   - prefs：`semantic_rerank`（默认 true）、`embedding_model` / `embedding_keep_alive`（可选，默认 keep_alive=`30m`）；旧配置兼容。
   - **Ollama 自动拉起**：语义探测/重建/预热/设置「重新检测」时若 11434 不可达，detached `ollama serve`（enriched PATH；日志 `logs/ollama.log`；短超时；单飞）；不关闭已有进程；无二进制则 lexical。
   - **不擅自下载**：仅设置页用户点击「下载」才 `ollama pull`（校验模型名）；推荐 `qwen3-embedding:0.6b`（约 639MB）与 `bge-m3`。
-- **历史语义搜索**：只索引 `audit.jsonl` 尾部最近 400 条（内存，按条目向量缓存，不落盘）；复用 EmbeddingProvider；空查询返回最近记录；关键字命中不受语义阈值丢弃；按 `(tool,action,model)` 聚合；不索引 `args_summary`/permissions；正文只走本地 Ollama，不进远程 LLM。
+- **历史语义搜索**：只索引 `state.db` `audit_log` 尾部最近 400 条（内存，按条目向量缓存，不落盘）；复用 EmbeddingProvider；空查询返回最近记录；关键字命中不受语义阈值丢弃；按 `(tool,action,model)` 聚合；不索引 `args_summary`/permissions；正文只走本地 Ollama，不进远程 LLM。
 - **Tool RAG（联想 / 创建）**：`RelatedToolIndex` 仅用工具安全元数据；只在联想阶段 3（确认调 LLM）与创建 provider 可用时检索 top-k；写入 SuggestRequest / creator prompt；Ollama 不可用自动 lexical；不破坏阶段 1/2 短路。
 - **公共 embed 模块**：Ollama/embedding/打分从 `suggest/semantic` 提到 `core/embed/`，供 SemanticIndex、HistoryIndex、RelatedToolIndex 共用；`semantic` 仅保留索引与管线，并兼容 re-export。
 
@@ -109,11 +109,18 @@
 - **对比指标**：启动耗时、常驻内存、动画帧率/流畅度、中文 IME / 选区 / 粘贴、无障碍、半透明表面观感、跨平台打包体积。
 - **决策原则**：**先数据后决定**；即使 GPUI 胜出，也只考虑 Spotlight 展示层替换路径，**保留现有 Rust daemon / CLI**。
 
-## 8. 文档索引
+## 8. 存储边界
+
+- **配置 → SQLite 已定**：自动化等权威配置与运行记录已经落在 `<data>/state.db`。聊天会话/消息、动作审计、一次性确认 token 同样进库，因为它们要按条查询、保留、并发消耗。
+- **文件 vs SQLite**：人读、可手改、体积大或不需要查询的内容继续用文件（偏好、窗口几何、草稿、日志、工具 YAML）。SQLite 只承担需要事务/索引的权威行，以及可以从权威源重建的索引；不要把不可重建的大块二进制塞进库。
+- **何时加 FTS / 保留策略**：聊天全文检索优先 SQLite FTS5；bundled 构建带 FTS5。中文子串若 FTS 分词未命中，再回退 `LIKE`。保留策略跟现有产品语义走：聊天只留最近 20 个会话（删会话时级联删消息）；自动化 run 仍按每条自动化上限裁剪。审计从 JSONL 轮转改为表存储，检索侧仍只取最近窗口。
+- **迁移**：首次打开把旧 `chats/*.jsonl` 与 `audit.jsonl` 导入后改名归档（`chats.migrated-<ts>/`、`audit.jsonl.migrated-<ts>`）。坏行跳过并记日志。回滚：停 daemon，把归档目录/文件改回原名，必要时删掉对应表或整个 `state.db`（自动化表会按旧 JSON 再导入）。
+
+## 9. 文档索引
 
 | 文档 | 内容 |
 |------|------|
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 插件 / 运行时分层与扩展 |
 | [PLAN.md](./PLAN.md) | 产品规划与阶段目标 |
 | [AI_TOOL_AUTHORING.md](./AI_TOOL_AUTHORING.md) | 工具 YAML / CLI / AI 作者指南 |
-| **本文件** | 已定长期决策与重构批次 |
+| **本文件** | 已定长期决策、存储边界与重构批次 |

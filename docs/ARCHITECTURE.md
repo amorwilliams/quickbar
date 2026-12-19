@@ -170,12 +170,13 @@ ToolPlugin（调度面；各后端实现）
 
 | 路径 | 说明 |
 |---|---|
-| `audit.jsonl` | 动作审计 JSONL（5MB×3 轮转） |
-| `state.db` | 自动化配置与运行记录（SQLite，WAL）；旧 `automations/` / `automation-runs/` 首次启动导入后归档 |
+| `state.db` | SQLite（WAL）：自动化与运行记录；聊天会话/消息；动作审计；一次性确认 token。旧 `automations/`、`automation-runs/`、`chats/`、`audit.jsonl` 首次启动导入后分别归档为 `*.migrated-<ts>` |
+| `audit.jsonl` | 仅迁移前遗留；导入后改名为 `audit.jsonl.migrated-<ts>` |
 | `logs/daemon.log` | daemon 结构化事件（启动、动作起止/失败、reload…；同时 stderr） |
 | `logs/crash.log` | panic hook 追加 |
 
-**CLI：** `quickbar audit [--limit N]` / `audit clear`、`metrics`、`permissions`；`doctor` 导出含 audit/log/metrics 摘要。  
+**CLI：** `quickbar audit [--limit N]` / `audit clear`、`metrics`、`permissions`；`doctor` 导出含 audit/log/metrics 摘要。审计读写 `state.db`。  
+**AI 能力调用：** `unattended` / `ai: true` 走权限网关；`needs_confirmation` 返回短期一次性 `confirmationToken`（绑定 capability + 参数哈希 + automation/run 上下文，约 5 分钟）；重试须带 `confirmed` + token。AI 路径禁止参数里夹带 `sh -c` 等 shell，脚本工具须被 `allowedCapabilities` 明确允许。用户手动运行不变。  
 **设置窗口：**「权限 / 审计 / 日志」区可刷新、打开文件。
 
 ## 10. ToolGenerationProvider（AI 创建工具）
@@ -227,7 +228,8 @@ ToolPlugin（调度面；各后端实现）
 | `core/suggest/` | 两段式建议：SearchIndex → `semantic/` → SuggestionProvider（Splash/pi LLM；仅低置信/新建意图）；阶段 3 前 `related` 注入相关工具上下文 |
 | `core/suggest/semantic/` | SemanticIndex + intent + 联想管线；embedding 实现改引用 `core/embed`（兼容 re-export）；prefs `semantic_rerank` / `embedding_model` / `embedding_keep_alive`；结果 `source: semantic` |
 | `core/suggest/related.rs` | 工具级 RelatedToolIndex（安全元数据 only，无 command/entry/url/args）；联想阶段 3 / 创建 prompt 共用；lexical fallback |
-| `core/history/` | 历史语义搜索：audit.jsonl 最近 400 条内存索引；`search_history` IPC/CLI |
+| `core/history/` | 历史语义搜索：`state.db` 的 `audit_log` 最近 400 条内存索引；`search_history` IPC/CLI |
+| `core/store/` | `<data>/state.db`：automations / runs / chat_sessions / chat_messages / audit_log / confirmation_tokens |
 | `tools/splash.yaml` | Splash 插件清单（内置） |
 | `~/.quickbar/tools/{system,links,test}/` | 用户脚本工具（已移出内置包） |
 | `tools/examples/hello-{bash,node,deno}/` | 脚本插件示例（不自动加载） |

@@ -850,6 +850,7 @@ mod tests {
             exit_code: None,
             error: None,
             message: message.map(|s| s.into()),
+            ..Default::default()
         }
     }
 

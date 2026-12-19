@@ -1098,6 +1098,7 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .get("unattended")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let ai = params.get("ai").and_then(|v| v.as_bool()).unwrap_or(false);
             let allowed = params
                 .get("allowedCapabilities")
                 .or_else(|| params.get("allowed_capabilities"))
@@ -1112,13 +1113,31 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
                 .or_else(|| params.get("provider_id"))
                 .or_else(|| params.get("provider"))
                 .and_then(|v| v.as_str());
-            ser(daemon.capability_invoke_with_provider(
+            let confirmation_token = params
+                .get("confirmationToken")
+                .or_else(|| params.get("confirmation_token"))
+                .or_else(|| params.get("token"))
+                .and_then(|v| v.as_str());
+            let automation_id = params
+                .get("automationId")
+                .or_else(|| params.get("automation_id"))
+                .and_then(|v| v.as_str());
+            let run_id = params
+                .get("runId")
+                .or_else(|| params.get("run_id"))
+                .and_then(|v| v.as_str());
+            ser(daemon.capability_invoke_full(
                 id,
                 args,
                 allowed.as_deref(),
-                unattended,
+                unattended || ai,
                 confirmed,
                 provider_id,
+                crate::core::automation::InvokeExtras {
+                    confirmation_token,
+                    automation_id,
+                    run_id,
+                },
             ))
         }
         "chat_context" | "get_chat_context" => ser(daemon.chat_context()),
@@ -1273,6 +1292,18 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
             let title = req_str(&params, "title")?;
             ser(daemon.chat_rename(id, title)?)
         }
+        "chat_search" | "search_chats" => {
+            let query = params
+                .get("query")
+                .or_else(|| params.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let limit = params
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20) as usize;
+            ser(daemon.chat_search(query, limit)?)
+        }
         "chat_clear" | "clear_chat" => {
             let id = req_str(&params, "id")?;
             ser(daemon.chat_clear(id)?)
@@ -1351,6 +1382,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let prev = std::env::var_os("QUICKBAR_DATA");
         std::env::set_var("QUICKBAR_DATA", &tmp);
+        crate::core::store::sqlite::reset_for_tests();
         let paths = ToolsPaths::resolve();
         let daemon = Arc::new(Daemon::new(paths));
         let out = f(daemon, tmp.clone());
@@ -1572,17 +1604,11 @@ mod tests {
             assert_eq!(c["ok"], true, "{c}");
             assert_eq!(c["result"]["effort"], "low");
 
-            let a_raw =
-                std::fs::read_to_string(tmp.join("chats").join(format!("{a_id}.jsonl"))).unwrap();
-            let b_raw =
-                std::fs::read_to_string(tmp.join("chats").join(format!("{b_id}.jsonl"))).unwrap();
-            assert!(
-                a_raw.contains("\"effort\":\"default\"")
-                    || a_raw.contains("\"effort\": \"default\"")
-            );
-            assert!(
-                b_raw.contains("\"effort\":\"high\"") || b_raw.contains("\"effort\": \"high\"")
-            );
+            let shown_a = rpc(&sock, json!({"method":"chat_show","params":{"id": a_id}}));
+            let shown_b = rpc(&sock, json!({"method":"chat_show","params":{"id": b_id}}));
+            assert_eq!(shown_a["result"]["effort"], "default");
+            assert_eq!(shown_b["result"]["effort"], "high");
+            assert!(tmp.join("state.db").exists());
 
             drop(server);
         });

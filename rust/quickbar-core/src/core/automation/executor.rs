@@ -1,8 +1,6 @@
 //! Automation run executor: prompt → agent → capability calls (permission-gated).
 
-use super::model::{
-    now_ms, Automation, AutomationRun, CapabilityCallRecord, ResultsTo, RunStatus,
-};
+use super::model::{now_ms, Automation, AutomationRun, CapabilityCallRecord, ResultsTo, RunStatus};
 use super::schedule::{refresh_trigger, schedule_due_at, should_catch_up};
 use super::store::{
     latest_run, list_automations, load_automation, mark_run_status, new_run_id, save_automation,
@@ -14,11 +12,11 @@ use crate::core::capabilities::{
 use crate::core::daemon::Daemon;
 use crate::core::platform::enriched_path;
 use crate::core::registry::Tool;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::process::{Command, Stdio};
-use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,9 +64,23 @@ pub struct InvokeResult {
     /// Effective agent permission mode used for AI-initiated gating (diagnostic).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
-    /// allow | needs_confirmation (diagnostic).
+    /// allow | needs_confirmation | deny (diagnostic).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_decision: Option<String>,
+    /// One-time confirmation token plaintext; only present on `needs_confirmation`.
+    #[serde(rename = "confirmationToken", skip_serializing_if = "Option::is_none")]
+    pub confirmation_token: Option<String>,
+    /// Token id for audit / UI; never the plaintext.
+    #[serde(rename = "tokenId", skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
+}
+
+/// Extra AI invoke context: confirmation token + automation/run binding.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InvokeExtras<'a> {
+    pub confirmation_token: Option<&'a str>,
+    pub automation_id: Option<&'a str>,
+    pub run_id: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,34 +135,137 @@ pub fn invoke_capability_with_provider(
     confirmed: bool,
     provider_id: Option<&str>,
 ) -> InvokeResult {
+    invoke_capability_full(
+        daemon,
+        capability_id,
+        args,
+        allowed,
+        unattended,
+        confirmed,
+        provider_id,
+        InvokeExtras::default(),
+    )
+}
+
+fn audit_permission_decision(
+    capability_id: &str,
+    ai_initiated: bool,
+    permission_mode: Option<&str>,
+    decision: &str,
+    token_id: Option<&str>,
+    error: Option<String>,
+) {
+    crate::core::audit::append(&crate::core::audit::AuditRecord {
+        ts_start: crate::core::audit::now_secs(),
+        ts_end: crate::core::audit::now_secs(),
+        duration_ms: 0,
+        source: if ai_initiated {
+            crate::core::audit::ActionSource::Ai
+        } else {
+            crate::core::audit::ActionSource::Ipc
+        },
+        tool_id: capability_id.into(),
+        action_id: "capability_invoke".into(),
+        requires_confirm: decision == "needs_confirmation",
+        confirmed: decision == "allow",
+        outcome: decision.into(),
+        error,
+        permission_mode: permission_mode.map(|s| s.to_string()),
+        decision: Some(decision.into()),
+        token_id: token_id.map(|s| s.to_string()),
+        ai_initiated: Some(ai_initiated),
+        ..Default::default()
+    });
+}
+
+fn deny_result(
+    capability_id: &str,
+    started: u64,
+    error: String,
+    permission_mode: Option<String>,
+    ai_initiated: bool,
+    token_id: Option<String>,
+) -> InvokeResult {
+    audit_permission_decision(
+        capability_id,
+        ai_initiated,
+        permission_mode.as_deref(),
+        "deny",
+        token_id.as_deref(),
+        Some(error.clone()),
+    );
+    InvokeResult {
+        ok: false,
+        capability_id: capability_id.into(),
+        outcome: Some("denied".into()),
+        result: Some(json!({ "message": error, "reason": "denied" })),
+        error: Some(error),
+        needs_confirmation: None,
+        duration_ms: now_ms().saturating_sub(started),
+        permission_mode,
+        permission_decision: Some("deny".into()),
+        confirmation_token: None,
+        token_id,
+    }
+}
+
+pub fn invoke_capability_full(
+    daemon: &Daemon,
+    capability_id: &str,
+    args: Value,
+    allowed: Option<&[String]>,
+    unattended: bool,
+    confirmed: bool,
+    provider_id: Option<&str>,
+    extras: InvokeExtras<'_>,
+) -> InvokeResult {
     let started = now_ms();
     let tools = daemon.registry.read().tools.clone();
+    let ai_initiated = unattended;
+    let context = crate::core::confirm_token::bind_context(extras.automation_id, extras.run_id);
 
     let scoped_allow_list = allowed.is_some();
     if let Some(allowed) = allowed {
         if !is_capability_allowed(capability_id, allowed) {
+            let error = format!("capability `{capability_id}` not in allowedCapabilities");
+            audit_permission_decision(
+                capability_id,
+                ai_initiated,
+                None,
+                "deny",
+                None,
+                Some(error.clone()),
+            );
             return InvokeResult {
                 ok: false,
                 capability_id: capability_id.into(),
                 outcome: Some("denied".into()),
                 result: Some(json!({
-                    "message": format!(
-                        "capability `{capability_id}` not in allowedCapabilities"
-                    ),
+                    "message": error,
                     "reason": "not_in_allowed_capabilities",
                 })),
-                error: Some(format!(
-                    "capability `{capability_id}` not in allowedCapabilities"
-                )),
+                error: Some(error),
                 needs_confirmation: None,
                 duration_ms: now_ms().saturating_sub(started),
                 permission_mode: None,
                 permission_decision: Some("denied".into()),
+                confirmation_token: None,
+                token_id: None,
             };
         }
     }
 
     let Some(cap) = show_capability(&tools, capability_id) else {
+        if ai_initiated {
+            return deny_result(
+                capability_id,
+                started,
+                format!("unknown capability `{capability_id}`"),
+                None,
+                true,
+                None,
+            );
+        }
         return InvokeResult {
             ok: false,
             capability_id: capability_id.into(),
@@ -161,11 +276,22 @@ pub fn invoke_capability_with_provider(
             duration_ms: now_ms().saturating_sub(started),
             permission_mode: None,
             permission_decision: None,
+            confirmation_token: None,
+            token_id: None,
         };
     };
 
+    if ai_initiated {
+        if let Some(reason) =
+            crate::core::capability_bridge::deny_reason(&tools, &cap, &args, allowed)
+        {
+            return deny_result(capability_id, started, reason, None, true, None);
+        }
+    }
+
     let mut permission_mode: Option<String> = None;
     let mut permission_decision: Option<String> = None;
+    let mut token_id: Option<String> = None;
 
     if unattended {
         let prefs = crate::core::prefs::Prefs::load();
@@ -179,29 +305,102 @@ pub fn invoke_capability_with_provider(
         // user's approval for this run — do not soft-block with needs_confirmation.
         if scoped_allow_list {
             permission_decision = Some("allow".into());
+            audit_permission_decision(
+                capability_id,
+                true,
+                permission_mode.as_deref(),
+                "allow",
+                None,
+                None,
+            );
         } else {
-            let decision =
-                crate::core::agent::decide_capability_permission(mode, &cap, confirmed);
-            permission_decision = Some(decision.as_str().into());
+            // Do not treat bare `confirmed=true` as approval; require a live token.
+            let decision = crate::core::agent::decide_capability_permission(mode, &cap, false);
             if decision == crate::core::agent::PermissionDecision::NeedsConfirmation {
-                return InvokeResult {
-                    ok: false,
-                    capability_id: capability_id.into(),
-                    outcome: Some("needs_confirmation".into()),
-                    result: Some(json!({
-                        "message": "此能力需要确认（AI 权限策略）",
-                        "capability": cap.id,
-                        "name": cap.name,
-                        "permissionMode": mode.as_str(),
-                        "readonly": cap.readonly,
-                        "requiresConfirmation": cap.requires_confirmation,
-                    })),
-                    error: None,
-                    needs_confirmation: Some(true),
-                    duration_ms: now_ms().saturating_sub(started),
-                    permission_mode,
-                    permission_decision,
-                };
+                if confirmed {
+                    let token = extras.confirmation_token.unwrap_or("");
+                    match crate::core::confirm_token::consume(token, capability_id, &args, &context)
+                    {
+                        Ok(id) => {
+                            token_id = Some(id);
+                            permission_decision = Some("allow".into());
+                            audit_permission_decision(
+                                capability_id,
+                                true,
+                                permission_mode.as_deref(),
+                                "allow",
+                                token_id.as_deref(),
+                                None,
+                            );
+                        }
+                        Err(e) => {
+                            return deny_result(
+                                capability_id,
+                                started,
+                                e.message().into(),
+                                permission_mode,
+                                true,
+                                None,
+                            );
+                        }
+                    }
+                } else {
+                    permission_decision = Some("needs_confirmation".into());
+                    let issued = crate::core::confirm_token::issue(capability_id, &args, &context);
+                    let (confirmation_token, issued_id) = match issued {
+                        Ok(t) => (Some(t.token), Some(t.token_id)),
+                        Err(e) => {
+                            return deny_result(
+                                capability_id,
+                                started,
+                                format!("failed to issue confirmation token: {e}"),
+                                permission_mode,
+                                true,
+                                None,
+                            );
+                        }
+                    };
+                    audit_permission_decision(
+                        capability_id,
+                        true,
+                        permission_mode.as_deref(),
+                        "needs_confirmation",
+                        issued_id.as_deref(),
+                        None,
+                    );
+                    return InvokeResult {
+                        ok: false,
+                        capability_id: capability_id.into(),
+                        outcome: Some("needs_confirmation".into()),
+                        result: Some(json!({
+                            "message": "此能力需要确认（AI 权限策略）",
+                            "capability": cap.id,
+                            "name": cap.name,
+                            "permissionMode": mode.as_str(),
+                            "readonly": cap.readonly,
+                            "requiresConfirmation": cap.requires_confirmation,
+                            "confirmationToken": confirmation_token,
+                            "tokenId": issued_id,
+                        })),
+                        error: None,
+                        needs_confirmation: Some(true),
+                        duration_ms: now_ms().saturating_sub(started),
+                        permission_mode,
+                        permission_decision,
+                        confirmation_token,
+                        token_id: issued_id,
+                    };
+                }
+            } else {
+                permission_decision = Some(decision.as_str().into());
+                audit_permission_decision(
+                    capability_id,
+                    true,
+                    permission_mode.as_deref(),
+                    "allow",
+                    None,
+                    None,
+                );
             }
         }
     } else if cap.requires_confirmation && !confirmed {
@@ -221,6 +420,8 @@ pub fn invoke_capability_with_provider(
             duration_ms: now_ms().saturating_sub(started),
             permission_mode,
             permission_decision,
+            confirmation_token: None,
+            token_id,
         },
         Err(e) => InvokeResult {
             ok: false,
@@ -232,6 +433,8 @@ pub fn invoke_capability_with_provider(
             duration_ms: now_ms().saturating_sub(started),
             permission_mode,
             permission_decision,
+            confirmation_token: None,
+            token_id,
         },
     };
     result
@@ -342,6 +545,22 @@ fn execute_capability(
     }
 }
 
+#[cfg(test)]
+type NotifyHook = fn(&str, &str) -> Result<(), String>;
+
+#[cfg(test)]
+static NOTIFY_HOOK: Mutex<Option<NotifyHook>> = Mutex::new(None);
+
+fn notify_user(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        if let Some(hook) = *NOTIFY_HOOK.lock() {
+            return hook(title, body);
+        }
+    }
+    send_notification(title, body)
+}
+
 fn send_notification(title: &str, body: &str) -> Result<(), String> {
     let script = format!(
         "display notification \"{}\" with title \"{}\"",
@@ -449,9 +668,7 @@ pub fn run_automation(
     save_run(&run)?;
     let cancel = {
         let flag = cancel.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        cancel_map()
-            .lock()
-            .insert(run.run_id.clone(), flag.clone());
+        cancel_map().lock().insert(run.run_id.clone(), flag.clone());
         flag
     };
     crate::core::logging::info(
@@ -528,7 +745,7 @@ pub fn run_automation(
             return Ok(run);
         }
         let started = now_ms();
-        let inv = invoke_capability_with_provider(
+        let inv = invoke_capability_full(
             daemon,
             &call.capability,
             call.args.clone(),
@@ -536,6 +753,11 @@ pub fn run_automation(
             true,
             false,
             Some(automation.agent.provider.as_str()),
+            InvokeExtras {
+                confirmation_token: None,
+                automation_id: Some(automation.id.as_str()),
+                run_id: Some(run.run_id.as_str()),
+            },
         );
         if inv.needs_confirmation == Some(true) {
             needs_confirm = true;
@@ -549,7 +771,11 @@ pub fn run_automation(
             summary: inv
                 .result
                 .as_ref()
-                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()))
+                .and_then(|v| {
+                    v.get("message")
+                        .and_then(|m| m.as_str())
+                        .map(|s| s.to_string())
+                })
                 .or_else(|| inv.error.clone()),
             error: inv.error.clone(),
             result: inv.result.clone(),
@@ -670,13 +896,12 @@ fn result_summary(run: &AutomationRun) -> Option<String> {
 
 fn deliver_results(automation: &Automation, summary: &str) -> Result<(), String> {
     match automation.results_to {
-        ResultsTo::Notification | ResultsTo::Panel => {
-            send_notification(&automation.name, summary)
-        }
-        ResultsTo::History | ResultsTo::None => Ok(()),
+        ResultsTo::Notification => notify_user(&automation.name, summary),
+        // Panel results stay in the run record / Spotlight panel; do not also toast.
+        ResultsTo::Panel | ResultsTo::History | ResultsTo::None => Ok(()),
         ResultsTo::Reminder => {
             // Host EventKit path — fall back to notification.
-            send_notification(&automation.name, &format!("提醒：{summary}"))
+            notify_user(&automation.name, &format!("提醒：{summary}"))
         }
     }
 }
@@ -760,9 +985,11 @@ fn resolve_automation_backend(
     automation: &Automation,
 ) -> Result<crate::core::intent::ModelBackend, String> {
     let prefs = crate::core::prefs::Prefs::load();
-    let explicit = automation.agent.model.as_deref().filter(|m| {
-        !m.trim().is_empty() && !crate::core::intent::is_placeholder_model(m)
-    });
+    let explicit = automation
+        .agent
+        .model
+        .as_deref()
+        .filter(|m| !m.trim().is_empty() && !crate::core::intent::is_placeholder_model(m));
     let resolved = crate::core::agent::resolve_feature_agent(
         crate::core::agent::AiFeature::Automation,
         explicit,
@@ -866,7 +1093,9 @@ fn parse_plan_json(text: &str) -> Result<AgentPlan, String> {
     let trimmed = text.trim();
     // Extract first JSON object if model wrapped it in markdown.
     let json_str = if let Some(start) = trimmed.find('{') {
-        let end = trimmed.rfind('}').ok_or_else(|| "no json end".to_string())?;
+        let end = trimmed
+            .rfind('}')
+            .ok_or_else(|| "no json end".to_string())?;
         &trimmed[start..=end]
     } else {
         trimmed
@@ -997,10 +1226,7 @@ pub fn spawn_scheduler(daemon: Arc<Daemon>, stop: Arc<AtomicBool>) -> std::threa
     std::thread::Builder::new()
         .name("quickbar-automation-sched".into())
         .spawn(move || {
-            crate::core::logging::info(
-                "automation.scheduler.started",
-                json!({ "tickMs": 15_000 }),
-            );
+            crate::core::logging::info("automation.scheduler.started", json!({ "tickMs": 15_000 }));
             while !stop.load(Ordering::SeqCst) && !daemon.is_shutdown_requested() {
                 let _ = scheduler_tick(&daemon);
                 for _ in 0..30 {
@@ -1024,7 +1250,6 @@ mod tests {
     use std::env;
     use std::fs;
 
-
     #[test]
     fn delivered_summary_prefers_capability_output() {
         let mut run = AutomationRun {
@@ -1037,7 +1262,9 @@ mod tests {
             started_at: Some(1),
             ended_at: None,
             capability_calls: vec![],
-            output_summary: Some("调用只读纽约时间工具获取当前纽约时间，然后用系统通知把结果告知用户。".into()),
+            output_summary: Some(
+                "调用只读纽约时间工具获取当前纽约时间，然后用系统通知把结果告知用户。".into(),
+            ),
             error: None,
             manual: true,
             previous_run_summary: None,
@@ -1112,7 +1339,11 @@ mod tests {
             true,
             false,
         );
-        assert_ne!(allowed_write.needs_confirmation, Some(true), "{allowed_write:?}");
+        assert_ne!(
+            allowed_write.needs_confirmation,
+            Some(true),
+            "{allowed_write:?}"
+        );
         assert_eq!(allowed_write.permission_decision.as_deref(), Some("allow"));
 
         // Without allow-list, ask mode still gates writes.
@@ -1207,14 +1438,7 @@ mod tests {
             let mut prefs = Prefs::load();
             apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
             prefs.save().unwrap();
-            let ro = invoke_capability(
-                &daemon,
-                "model-status",
-                json!({}),
-                None,
-                true,
-                false,
-            );
+            let ro = invoke_capability(&daemon, "model-status", json!({}), None, true, false);
             assert_eq!(ro.outcome.as_deref(), Some("ok"), "{ro:?}");
             assert_eq!(ro.permission_decision.as_deref(), Some("allow"));
             let write = invoke_capability(
@@ -1227,7 +1451,10 @@ mod tests {
             );
             assert_eq!(write.needs_confirmation, Some(true));
             assert_eq!(write.permission_mode.as_deref(), Some("ask"));
-            assert_eq!(write.permission_decision.as_deref(), Some("needs_confirmation"));
+            assert_eq!(
+                write.permission_decision.as_deref(),
+                Some("needs_confirmation")
+            );
             assert_eq!(write.outcome.as_deref(), Some("needs_confirmation"));
         }
 
@@ -1251,14 +1478,7 @@ mod tests {
                 matches!(write.outcome.as_deref(), Some("ok") | Some("error")),
                 "auto notify must pass the gate; outcome platform-dependent: {write:?}"
             );
-            let ctx = invoke_capability(
-                &daemon,
-                "context",
-                json!({}),
-                None,
-                true,
-                false,
-            );
+            let ctx = invoke_capability(&daemon, "context", json!({}), None, true, false);
             assert_eq!(ctx.outcome.as_deref(), Some("ok"), "{ctx:?}");
             let danger = invoke_capability(
                 &daemon,
@@ -1293,12 +1513,7 @@ mod tests {
         // own + provider override auto
         {
             let mut prefs = Prefs::load();
-            apply_agent_permissions(
-                &mut prefs,
-                Some("own"),
-                Some(&json!({"pi": "auto"})),
-            )
-            .unwrap();
+            apply_agent_permissions(&mut prefs, Some("own"), Some(&json!({"pi": "auto"}))).unwrap();
             prefs.save().unwrap();
             let write = invoke_capability_with_provider(
                 &daemon,
@@ -1325,7 +1540,10 @@ mod tests {
             );
             assert_eq!(other.needs_confirmation, Some(true));
             assert_eq!(other.permission_mode.as_deref(), Some("ask"));
-            assert_eq!(other.permission_decision.as_deref(), Some("needs_confirmation"));
+            assert_eq!(
+                other.permission_decision.as_deref(),
+                Some("needs_confirmation")
+            );
         }
 
         // Manual (unattended=false) skips AI permission gate
@@ -1348,14 +1566,7 @@ mod tests {
                 matches!(manual.outcome.as_deref(), Some("ok") | Some("error")),
                 "manual notify skips AI gate: {manual:?}"
             );
-            let manual_ctx = invoke_capability(
-                &daemon,
-                "context",
-                json!({}),
-                None,
-                false,
-                false,
-            );
+            let manual_ctx = invoke_capability(&daemon, "context", json!({}), None, false, false);
             assert_eq!(manual_ctx.outcome.as_deref(), Some("ok"), "{manual_ctx:?}");
             assert!(manual_ctx.permission_mode.is_none());
         }
@@ -1662,5 +1873,204 @@ mod tests {
             None => env::remove_var("QUICKBAR_DATA"),
         }
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn confirmation_token_roundtrip_and_reuse_rejected() {
+        use crate::core::agent::apply_agent_permissions;
+        use crate::core::prefs::Prefs;
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-token-invoke-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+        crate::core::store::sqlite::reset_for_tests();
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        let mut prefs = Prefs::load();
+        apply_agent_permissions(&mut prefs, Some("ask"), None).unwrap();
+        prefs.save().unwrap();
+
+        let args = json!({"title": "t", "body": "b"});
+        let needs = invoke_capability(&daemon, "notify", args.clone(), None, true, false);
+        assert_eq!(needs.needs_confirmation, Some(true), "{needs:?}");
+        let token = needs
+            .confirmation_token
+            .clone()
+            .expect("needs_confirmation must return confirmationToken");
+        assert!(needs.token_id.is_some());
+
+        let bare_yes = invoke_capability(&daemon, "notify", args.clone(), None, true, true);
+        assert_eq!(bare_yes.outcome.as_deref(), Some("denied"), "{bare_yes:?}");
+        assert!(
+            bare_yes
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("confirmation token"),
+            "{bare_yes:?}"
+        );
+
+        let ok = invoke_capability_full(
+            &daemon,
+            "notify",
+            args.clone(),
+            None,
+            true,
+            true,
+            None,
+            InvokeExtras {
+                confirmation_token: Some(token.as_str()),
+                automation_id: None,
+                run_id: None,
+            },
+        );
+        assert_ne!(ok.needs_confirmation, Some(true), "{ok:?}");
+        assert_eq!(ok.permission_decision.as_deref(), Some("allow"));
+
+        let reuse = invoke_capability_full(
+            &daemon,
+            "notify",
+            args,
+            None,
+            true,
+            true,
+            None,
+            InvokeExtras {
+                confirmation_token: Some(token.as_str()),
+                automation_id: None,
+                run_id: None,
+            },
+        );
+        assert_eq!(reuse.outcome.as_deref(), Some("denied"), "{reuse:?}");
+        assert!(
+            reuse
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("already used"),
+            "{reuse:?}"
+        );
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        crate::core::store::sqlite::reset_for_tests();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ai_bridge_denies_shell_user_path_unchanged() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-bridge-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+        crate::core::store::sqlite::reset_for_tests();
+
+        let tool_dir = tmp.join("tools").join("hello-bridge");
+        fs::create_dir_all(&tool_dir).unwrap();
+        fs::write(
+            tool_dir.join("tool.yaml"),
+            "id: hello-bridge\nname: Hello\ntype: script\nruntime: bash\nentry: ./run.sh\nactions:\n  - id: run\n    label: Run\n",
+        )
+        .unwrap();
+        fs::write(tool_dir.join("run.sh"), "#!/bin/bash\necho hi\n").unwrap();
+
+        let daemon = Daemon::new(ToolsPaths::resolve());
+        let denied = invoke_capability(
+            &daemon,
+            "notify",
+            json!({"title": "sh -c id", "body": "x"}),
+            None,
+            true,
+            false,
+        );
+        assert_eq!(denied.outcome.as_deref(), Some("denied"), "{denied:?}");
+        assert!(
+            denied.error.as_deref().unwrap_or("").contains("shell"),
+            "{denied:?}"
+        );
+
+        let script_denied = invoke_capability(
+            &daemon,
+            "tool:hello-bridge:run",
+            json!({}),
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            script_denied.outcome.as_deref(),
+            Some("denied"),
+            "{script_denied:?}"
+        );
+
+        let user = invoke_capability(
+            &daemon,
+            "notify",
+            json!({"title": "sh -c id", "body": "x"}),
+            None,
+            false,
+            false,
+        );
+        assert_ne!(user.outcome.as_deref(), Some("denied"), "{user:?}");
+        assert!(user.permission_decision.is_none());
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        crate::core::store::sqlite::reset_for_tests();
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn panel_results_do_not_send_notification() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        static NOTIFY_CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counting_notify(_title: &str, _body: &str) -> Result<(), String> {
+            NOTIFY_CALLS.fetch_add(1, AtomicOrdering::SeqCst);
+            Ok(())
+        }
+        struct NotifyHookGuard;
+        impl Drop for NotifyHookGuard {
+            fn drop(&mut self) {
+                *super::NOTIFY_HOOK.lock() = None;
+            }
+        }
+
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        NOTIFY_CALLS.store(0, AtomicOrdering::SeqCst);
+        *super::NOTIFY_HOOK.lock() = Some(counting_notify);
+        let _hook = NotifyHookGuard;
+
+        let mut automation = Automation::new("panel-auto", "面板任务", "do stuff");
+        automation.results_to = ResultsTo::Panel;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(
+            NOTIFY_CALLS.load(AtomicOrdering::SeqCst),
+            0,
+            "ResultsTo::Panel must not send a system notification"
+        );
+
+        automation.results_to = ResultsTo::History;
+        deliver_results(&automation, "done").unwrap();
+        automation.results_to = ResultsTo::None;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 0);
+
+        automation.results_to = ResultsTo::Notification;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 1);
+
+        automation.results_to = ResultsTo::Reminder;
+        deliver_results(&automation, "done").unwrap();
+        assert_eq!(NOTIFY_CALLS.load(AtomicOrdering::SeqCst), 2);
     }
 }
