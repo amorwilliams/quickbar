@@ -2,6 +2,7 @@
 
 pub mod executor;
 pub mod model;
+pub mod retry;
 pub mod schedule;
 pub mod store;
 
@@ -15,6 +16,7 @@ pub use model::{
     CapabilityCallRecord, MissedRunPolicy, PendingConfirmation, PlannedCapabilityCall, ResultsTo,
     RunStatus, ScheduleKind, TriggerType,
 };
+pub use retry::{classify_automation_failure, classify_failure_text, FailureClass};
 pub use schedule::{
     describe_schedule, refresh_trigger, schedule_due_at, should_catch_up, CronExpr,
 };

@@ -137,6 +137,14 @@ pub struct Prefs {
         rename = "agentPermissionOverrides"
     )]
     pub agent_permission_overrides: Option<std::collections::BTreeMap<String, String>>,
+    /// Retry a transient automation failure once (default true when missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_retry_enabled: Option<bool>,
+}
+
+/// Missing / unset → retry transient automation failures once.
+pub fn automation_retry_enabled(prefs: &Prefs) -> bool {
+    prefs.automation_retry_enabled.unwrap_or(true)
 }
 
 /// Default Spotlight fill opacity (near-opaque, slight translucency).
@@ -670,6 +678,15 @@ mod tests {
         let mut prefs = Prefs::default();
         prefs.theme = Some(ThemePreference::Light);
         assert_eq!(prefs.theme_status().preference_id, "light");
+    }
+
+    #[test]
+    fn automation_retry_defaults_on() {
+        let prefs = Prefs::default();
+        assert!(automation_retry_enabled(&prefs));
+        let mut prefs = Prefs::default();
+        prefs.automation_retry_enabled = Some(false);
+        assert!(!automation_retry_enabled(&prefs));
     }
 
     #[test]

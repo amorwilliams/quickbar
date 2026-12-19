@@ -5,7 +5,9 @@
 //! start and archived. The function signatures stay the same as the JSON store
 //! so IPC / CLI / UI keep their existing contract.
 
-use super::model::{now_ms, sanitize_id, Automation, AutomationRun, PendingConfirmation, RunStatus};
+use super::model::{
+    now_ms, sanitize_id, Automation, AutomationRun, PendingConfirmation, RunStatus,
+};
 use super::schedule::refresh_trigger;
 use crate::core::paths::resolve_data_dir;
 use crate::core::store;
@@ -447,6 +449,9 @@ mod tests {
             previous_run_summary: None,
             pending_confirmations: vec![],
             remaining_calls: vec![],
+            retry_count: 0,
+            retried: false,
+            last_retry_at: None,
         }
     }
 
@@ -481,6 +486,9 @@ mod tests {
                 previous_run_summary: None,
                 pending_confirmations: vec![],
                 remaining_calls: vec![],
+                retry_count: 0,
+                retried: false,
+                last_retry_at: None,
             };
             save_run(&run).unwrap();
             mark_run_status(&mut run, RunStatus::Succeeded);
@@ -641,6 +649,9 @@ mod tests {
                     previous_run_summary: None,
                     pending_confirmations: vec![],
                     remaining_calls: vec![],
+                    retry_count: 0,
+                    retried: false,
+                    last_retry_at: None,
                 };
                 store::upsert_run_payload(
                     &run.run_id,
