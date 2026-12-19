@@ -790,10 +790,32 @@ final class SpotlightViewModel {
                 if !expanded { toggleToolExpand(tool.id) }
             } else if expanded {
                 toggleToolExpand(tool.id)
+            } else {
+                // Already collapsed: ← closes the enclosing group next, so a
+                // quick ← ← gets back to the group list.
+                collapseEnclosingGroup(rows: rows)
             }
+        case .action:
+            // ← from a row inside a group collapses that group and puts the
+            // selection on its header.
+            if delta < 0 { collapseEnclosingGroup(rows: rows) }
         default:
             return
         }
+    }
+
+    /// Collapse the group that owns the current selection (← inside a group).
+    private func collapseEnclosingGroup(rows: [SpotlightRowKind]) {
+        guard let header = ToolGroupCollapse.parentGroupIndex(
+            rows: rows,
+            selectedIndex: selectedIndex
+        ) else { return }
+        guard case .groupHeader(let name, let collapsed, _) = rows[header], !collapsed else {
+            return
+        }
+        toggleGroup(name)
+        selectedIndex = header
+        notify()
     }
 
     func toggleGroup(_ name: String) {

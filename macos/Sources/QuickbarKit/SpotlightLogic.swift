@@ -310,3 +310,28 @@ public enum SuggestionValidator {
         }
     }
 }
+
+/// Left-arrow collapse rules for the grouped tool list.
+public enum ToolGroupCollapse {
+    /// Index of the group header that owns `selectedIndex`, when the selected
+    /// row sits inside that group (tool header or action). `nil` for the group
+    /// header itself or for rows outside any group.
+    public static func parentGroupIndex(
+        rows: [SpotlightRowKind],
+        selectedIndex: Int
+    ) -> Int? {
+        guard selectedIndex > 0, selectedIndex < rows.count else { return nil }
+        switch rows[selectedIndex] {
+        case .groupHeader, .empty, .history, .historyHit:
+            return nil
+        case .toolHeader, .action:
+            break
+        }
+        var i = selectedIndex - 1
+        while i >= 0 {
+            if case .groupHeader = rows[i] { return i }
+            i -= 1
+        }
+        return nil
+    }
+}
