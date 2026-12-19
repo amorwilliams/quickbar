@@ -858,6 +858,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 locality: viewModel.chatLocality,
                 providerStatus: viewModel.chatProviderHeaderStatus,
                 messages: viewModel.chatMessages,
+                items: viewModel.chatItems,
                 streaming: viewModel.chatStreaming,
                 status: viewModel.chatStatus,
                 models: viewModel.chatModels,

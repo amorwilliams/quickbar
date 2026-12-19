@@ -2164,6 +2164,106 @@ public struct ChatMessageView: Decodable, Equatable, Identifiable {
     }
 }
 
+/// One ordered chat event from `chat_show.items[]` (v0.12).
+public struct ChatEventItemView: Decodable, Equatable, Identifiable {
+    public let ordinal: Int
+    public let kind: String
+    public let role: String?
+    public let content: String?
+    /// JSON object payload; missing / non-object values decode as `nil`.
+    public let payloadData: Data?
+    public let createdAt: UInt64
+
+    public var id: String { "\(ordinal)-\(kind)-\(createdAt)" }
+
+    public var payload: [String: Any]? {
+        guard let payloadData else { return nil }
+        return (try? JSONSerialization.jsonObject(with: payloadData)) as? [String: Any]
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ordinal, kind, role, content, payload
+        case createdAt, created_at
+    }
+
+    public init(
+        ordinal: Int,
+        kind: String,
+        role: String? = nil,
+        content: String? = nil,
+        payload: [String: Any]? = nil,
+        createdAt: UInt64
+    ) {
+        self.ordinal = ordinal
+        self.kind = kind
+        self.role = role
+        self.content = content
+        self.payloadData = ChatEventItemView.encodePayload(payload)
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let n = try c.decodeIfPresent(Int.self, forKey: .ordinal) {
+            ordinal = n
+        } else if let n = try c.decodeIfPresent(UInt64.self, forKey: .ordinal) {
+            ordinal = Int(n)
+        } else {
+            ordinal = 0
+        }
+        kind = (try c.decodeIfPresent(String.self, forKey: .kind) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        role = try c.decodeIfPresent(String.self, forKey: .role)
+        content = try c.decodeIfPresent(String.self, forKey: .content)
+        createdAt = try c.decodeIfPresent(UInt64.self, forKey: .createdAt)
+            ?? c.decodeIfPresent(UInt64.self, forKey: .created_at)
+            ?? 0
+        payloadData = Self.decodePayload(from: c)
+    }
+
+    public static func == (lhs: ChatEventItemView, rhs: ChatEventItemView) -> Bool {
+        lhs.ordinal == rhs.ordinal
+            && lhs.kind == rhs.kind
+            && lhs.role == rhs.role
+            && lhs.content == rhs.content
+            && lhs.payloadData == rhs.payloadData
+            && lhs.createdAt == rhs.createdAt
+    }
+
+    public func payloadString(_ key: String) -> String? {
+        ChatEventLog.stringValue(payload?[key])
+    }
+
+    public func payloadBool(_ key: String) -> Bool? {
+        ChatEventLog.boolValue(payload?[key])
+    }
+
+    public func payloadInt(_ key: String) -> Int? {
+        ChatEventLog.intValue(payload?[key])
+    }
+
+    private static func decodePayload(from c: KeyedDecodingContainer<CodingKeys>) -> Data? {
+        guard c.contains(.payload) else { return nil }
+        if (try? c.decodeNil(forKey: .payload)) == true { return nil }
+        guard let any = try? c.decode(AnyCodable.self, forKey: .payload) else { return nil }
+        guard let dict = any.value as? [String: Any] else { return nil }
+        return encodePayload(dict)
+    }
+
+    static func encodePayload(_ payload: [String: Any]?) -> Data? {
+        guard let payload, JSONSerialization.isValidJSONObject(payload) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    }
+}
+
+/// Skips malformed items so one bad object cannot fail the whole session.
+private struct LossyChatEventItem: Decodable {
+    let value: ChatEventItemView?
+    init(from decoder: Decoder) throws {
+        value = try? ChatEventItemView(from: decoder)
+    }
+}
+
 public struct ChatSessionView: Decodable, Equatable, Identifiable {
     public let id: String
     public let title: String
@@ -2172,9 +2272,12 @@ public struct ChatSessionView: Decodable, Equatable, Identifiable {
     public let model: String?
     public let effort: String?
     public let messages: [ChatMessageView]
+    public let items: [ChatEventItemView]
+    /// `true` when the response included an `items` key (even if empty).
+    public let itemsFieldPresent: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, title, model, effort, messages
+        case id, title, model, effort, messages, items
         case createdAt, updatedAt, created_at, updated_at
     }
 
@@ -2191,6 +2294,48 @@ public struct ChatSessionView: Decodable, Equatable, Identifiable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         effort = try c.decodeIfPresent(String.self, forKey: .effort)
         messages = try c.decodeIfPresent([ChatMessageView].self, forKey: .messages) ?? []
+        if c.contains(.items) {
+            itemsFieldPresent = true
+            let lossy = (try? c.decodeIfPresent([LossyChatEventItem].self, forKey: .items)) ?? []
+            items = lossy.compactMap(\.value)
+        } else {
+            itemsFieldPresent = false
+            items = []
+        }
+    }
+
+    public static func == (lhs: ChatSessionView, rhs: ChatSessionView) -> Bool {
+        lhs.id == rhs.id
+            && lhs.title == rhs.title
+            && lhs.createdAt == rhs.createdAt
+            && lhs.updatedAt == rhs.updatedAt
+            && lhs.model == rhs.model
+            && lhs.effort == rhs.effort
+            && lhs.messages == rhs.messages
+            && lhs.items == rhs.items
+            && lhs.itemsFieldPresent == rhs.itemsFieldPresent
+    }
+}
+
+/// Result of `chat_log_event`.
+public struct ChatLogEventResult: Decodable, Equatable {
+    public let id: String
+    public let ordinal: Int
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        if let n = try c.decodeIfPresent(Int.self, forKey: .ordinal) {
+            ordinal = n
+        } else if let n = try c.decodeIfPresent(UInt64.self, forKey: .ordinal) {
+            ordinal = Int(n)
+        } else {
+            ordinal = 0
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, ordinal
     }
 }
 

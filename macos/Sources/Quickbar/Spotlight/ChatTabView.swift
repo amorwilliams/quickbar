@@ -29,6 +29,8 @@ final class ChatTabView: NSView {
     private let dismissErrorButton = NSButton(title: "关闭", target: nil, action: nil)
 
     private var messages: [ChatMessageView] = []
+    private var items: [ChatEventItemView] = []
+    private var visibleRows: [ChatEventLog.VisibleRow] = []
     private var streaming = false
     private var lastFocusToken: UInt64 = 0
     private var currentActions: [ChatRecoveryAction] = []
@@ -64,6 +66,7 @@ final class ChatTabView: NSView {
         locality: String,
         providerStatus: String,
         messages: [ChatMessageView],
+        items: [ChatEventItemView] = [],
         streaming: Bool,
         status: String?,
         models: [String],
@@ -76,6 +79,8 @@ final class ChatTabView: NSView {
         let wasStreaming = self.streaming
         self.streaming = streaming
         self.messages = messages
+        self.items = items.isEmpty ? ChatEventLog.items(fromMessages: messages) : items
+        self.visibleRows = ChatEventLog.visibleRows(from: self.items)
         self.suggestionVisibility = suggestionVisibility
         localityLabel.isHidden = true
         providerStatusLabel.stringValue = providerStatus.isEmpty ? locality : providerStatus
@@ -84,7 +89,7 @@ final class ChatTabView: NSView {
         let hasUser = messages.last(where: { $0.role == "user" }) != nil
         retryButton.isHidden = streaming || (!hasUser && error == nil)
         copyLastButton.isHidden = ChatMessageActions.lastAssistantContent(in: messages) == nil
-        emptyLabel.isHidden = !messages.isEmpty || error != nil
+        emptyLabel.isHidden = !visibleRows.isEmpty || error != nil
 
         modelButton.removeAllItems()
         let usable = ChatErrorMapper.usableModels(models)
@@ -385,60 +390,109 @@ final class ChatTabView: NSView {
     }
 
     private func rebuildTranscript() {
-        while messageRows.count > messages.count {
+        while messageRows.count > visibleRows.count {
             let row = messageRows.removeLast()
             row.removeFromSuperview()
         }
         let menu = makeTranscriptMenu()
-        for (index, msg) in messages.enumerated() {
-            let side = ChatBubbleLayout.side(forRole: msg.role)
-            let isLast = index == messages.count - 1
-            let display = ChatSuggestedActions.displayText(
-                for: msg,
-                streaming: streaming,
-                isLast: isLast
-            )
-            let actions: [ChatSuggestedActions.Action]
-            let messageKey = msg.messageId ?? msg.id
-            let suggestionsAllowed = suggestionVisibility?(messageKey) ?? true
-            if msg.role == "assistant", !(streaming && isLast), suggestionsAllowed {
-                actions = ChatSuggestedActions.actions(for: msg)
-            } else {
-                actions = []
-            }
-            let isThinking = msg.role == "assistant"
-                && msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && streaming
-                && isLast
-            let isError = ChatBubbleLayout.isErrorContent(msg.content)
-            if index < messageRows.count {
-                messageRows[index].configure(
-                    text: display,
-                    side: side,
-                    isError: isError,
-                    isThinking: isThinking,
-                    menu: menu,
-                    actions: actions
-                )
-            } else {
+        let lastMessageOrdinal = visibleRows.last(where: { $0.kind == .message })?.item.ordinal
+        for (index, visible) in visibleRows.enumerated() {
+            if index >= messageRows.count {
                 let row = ChatMessageRowView()
-                row.configure(
-                    text: display,
-                    side: side,
-                    isError: isError,
-                    isThinking: isThinking,
-                    menu: menu,
-                    actions: actions
-                )
                 messageRows.append(row)
                 transcriptRoot.addSubview(row)
             }
-            messageRows[index].messageIndex = index
-            messageRows[index].onAction = { [weak self] action in
-                self?.onSuggestedAction?(action)
-            }
-            messageRows[index].onDismissActions = { [weak self] in
-                self?.onDismissSuggestions?(messageKey)
+            let row = messageRows[index]
+            row.messageIndex = index
+            switch visible.kind {
+            case .message:
+                let msg = visible.message ?? ChatMessageView(
+                    role: visible.item.role ?? "assistant",
+                    content: visible.item.content ?? "",
+                    createdAt: visible.item.createdAt
+                )
+                let isLastMessage = visible.item.ordinal == lastMessageOrdinal
+                let display = ChatSuggestedActions.displayText(
+                    for: msg,
+                    streaming: streaming,
+                    isLast: isLastMessage
+                )
+                let actions: [ChatSuggestedActions.Action]
+                let messageKey = msg.messageId ?? msg.id
+                let suggestionsAllowed = suggestionVisibility?(messageKey) ?? true
+                if msg.role == "assistant", !(streaming && isLastMessage), suggestionsAllowed {
+                    actions = ChatSuggestedActions.actions(for: msg)
+                } else {
+                    actions = []
+                }
+                let isThinking = msg.role == "assistant"
+                    && msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && streaming
+                    && isLastMessage
+                let isError = ChatBubbleLayout.isErrorContent(msg.content)
+                row.configure(
+                    text: display,
+                    copyText: msg.content,
+                    tooltip: nil,
+                    side: ChatBubbleLayout.side(forRole: msg.role),
+                    isError: isError,
+                    isThinking: isThinking,
+                    compact: false,
+                    tone: .normal,
+                    menu: menu,
+                    actions: actions
+                )
+                row.onAction = { [weak self] action in
+                    self?.onSuggestedAction?(action)
+                }
+                row.onDismissActions = { [weak self] in
+                    self?.onDismissSuggestions?(messageKey)
+                }
+            case .toolCall:
+                row.configure(
+                    text: visible.line.display,
+                    copyText: visible.line.full,
+                    tooltip: visible.line.truncated ? visible.line.full : nil,
+                    side: .leading,
+                    isError: false,
+                    isThinking: false,
+                    compact: true,
+                    tone: .muted,
+                    menu: menu,
+                    actions: []
+                )
+                row.onAction = nil
+                row.onDismissActions = nil
+            case .toolResult(let ok):
+                row.configure(
+                    text: visible.line.display,
+                    copyText: visible.line.full,
+                    tooltip: visible.line.truncated ? visible.line.full : visible.line.full,
+                    side: .leading,
+                    isError: false,
+                    isThinking: false,
+                    compact: true,
+                    tone: ok ? .normal : .failure,
+                    menu: menu,
+                    actions: []
+                )
+                row.onAction = nil
+                row.onDismissActions = nil
+            case .error:
+                row.configure(
+                    text: visible.line.display,
+                    copyText: visible.line.full,
+                    tooltip: nil,
+                    side: .leading,
+                    isError: true,
+                    isThinking: false,
+                    compact: false,
+                    tone: .normal,
+                    menu: menu,
+                    actions: []
+                )
+                row.onAction = nil
+                row.onDismissActions = nil
             }
         }
         layoutTranscriptStack()
@@ -512,7 +566,7 @@ final class ChatTabView: NSView {
         let near = isNearBottomNow()
         if near {
             userScrolledAway = false
-        } else if streaming || !messages.isEmpty {
+        } else if streaming || !visibleRows.isEmpty {
             userScrolledAway = ChatScrollPolicy.userScrolledAwayAfterScroll(nearBottom: near)
         }
         updateJumpButton()
@@ -573,17 +627,28 @@ final class ChatTabView: NSView {
 
     @objc private func copyNearestMessage() {
         let idx = messageIndexAtCaret()
-        guard idx >= 0, idx < messages.count else {
+        guard idx >= 0, idx < visibleRows.count else {
             copyLastReply()
             return
         }
-        let text = messages[idx].content.isEmpty
-            ? ChatBubbleLayout.displayContent(
-                for: messages[idx],
-                streaming: streaming,
-                isLast: idx == messages.count - 1
-            )
-            : messages[idx].content
+        let text: String
+        if idx >= 0, idx < visibleRows.count {
+            let row = visibleRows[idx]
+            if row.kind == .message, let msg = row.message {
+                text = msg.content.isEmpty
+                    ? ChatBubbleLayout.displayContent(
+                        for: msg,
+                        streaming: streaming,
+                        isLast: idx == visibleRows.count - 1
+                    )
+                    : msg.content
+            } else {
+                text = row.line.full
+            }
+        } else {
+            copyLastReply()
+            return
+        }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
@@ -591,8 +656,8 @@ final class ChatTabView: NSView {
     @objc private func copyNearestCodeBlock() {
         let idx = messageIndexAtCaret()
         let content: String
-        if idx >= 0, idx < messages.count {
-            content = messages[idx].content
+        if idx >= 0, idx < visibleRows.count, let msg = visibleRows[idx].message {
+            content = msg.content
         } else {
             content = ChatMessageActions.lastAssistantContent(in: messages) ?? ""
         }
@@ -619,7 +684,7 @@ final class ChatTabView: NSView {
                 }
             }
         }
-        return messages.count - 1
+        return visibleRows.count - 1
     }
 }
 
@@ -638,10 +703,18 @@ private final class ChatMessageRowView: NSView {
     private let actionsStack = NSStackView()
     private var side: ChatBubbleSide = .leading
     private var cachedText = ""
+    private var copyText = ""
+    private var compact = false
     private var actions: [ChatSuggestedActions.Action] = []
     var messageIndex: Int = 0
     var onAction: ((ChatSuggestedActions.Action) -> Void)?
     var onDismissActions: (() -> Void)?
+
+    enum Tone {
+        case normal
+        case muted
+        case failure
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -682,18 +755,31 @@ private final class ChatMessageRowView: NSView {
 
     func configure(
         text: String,
+        copyText: String? = nil,
+        tooltip: String? = nil,
         side: ChatBubbleSide,
         isError: Bool,
         isThinking: Bool,
+        compact: Bool = false,
+        tone: Tone = .normal,
         menu: NSMenu,
         actions: [ChatSuggestedActions.Action] = []
     ) {
         self.side = side
         cachedText = text
+        self.copyText = copyText ?? text
+        self.compact = compact
         self.actions = actions
         textView.menu = menu
+        textView.toolTip = tooltip
+        toolTip = tooltip
+        textView.font = compact ? .systemFont(ofSize: 11) : .systemFont(ofSize: 13)
         let color: NSColor
         if isThinking {
+            color = SpotlightTokens.muted
+        } else if tone == .failure {
+            color = SpotlightTokens.statusFailure
+        } else if tone == .muted {
             color = SpotlightTokens.muted
         } else if isError {
             color = SpotlightTokens.text
@@ -749,7 +835,7 @@ private final class ChatMessageRowView: NSView {
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.allowsDefaultTighteningForTruncation = false
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13),
+            .font: NSFont.systemFont(ofSize: compact ? 11 : 13),
             .foregroundColor: color,
             .paragraphStyle: paragraph,
         ]
@@ -776,6 +862,9 @@ private final class ChatMessageRowView: NSView {
         let used = layout.usedRect(for: container).height
         let inset = textView.textContainerInset.height * 2
         var height = ChatBubbleLayout.rowHeight(forTextHeight: used + inset)
+        if compact {
+            height = max(22, used + inset + 4)
+        }
         if !actionsStack.isHidden, !actions.isEmpty {
             height += 28
         }
