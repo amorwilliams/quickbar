@@ -2,6 +2,39 @@ import AppKit
 import QuickbarKit
 import SwiftUI
 
+private struct SettingsSearchHighlightIDsKey: EnvironmentKey {
+    static let defaultValue: Set<String> = []
+}
+
+extension EnvironmentValues {
+    var settingsSearchHighlightIDs: Set<String> {
+        get { self[SettingsSearchHighlightIDsKey.self] }
+        set { self[SettingsSearchHighlightIDsKey.self] = newValue }
+    }
+}
+
+/// Marks a settings row so sidebar search can highlight and scroll to it.
+struct SettingsSearchAnchorModifier: ViewModifier {
+    let id: String
+    @Environment(\.settingsSearchHighlightIDs) private var highlightedIDs
+
+    func body(content: Content) -> some View {
+        content
+            .id(id)
+            .background(
+                highlightedIDs.contains(id)
+                    ? Color.accentColor.opacity(0.16)
+                    : Color.clear
+            )
+    }
+}
+
+extension View {
+    func settingsSearchAnchor(_ id: String) -> some View {
+        modifier(SettingsSearchAnchorModifier(id: id))
+    }
+}
+
 /// Right-aligned trailing control rail. Single pickers, picker pairs, button
 /// clusters, and switches all sit on this shared trailing anchor.
 struct SettingsTrailingCluster<Content: View>: View {

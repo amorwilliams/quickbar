@@ -7,15 +7,136 @@ struct SettingsRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sidebarQuery = ""
     @State private var shortcutQuery = ""
+    @FocusState private var sidebarSearchFocused: Bool
     @FocusState private var automationTimeoutFocused: Bool
     @State private var automationTimeoutWasFocused = false
     @State private var hoveredTab: SettingsTabId?
+    @State private var highlightedSearchIDs: Set<String> = []
+    @State private var searchScrollID: String?
+    @State private var searchScrollGeneration = 0
+    @State private var highlightClearWork: DispatchWorkItem?
     @State private var layoutStrategy = SettingsLayoutLogic.strategy(
         windowWidth: SettingsLayoutLogic.windowMinWidth
     )
 
+    private var searchEntries: [SettingsSearchEntry] {
+        let agents = (model.installedAgents + model.addableAgents).map {
+            (id: $0.id, name: $0.name, detail: $0.commandPath ?? $0.detail ?? $0.id)
+        }
+        let engines = (model.installedEngines + model.addableEngines).map {
+            (id: $0.id, name: $0.name, detail: $0.currentModel ?? $0.detail ?? $0.commandPath ?? $0.id)
+        }
+        let tools = model.tools.map {
+            (id: $0.id, name: $0.name, description: $0.description ?? "", keywords: $0.keywords)
+        }
+        return SettingsSearchLogic.entries(agents: agents, engines: engines, tools: tools)
+    }
+
+    private var searchResult: SettingsSearchResult {
+        SettingsSearchLogic.search(query: sidebarQuery, entries: searchEntries)
+    }
+
+    private var isSidebarSearching: Bool {
+        !SettingsSearchLogic.tokens(in: sidebarQuery).isEmpty
+    }
+
     private var filteredTabs: [SettingsTabId] {
-        SettingsTabId.allCases.filter { $0.matchesSearch(sidebarQuery) }
+        SettingsSearchLogic.visibleTabs(query: sidebarQuery, entries: searchEntries)
+    }
+
+    private func clearSidebarSearch() {
+        highlightClearWork?.cancel()
+        sidebarQuery = ""
+        highlightedSearchIDs = []
+        searchScrollID = nil
+        sidebarSearchFocused = true
+    }
+
+    private func jumpToFirstSearchResult() {
+        guard let tab = SettingsSearchLogic.firstResultTab(query: sidebarQuery, entries: searchEntries) else {
+            return
+        }
+        if model.tab != tab {
+            model.tab = tab
+        }
+        applySidebarSearch(jumpIfNeeded: false)
+    }
+
+    private func applySidebarSearch(jumpIfNeeded: Bool) {
+        highlightClearWork?.cancel()
+        let result = SettingsSearchLogic.search(query: sidebarQuery, entries: searchEntries)
+        guard !result.isEmptyQuery else {
+            highlightedSearchIDs = []
+            searchScrollID = nil
+            return
+        }
+        if jumpIfNeeded {
+            let next = SettingsSearchLogic.tabAfterSearch(
+                current: model.tab,
+                query: sidebarQuery,
+                entries: searchEntries
+            )
+            if next != model.tab {
+                model.tab = next
+            }
+        }
+        highlightedSearchIDs = Set(result.hits.map(\.id))
+        if let hit = result.firstHit(on: model.tab) {
+            revealSearchHit(hit)
+            searchScrollID = hit.id
+            searchScrollGeneration += 1
+        } else {
+            searchScrollID = nil
+        }
+        let work = DispatchWorkItem {
+            highlightedSearchIDs = []
+        }
+        highlightClearWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + SettingsSearchLogic.highlightDuration,
+            execute: work
+        )
+    }
+
+    private func revealSearchHit(_ hit: SettingsSearchEntry) {
+        if hit.expandAgentId != nil {
+            let agentId = resolvedExpandAgentId(hit.expandAgentId)
+            if let agentId, model.expandedAgentId != agentId {
+                model.toggleExpandAgent(agentId)
+            }
+        }
+        if hit.expandEngineId != nil {
+            let engineId = resolvedExpandEngineId(hit.expandEngineId)
+            if let engineId, model.expandedEngineId != engineId {
+                model.toggleExpandEngine(engineId)
+            }
+        }
+    }
+
+    private func resolvedExpandAgentId(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        if raw != "*" { return raw }
+        return model.installedAgents.first(where: { !$0.placeholder })?.id
+            ?? model.installedAgents.first?.id
+            ?? model.addableAgents.first?.id
+    }
+
+    private func resolvedExpandEngineId(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        if raw != "*" { return raw }
+        return model.installedEngines.first(where: { !$0.placeholder })?.id
+            ?? model.installedEngines.first?.id
+            ?? model.addableEngines.first?.id
+    }
+
+    private func scrollToSearchHit(using proxy: ScrollViewProxy) {
+        guard let id = searchScrollID else { return }
+        DispatchQueue.main.async {
+            proxy.scrollTo(id, anchor: .center)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            proxy.scrollTo(id, anchor: .center)
+        }
     }
 
     /// Animate expand/collapse unless Reduce Motion is on (instant, no scroll shake).
@@ -63,6 +184,15 @@ struct SettingsRootView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(SettingsTheme.contentBackground)
+        .environment(\.settingsSearchHighlightIDs, highlightedSearchIDs)
+        .onChange(of: sidebarQuery) { _ in
+            applySidebarSearch(jumpIfNeeded: true)
+        }
+        .onChange(of: model.tab) { _ in
+            guard isSidebarSearching else { return }
+            searchScrollID = searchResult.firstHit(on: model.tab)?.id
+            searchScrollGeneration += 1
+        }
         .sheet(item: Binding(
             get: { model.editingTool.map(IdentifiableTool.init) },
             set: { if $0 == nil { model.cancelEdit() } }
@@ -102,11 +232,7 @@ struct SettingsRootView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if filteredTabs.isEmpty {
-                        Text("没有匹配的设置")
-                            .font(.system(size: 12))
-                            .foregroundStyle(SettingsTheme.secondaryLabel)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                        sidebarEmptySearch
                     } else {
                         ForEach(filteredTabs) { tab in
                             sidebarRow(tab)
@@ -144,9 +270,18 @@ struct SettingsRootView: View {
             TextField("搜索", text: $sidebarQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .focused($sidebarSearchFocused)
+                .onExitCommand {
+                    clearSidebarSearch()
+                }
+                .onMoveCommand { direction in
+                    if direction == .down {
+                        jumpToFirstSearchResult()
+                    }
+                }
             if !sidebarQuery.isEmpty {
                 Button {
-                    sidebarQuery = ""
+                    clearSidebarSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
@@ -160,6 +295,38 @@ struct SettingsRootView: View {
         .padding(.vertical, 7)
         .background(SettingsTheme.secondaryButtonFill)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onExitCommand {
+            clearSidebarSearch()
+        }
+    }
+
+    private var sidebarEmptySearch: some View {
+        let query = sidebarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suggestions = SettingsSearchLogic.suggestedKeywords(query: query, entries: searchEntries)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(SettingsSearchLogic.emptyMessage(query: query))
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsTheme.secondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            if !suggestions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(suggestions, id: \.self) { tag in
+                        Button(tag) {
+                            sidebarQuery = tag
+                            sidebarSearchFocused = true
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(SettingsTheme.secondaryButtonFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 
     private var appIdentity: some View {
@@ -188,6 +355,15 @@ struct SettingsRootView: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.85))
                 Spacer(minLength: 0)
+                if isSidebarSearching {
+                    Text("\(searchResult.count(for: tab))")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(SettingsTheme.secondaryLabel)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(SettingsTheme.secondaryButtonFill)
+                        .clipShape(Capsule())
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -219,7 +395,14 @@ struct SettingsRootView: View {
                         Color.clear
                             .frame(height: 0)
                             .id(SettingsScrollLogic.contentTopID)
-                        content
+                        Group {
+                            if isSidebarSearching && !searchResult.hasHits {
+                                sidebarEmptySearch
+                                    .padding(.top, 8)
+                            } else {
+                                content
+                            }
+                        }
                             .padding(.leading, SettingsTheme.contentPadding)
                             .padding(.trailing, SettingsTheme.contentPadding + SettingsTheme.scrollGutter)
                             .padding(.bottom, 28)
@@ -231,6 +414,9 @@ struct SettingsRootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onChange(of: model.scrollResetGeneration) { _ in
                     proxy.scrollTo(SettingsScrollLogic.contentTopID, anchor: .top)
+                }
+                .onChange(of: searchScrollGeneration) { _ in
+                    scrollToSearchHit(using: proxy)
                 }
             }
         }
@@ -276,6 +462,7 @@ struct SettingsRootView: View {
                     .frame(width: layoutStrategy.trailingPickerWidth, alignment: .trailing)
                     .frame(maxWidth: layoutStrategy.trailingPickerWidth, alignment: .trailing)
                 }
+                .settingsSearchAnchor("general.theme")
 
                 SettingsRow(
                     icon: "slider.horizontal.3",
@@ -300,6 +487,7 @@ struct SettingsRootView: View {
                             .frame(width: 40, alignment: .trailing)
                     }
                 }
+                .settingsSearchAnchor("general.opacity")
             }
 
             SettingsSection(title: "AI 与语义") {
@@ -316,6 +504,7 @@ struct SettingsRootView: View {
                     ),
                     showDivider: true
                 )
+                .settingsSearchAnchor("general.ai")
 
                 SettingsRow(
                     icon: "person.crop.circle",
@@ -340,6 +529,7 @@ struct SettingsRootView: View {
                     .fixedSize()
                     .frame(alignment: .trailing)
                 }
+                .settingsSearchAnchor("general.defaultAgent")
 
                 // 全局默认：模型 + 推理强度合成一行（右侧两个下拉相邻）。
                 SettingsRow(
@@ -374,6 +564,7 @@ struct SettingsRootView: View {
                     }
                     .help(defaultLlmCaption)
                 }
+                .settingsSearchAnchor("general.defaultModel")
 
                 SettingsToggleRow(
                     icon: "brain.head.profile",
@@ -387,6 +578,7 @@ struct SettingsRootView: View {
                     ),
                     showDivider: true
                 )
+                .settingsSearchAnchor("general.semantic")
 
                 SettingsRow(
                     icon: "cube",
@@ -403,13 +595,18 @@ struct SettingsRootView: View {
                     }
                     .buttonStyle(SettingsSecondaryButtonStyle())
                 }
+                .settingsSearchAnchor("general.embedding")
             }
 
             SettingsSection(title: "模块默认模型", footnote: "各模块可跟随全局默认，或单独覆盖 AgentProvider + 模型。聊天行是新建会话的默认模型和强度，已有会话各自保存。") {
                 moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, effort: $model.moduleSuggestEffort, showDivider: true)
+                    .settingsSearchAnchor("general.module.suggest")
                 moduleAgentRow(title: "聊天（新会话默认）", module: "chat", selection: $model.moduleChat, effort: $model.moduleChatEffort, showDivider: true)
+                    .settingsSearchAnchor("general.module.chat")
                 moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, effort: $model.moduleAutomationEffort, showDivider: true)
+                    .settingsSearchAnchor("general.module.automation")
                 moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, effort: $model.moduleCreatorEffort, showDivider: false)
+                    .settingsSearchAnchor("general.module.creator")
             }
 
             SettingsSection(
@@ -440,6 +637,7 @@ struct SettingsRootView: View {
                             .foregroundStyle(SettingsTheme.secondaryLabel)
                     }
                 }
+                .settingsSearchAnchor("general.timeout")
             }
             .onChange(of: automationTimeoutFocused) { focused in
                 if !focused, automationTimeoutWasFocused {
@@ -468,6 +666,7 @@ struct SettingsRootView: View {
                         .disabled(model.cliBusy)
                     }
                 }
+                .settingsSearchAnchor("general.cli")
             }
 
             SettingsSection(title: "启动与更新") {
@@ -481,6 +680,7 @@ struct SettingsRootView: View {
                     ),
                     showDivider: true
                 )
+                .settingsSearchAnchor("general.autostart")
 
                 VStack(spacing: 0) {
                     SettingsRow(
@@ -501,6 +701,7 @@ struct SettingsRootView: View {
                             .disabled(model.updateBusy)
                         }
                     }
+                    .settingsSearchAnchor("general.version")
                     if model.updateStatusError && !model.updateStatus.isEmpty {
                         Text(model.updateStatus)
                             .font(.system(size: 11))
@@ -573,6 +774,7 @@ struct SettingsRootView: View {
                 ) {
                     ForEach(Array(globalRows.enumerated()), id: \.element.id) { idx, row in
                         shortcutRow(row, showDivider: idx < globalRows.count - 1)
+                            .settingsSearchAnchor(row.searchId)
                     }
                 }
             }
@@ -584,6 +786,7 @@ struct SettingsRootView: View {
                 ) {
                     ForEach(Array(fixedRows.enumerated()), id: \.element.id) { idx, row in
                         shortcutRow(row, showDivider: idx < fixedRows.count - 1)
+                            .settingsSearchAnchor(row.searchId)
                     }
                 }
             }
@@ -630,6 +833,7 @@ struct SettingsRootView: View {
         [
             ShortcutRowSpec(
                 id: "global-panel",
+                searchId: "shortcuts.global.panel",
                 title: "打开 Quickbar 面板",
                 display: model.globalShortcut.isEmpty ? "" : model.globalShortcut,
                 hasValue: !model.globalShortcut.isEmpty,
@@ -639,6 +843,7 @@ struct SettingsRootView: View {
             ),
             ShortcutRowSpec(
                 id: "global-creator",
+                searchId: "shortcuts.global.creator",
                 title: "用 AI 创建工具",
                 display: model.creatorShortcut.isEmpty ? "" : model.creatorShortcut,
                 hasValue: !model.creatorShortcut.isEmpty,
@@ -652,6 +857,7 @@ struct SettingsRootView: View {
     private let fixedShortcutRows: [ShortcutRowSpec] = [
         ShortcutRowSpec(
             id: "fixed-tabs",
+            searchId: "shortcuts.fixed.tabs",
             title: "切换 工具 / 聊天 / 自动化 / 创建 / 历史",
             display: "⌘1–⌘5",
             hasValue: true,
@@ -661,6 +867,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-refresh",
+            searchId: "shortcuts.fixed.refresh",
             title: "刷新列表",
             display: "⌘R",
             hasValue: true,
@@ -670,6 +877,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-generate",
+            searchId: "shortcuts.fixed.generate",
             title: "生成草稿（创建页）",
             display: "⌘↩",
             hasValue: true,
@@ -679,6 +887,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-automation-run",
+            searchId: "shortcuts.fixed.automation",
             title: "立即运行选中自动化",
             display: "⌘↩",
             hasValue: true,
@@ -688,6 +897,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-chat-send",
+            searchId: "shortcuts.fixed.chat",
             title: "自然语言提交（聊天 / 自动化草稿）",
             display: "↩",
             hasValue: true,
@@ -697,6 +907,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-move",
+            searchId: "shortcuts.fixed.move",
             title: "选择上 / 下",
             display: "↑  ↓",
             hasValue: true,
@@ -706,6 +917,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-esc",
+            searchId: "shortcuts.fixed.esc",
             title: "清空 / 返回 / 收起",
             display: "Esc",
             hasValue: true,
@@ -715,6 +927,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-enter",
+            searchId: "shortcuts.fixed.enter",
             title: "执行选中 / 重跑历史",
             display: "↩",
             hasValue: true,
@@ -724,6 +937,7 @@ struct SettingsRootView: View {
         ),
         ShortcutRowSpec(
             id: "fixed-tab",
+            searchId: "shortcuts.fixed.tab",
             title: "展开全部工具 / 采纳联想",
             display: "Tab ⇥",
             hasValue: true,
@@ -911,6 +1125,7 @@ struct SettingsRootView: View {
                     .buttonStyle(SettingsPrimaryButtonStyle())
                     .disabled(model.engineActionBusy)
                 }
+                .settingsSearchAnchor("engines.refresh")
                 if model.showEngineDetecting && model.installedEngines.isEmpty {
                     Text("检测中…")
                         .font(.system(size: 12))
@@ -1054,6 +1269,7 @@ struct SettingsRootView: View {
                 SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }
         }
+        .settingsSearchAnchor("engines.provider.\(engine.id)")
     }
 
     private func addableEngineExpanded(_ engine: EngineProviderView) -> some View {
@@ -1086,7 +1302,7 @@ struct SettingsRootView: View {
     private func engineExpandedForm(_ engine: EngineProviderView) -> some View {
         VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
             if engine.id == "splash" {
-                formField("模型目录") {
+                formField("模型目录", searchId: "engines.form.modelsRoot") {
                     HStack(spacing: 6) {
                         Text(model.engineForm.modelsRoot.isEmpty ? "（未设置）" : model.engineForm.modelsRoot)
                             .font(.system(size: 11))
@@ -1101,7 +1317,7 @@ struct SettingsRootView: View {
                             .controlSize(.small)
                     }
                 }
-                formField("Draft 目录") {
+                formField("Draft 目录", searchId: "engines.form.draftRoot") {
                     HStack(spacing: 6) {
                         Text(model.engineForm.draftRoot.isEmpty ? "（未设置）" : model.engineForm.draftRoot)
                             .font(.system(size: 11))
@@ -1118,7 +1334,7 @@ struct SettingsRootView: View {
                 }
             }
 
-            formField("命令") {
+            formField("命令", searchId: "engines.form.command") {
                 TextField("可执行文件或命令名", text: $model.engineForm.command)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -1127,7 +1343,7 @@ struct SettingsRootView: View {
 
             // Full-width rows so port / Base URL share the same label→value
             // edge as 命令 (dual-column half-rows break that grid).
-            formField("端口", fillControl: false) {
+            formField("端口", searchId: "engines.form.port", fillControl: false) {
                 TextField("端口", value: $model.engineForm.port, format: .number)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -1135,7 +1351,7 @@ struct SettingsRootView: View {
                     .multilineTextAlignment(.trailing)
             }
             if engine.id == "ollama" {
-                formField("Base URL") {
+                formField("Base URL", searchId: "engines.form.baseUrl") {
                     TextField("http://127.0.0.1:11434", text: $model.engineForm.baseUrl)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
@@ -1143,14 +1359,14 @@ struct SettingsRootView: View {
                 }
             }
 
-            formField("额外参数") {
+            formField("额外参数", searchId: "engines.form.extraArgs") {
                 TextField("空格分隔", text: $model.engineForm.extraArgs)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .frame(maxWidth: .infinity)
             }
 
-            formField("环境变量", alignment: .top) {
+            formField("环境变量", searchId: "engines.form.env", alignment: .top) {
                 TextEditor(text: $model.engineForm.envText)
                     .font(.system(size: 11, design: .monospaced))
                     .scrollContentBackground(.hidden)
@@ -1178,6 +1394,7 @@ struct SettingsRootView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .padding(.leading, SettingsLayoutLogic.formControlLeadingInset())
+            .settingsSearchAnchor("engines.form.autoStart")
 
             HStack(spacing: 8) {
                 Button("保存") {
@@ -1258,6 +1475,7 @@ struct SettingsRootView: View {
             }
         }
         .padding(.top, 6)
+        .settingsSearchAnchor("engines.form.models")
     }
 
     @ViewBuilder
@@ -1394,6 +1612,7 @@ struct SettingsRootView: View {
                         showDivider: true,
                         onOpen: { model.openPath(dirs.homeDir) }
                     )
+                    .settingsSearchAnchor("tools.home")
                     SettingsPathRow(
                         icon: "externaldrive.fill",
                         style: .teal,
@@ -1404,6 +1623,7 @@ struct SettingsRootView: View {
                         showDivider: true,
                         onOpen: { model.openPath(dirs.dataDir) }
                     )
+                    .settingsSearchAnchor("tools.data")
                     SettingsPathRow(
                         icon: "shippingbox.fill",
                         style: .orange,
@@ -1414,18 +1634,22 @@ struct SettingsRootView: View {
                         showDivider: false,
                         onOpen: { model.openPath(dirs.builtinDir) }
                     )
+                    .settingsSearchAnchor("tools.builtin")
                 }
             }
 
             SettingsSection(title: "工具管理") {
+                Color.clear.frame(height: 0).settingsSearchAnchor("tools.manage")
                 if model.tools.isEmpty {
                     Text("暂无工具")
                         .font(.system(size: 13))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                         .padding(14)
+                        .settingsSearchAnchor("tools.manage")
                 } else {
                     ForEach(Array(model.tools.enumerated()), id: \.element.id) { index, tool in
                         toolManageRow(tool, showDivider: index < model.tools.count - 1)
+                            .settingsSearchAnchor("tools.item.\(tool.id)")
                     }
                 }
             }
@@ -1529,6 +1753,7 @@ struct SettingsRootView: View {
                             .disabled(model.depsBusy || !deps.brew.found || !deps.platform.splashBrewSupported)
                         }
                     }
+                    .settingsSearchAnchor("deps.splash")
                     depRow("Homebrew", "mug.fill", .orange, deps.brew, showDivider: true) {
                         if deps.brew.found {
                             Text("已安装")
@@ -1536,6 +1761,7 @@ struct SettingsRootView: View {
                                 .foregroundStyle(SettingsTheme.secondaryLabel)
                         }
                     }
+                    .settingsSearchAnchor("deps.brew")
                     depRow("Node", "chevron.left.forwardslash.chevron.right", .green, deps.node, showDivider: true) {
                         if deps.node.found {
                             Text("已安装")
@@ -1547,6 +1773,7 @@ struct SettingsRootView: View {
                                 .disabled(model.depsBusy)
                         }
                     }
+                    .settingsSearchAnchor("deps.node")
                     depRow("Deno", "hare.fill", .cyan, deps.deno, showDivider: true) {
                         if deps.deno.found {
                             Text("已安装")
@@ -1558,10 +1785,12 @@ struct SettingsRootView: View {
                                 .disabled(model.depsBusy)
                         }
                     }
+                    .settingsSearchAnchor("deps.deno")
                     SettingsRow(icon: "wand.and.stars", style: .blue, title: "安装向导", showDivider: !model.depsOutput.isEmpty) {
                         Button("打开安装向导") { model.onOpenWizard?() }
                             .buttonStyle(SettingsSecondaryButtonStyle())
                     }
+                    .settingsSearchAnchor("deps.wizard")
                     if !model.depsOutput.isEmpty {
                         SettingsMonoBlock(text: model.depsOutput, maxHeight: 140)
                             .padding(12)
@@ -1585,6 +1814,7 @@ struct SettingsRootView: View {
                     ) {
                         EmptyView()
                     }
+                    .settingsSearchAnchor("deps.notifications")
                 }
             }
         }
@@ -1815,7 +2045,7 @@ struct SettingsRootView: View {
 
     private func agentExpandedForm(_ agent: AgentProviderView) -> some View {
         VStack(alignment: .leading, spacing: SettingsTheme.formRowSpacing) {
-            formField("命令") {
+            formField("命令", searchId: "agents.form.command") {
                 TextField("可执行文件或命令名", text: $model.agentForm.command)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -1825,7 +2055,7 @@ struct SettingsRootView: View {
             // Keep 模型 / 推理强度 on the same full-width label→value grid as
             // 命令 / 额外参数. Dual-column pairing shifts 推理强度 into a right
             // half-row and breaks the vertical control edge.
-            formField("模型") {
+            formField("模型", searchId: "agents.form.model") {
                 Picker("", selection: $model.agentForm.defaultModel) {
                     Text("智能体默认").tag("")
                     ForEach(model.llmModels.filter { $0.id.hasPrefix("\(agent.id):") || agent.id == "pi" }) { m in
@@ -1837,7 +2067,7 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            formField("推理强度") {
+            formField("推理强度", searchId: "agents.form.effort") {
                 Picker("", selection: $model.agentForm.defaultEffort) {
                     ForEach(SettingsLogic.effortOptions, id: \.self) { opt in
                         Text(opt).tag(opt)
@@ -1847,14 +2077,14 @@ struct SettingsRootView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            formField("额外参数") {
+            formField("额外参数", searchId: "agents.form.extraArgs") {
                 TextField("空格分隔", text: $model.agentForm.extraArgs)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .frame(maxWidth: .infinity)
             }
 
-            formField("环境变量", alignment: .top) {
+            formField("环境变量", searchId: "agents.form.env", alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     TextEditor(text: $model.agentForm.envText)
                         .font(.system(size: 11, design: .monospaced))
@@ -1874,7 +2104,7 @@ struct SettingsRootView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            formField("超时") {
+            formField("超时", searchId: "agents.form.timeout") {
                 HStack(spacing: 6) {
                     TextField("120", value: $model.agentForm.timeoutSecs, format: .number)
                         .textFieldStyle(.roundedBorder)
@@ -1888,7 +2118,7 @@ struct SettingsRootView: View {
                 }
             }
 
-            formField("权限") {
+            formField("权限", searchId: "agents.form.permission") {
                 Picker("", selection: Binding(
                     get: { model.permissionOverride(for: agent.id) },
                     set: { mode in
@@ -1969,6 +2199,7 @@ struct SettingsRootView: View {
 
     private func formField<Content: View>(
         _ title: String,
+        searchId: String? = nil,
         labelWidth: CGFloat = SettingsLayoutLogic.formLabelWidth,
         fillControl: Bool = true,
         alignment: VerticalAlignment = .center,
@@ -1976,7 +2207,7 @@ struct SettingsRootView: View {
     ) -> some View {
         let labelAlignment: Alignment =
             SettingsLayoutLogic.formLabelAlignment == .trailing ? .trailing : .leading
-        return HStack(alignment: alignment, spacing: SettingsLayoutLogic.formLabelSpacing) {
+        let row = HStack(alignment: alignment, spacing: SettingsLayoutLogic.formLabelSpacing) {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsTheme.secondaryLabel)
@@ -1987,6 +2218,13 @@ struct SettingsRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 content()
+            }
+        }
+        return Group {
+            if let searchId {
+                row.settingsSearchAnchor(searchId)
+            } else {
+                row
             }
         }
     }
@@ -2054,6 +2292,7 @@ struct SettingsRootView: View {
                 SettingsRowDivider(leadingInset: metrics.dividerLeadingInset)
             }
         }
+        .settingsSearchAnchor("agents.provider.\(agent.id)")
     }
 
     private func addableAgentExpanded(_ agent: AgentProviderView) -> some View {
@@ -2119,6 +2358,7 @@ struct SettingsRootView: View {
                     .frame(width: SettingsLogic.trailingPickerNarrowWidth + 40, alignment: .trailing)
                     .disabled(model.agentPermissionsBusy)
                 }
+                .settingsSearchAnchor("agents.permission")
                 if !model.agentPermissionsError.isEmpty {
                     Text(model.agentPermissionsError)
                         .font(.system(size: 11))
@@ -2139,6 +2379,7 @@ struct SettingsRootView: View {
                     .buttonStyle(SettingsPrimaryButtonStyle())
                     .disabled(model.agentActionBusy)
                 }
+                .settingsSearchAnchor("agents.refresh")
                 if model.installedAgents.isEmpty && !model.agentActionBusy {
                     Text(model.agentActionMessage.isEmpty ? "尚未检测到已安装智能体，可点击刷新或从下方添加。" : model.agentActionMessage)
                         .font(.system(size: 12))
@@ -2192,6 +2433,7 @@ struct SettingsRootView: View {
                         ) {
                             model.openPrivacySettingsFromGuidance()
                         }
+                        .settingsSearchAnchor("maintain.volume")
                     }
                     if guidance.showRetryDaemon {
                         SettingsActionRow(
@@ -2203,6 +2445,7 @@ struct SettingsRootView: View {
                         ) {
                             model.retryDaemonFromSettings()
                         }
+                        .settingsSearchAnchor("maintain.retryDaemon")
                     }
                 } else {
                     SettingsRow(
@@ -2215,6 +2458,7 @@ struct SettingsRootView: View {
                     ) {
                         EmptyView()
                     }
+                    .settingsSearchAnchor("maintain.daemon")
                 }
             }
 
@@ -2222,22 +2466,27 @@ struct SettingsRootView: View {
                 SettingsActionRow(icon: "folder.fill", style: .blue, title: "打开数据目录", actionTitle: "打开", showDivider: true) {
                     model.openPath(QuickbarPaths.dataDir().path)
                 }
+                .settingsSearchAnchor("maintain.dataDir")
                 if let dirs = model.toolsDirs {
                     SettingsActionRow(icon: "house.fill", style: .teal, title: "打开家目录 tools", actionTitle: "打开", showDivider: true) {
                         model.openPath(dirs.homeDir)
                     }
+                    .settingsSearchAnchor("maintain.homeTools")
                     SettingsActionRow(icon: "externaldrive.fill", style: .cyan, title: "打开数据 tools", actionTitle: "打开", showDivider: true) {
                         model.openPath(dirs.dataDir)
                     }
+                    .settingsSearchAnchor("maintain.dataTools")
                 }
                 SettingsActionRow(icon: "doc.text.fill", style: .orange, title: "打开审计日志", actionTitle: "打开", showDivider: true) {
                     let path = QuickbarPaths.dataDir().appendingPathComponent("audit.jsonl").path
                     model.openPath(path)
                 }
+                .settingsSearchAnchor("maintain.audit")
                 SettingsActionRow(icon: "terminal.fill", style: .blueGray, title: "打开 daemon 日志", actionTitle: "打开", showDivider: false) {
                     let path = QuickbarPaths.dataDir().appendingPathComponent("daemon.log").path
                     model.openPath(path)
                 }
+                .settingsSearchAnchor("maintain.daemonLog")
             }
 
             healthStatusSection
@@ -2253,6 +2502,7 @@ struct SettingsRootView: View {
                     ) {
                         model.openNotificationSettings()
                     }
+                    .settingsSearchAnchor("maintain.notifications")
                 }
             }
 
@@ -2260,15 +2510,19 @@ struct SettingsRootView: View {
                 SettingsActionRow(icon: "square.and.arrow.up", style: .blue, title: "导出诊断…", actionTitle: "导出", showDivider: true) {
                     Task { await model.exportDiagnostics() }
                 }
+                .settingsSearchAnchor("maintain.export")
                 SettingsActionRow(icon: "chart.bar.xaxis", style: .green, title: "清零 usage stats", actionTitle: "清零", showDivider: true) {
                     Task { await model.clearStats() }
                 }
+                .settingsSearchAnchor("maintain.stats")
                 SettingsActionRow(icon: "arrow.counterclockwise", style: .red, title: "重置偏好…", actionTitle: "重置", destructive: true, showDivider: true) {
                     Task { await model.resetPrefsConfirm() }
                 }
+                .settingsSearchAnchor("maintain.reset")
                 SettingsActionRow(icon: "wand.and.stars", style: .purple, title: "重新运行向导", actionTitle: "打开", showDivider: false) {
                     model.onOpenWizard?()
                 }
+                .settingsSearchAnchor("maintain.wizard")
             }
 
             SettingsSection(title: "诊断信息") {
@@ -2277,14 +2531,17 @@ struct SettingsRootView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                     SettingsMonoBlock(text: model.metricsText, maxHeight: 140)
+                        .settingsSearchAnchor("maintain.metrics")
                     Text("权限")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                     SettingsMonoBlock(text: model.permissionsText, maxHeight: 120)
+                        .settingsSearchAnchor("maintain.permissions")
                     Text("审计尾")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(SettingsTheme.secondaryLabel)
                     SettingsMonoBlock(text: model.auditText, maxHeight: 160)
+                        .settingsSearchAnchor("maintain.auditTail")
                 }
                 .padding(14)
             }
@@ -2307,6 +2564,7 @@ struct SettingsRootView: View {
                 .buttonStyle(SettingsPrimaryButtonStyle())
                 .disabled(model.healthRefreshing)
             }
+            .settingsSearchAnchor("maintain.health.refresh")
             switch model.healthPresentation {
             case .failed:
                 VStack(alignment: .leading, spacing: 8) {
@@ -2346,10 +2604,15 @@ struct SettingsRootView: View {
     @ViewBuilder
     private func healthSummaryBody(_ display: HealthSummaryDisplay) -> some View {
         healthValueRow(title: "daemon 版本", value: display.daemonVersion, showDivider: true)
+            .settingsSearchAnchor("maintain.health.version")
         healthValueRow(title: "daemon pid", value: display.daemonPid, showDivider: true)
+            .settingsSearchAnchor("maintain.health.pid")
         healthValueRow(title: "运行时长", value: display.daemonUptime, showDivider: true)
+            .settingsSearchAnchor("maintain.health.uptime")
         healthValueRow(title: "数据库 schema", value: display.dbSchema, showDivider: true)
+            .settingsSearchAnchor("maintain.health.schema")
         healthValueRow(title: "数据库大小", value: display.dbSize, showDivider: true)
+            .settingsSearchAnchor("maintain.health.dbSize")
         ForEach(display.rowCounts, id: \.table) { row in
             healthValueRow(
                 title: row.label,
@@ -2378,6 +2641,7 @@ struct SettingsRootView: View {
             value: display.panelOpenLatency,
             showDivider: display.showProblemsBanner
         )
+        .settingsSearchAnchor("maintain.health.latency")
         if display.showProblemsBanner {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(display.problems.enumerated()), id: \.offset) { _, problem in
@@ -2453,6 +2717,7 @@ private struct SettingsWindowWidthKey: PreferenceKey {
 
 private struct ShortcutRowSpec: Identifiable {
     let id: String
+    let searchId: String
     let title: String
     let display: String
     let hasValue: Bool
