@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Assemble Quickbar.app, sign ad-hoc, and emit release assets under dist/.
+# Use --local for a host-arch-only fast pack that skips dist/ publish assets.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SKIP_BUILD=0
 REQUIRE_SIGNING=0
+LOCAL=0
 
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
     --require-signing) REQUIRE_SIGNING=1 ;;
+    --local) LOCAL=1 ;;
     -h|--help)
-      echo "usage: $0 [--skip-build] [--require-signing]"
+      echo "usage: $0 [--local] [--skip-build] [--require-signing]"
+      echo "  --local            host-arch only; skip dist/ publish assets"
+      echo "  --skip-build       reuse existing build products"
+      echo "  --require-signing  require update signing keys (universal/CI only)"
       exit 0
       ;;
     *)
@@ -20,6 +26,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ "$LOCAL" -eq 1 && "$REQUIRE_SIGNING" -eq 1 ]]; then
+  echo "--local and --require-signing are mutually exclusive" >&2
+  exit 1
+fi
 
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -35,31 +46,80 @@ DIST="$ROOT/dist"
 RUST_UNI="$ROOT/rust/target/macos-universal"
 SWIFT_UNI="$ROOT/build/universal"
 
-if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  "$ROOT/scripts/build-rust-universal.sh"
-  "$ROOT/scripts/build-swift-universal.sh"
-else
-  echo "skipping build (--skip-build)"
-fi
+HOST_ARCH=""
+RUST_DAEMON=""
+RUST_CLI=""
+SWIFT_BIN=""
+SWIFT_BUNDLE=""
 
-for f in "$RUST_UNI/quickbar-daemon" "$RUST_UNI/quickbar-cli" "$SWIFT_UNI/Quickbar"; do
-  if [[ ! -x "$f" ]]; then
-    echo "missing build product: $f" >&2
+if [[ "$LOCAL" -eq 1 ]]; then
+  HOST_ARCH="$(uname -m)"
+  case "$HOST_ARCH" in
+    arm64|x86_64) ;;
+    *)
+      echo "unsupported host arch for --local: $HOST_ARCH (need arm64 or x86_64)" >&2
+      exit 1
+      ;;
+  esac
+
+  RUST_DAEMON="$ROOT/rust/target/release/quickbar-daemon"
+  RUST_CLI="$ROOT/rust/target/release/quickbar"
+  SWIFT_SCRATCH="$ROOT/macos/.build/local-$HOST_ARCH"
+
+  if [[ "$SKIP_BUILD" -eq 0 ]]; then
+    cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release --bins
+    mkdir -p "$SWIFT_SCRATCH"
+    swift build -c release --package-path "$ROOT/macos" --scratch-path "$SWIFT_SCRATCH" --arch "$HOST_ARCH"
+  else
+    echo "skipping build (--skip-build)"
+  fi
+
+  SWIFT_BIN_PATH="$(swift build -c release --package-path "$ROOT/macos" --scratch-path "$SWIFT_SCRATCH" --arch "$HOST_ARCH" --show-bin-path)"
+  SWIFT_BIN="$SWIFT_BIN_PATH/Quickbar"
+  SWIFT_BUNDLE="$SWIFT_BIN_PATH/Quickbar_Quickbar.bundle"
+
+  for f in "$RUST_DAEMON" "$RUST_CLI" "$SWIFT_BIN"; do
+    if [[ ! -x "$f" ]]; then
+      echo "missing build product: $f" >&2
+      exit 1
+    fi
+  done
+  if [[ ! -d "$SWIFT_BUNDLE" ]]; then
+    echo "missing Quickbar_Quickbar.bundle" >&2
     exit 1
   fi
-done
-if [[ ! -d "$SWIFT_UNI/Quickbar_Quickbar.bundle" ]]; then
-  echo "missing Quickbar_Quickbar.bundle" >&2
-  exit 1
+else
+  if [[ "$SKIP_BUILD" -eq 0 ]]; then
+    "$ROOT/scripts/build-rust-universal.sh"
+    "$ROOT/scripts/build-swift-universal.sh"
+  else
+    echo "skipping build (--skip-build)"
+  fi
+
+  RUST_DAEMON="$RUST_UNI/quickbar-daemon"
+  RUST_CLI="$RUST_UNI/quickbar-cli"
+  SWIFT_BIN="$SWIFT_UNI/Quickbar"
+  SWIFT_BUNDLE="$SWIFT_UNI/Quickbar_Quickbar.bundle"
+
+  for f in "$RUST_DAEMON" "$RUST_CLI" "$SWIFT_BIN"; do
+    if [[ ! -x "$f" ]]; then
+      echo "missing build product: $f" >&2
+      exit 1
+    fi
+  done
+  if [[ ! -d "$SWIFT_BUNDLE" ]]; then
+    echo "missing Quickbar_Quickbar.bundle" >&2
+    exit 1
+  fi
 fi
 
 rm -rf "$APP"
 mkdir -p "$MACOS_DIR" "$RES"
 
 # Binaries
-cp "$SWIFT_UNI/Quickbar" "$MACOS_DIR/Quickbar"
-cp "$RUST_UNI/quickbar-daemon" "$MACOS_DIR/quickbar-daemon"
-cp "$RUST_UNI/quickbar-cli" "$MACOS_DIR/quickbar-cli"
+cp "$SWIFT_BIN" "$MACOS_DIR/Quickbar"
+cp "$RUST_DAEMON" "$MACOS_DIR/quickbar-daemon"
+cp "$RUST_CLI" "$MACOS_DIR/quickbar-cli"
 chmod 755 "$MACOS_DIR/Quickbar" "$MACOS_DIR/quickbar-daemon" "$MACOS_DIR/quickbar-cli"
 
 # Compatibility shim for old Tauri path Contents/MacOS/quickbar-app
@@ -84,7 +144,7 @@ cp "$ROOT/macos/Resources/icon.icns" "$RES/icon.icns"
 cp "$ROOT/macos/Sources/Quickbar/Resources/tray-template.png" "$RES/tray-template.png"
 cp "$ROOT/macos/Sources/Quickbar/Resources/tray-template@2x.png" "$RES/tray-template@2x.png"
 rm -rf "$RES/Quickbar_Quickbar.bundle"
-cp -R "$SWIFT_UNI/Quickbar_Quickbar.bundle" "$RES/"
+cp -R "$SWIFT_BUNDLE" "$RES/"
 rm -rf "$RES/tools" "$RES/prompts" "$RES/skills"
 cp -R "$ROOT/tools" "$RES/tools"
 cp -R "$ROOT/prompts" "$RES/prompts"
@@ -103,11 +163,25 @@ echo "$codesign_info" | grep -q "Identifier=$IDENT"
 
 for b in Quickbar quickbar-daemon quickbar-cli; do
   archs="$(lipo -archs "$MACOS_DIR/$b")"
-  if [[ "$archs" != *arm64* || "$archs" != *x86_64* ]]; then
-    echo "not universal: $b ($archs)" >&2
-    exit 1
+  if [[ "$LOCAL" -eq 1 ]]; then
+    if [[ "$archs" != "$HOST_ARCH" ]]; then
+      echo "expected single-arch $HOST_ARCH: $b ($archs)" >&2
+      exit 1
+    fi
+  else
+    if [[ "$archs" != *arm64* || "$archs" != *x86_64* ]]; then
+      echo "not universal: $b ($archs)" >&2
+      exit 1
+    fi
   fi
 done
+
+if [[ "$LOCAL" -eq 1 ]]; then
+  echo
+  echo "Packaged Quickbar $VERSION (local $HOST_ARCH) -> $APP"
+  echo "(skipped dist/ publish assets)"
+  exit 0
+fi
 
 # Dist assets
 mkdir -p "$DIST"

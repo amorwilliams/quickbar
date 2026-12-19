@@ -208,6 +208,7 @@ swift run --package-path macos Quickbar
 
 # 打包 .app + dist 资产（本地无密钥时跳过签名 / latest.json）
 ./scripts/package-macos.sh
+./scripts/package-macos.sh --local   # 主机架构快打包，跳过 dist/
 # CI tag：./scripts/package-macos.sh --require-signing
 
 # 版本 bump（根 VERSION 为真源）

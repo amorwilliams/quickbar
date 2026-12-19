@@ -10,7 +10,9 @@ swift test --package-path macos
 swift run --package-path macos Quickbar
 ./scripts/build-swift-universal.sh
 ./scripts/package-macos.sh
+./scripts/package-macos.sh --local   # host-arch only; skips dist/
 ```
+
 
 ## 更新器（QuickbarKit/Updater）
 
