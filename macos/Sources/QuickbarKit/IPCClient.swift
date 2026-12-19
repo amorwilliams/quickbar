@@ -51,6 +51,9 @@ public struct IPCClientConfiguration: Sendable {
             "pull_embedding_model": 300,
             "automation_run": 360,
             "automation_confirm_run": 360,
+            "automation_cancel_run": 12,
+            "automation_cancel": 12,
+            "cancel_automation_run": 12,
             "chat_complete": 180,
             "chat_search": 8,
             "chat_list": 8,
@@ -608,6 +611,19 @@ public final class IPCClient: @unchecked Sendable {
 
     public func resetPrefs() async throws {
         let _: EmptyResult = try await call("reset_prefs")
+    }
+
+    /// Paths for the local prefs file (`prefs` IPC).
+    public func prefsInfo() async throws -> PrefsInfoView {
+        try await call("prefs")
+    }
+
+    /// Cancel a `running` / `needs_confirmation` automation run.
+    public func automationCancelRun(runId: String) async throws {
+        let _: EmptyResult = try await call(
+            AutomationCancelRunLogic.ipcMethod,
+            params: ["runId": runId]
+        )
     }
 
     public func diagnosticsText(appVersion: String? = nil) async throws -> String {

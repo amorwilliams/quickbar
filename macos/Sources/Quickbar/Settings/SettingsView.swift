@@ -7,6 +7,8 @@ struct SettingsRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sidebarQuery = ""
     @State private var shortcutQuery = ""
+    @FocusState private var automationTimeoutFocused: Bool
+    @State private var automationTimeoutWasFocused = false
     @State private var hoveredTab: SettingsTabId?
     @State private var layoutStrategy = SettingsLayoutLogic.strategy(
         windowWidth: SettingsLayoutLogic.windowMinWidth
@@ -408,6 +410,42 @@ struct SettingsRootView: View {
                 moduleAgentRow(title: "聊天（新会话默认）", module: "chat", selection: $model.moduleChat, effort: $model.moduleChatEffort, showDivider: true)
                 moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, effort: $model.moduleAutomationEffort, showDivider: true)
                 moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, effort: $model.moduleCreatorEffort, showDivider: false)
+            }
+
+            SettingsSection(
+                title: "自动化",
+                footnote: "单次运行超过该时间会被终止。范围 30–3600 秒，保存后立即生效。"
+            ) {
+                SettingsRow(
+                    icon: "timer",
+                    style: .orange,
+                    title: "单次运行超时",
+                    subtitle: model.automationTimeoutNote.isEmpty
+                        ? "单位：秒"
+                        : model.automationTimeoutNote,
+                    showDivider: false
+                ) {
+                    HStack(spacing: 6) {
+                        TextField("600", text: $model.automationTimeoutDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .frame(width: 64)
+                            .multilineTextAlignment(.trailing)
+                            .focused($automationTimeoutFocused)
+                            .onSubmit {
+                                Task { await model.commitAutomationTimeoutDraft(model.automationTimeoutDraft) }
+                            }
+                        Text("秒")
+                            .font(.system(size: 11))
+                            .foregroundStyle(SettingsTheme.secondaryLabel)
+                    }
+                }
+            }
+            .onChange(of: automationTimeoutFocused) { focused in
+                if !focused, automationTimeoutWasFocused {
+                    Task { await model.commitAutomationTimeoutDraft(model.automationTimeoutDraft) }
+                }
+                automationTimeoutWasFocused = focused
             }
 
             SettingsSection(title: "命令行工具") {
@@ -2327,6 +2365,11 @@ struct SettingsRootView: View {
             showDivider: true
         )
         healthValueRow(title: "过期待确认", value: display.expiredPending, showDivider: true)
+        healthValueRow(
+            title: "运行中",
+            value: "\(model.healthSummary?.automation.runningCount ?? 0)",
+            showDivider: true
+        )
         healthValueRow(title: "最近运行", value: display.lastRunAt, showDivider: true)
         healthEngineRow(name: "Splash", dot: display.splashDot, showDivider: true)
         healthEngineRow(name: "Ollama", dot: display.ollamaDot, showDivider: true)

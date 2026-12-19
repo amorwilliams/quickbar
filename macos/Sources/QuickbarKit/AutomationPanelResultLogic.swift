@@ -68,7 +68,9 @@ public enum AutomationPanelResultLogic {
             parts.append("—")
         }
         parts.append(latest.kind.label)
-        if let text = fullResultText(latest), !text.isEmpty, latest.kind != .running, latest.kind != .queued {
+        if latest.kind != .running, latest.kind != .queued,
+           let text = extraRowText(latest)
+        {
             parts.append(truncated(text, limit: limit))
         }
         return parts.joined(separator: " · ")
@@ -88,10 +90,22 @@ public enum AutomationPanelResultLogic {
             parts.append(TimeDisplay.formatClock(at, timeZone: timeZone))
         }
         parts.append(latest.kind.label)
-        if let text = fullResultText(latest), !text.isEmpty {
+        if let text = extraRowText(latest) {
             parts.append(text)
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Result / reason appended after the status label. Cancelled never repeats
+    /// `error`; other statuses omit text that only restates the status label.
+    public static func extraRowText(_ latest: AutomationLatestRunSummary) -> String? {
+        if latest.kind == .cancelled { return nil }
+        guard let text = fullResultText(latest)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty
+        else { return nil }
+        if text == latest.kind.label { return nil }
+        return text
     }
 
     /// Header block for the run-detail panel: status + truncated result.
@@ -100,10 +114,11 @@ public enum AutomationPanelResultLogic {
         limit: Int = panelDisplayLimit
     ) -> (status: String, body: String, full: String)? {
         guard let latest else { return nil }
-        let full = fullResultText(latest) ?? latest.kind.label
+        let extra = extraRowText(latest)
+        let full = extra ?? latest.kind.label
         return (
             status: latest.kind.label,
-            body: truncated(full, limit: limit),
+            body: extra.map { truncated($0, limit: limit) } ?? "",
             full: full
         )
     }

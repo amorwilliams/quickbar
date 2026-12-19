@@ -122,6 +122,8 @@ final class SpotlightViewModel {
     private(set) var automationConfirmError: String?
     /// After a confirm failure, offer the existing rerun path.
     private(set) var automationConfirmShowRerun = false
+    /// In-flight stop state keyed by run id.
+    private(set) var automationCancelMachines: [String: AutomationCancelRunMachine] = [:]
     /// Newly cloned row id; cleared after a short highlight.
     private(set) var automationHighlightedId: String?
     private var automationHighlightClearWork: DispatchWorkItem?
@@ -645,6 +647,8 @@ final class SpotlightViewModel {
         switch frame.event {
         case "tools-changed", "status-changed":
             Task { await refreshAll() }
+        case "automation-run-started":
+            Task { await refreshAutomationLatestRuns() }
         case "automation-run-finished":
             Task { await refreshAutomations() }
         case "creator-changed":
@@ -2696,20 +2700,88 @@ final class SpotlightViewModel {
         notify()
     }
 
+    func cancelPhase(for runId: String) -> AutomationCancelRunLogic.Phase {
+        automationCancelMachines[runId]?.phase ?? .idle
+    }
+
     func cancelAutomationRun(runId: String) async {
-        do {
-            _ = try await client.call(
-                "automation_cancel",
-                params: ["runId": runId],
-                as: AnyCodable.self
+        let status = currentAutomationRunStatus(runId: runId)
+        var machine = automationCancelMachines[runId] ?? AutomationCancelRunMachine()
+        guard let token = machine.tap(status: status) else { return }
+        automationCancelMachines[runId] = machine
+        notify()
+
+        let timeoutTask = Task { @MainActor in
+            try? await Task.sleep(
+                nanoseconds: UInt64(AutomationCancelRunLogic.responseTimeout * 1_000_000_000)
             )
-            toast("已请求取消运行")
-            if let id = automationRunsDetailId {
-                await loadAutomationRuns(id: id)
+            guard !Task.isCancelled else { return }
+            var current = self.automationCancelMachines[runId] ?? AutomationCancelRunMachine()
+            if current.timeoutIfStopping(generation: token) {
+                self.automationCancelMachines[runId] = current
+                self.toast(AutomationCancelRunLogic.timeoutMessage)
             }
-            await refreshAutomationLatestRuns()
+        }
+
+        do {
+            try await client.automationCancelRun(runId: runId)
+            timeoutTask.cancel()
+            var current = automationCancelMachines[runId] ?? machine
+            current.succeed(generation: token)
+            automationCancelMachines[runId] = current
+            applyCancelledLocally(runId: runId)
+            notify()
+            if let id = automationId(forRunId: runId) {
+                await refreshAutomationRunSlice(id: id)
+            } else {
+                await refreshAutomationLatestRuns()
+            }
         } catch {
-            toast(error.localizedDescription)
+            timeoutTask.cancel()
+            var current = automationCancelMachines[runId] ?? machine
+            let message = AutomationCancelRunLogic.userFacingError(error)
+            // A late failure after the 2s restore still surfaces the backend copy.
+            if current.phase == .stopping {
+                current.fail(generation: token, message: message)
+                automationCancelMachines[runId] = current
+            }
+            toast(message)
+            notify()
+        }
+    }
+
+    private func currentAutomationRunStatus(runId: String) -> String {
+        if let run = automationRunsDetail.first(where: { $0.runId == runId }) {
+            return run.status
+        }
+        if let latest = automationLatestRuns.values.first(where: { $0.runId == runId }) {
+            return latest.status
+        }
+        return "running"
+    }
+
+    private func automationId(forRunId runId: String) -> String? {
+        if let run = automationRunsDetail.first(where: { $0.runId == runId }) {
+            return run.automationId
+        }
+        return automationLatestRuns.first(where: { $0.value.runId == runId })?.key
+    }
+
+    private func applyCancelledLocally(runId: String) {
+        automationRunsDetail = automationRunsDetail.map { run in
+            run.runId == runId ? AutomationCancelRunLogic.cancelledRun(run) : run
+        }
+        for (id, latest) in automationLatestRuns where latest.runId == runId {
+            automationLatestRuns[id] = AutomationLatestRunSummary(
+                automationId: latest.automationId,
+                runId: latest.runId,
+                status: "cancelled",
+                triggeredAt: latest.triggeredAt,
+                error: AutomationCancelRunLogic.cancelledError,
+                outputSummary: latest.outputSummary,
+                startedAt: latest.startedAt,
+                capabilityCalls: latest.capabilityCalls
+            )
         }
     }
 
@@ -3093,7 +3165,19 @@ final class SpotlightViewModel {
             outputSummary: nil
         )
         notify()
-        defer { automationBusy = false; notify() }
+        let runIdPoll = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            await self.refreshAutomationLatestRuns()
+            if self.automationRunsDetailId == id {
+                await self.refreshAutomationRunSlice(id: id)
+            }
+        }
+        defer {
+            runIdPoll.cancel()
+            automationBusy = false
+            notify()
+        }
         do {
             let run: AutomationRunView = try await client.call(
                 "automation_run",
@@ -3108,7 +3192,7 @@ final class SpotlightViewModel {
             let resultsTo = automations.first(where: { $0.id == id })?.resultsTo
             // Panel results stay on the automation row; skip the toast so the
             // list remains interactive and nothing extra pops up.
-            if !AutomationPanelResultLogic.isPanelDestination(resultsTo) {
+            if !AutomationPanelResultLogic.isPanelDestination(resultsTo), kind != .cancelled {
                 if kind == .failed {
                     toast("运行失败：\(run.error ?? out ?? run.runId)")
                 } else {

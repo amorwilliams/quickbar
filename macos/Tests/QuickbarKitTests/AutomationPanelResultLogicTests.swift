@@ -102,4 +102,40 @@ final class AutomationPanelResultLogicTests: XCTestCase {
         XCTAssertEqual(header?.body, AutomationPanelResultLogic.truncated(long, limit: 10))
         XCTAssertNil(AutomationPanelResultLogic.detailHeader(latest: nil))
     }
+
+    func testCancelledPanelRowDoesNotRepeatStatusLabel() {
+        let cancelled = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r-cancel",
+            status: "cancelled",
+            triggeredAt: 1_768_000_000_000,
+            error: "已取消",
+            outputSummary: nil
+        )
+        let line = AutomationPanelResultLogic.panelRowLine(
+            latest: cancelled,
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )
+        XCTAssertTrue(line.contains("已取消"))
+        XCTAssertEqual(line.components(separatedBy: "已取消").count - 1, 1)
+        XCTAssertNil(AutomationPanelResultLogic.extraRowText(cancelled))
+        let header = AutomationPanelResultLogic.detailHeader(latest: cancelled)
+        XCTAssertEqual(header?.status, "已取消")
+        XCTAssertEqual(header?.body, "")
+
+        let failed = AutomationLatestRunSummary(
+            automationId: "a1",
+            runId: "r-timeout",
+            status: "failed",
+            triggeredAt: 1_768_000_000_000,
+            error: "运行超时：超过 30 秒",
+            outputSummary: nil
+        )
+        let failedLine = AutomationPanelResultLogic.panelRowLine(
+            latest: failed,
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )
+        XCTAssertTrue(failedLine.contains("失败"))
+        XCTAssertTrue(failedLine.contains("运行超时：超过 30 秒"))
+    }
 }

@@ -20,6 +20,7 @@ public final class EventStream: @unchecked Sendable {
                 "creator-event",
                 "creator-changed",
                 "ollama-pull-progress",
+                "automation-run-started",
                 "automation-run-finished",
             ],
             connectTimeout: TimeInterval = 1,

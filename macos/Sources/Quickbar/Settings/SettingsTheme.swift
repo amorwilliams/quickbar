@@ -226,7 +226,7 @@ extension SettingsTabId {
     var searchKeywords: [String] {
         switch self {
         case .general:
-            return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行", "默认模型"]
+            return ["主题", "外观", "AI", "语义", "启动", "更新", "透明度", "Spotlight", "命令行", "默认模型", "自动化", "超时"]
         case .agents:
             return ["智能体", "Agents", "Pi", "Claude", "Codex", "GPT", "provider", "models.json", "默认模型", "启用"]
         case .engines:

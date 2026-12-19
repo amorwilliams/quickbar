@@ -98,6 +98,10 @@ final class SettingsViewModel: ObservableObject {
     @Published var moduleAutomationEffort = "default"
     @Published var moduleCreator = "follow"
     @Published var moduleCreatorEffort = "default"
+    /// Resolved `automation_timeout_secs` (default 600, clamped 30–3600).
+    @Published var automationTimeoutSecs = AutomationTimeoutLogic.defaultSecs
+    @Published var automationTimeoutDraft = "\(AutomationTimeoutLogic.defaultSecs)"
+    @Published var automationTimeoutNote = ""
     @Published var expandedAgentId: String?
     @Published var agentForm = AgentProviderFormState()
     @Published var agentActionBusy = false
@@ -334,6 +338,7 @@ final class SettingsViewModel: ObservableObject {
         async let audit = client.getAuditTail(limit: 40)
         async let healthTask = client.healthSummary()
         await refreshToolUsageStats()
+        await loadAutomationTimeout()
 
         if let t = try? await theme {
             themePreference = t.preference
@@ -435,7 +440,10 @@ final class SettingsViewModel: ObservableObject {
         switch frame.event {
         case "prefs-changed", "theme-changed", "spotlight-opacity-changed", "ai-suggestions-changed",
              "default-llm-model-changed":
-            Task { await refreshPrefsSlice() }
+            Task {
+                await refreshPrefsSlice()
+                await loadAutomationTimeout()
+            }
         case "tools-changed", "status-changed":
             Task {
                 tools = (try? await client.listTools()) ?? tools
@@ -536,6 +544,47 @@ final class SettingsViewModel: ObservableObject {
     private func applyAiSuggestions(_ value: String) {
         aiSuggestions = value
         aiSuggestionsEnabled = value != "off" && !value.isEmpty
+    }
+
+    func loadAutomationTimeout() async {
+        let path: String
+        if let info = try? await client.prefsInfo(), !info.prefs.isEmpty {
+            path = info.prefs
+        } else {
+            path = QuickbarPaths.dataDir().appendingPathComponent("preferences.json").path
+        }
+        let secs = AutomationTimeoutLogic.loadResolved(fromFile: URL(fileURLWithPath: path))
+        automationTimeoutSecs = secs
+        automationTimeoutDraft = "\(secs)"
+    }
+
+    /// Blur commit: invalid input is not written; out-of-range values clamp then save.
+    func commitAutomationTimeoutDraft(_ text: String) async {
+        let commit = AutomationTimeoutLogic.commit(text: text)
+        automationTimeoutNote = AutomationTimeoutLogic.note(for: commit) ?? ""
+        guard let secs = AutomationTimeoutLogic.valueToWrite(commit) else {
+            automationTimeoutDraft = "\(automationTimeoutSecs)"
+            return
+        }
+        do {
+            let info = try await client.prefsInfo()
+            let url: URL
+            if !info.prefs.isEmpty {
+                url = URL(fileURLWithPath: info.prefs)
+            } else {
+                url = QuickbarPaths.dataDir().appendingPathComponent("preferences.json")
+            }
+            let written = try AutomationTimeoutLogic.write(secs: secs, toFile: url)
+            automationTimeoutSecs = written
+            automationTimeoutDraft = "\(written)"
+            if automationTimeoutNote.isEmpty {
+                setStatus("已保存单次运行超时")
+            } else {
+                setStatus(automationTimeoutNote)
+            }
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
     }
 
     private func applyDefaultLlm(_ view: DefaultLlmModelView) {

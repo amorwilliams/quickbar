@@ -172,17 +172,20 @@ public struct HealthAutomationInfo: Decodable, Equatable, Sendable {
     public var enabled: Int?
     public var needsConfirmation: Int?
     public var expiredPending: Int?
+    public var runningCount: Int?
     public var lastRunAt: UInt64?
 
     public init(
         enabled: Int? = nil,
         needsConfirmation: Int? = nil,
         expiredPending: Int? = nil,
+        runningCount: Int? = nil,
         lastRunAt: UInt64? = nil
     ) {
         self.enabled = enabled
         self.needsConfirmation = needsConfirmation
         self.expiredPending = expiredPending
+        self.runningCount = runningCount
         self.lastRunAt = lastRunAt
     }
 
@@ -191,11 +194,12 @@ public struct HealthAutomationInfo: Decodable, Equatable, Sendable {
         enabled = try c.decodeIfPresent(Int.self, forKey: .enabled)
         needsConfirmation = try c.decodeIfPresent(Int.self, forKey: .needsConfirmation)
         expiredPending = try c.decodeIfPresent(Int.self, forKey: .expiredPending)
+        runningCount = try c.decodeIfPresent(Int.self, forKey: .runningCount)
         lastRunAt = try c.decodeIfPresent(UInt64.self, forKey: .lastRunAt)
     }
 
     enum CodingKeys: String, CodingKey {
-        case enabled, needsConfirmation, expiredPending, lastRunAt
+        case enabled, needsConfirmation, expiredPending, runningCount, lastRunAt
     }
 }
 
