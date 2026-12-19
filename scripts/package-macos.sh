@@ -43,7 +43,13 @@ CONTENTS="$APP/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES="$CONTENTS/Resources"
 DIST="$ROOT/dist"
-RUST_UNI="$ROOT/rust/target/macos-universal"
+# Default rust/target; honor caller-set CARGO_TARGET_DIR for universal lookup too.
+rust_uni_root="${CARGO_TARGET_DIR:-$ROOT/rust/target}"
+case "$rust_uni_root" in
+  /*) ;;
+  *) rust_uni_root="$PWD/$rust_uni_root" ;;
+esac
+RUST_UNI="$rust_uni_root/macos-universal"
 SWIFT_UNI="$ROOT/build/universal"
 
 HOST_ARCH=""
@@ -62,9 +68,22 @@ if [[ "$LOCAL" -eq 1 ]]; then
       ;;
   esac
 
-  RUST_DAEMON="$ROOT/rust/target/release/quickbar-daemon"
-  RUST_CLI="$ROOT/rust/target/release/quickbar"
-  SWIFT_SCRATCH="$ROOT/macos/.build/local-$HOST_ARCH"
+  # Defaults stay rust/target and macos/.build (CI unchanged). Honor caller env only.
+  rust_target="${CARGO_TARGET_DIR:-$ROOT/rust/target}"
+  case "$rust_target" in
+    /*) ;;
+    *) rust_target="$PWD/$rust_target" ;;
+  esac
+  RUST_DAEMON="$rust_target/release/quickbar-daemon"
+  RUST_CLI="$rust_target/release/quickbar"
+  if [[ -n "${SWIFT_SCRATCH:-}" ]]; then
+    case "$SWIFT_SCRATCH" in
+      /*) ;;
+      *) SWIFT_SCRATCH="$PWD/$SWIFT_SCRATCH" ;;
+    esac
+  else
+    SWIFT_SCRATCH="$ROOT/macos/.build/local-$HOST_ARCH"
+  fi
 
   if [[ "$SKIP_BUILD" -eq 0 ]]; then
     cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release --bins
