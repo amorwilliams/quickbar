@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: &str = "4";
+pub const SCHEMA_VERSION: &str = "5";
 pub const BUSY_TIMEOUT_MS: i64 = 5_000;
 pub const RUN_RETENTION_PER_AUTOMATION: usize = 500;
 
@@ -107,6 +107,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("schema: {e}"))?;
     crate::core::store::history::ensure_history_schema(conn)?;
+    crate::core::perf::ensure_schema(conn)?;
     upsert_meta(conn, META_SCHEMA, SCHEMA_VERSION)?;
     let revision: Option<String> = conn
         .query_row(

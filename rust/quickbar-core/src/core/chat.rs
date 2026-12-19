@@ -872,7 +872,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(schema, "4");
+            assert_eq!(schema, "5");
             let loaded = load_session("chat-old").unwrap();
             assert_eq!(loaded.messages.len(), 1);
             assert_eq!(loaded.messages[0].content, "legacy hello");
@@ -1212,7 +1212,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(schema, "4");
+            assert_eq!(schema, "5");
             let loaded = load_session("chat-s3").unwrap();
             assert_eq!(loaded.messages.len(), 1);
             assert_eq!(loaded.messages[0].content, "legacy visible");
