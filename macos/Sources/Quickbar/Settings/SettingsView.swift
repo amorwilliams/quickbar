@@ -399,9 +399,9 @@ struct SettingsRootView: View {
                 }
             }
 
-            SettingsSection(title: "模块默认模型", footnote: "各模块可跟随全局默认，或单独覆盖 AgentProvider + 模型") {
+            SettingsSection(title: "模块默认模型", footnote: "各模块可跟随全局默认，或单独覆盖 AgentProvider + 模型。聊天行是新建会话的默认模型和强度，已有会话各自保存。") {
                 moduleAgentRow(title: "AI 建议", module: "suggest", selection: $model.moduleSuggest, effort: $model.moduleSuggestEffort, showDivider: true)
-                moduleAgentRow(title: "聊天", module: "chat", selection: $model.moduleChat, effort: $model.moduleChatEffort, showDivider: true)
+                moduleAgentRow(title: "聊天（新会话默认）", module: "chat", selection: $model.moduleChat, effort: $model.moduleChatEffort, showDivider: true)
                 moduleAgentRow(title: "自动化", module: "automation", selection: $model.moduleAutomation, effort: $model.moduleAutomationEffort, showDivider: true)
                 moduleAgentRow(title: "创建工具", module: "creator", selection: $model.moduleCreator, effort: $model.moduleCreatorEffort, showDivider: false)
             }

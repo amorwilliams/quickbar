@@ -281,6 +281,8 @@ pub enum ChatCmd {
     New {
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
     },
     Delete { id: String },
     Rename {

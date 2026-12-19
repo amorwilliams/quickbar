@@ -2549,18 +2549,32 @@ impl Daemon {
         &self,
         query: Option<&str>,
     ) -> Result<Vec<crate::core::chat::ChatSessionSummary>, String> {
-        crate::core::chat::list_sessions(query)
+        let mut sessions = crate::core::chat::list_sessions(query)?;
+        for s in &mut sessions {
+            hydrate_chat_summary(s);
+        }
+        Ok(sessions)
     }
 
     pub fn chat_show(&self, id: &str) -> Result<crate::core::chat::ChatSession, String> {
-        crate::core::chat::load_session(id)
+        let mut session = crate::core::chat::load_session(id)?;
+        hydrate_chat_session(&mut session);
+        Ok(session)
     }
 
     pub fn chat_new(
         &self,
         model: Option<String>,
+        effort: Option<String>,
     ) -> Result<crate::core::chat::ChatSession, String> {
-        let s = crate::core::chat::create_session(model)?;
+        let model = model
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(crate::core::chat::default_chat_model);
+        let effort = effort
+            .map(|s| crate::core::chat::normalize_effort(&s))
+            .or_else(|| Some(crate::core::chat::default_chat_effort()));
+        let s = crate::core::chat::create_session(model, effort)?;
         self.events
             .broadcast("chats-changed", json!({ "op": "create", "id": s.id }));
         Ok(s)
@@ -2580,14 +2594,17 @@ impl Daemon {
         id: &str,
         title: &str,
     ) -> Result<crate::core::chat::ChatSession, String> {
-        let s = crate::core::chat::rename_session(id, title)?;
+        let mut s = crate::core::chat::rename_session(id, title)?;
+        hydrate_chat_session(&mut s);
         self.events
             .broadcast("chats-changed", json!({ "op": "rename", "id": s.id }));
         Ok(s)
     }
 
     pub fn chat_clear(&self, id: &str) -> Result<crate::core::chat::ChatSession, String> {
-        crate::core::chat::clear_session(id)
+        let mut session = crate::core::chat::clear_session(id)?;
+        hydrate_chat_session(&mut session);
+        Ok(session)
     }
 
     pub fn chat_set_model(
@@ -2595,7 +2612,21 @@ impl Daemon {
         id: &str,
         model: &str,
     ) -> Result<crate::core::chat::ChatSession, String> {
-        crate::core::chat::set_session_model(id, model)
+        let mut session = crate::core::chat::set_session_model(id, model)?;
+        hydrate_chat_session(&mut session);
+        Ok(session)
+    }
+
+    pub fn chat_set_effort(
+        &self,
+        id: &str,
+        effort: &str,
+    ) -> Result<crate::core::chat::ChatSession, String> {
+        let mut session = crate::core::chat::set_session_effort(id, effort)?;
+        hydrate_chat_session(&mut session);
+        self.events
+            .broadcast("chats-changed", json!({ "op": "effort", "id": session.id }));
+        Ok(session)
     }
 
     pub fn chat_append(
@@ -2707,13 +2738,56 @@ impl Daemon {
             reply.clone(),
             None,
         )?;
-        let session = crate::core::chat::load_session(session_id)?;
+        let mut session = crate::core::chat::load_session(session_id)?;
+        hydrate_chat_session(&mut session);
         Ok(json!({
             "session": session,
             "assistant": assistant,
             "model": model_name,
             "locality": locality,
         }))
+    }
+}
+
+fn hydrate_chat_session(session: &mut crate::core::chat::ChatSession) {
+    if session
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        session.effort = Some(crate::core::chat::default_chat_effort());
+    }
+    if session
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        session.model = crate::core::chat::default_chat_model();
+    }
+}
+
+fn hydrate_chat_summary(session: &mut crate::core::chat::ChatSessionSummary) {
+    if session
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        session.effort = Some(crate::core::chat::default_chat_effort());
+    }
+    if session
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        session.model = crate::core::chat::default_chat_model();
     }
 }
 

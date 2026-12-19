@@ -2066,10 +2066,11 @@ public struct ChatSessionView: Decodable, Equatable, Identifiable {
     public let createdAt: UInt64
     public let updatedAt: UInt64
     public let model: String?
+    public let effort: String?
     public let messages: [ChatMessageView]
 
     enum CodingKeys: String, CodingKey {
-        case id, title, model, messages
+        case id, title, model, effort, messages
         case createdAt, updatedAt, created_at, updated_at
     }
 
@@ -2084,6 +2085,7 @@ public struct ChatSessionView: Decodable, Equatable, Identifiable {
             ?? c.decodeIfPresent(UInt64.self, forKey: .updated_at)
             ?? createdAt
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
         messages = try c.decodeIfPresent([ChatMessageView].self, forKey: .messages) ?? []
     }
 }
@@ -2094,11 +2096,12 @@ public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
     public let createdAt: UInt64
     public let updatedAt: UInt64
     public let model: String?
+    public let effort: String?
     public let messageCount: Int
     public let preview: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, model, preview
+        case id, title, model, effort, preview
         case createdAt, updatedAt, messageCount
         case created_at, updated_at, message_count
     }
@@ -2109,6 +2112,7 @@ public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
         createdAt: UInt64 = 0,
         updatedAt: UInt64 = 0,
         model: String? = nil,
+        effort: String? = nil,
         messageCount: Int = 0,
         preview: String? = nil
     ) {
@@ -2117,6 +2121,7 @@ public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt == 0 ? createdAt : updatedAt
         self.model = model
+        self.effort = effort
         self.messageCount = messageCount
         self.preview = preview
     }
@@ -2132,6 +2137,7 @@ public struct ChatSessionSummaryView: Decodable, Equatable, Identifiable {
             ?? c.decodeIfPresent(UInt64.self, forKey: .updated_at)
             ?? createdAt
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
         messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount)
             ?? c.decodeIfPresent(Int.self, forKey: .message_count)
             ?? 0

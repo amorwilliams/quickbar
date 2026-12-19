@@ -79,8 +79,10 @@ final class SpotlightViewModel {
     private(set) var chatFocusModelPickerToken: UInt64 = 0
     /// Cached `chat_context` system prompt for Pi `--append-system-prompt`.
     private(set) var chatContextPrompt: String = ChatContextView.fallbackSystemPrompt
-    /// Resolved chat-module reasoning effort (from `chat_context`).
+    /// Current session reasoning effort (legacy sessions fall back to chat-module default).
     private(set) var chatEffort: String = "default"
+    /// Settings default effort for new sessions / legacy fallback. Not session state.
+    private var chatDefaultEffort: String = "default"
     private var chatContextLoaded = false
 
     // Automation tab
@@ -1571,9 +1573,11 @@ final class SpotlightViewModel {
             return
         }
         do {
+            await refreshChatSessionDefaults()
+            // New sessions take model/effort from chat-module settings, not the open session.
             let session: ChatSessionView = try await client.call(
                 "chat_new",
-                params: ["model": chatModel],
+                params: [:],
                 as: ChatSessionView.self
             )
             applyChatSession(session, replaceMessages: !preserveMessages)
@@ -1606,9 +1610,10 @@ final class SpotlightViewModel {
 
     func newChat() async {
         do {
+            await refreshChatSessionDefaults()
             let session: ChatSessionView = try await client.call(
                 "chat_new",
-                params: ["model": chatModel],
+                params: [:],
                 as: ChatSessionView.self
             )
             applyChatSession(session)
@@ -1625,6 +1630,7 @@ final class SpotlightViewModel {
                 params: ["id": id],
                 as: ChatSessionView.self
             )
+            await refreshChatSessionDefaults()
             applyChatSession(session)
             clearChatError()
         } catch {
@@ -1666,18 +1672,35 @@ final class SpotlightViewModel {
             chatTitle = "新聊天"
             chatMessages = []
             chatStatus = "新聊天"
+            chatEffort = chatDefaultEffort.isEmpty ? "default" : chatDefaultEffort
             clearChatError()
         }
         await refreshChatSessions()
     }
 
-    /// Set the chat module's reasoning effort (persisted per module).
+    /// Persist reasoning effort on the current chat session.
     func setChatEffort(_ effort: String) async {
         let trimmed = effort.trimmingCharacters(in: .whitespacesAndNewlines)
-        chatEffort = trimmed.isEmpty ? "default" : trimmed
+        let next = trimmed.isEmpty ? "default" : trimmed
+        chatEffort = next
         notify()
+        if chatSessionId == nil {
+            await ensureChatSession()
+        }
+        chatEffort = next
+        guard let id = chatSessionId else { return }
         do {
-            _ = try await client.setModuleAgentEffort(module: "chat", effort: chatEffort)
+            let session: ChatSessionView = try await client.call(
+                "chat_set_effort",
+                params: ["id": id, "effort": next],
+                as: ChatSessionView.self
+            )
+            if let stored = session.effort, !stored.isEmpty {
+                chatEffort = stored
+            } else {
+                chatEffort = next
+            }
+            notify()
         } catch {
             toast("保存推理强度失败：\(error.localizedDescription)")
         }
@@ -1688,14 +1711,19 @@ final class SpotlightViewModel {
         let resolved = ChatClient.resolve(model: model)
         chatLocality = resolved.0.locality
         clearChatError()
-        if let id = chatSessionId {
-            Task {
-                _ = try? await client.call(
-                    "chat_set_model",
-                    params: ["id": id, "model": model],
-                    as: ChatSessionView.self
-                )
+        Task {
+            if chatSessionId == nil {
+                await ensureChatSession()
             }
+            chatModel = model
+            chatLocality = ChatClient.resolve(model: model).0.locality
+            notify()
+            guard let id = chatSessionId else { return }
+            _ = try? await client.call(
+                "chat_set_model",
+                params: ["id": id, "model": model],
+                as: ChatSessionView.self
+            )
         }
         notify()
     }
@@ -1718,12 +1746,23 @@ final class SpotlightViewModel {
             let ctx = try await client.chatContext()
             let prompt = ctx.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             chatContextPrompt = prompt.isEmpty ? ChatContextView.fallbackSystemPrompt : prompt
-            chatEffort = ctx.effort
+            // chat_context.effort is the settings default, not the open session.
+            if !ctx.effort.isEmpty {
+                chatDefaultEffort = ctx.effort
+            }
             chatContextLoaded = true
         } catch {
             if !chatContextLoaded {
                 chatContextPrompt = ChatContextView.fallbackSystemPrompt
             }
+        }
+    }
+
+    /// Reload chat-module defaults used when creating sessions or opening legacy files.
+    func refreshChatSessionDefaults() async {
+        // chat_context is prefs-only and avoids the slower get_agents catalog path.
+        if let ctx = try? await client.chatContext(), !ctx.effort.isEmpty {
+            chatDefaultEffort = ctx.effort
         }
     }
 
@@ -1828,12 +1867,13 @@ final class SpotlightViewModel {
         let history = chatMessages.dropLast().map { (role: $0.role, content: $0.content) }
         await ensureChatContext()
         let systemPrompt = chatContextPrompt
+        let effortForSend = chatEffort
         do {
             let full = try await chatClient.streamRoute(
                 route,
                 messages: Array(history),
                 appendSystemPrompt: systemPrompt,
-                effort: chatEffort
+                effort: effortForSend
             ) { [weak self] piece in
                 Task { @MainActor in
                     guard let self, !self.chatMessages.isEmpty else { return }
@@ -1904,6 +1944,11 @@ final class SpotlightViewModel {
         chatTitle = session.title
         if let model = session.model, !ChatClient.isPlaceholderModel(model) {
             chatModel = model
+        }
+        if let effort = session.effort?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
+            chatEffort = effort
+        } else {
+            chatEffort = chatDefaultEffort.isEmpty ? "default" : chatDefaultEffort
         }
         if replaceMessages {
             chatMessages = session.messages

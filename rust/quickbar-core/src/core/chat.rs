@@ -25,6 +25,8 @@ pub enum ChatLine {
         created_at: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     Message {
         role: ChatRole,
@@ -41,6 +43,11 @@ pub enum ChatLine {
     },
     Model {
         model: String,
+        #[serde(rename = "updatedAt")]
+        updated_at: u64,
+    },
+    Effort {
+        effort: String,
         #[serde(rename = "updatedAt")]
         updated_at: u64,
     },
@@ -65,6 +72,9 @@ pub struct ChatSession {
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Session reasoning effort. `None` means the file never stored one (legacy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub messages: Vec<ChatMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -79,6 +89,8 @@ pub struct ChatSessionSummary {
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub message_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
@@ -163,6 +175,7 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
     let mut id = None;
     let mut created_at = 0u64;
     let mut model = None;
+    let mut effort = None;
     let mut title = None;
     let mut updated_at = 0u64;
     let mut messages = Vec::new();
@@ -173,12 +186,16 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
                 id: sid,
                 created_at: ts,
                 model: m,
+                effort: e,
             } => {
                 id = Some(sid.clone());
                 created_at = *ts;
                 updated_at = updated_at.max(*ts);
                 if m.is_some() {
                     model = m.clone();
+                }
+                if e.is_some() {
+                    effort = e.clone();
                 }
             }
             ChatLine::Message {
@@ -209,6 +226,13 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
                 model = Some(m.clone());
                 updated_at = updated_at.max(*ts);
             }
+            ChatLine::Effort {
+                effort: e,
+                updated_at: ts,
+            } => {
+                effort = Some(e.clone());
+                updated_at = updated_at.max(*ts);
+            }
         }
     }
 
@@ -229,24 +253,69 @@ fn session_from_lines(lines: &[ChatLine], path: Option<&Path>) -> Option<ChatSes
         id,
         title: title.or(auto_title).unwrap_or_else(|| "新聊天".into()),
         created_at,
-        updated_at: if updated_at == 0 { created_at } else { updated_at },
+        updated_at: if updated_at == 0 {
+            created_at
+        } else {
+            updated_at
+        },
         model,
+        effort,
         messages,
         path: path.map(|p| p.display().to_string()),
     })
 }
 
-pub fn create_session(model: Option<String>) -> Result<ChatSession, String> {
+pub fn normalize_effort(raw: &str) -> String {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        "default".into()
+    } else {
+        t
+    }
+}
+
+/// Chat-module model used when creating a session (settings default).
+pub fn default_chat_model() -> Option<String> {
+    let prefs = crate::core::prefs::Prefs::load();
+    crate::core::agent::resolve_feature_agent_cached(
+        crate::core::agent::AiFeature::Chat,
+        None,
+        &prefs,
+    )
+    .map(|r| r.label)
+    .or_else(|| crate::core::intent::effective_model_label(prefs.default_llm_model.as_deref()))
+}
+
+/// Chat-module effort used as the new-session default and legacy fallback.
+pub fn default_chat_effort() -> String {
+    let prefs = crate::core::prefs::Prefs::load();
+    crate::core::agent::module_effort(crate::core::agent::AiFeature::Chat, &prefs)
+}
+
+pub fn create_session(
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<ChatSession, String> {
     ensure_chats_dir()?;
-    let id = format!("chat-{}", now_ms());
-    let path = session_path(&id);
     let created = now_ms();
+    let mut id = format!("chat-{created}");
+    let mut n = 1u32;
+    while session_path(&id).exists() {
+        id = format!("chat-{created}-{n}");
+        n += 1;
+    }
+    let path = session_path(&id);
+    let effort = effort
+        .as_deref()
+        .map(normalize_effort)
+        .or_else(|| Some(default_chat_effort()));
     append_line(
         &path,
         &ChatLine::Session {
             id: id.clone(),
             created_at: created,
             model: model.clone(),
+            effort: effort.clone(),
         },
     )?;
     Ok(ChatSession {
@@ -255,6 +324,7 @@ pub fn create_session(model: Option<String>) -> Result<ChatSession, String> {
         created_at: created,
         updated_at: created,
         model,
+        effort,
         messages: vec![],
         path: Some(path.display().to_string()),
     })
@@ -322,6 +392,7 @@ pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, Str
             created_at: session.created_at,
             updated_at: session.updated_at,
             model: session.model,
+            effort: session.effort,
             message_count: session.messages.len(),
             preview,
         });
@@ -402,6 +473,21 @@ pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
     load_session(id)
 }
 
+pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String> {
+    let path = session_path(id);
+    if !path.exists() {
+        return Err(format!("session not found: {id}"));
+    }
+    append_line(
+        &path,
+        &ChatLine::Effort {
+            effort: normalize_effort(effort),
+            updated_at: now_ms(),
+        },
+    )?;
+    load_session(id)
+}
+
 pub fn delete_session(id: &str) -> Result<bool, String> {
     let path = session_path(id);
     if !path.exists() {
@@ -422,6 +508,7 @@ pub fn clear_session(id: &str) -> Result<ChatSession, String> {
             id: session.id.clone(),
             created_at: session.created_at,
             model: session.model.clone(),
+            effort: session.effort.clone(),
         };
         writeln!(
             f,
@@ -467,10 +554,7 @@ pub fn complete_chat(
             })
         }).collect::<Vec<_>>(),
     });
-    let url = format!(
-        "{}/chat/completions",
-        base_url.trim_end_matches('/')
-    );
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let resp = ureq::post(&url)
         .timeout(std::time::Duration::from_secs(timeout_secs.max(5)))
         .set("Content-Type", "application/json")
@@ -597,15 +681,10 @@ mod tests {
         let prev = env::var_os("QUICKBAR_DATA");
         env::set_var("QUICKBAR_DATA", &tmp);
 
-        let session = create_session(Some("splash/local/qwen".into())).unwrap();
+        let session =
+            create_session(Some("splash/local/qwen".into()), Some("default".into())).unwrap();
         append_message(&session.id, ChatRole::User, "你好世界".into(), None).unwrap();
-        append_message(
-            &session.id,
-            ChatRole::Assistant,
-            "你好！".into(),
-            None,
-        )
-        .unwrap();
+        append_message(&session.id, ChatRole::Assistant, "你好！".into(), None).unwrap();
         let loaded = load_session(&session.id).unwrap();
         assert_eq!(loaded.messages.len(), 2);
         assert!(loaded.title.contains("你好") || loaded.title == "新聊天");
@@ -640,6 +719,57 @@ mod tests {
         .unwrap();
         let session = load_session("chat-x").unwrap();
         assert_eq!(session.messages.len(), 1);
+        assert_eq!(session.effort, None);
+
+        match prev {
+            Some(v) => env::set_var("QUICKBAR_DATA", v),
+            None => env::remove_var("QUICKBAR_DATA"),
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn session_effort_roundtrip_and_legacy_fallback() {
+        let _g = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = env::temp_dir().join(format!("qb-chat-effort-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("chats")).unwrap();
+        let prev = env::var_os("QUICKBAR_DATA");
+        env::set_var("QUICKBAR_DATA", &tmp);
+
+        let created = create_session(Some("pi:splash/local".into()), Some("high".into())).unwrap();
+        assert_eq!(created.effort.as_deref(), Some("high"));
+        let loaded = load_session(&created.id).unwrap();
+        assert_eq!(loaded.model.as_deref(), Some("pi:splash/local"));
+        assert_eq!(loaded.effort.as_deref(), Some("high"));
+
+        let updated = set_session_effort(&created.id, "low").unwrap();
+        assert_eq!(updated.effort.as_deref(), Some("low"));
+        set_session_model(&created.id, "pi:ollama/qwen").unwrap();
+        let again = load_session(&created.id).unwrap();
+        assert_eq!(again.model.as_deref(), Some("pi:ollama/qwen"));
+        assert_eq!(again.effort.as_deref(), Some("low"));
+
+        let raw = fs::read_to_string(session_path(&created.id)).unwrap();
+        assert!(raw.contains("\"effort\":\"high\"") || raw.contains("\"effort\": \"high\""));
+        assert!(raw.contains("\"type\":\"effort\"") || raw.contains("\"type\": \"effort\""));
+
+        clear_session(&created.id).unwrap();
+        let cleared = load_session(&created.id).unwrap();
+        assert!(cleared.messages.is_empty());
+        assert_eq!(cleared.effort.as_deref(), Some("low"));
+        assert_eq!(cleared.model.as_deref(), Some("pi:ollama/qwen"));
+
+        let legacy = tmp.join("chats/chat-legacy.jsonl");
+        fs::write(
+            &legacy,
+            "{\"type\":\"session\",\"id\":\"chat-legacy\",\"createdAt\":1,\"model\":\"m\"}\n",
+        )
+        .unwrap();
+        let old = load_session("chat-legacy").unwrap();
+        assert_eq!(old.effort, None);
+        let filled = set_session_effort("chat-legacy", "high").unwrap();
+        assert_eq!(filled.effort.as_deref(), Some("high"));
 
         match prev {
             Some(v) => env::set_var("QUICKBAR_DATA", v),
