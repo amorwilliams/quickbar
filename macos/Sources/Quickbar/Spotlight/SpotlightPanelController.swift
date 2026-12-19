@@ -811,6 +811,32 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
             self?.viewModel.jumpToTool(id)
             self?.render()
         }
+        createTab.onTrialToggle = { [weak self] enabled in
+            self?.viewModel.setCreatorTrialEnabled(enabled)
+            self?.render()
+        }
+        createTab.onViewFullOutput = { [weak self] in
+            self?.viewModel.toggleCreatorTrialFullOutput()
+            self?.render()
+        }
+        createTab.onFixRetry = { [weak self] in
+            Task { await self?.viewModel.creatorFixRetry() }
+        }
+        createTab.onConfirmTrial = { [weak self] in
+            guard let self else { return }
+            Task { await self.viewModel.confirmAndTrialCreator(confirmHandler: self.confirm) }
+        }
+        createTab.onOpenTool = { [weak self] in
+            let id = self?.viewModel.creatorDraft?.install?.id
+                ?? self?.viewModel.creatorDraft?.preview?.id
+                ?? ""
+            guard !id.isEmpty else { return }
+            self?.viewModel.jumpToTool(id)
+            self?.render()
+        }
+        createTab.onCreateAnother = { [weak self] in
+            Task { await self?.viewModel.createAnotherTool() }
+        }
         createTab.onToggleDetails = { [weak self] in
             self?.viewModel.toggleCreatorDetails()
         }
@@ -1182,7 +1208,14 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
                 lines: viewModel.creatorChatLines,
                 error: viewModel.visibleCreatorError,
                 busy: viewModel.creatorBusy,
-                detailsExpanded: viewModel.creatorDetailsExpanded
+                detailsExpanded: viewModel.creatorDetailsExpanded,
+                generatingStatus: viewModel.creatorGeneratingStatusText(),
+                trialEnabled: viewModel.creatorTrialEnabled,
+                trialOutcome: viewModel.creatorTrialOutcome,
+                trialSkipHint: viewModel.creatorTrialSkipHint,
+                trialNeedsConfirm: viewModel.creatorTrialNeedsConfirm,
+                trialFullOutputVisible: viewModel.creatorTrialFullOutputVisible,
+                fixRetryHint: viewModel.creatorFixRetryHint
             )
         case .history:
             selectionHintLabel.isHidden = true

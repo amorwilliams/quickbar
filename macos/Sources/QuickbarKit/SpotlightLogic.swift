@@ -279,7 +279,7 @@ public enum SpotlightHeight {
         let base: CGFloat
         switch phase {
         case .input:
-            base = chrome + createInputChrome
+            base = chrome + createInputChrome + 28
         case .running:
             if detailsExpanded {
                 let chat = min(max(CGFloat(chatLines) * 24, 72), 260)

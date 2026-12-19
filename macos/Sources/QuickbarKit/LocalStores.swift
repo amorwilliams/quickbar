@@ -4,6 +4,7 @@ import Foundation
 public enum LocalStoreKeys {
     public static let searchHistory = "quickbar.searchHistory"
     public static let creatorPromptDraft = "quickbar.creatorPromptDraft"
+    public static let creatorTrialAfterCreate = "quickbar.creatorTrialAfterCreate"
     public static let groupCollapsed = "quickbar.groupCollapsed"
     public static let toolExpanded = "quickbar.toolExpanded"
 }
@@ -112,6 +113,19 @@ public enum PromptDraftStore {
 
     public static func clear(from store: KeyValueStore) {
         store.removeObject(forKey: LocalStoreKeys.creatorPromptDraft)
+    }
+}
+
+public enum CreatorTrialToggleStore {
+    public static func load(from store: KeyValueStore) -> Bool {
+        guard let raw = store.string(forKey: LocalStoreKeys.creatorTrialAfterCreate) else {
+            return CreatorCreateFlowLogic.trialToggleDefault
+        }
+        return raw != "0" && raw.lowercased() != "false"
+    }
+
+    public static func save(_ enabled: Bool, into store: KeyValueStore) {
+        store.set(enabled ? "1" : "0", forKey: LocalStoreKeys.creatorTrialAfterCreate)
     }
 }
 
