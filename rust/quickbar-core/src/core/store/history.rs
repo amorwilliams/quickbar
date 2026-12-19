@@ -168,6 +168,18 @@ fn migrate_chat_event_columns(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// Additive, idempotent migration: old rows stay visible (`superseded_by_ordinal` NULL).
+fn migrate_chat_supersede_column(conn: &Connection) -> Result<(), String> {
+    if !table_has_column(conn, "chat_messages", "superseded_by_ordinal")? {
+        conn.execute(
+            "ALTER TABLE chat_messages ADD COLUMN superseded_by_ordinal INTEGER NULL",
+            [],
+        )
+        .map_err(|e| format!("add chat_messages.superseded_by_ordinal: {e}"))?;
+    }
+    Ok(())
+}
+
 fn fts_enabled(conn: &Connection) -> bool {
     conn.query_row(
         "SELECT value FROM meta WHERE key = 'chat_search_backend'",
@@ -201,6 +213,7 @@ pub fn ensure_history_schema(conn: &Connection) -> Result<(), String> {
           ordinal INTEGER NOT NULL,
           kind TEXT NOT NULL DEFAULT 'message',
           payload_json TEXT,
+          superseded_by_ordinal INTEGER NULL,
           FOREIGN KEY(session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_chat_messages_session_ordinal
@@ -231,6 +244,7 @@ pub fn ensure_history_schema(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("history schema: {e}"))?;
 
     migrate_chat_event_columns(conn)?;
+    migrate_chat_supersede_column(conn)?;
 
     let backend: Option<String> = conn
         .query_row(
@@ -356,14 +370,34 @@ fn session_exists(conn: &Connection, id: &str) -> Result<bool, String> {
     Ok(found.is_some())
 }
 
-fn load_messages(conn: &Connection, session_id: &str) -> Result<Vec<ChatMessage>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, role, content, created_at FROM chat_messages
-             WHERE session_id = ?1 AND COALESCE(kind, 'message') = 'message'
-             ORDER BY ordinal ASC",
-        )
-        .map_err(map_sql)?;
+fn visible_message_count(conn: &Connection, session_id: &str) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM chat_messages
+         WHERE session_id = ?1
+           AND COALESCE(kind, 'message') = 'message'
+           AND superseded_by_ordinal IS NULL",
+        params![session_id],
+        |r| r.get(0),
+    )
+    .map_err(map_sql)
+}
+
+fn load_messages(
+    conn: &Connection,
+    session_id: &str,
+    include_superseded: bool,
+) -> Result<Vec<ChatMessage>, String> {
+    let sql = if include_superseded {
+        "SELECT id, role, content, created_at FROM chat_messages
+         WHERE session_id = ?1 AND COALESCE(kind, 'message') = 'message'
+         ORDER BY ordinal ASC"
+    } else {
+        "SELECT id, role, content, created_at FROM chat_messages
+         WHERE session_id = ?1 AND COALESCE(kind, 'message') = 'message'
+           AND superseded_by_ordinal IS NULL
+         ORDER BY ordinal ASC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(map_sql)?;
     let rows = stmt
         .query_map(params![session_id], |r| {
             Ok(ChatMessage {
@@ -394,20 +428,31 @@ fn parse_payload(raw: Option<String>) -> Option<serde_json::Value> {
     serde_json::from_str(&raw).ok()
 }
 
-fn load_items(conn: &Connection, session_id: &str) -> Result<Vec<ChatItem>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT ordinal, COALESCE(kind, 'message'), role, content, payload_json, created_at
-             FROM chat_messages
-             WHERE session_id = ?1 ORDER BY ordinal ASC",
-        )
-        .map_err(map_sql)?;
+fn load_items(
+    conn: &Connection,
+    session_id: &str,
+    include_superseded: bool,
+) -> Result<Vec<ChatItem>, String> {
+    let sql = if include_superseded {
+        "SELECT ordinal, COALESCE(kind, 'message'), role, content, payload_json, created_at,
+                superseded_by_ordinal
+         FROM chat_messages
+         WHERE session_id = ?1 ORDER BY ordinal ASC"
+    } else {
+        "SELECT ordinal, COALESCE(kind, 'message'), role, content, payload_json, created_at,
+                superseded_by_ordinal
+         FROM chat_messages
+         WHERE session_id = ?1 AND superseded_by_ordinal IS NULL
+         ORDER BY ordinal ASC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(map_sql)?;
     let rows = stmt
         .query_map(params![session_id], |r| {
             let kind: String = r.get(1)?;
             let role: String = r.get(2)?;
             let content: String = r.get(3)?;
             let payload_json: Option<String> = r.get(4)?;
+            let superseded_by: Option<i64> = r.get(6)?;
             let is_message = kind == "message";
             Ok(ChatItem {
                 ordinal: r.get(0)?,
@@ -424,6 +469,11 @@ fn load_items(conn: &Connection, session_id: &str) -> Result<Vec<ChatItem>, Stri
                 },
                 payload: parse_payload(payload_json),
                 created_at: r.get::<_, i64>(5)? as u64,
+                superseded_by: if include_superseded {
+                    superseded_by
+                } else {
+                    None
+                },
             })
         })
         .map_err(map_sql)?;
@@ -434,7 +484,11 @@ fn load_items(conn: &Connection, session_id: &str) -> Result<Vec<ChatItem>, Stri
     Ok(out)
 }
 
-fn row_to_session(conn: &Connection, id: &str) -> Result<ChatSession, String> {
+fn row_to_session(
+    conn: &Connection,
+    id: &str,
+    include_superseded: bool,
+) -> Result<ChatSession, String> {
     let row = conn
         .query_row(
             "SELECT id, title, created_at, updated_at, model, effort FROM chat_sessions WHERE id = ?1",
@@ -453,8 +507,8 @@ fn row_to_session(conn: &Connection, id: &str) -> Result<ChatSession, String> {
         .optional()
         .map_err(map_sql)?
         .ok_or_else(|| format!("session not found: {id}"))?;
-    let messages = load_messages(conn, id)?;
-    let items = load_items(conn, id)?;
+    let messages = load_messages(conn, id, include_superseded)?;
+    let items = load_items(conn, id, include_superseded)?;
     let title = crate::core::chat::display_session_title(&row.1, &messages);
     Ok(ChatSession {
         id: row.0,
@@ -528,7 +582,7 @@ pub fn create_session(
         )
         .map_err(map_sql)?;
         tx.commit().map_err(map_sql)?;
-        row_to_session(conn, &id)
+        row_to_session(conn, &id, false)
     })
     .and_then(|session| {
         let _ = prune_sessions();
@@ -536,9 +590,9 @@ pub fn create_session(
     })
 }
 
-pub fn load_session(id: &str) -> Result<ChatSession, String> {
+pub fn load_session(id: &str, include_superseded: bool) -> Result<ChatSession, String> {
     sqlite::init()?;
-    sqlite::with_conn(|conn| row_to_session(conn, id))
+    sqlite::with_conn(|conn| row_to_session(conn, id, include_superseded))
 }
 
 pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, String> {
@@ -568,9 +622,10 @@ pub fn list_sessions(query: Option<&str>) -> Result<Vec<ChatSessionSummary>, Str
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
         for row in rows {
-            let (id, title, created_at, updated_at, model, effort, message_count) =
+            let (id, title, created_at, updated_at, model, effort, _stored_count) =
                 row.map_err(map_sql)?;
-            let messages = load_messages(conn, &id)?;
+            let messages = load_messages(conn, &id, false)?;
+            let message_count = visible_message_count(conn, &id)?;
             let title = crate::core::chat::display_session_title(&title, &messages);
             if let Some(ref q) = q {
                 let hay = format!(
@@ -821,7 +876,7 @@ pub fn rename_session(id: &str, title: &str) -> Result<ChatSession, String> {
         if n == 0 {
             return Err(format!("session not found: {id}"));
         }
-        row_to_session(conn, id)
+        row_to_session(conn, id, false)
     })
 }
 
@@ -845,7 +900,7 @@ pub fn set_session_model(id: &str, model: &str) -> Result<ChatSession, String> {
         }
         append_meta_event(&tx, id, serde_json::json!({ "model": model }))?;
         tx.commit().map_err(map_sql)?;
-        row_to_session(conn, id)
+        row_to_session(conn, id, false)
     })
 }
 
@@ -869,7 +924,7 @@ pub fn set_session_effort(id: &str, effort: &str) -> Result<ChatSession, String>
         }
         append_meta_event(&tx, id, serde_json::json!({ "effort": effort }))?;
         tx.commit().map_err(map_sql)?;
-        row_to_session(conn, id)
+        row_to_session(conn, id, false)
     })
 }
 
@@ -909,7 +964,81 @@ pub fn clear_session(id: &str) -> Result<ChatSession, String> {
         )
         .map_err(map_sql)?;
         tx.commit().map_err(map_sql)?;
-        row_to_session(conn, id)
+        row_to_session(conn, id, false)
+    })
+}
+
+fn message_ordinal_row(
+    conn: &Connection,
+    session_id: &str,
+    ordinal: i64,
+) -> Result<Option<(String, Option<i64>)>, String> {
+    conn.query_row(
+        "SELECT COALESCE(kind, 'message'), superseded_by_ordinal
+         FROM chat_messages
+         WHERE session_id = ?1 AND ordinal = ?2",
+        params![session_id, ordinal],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(map_sql)
+}
+
+/// Mark `ordinal` as replaced by `superseded_by`. Same pair is idempotent.
+pub fn supersede_message(id: &str, ordinal: i64, superseded_by: i64) -> Result<(), String> {
+    sqlite::init()?;
+    sqlite::with_conn(|conn| {
+        if !session_exists(conn, id)? {
+            return Err(format!("session not found: {id}"));
+        }
+        if superseded_by <= ordinal {
+            return Err(format!(
+                "supersededBy must be greater than ordinal (ordinal={ordinal}, supersededBy={superseded_by})"
+            ));
+        }
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_sql)?;
+        let Some((kind, current)) = message_ordinal_row(&tx, id, ordinal)? else {
+            return Err(format!("message not found: ordinal {ordinal}"));
+        };
+        if message_ordinal_row(&tx, id, superseded_by)?.is_none() {
+            return Err(format!("message not found: ordinal {superseded_by}"));
+        }
+        if current == Some(superseded_by) {
+            tx.commit().map_err(map_sql)?;
+            return Ok(());
+        }
+        if let Some(existing) = current {
+            return Err(format!(
+                "message ordinal {ordinal} already superseded by {existing}"
+            ));
+        }
+        tx.execute(
+            "UPDATE chat_messages
+             SET superseded_by_ordinal = ?1
+             WHERE session_id = ?2 AND ordinal = ?3 AND superseded_by_ordinal IS NULL",
+            params![superseded_by, id, ordinal],
+        )
+        .map_err(map_sql)?;
+        if kind == "message" {
+            tx.execute(
+                "UPDATE chat_sessions
+                 SET message_count = CASE WHEN message_count > 0 THEN message_count - 1 ELSE 0 END,
+                     updated_at = ?1
+                 WHERE id = ?2",
+                params![now_ms(), id],
+            )
+            .map_err(map_sql)?;
+        } else {
+            tx.execute(
+                "UPDATE chat_sessions SET updated_at = ?1 WHERE id = ?2",
+                params![now_ms(), id],
+            )
+            .map_err(map_sql)?;
+        }
+        tx.commit().map_err(map_sql)?;
+        Ok(())
     })
 }
 
@@ -966,9 +1095,14 @@ pub fn search_messages(query: &str, limit: usize) -> Result<Vec<ChatSearchHit>, 
             let match_q = q.replace('"', "\"\"");
             let mut stmt = conn
                 .prepare(
-                    "SELECT session_id, role, snippet(chat_messages_fts, 2, '', '', '…', 12), created_at
+                    "SELECT chat_messages_fts.session_id, chat_messages_fts.role,
+                            snippet(chat_messages_fts, 2, '', '', '…', 12),
+                            chat_messages_fts.created_at
                      FROM chat_messages_fts
+                     INNER JOIN chat_messages
+                       ON chat_messages.id = chat_messages_fts.message_id
                      WHERE chat_messages_fts MATCH ?1
+                       AND chat_messages.superseded_by_ordinal IS NULL
                      LIMIT ?2",
                 )
                 .map_err(map_sql)?;
@@ -995,6 +1129,7 @@ pub fn search_messages(query: &str, limit: usize) -> Result<Vec<ChatSearchHit>, 
             .prepare(
                 "SELECT session_id, role, content, created_at FROM chat_messages
                  WHERE COALESCE(kind, 'message') = 'message'
+                   AND superseded_by_ordinal IS NULL
                    AND content LIKE ?1 ESCAPE '\\'
                  ORDER BY created_at DESC
                  LIMIT ?2",

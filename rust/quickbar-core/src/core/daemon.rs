@@ -2606,10 +2606,23 @@ impl Daemon {
         Ok(sessions)
     }
 
-    pub fn chat_show(&self, id: &str) -> Result<crate::core::chat::ChatSession, String> {
-        let mut session = crate::core::chat::load_session(id)?;
+    pub fn chat_show(
+        &self,
+        id: &str,
+        include_superseded: bool,
+    ) -> Result<crate::core::chat::ChatSession, String> {
+        let mut session = crate::core::chat::load_session_opts(id, include_superseded)?;
         hydrate_chat_session(&mut session);
         Ok(session)
+    }
+
+    pub fn chat_supersede_message(
+        &self,
+        id: &str,
+        ordinal: i64,
+        superseded_by: i64,
+    ) -> Result<(), String> {
+        crate::core::chat::supersede_message(id, ordinal, superseded_by)
     }
 
     pub fn chat_new(

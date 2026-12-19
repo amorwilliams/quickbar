@@ -1282,7 +1282,23 @@ fn dispatch_inner(daemon: &Daemon, method: &str, params: Value) -> Result<Value,
         }
         "chat_show" | "show_chat" => {
             let id = req_str(&params, "id")?;
-            ser(daemon.chat_show(id)?)
+            let include_superseded = params
+                .get("includeSuperseded")
+                .or_else(|| params.get("include_superseded"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            ser(daemon.chat_show(id, include_superseded)?)
+        }
+        "chat_supersede_message" | "supersede_chat_message" => {
+            let id = req_str(&params, "id")?;
+            let ordinal = req_i64(&params, "ordinal")?;
+            let superseded_by = params
+                .get("supersededBy")
+                .or_else(|| params.get("superseded_by"))
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| "params.supersededBy integer required".to_string())?;
+            daemon.chat_supersede_message(id, ordinal, superseded_by)?;
+            ser(json!({ "ok": true }))
         }
         "chat_new" | "new_chat" => {
             let model = params
@@ -1364,6 +1380,13 @@ fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
         .get(key)
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("params.{key} string required"))
+}
+
+fn req_i64(params: &Value, key: &str) -> Result<i64, String> {
+    params
+        .get(key)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| format!("params.{key} integer required"))
 }
 
 fn req_tool_id<'a>(params: &'a Value) -> Result<&'a str, String> {

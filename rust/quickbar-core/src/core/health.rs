@@ -570,7 +570,7 @@ mod tests {
             .unwrap();
 
             let v = collect(identity());
-            assert_eq!(v["db"]["schema"], 3);
+            assert_eq!(v["db"]["schema"], 4);
             assert_eq!(v["db"]["rows"]["automations"], 2);
             assert_eq!(v["db"]["rows"]["runs"], 2);
             assert_eq!(v["automation"]["enabled"], 1);
