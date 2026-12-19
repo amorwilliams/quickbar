@@ -57,6 +57,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
            let tab = SettingsTabId(rawValue: raw) {
             model.tab = tab
         }
+        model.resetScrollPosition()
         Task { await model.boot() }
     }
 
@@ -66,6 +67,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         persistGeometry(force: true)
+        model.resetScrollPosition()
         // Stay accessory when no other regular windows need focus.
         if !(NSApp.windows.contains { $0 !== window && $0.isVisible && $0.canBecomeKey }) {
             NSApp.setActivationPolicy(.accessory)

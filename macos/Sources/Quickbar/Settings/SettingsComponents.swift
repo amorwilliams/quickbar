@@ -36,11 +36,20 @@ struct SettingsPickerPairCluster<ModelPicker: View, EffortPicker: View>: View {
     }
 }
 
+/// Invisible AppKit probe that must never become the hit-test target.
+/// SwiftUI's platform host otherwise stretches to the scroll document and
+/// swallows wheel events before `NSScrollView` can move.
+final class SettingsScrollChromeView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override var acceptsFirstResponder: Bool { false }
+}
+
 /// Forces AppKit overlay (floating) scrollers so scrollbar show/hide does not
 /// change the content width and shove right-aligned controls sideways.
 struct SettingsOverlayScrollConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = SettingsScrollChromeView(frame: .zero)
         view.isHidden = true
         DispatchQueue.main.async { Self.apply(from: view) }
         return view
