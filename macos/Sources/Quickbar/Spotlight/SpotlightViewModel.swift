@@ -305,9 +305,10 @@ final class SpotlightViewModel {
     }
 
     /// Prepare tab + empty tools session before the panel is ordered front.
+    /// Does not paint: `SpotlightPanelController.show` renders once after the frame is set.
     func prepareForShow(tab: SpotlightTab) {
         resetToolsSessionForShow()
-        selectTab(tab)
+        selectTab(tab, notifyChange: SpotlightPanelLogic.paintsDuringPrepareForShow)
     }
 
     func bootstrap() async {
@@ -886,7 +887,7 @@ final class SpotlightViewModel {
         selectTab(SpotlightTab(rawValue: index) ?? .tools)
     }
 
-    func selectTab(_ tab: SpotlightTab) {
+    func selectTab(_ tab: SpotlightTab, notifyChange: Bool = true) {
         // Leaving automation: sticky-close the runs/log panel so it does not revive on return.
         let remainingRunsId = PanelDismissalState.applyRunsDetailDismissOnTabChange(
             fromAutomation: self.tab == .automation,
@@ -916,7 +917,9 @@ final class SpotlightViewModel {
         if tab == .automation {
             Task { await refreshAutomations() }
         }
-        notify()
+        if notifyChange {
+            notify()
+        }
     }
 
     /// Left/Right on a selected group or tool header: Left collapses, Right

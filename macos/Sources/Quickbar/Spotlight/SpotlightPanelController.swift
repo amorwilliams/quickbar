@@ -41,6 +41,8 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     private var suppressHeightAnimation = false
     private var panelOpenPerf = PanelOpenPerfMachine()
     private var panelOpenPerfOverheadMs: Double = 0
+    /// Token of the show whose key/IME activation already ran.
+    private var revealFocusToken: UInt64 = 0
 
     init(viewModel: SpotlightViewModel) {
         self.viewModel = viewModel
@@ -109,7 +111,9 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         viewModel.setVisibleHeight(screen.visibleFrame.height)
         // Reset query/mode before first paint so empty show never uses a stale list height.
         viewModel.prepareForShow(tab: tab)
-        searchField.stringValue = viewModel.query
+        if searchField.stringValue != viewModel.query {
+            searchField.stringValue = viewModel.query
+        }
 
         let queryEmpty = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let settledHeight: CGFloat
@@ -135,20 +139,38 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         panel.layoutIfNeeded()
         panel.displayIfNeeded()
 
+        // Make the panel key before returning so an immediate keystroke is not
+        // delivered to the previous app. App activation and IME focus still wait
+        // until the first visible frame.
         panel.orderFrontRegardless()
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        focusActiveTab()
+        if SpotlightPanelLogic.makesKeyDuringShow {
+            panel.makeKeyAndOrderFront(nil)
+        }
+        animateShow()
         suppressHeightAnimation = false
 
         guard gen == generation else {
             cancelPanelOpenPerfIfPending(token: gen)
             return
         }
+        if !SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
+            applyRevealFocus(token: gen)
+        }
         measurePanelOpenPerfOverhead {
             schedulePanelOpenFirstFrame(token: gen)
         }
-        animateShow()
+    }
+
+    /// Activate the app and focus the active tab. Safe to call more than once per show.
+    private func applyRevealFocus(token: UInt64) {
+        guard generation == token, panel.isVisible else { return }
+        guard revealFocusToken != token else { return }
+        revealFocusToken = token
+        if !panel.isKeyWindow {
+            panel.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        focusActiveTab()
     }
 
     func hide() {
@@ -226,7 +248,7 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
     func applyTheme(_ theme: ThemeStatus) {
         panel.appearance = SpotlightChrome.appearance(for: theme)
         chromeSurface.applyAppearance()
-        searchField.refreshColors()
+        searchField.refreshColors(force: true)
         tabBar.refreshStyle()
         divider.layer?.backgroundColor = SpotlightTokens.cg(SpotlightTokens.line, in: divider)
         selectionHintLabel.textColor = SpotlightTokens.muted
@@ -496,10 +518,20 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
         if let sample {
             sendPanelOpenPerf(sample)
+            if SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
+                applyRevealFocus(token: token)
+            }
             return
         }
         if failIfHidden, !panel.isVisible {
             panelOpenPerf.fail()
+            if SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
+                applyRevealFocus(token: token)
+            }
+            return
+        }
+        if failIfHidden, SpotlightPanelLogic.activatesAppAndFocusAfterFirstFrame {
+            applyRevealFocus(token: token)
         }
     }
 

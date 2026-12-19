@@ -86,4 +86,36 @@ public enum SpotlightPanelLogic {
     public static func shouldAnimateHeightDuringReveal(_ revealing: Bool) -> Bool {
         !revealing
     }
+
+    /// `prepareForShow` only resets model state. The controller paints once after the
+    /// settled frame is applied, so show does not layout the tree twice.
+    public static let paintsDuringPrepareForShow = false
+
+    /// `show()` makes the panel key immediately so the next keystroke is not lost.
+    public static let makesKeyDuringShow = true
+
+    /// App activation and search-field IME focus wait until the first visible frame.
+    public static let activatesAppAndFocusAfterFirstFrame = true
+}
+
+/// Skip redundant search-field chrome writes. Rewriting `placeholderAttributedString`
+/// while the field is first responder restarts the field editor and waits on IME XPC.
+public enum SearchFieldChromeLogic {
+    public static func shouldApplyPlaceholder(
+        currentPlaceholder: String,
+        nextPlaceholder: String
+    ) -> Bool {
+        currentPlaceholder != nextPlaceholder
+    }
+
+    public static func shouldRefreshChrome(
+        appliedPlaceholder: String?,
+        placeholder: String,
+        appliedAppearance: String?,
+        appearance: String,
+        force: Bool
+    ) -> Bool {
+        if force { return true }
+        return appliedPlaceholder != placeholder || appliedAppearance != appearance
+    }
 }
