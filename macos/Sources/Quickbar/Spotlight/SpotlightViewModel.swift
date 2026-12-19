@@ -2405,12 +2405,15 @@ final class SpotlightViewModel {
                 params: ["id": id, "limit": 30],
                 as: [AutomationRunView].self
             )
-            if let latest = AutomationLatestRuns.indexLatest(from: runs)[id] {
-                automationLatestRuns[id] = latest
-            }
-            if automationRunsDetailId == id {
-                automationRunsDetail = runs
-            }
+            let slice = AutomationPendingConfirmLogic.applyTargetedRunRefresh(
+                automationId: id,
+                fetchedRuns: runs,
+                latestRuns: automationLatestRuns,
+                detailAutomationId: automationRunsDetailId,
+                detailRuns: automationRunsDetail
+            )
+            automationLatestRuns = slice.latestRuns
+            automationRunsDetail = slice.detailRuns
         } catch {
             // Keep the previous row / panel if the targeted refresh fails.
         }

@@ -168,4 +168,63 @@ final class AutomationPendingConfirmLogicTests: XCTestCase {
             )
         )
     }
+
+    func testTargetedRefreshOnlyUpdatesThatAutomation() {
+        let pending = PendingConfirmationView(
+            capabilityId: "notify",
+            confirmationToken: "tok"
+        )
+        let waiting = AutomationRunView(
+            runId: "run-a",
+            automationId: "auto-a",
+            status: "needs_confirmation",
+            triggeredAt: 20,
+            pendingConfirmations: [pending]
+        )
+        let other = AutomationLatestRunSummary(
+            automationId: "auto-b",
+            runId: "run-b",
+            status: "succeeded",
+            triggeredAt: 10,
+            error: nil,
+            outputSummary: "keep-me"
+        )
+        let beforeLatest: [String: AutomationLatestRunSummary] = [
+            "auto-a": AutomationLatestRunSummary(run: waiting),
+            "auto-b": other,
+        ]
+        let finished = AutomationRunView(
+            runId: "run-a",
+            automationId: "auto-a",
+            status: "succeeded",
+            triggeredAt: 20,
+            capabilityCalls: [
+                AutomationCapabilityCallView(capabilityId: "notify", outcome: "ok", summary: "已发送通知"),
+            ]
+        )
+        let refreshed = AutomationPendingConfirmLogic.applyTargetedRunRefresh(
+            automationId: "auto-a",
+            fetchedRuns: [finished],
+            latestRuns: beforeLatest,
+            detailAutomationId: "auto-a",
+            detailRuns: [waiting]
+        )
+        XCTAssertEqual(refreshed.latestRuns["auto-a"]?.status, "succeeded")
+        XCTAssertEqual(refreshed.latestRuns["auto-a"]?.runId, "run-a")
+        XCTAssertEqual(refreshed.latestRuns["auto-b"], other)
+        XCTAssertEqual(refreshed.detailRuns, [finished])
+        XCTAssertTrue(refreshed.detailRuns[0].pendingConfirmations.isEmpty)
+
+        let untouchedDetail = AutomationPendingConfirmLogic.applyTargetedRunRefresh(
+            automationId: "auto-a",
+            fetchedRuns: [finished],
+            latestRuns: beforeLatest,
+            detailAutomationId: "auto-b",
+            detailRuns: [
+                AutomationRunView(runId: "run-b", automationId: "auto-b", status: "succeeded"),
+            ]
+        )
+        XCTAssertEqual(untouchedDetail.detailRuns.map(\.runId), ["run-b"])
+        XCTAssertEqual(untouchedDetail.latestRuns["auto-b"], other)
+    }
 }

@@ -1233,17 +1233,6 @@ final class SpotlightPanelController: NSObject, SearchFieldDelegate, TabBarViewD
         }
     }
 
-    /// Locked-screen E2E: show the automation tab and export visible row/panel text.
-    func e2eShowAutomation() {
-        show(tab: .automation)
-        render()
-    }
-
-    func e2eDumpVisibleText() -> String {
-        render()
-        return automationTab.debugDumpVisibleText()
-    }
-
     private func screenForMouse() -> NSScreen {
         let mouse = NSEvent.mouseLocation
         return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens[0]

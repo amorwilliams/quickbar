@@ -222,24 +222,6 @@ final class AutomationTabView: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    /// Visible automation row / pending-panel text for locked-screen E2E dumps.
-    func debugDumpVisibleText() -> String {
-        var lines: [String] = ["automationTab items=\(items.count) detailsOpen=\(!detailsPanel.isHidden)"]
-        for (idx, item) in items.enumerated() {
-            lines.append("item id=\(item.id) name=\(item.name) enabled=\(item.enabled)")
-            if idx < rowViews.count {
-                lines.append(contentsOf: rowViews[idx].debugLines().map { "  \($0)" })
-            }
-            if let latest = latestRuns[item.id] {
-                lines.append("  latest status=\(latest.status) kind=\(latest.kind.label)")
-            }
-        }
-        if !detailsPanel.isHidden {
-            lines.append(detailsPanel.debugDumpVisibleText())
-        }
-        return lines.joined(separator: "\n")
-    }
-
     private func setup() {
         addSubview(refreshButton)
         addSubview(metaLabel)
@@ -1280,13 +1262,6 @@ private final class AutomationRowView: NSView {
     @objc private func runTapped() { guard interactionsEnabled else { return }; onRun?() }
     @objc private func toggleTapped() { guard interactionsEnabled else { return }; onToggle?() }
     @objc private func detailsTapped() { guard interactionsEnabled else { return }; onDetails?() }
-    func debugLines() -> [String] {
-        [
-            "status=\(statusLabel.stringValue)",
-            "confirmHidden=\(confirmButton.isHidden) confirmTitle=\(confirmButton.title) confirmEnabled=\(confirmButton.isEnabled)",
-        ]
-    }
-
     @objc private func confirmTapped() { guard interactionsEnabled else { return }; onConfirm?() }
     @objc private func editTapped() { guard interactionsEnabled else { return }; onEdit?() }
     @objc private func deleteTapped() { guard interactionsEnabled else { return }; onDelete?() }
@@ -1580,23 +1555,6 @@ private final class AutomationRunsPanelView: NSView {
             addSubview(button)
             pendingConfirmButtons.append(button)
         }
-    }
-
-    func debugDumpVisibleText() -> String {
-        var lines = [
-            "panel title=\(titleLabel.stringValue)",
-            "close=\(closeButton.title)",
-            "pendingHidden=\(pendingTitleLabel.isHidden) pendingTitle=\(pendingTitleLabel.stringValue)",
-            "pendingBody=\(pendingBodyLabel.stringValue)",
-            "errorHidden=\(confirmErrorLabel.isHidden) error=\(confirmErrorLabel.stringValue)",
-            "rerun=\(rerunButton.title) confirming=\(confirmingCapabilityId ?? "")",
-            "resultStatus=\(resultStatusLabel.stringValue)",
-            "resultBody=\(resultBodyLabel.stringValue)",
-        ]
-        for button in pendingConfirmButtons {
-            lines.append("confirmButton title=\(button.title) enabled=\(button.isEnabled)")
-        }
-        return lines.joined(separator: "\n")
     }
 
     var hasPendingConfirmations: Bool { !pendingRows.isEmpty }

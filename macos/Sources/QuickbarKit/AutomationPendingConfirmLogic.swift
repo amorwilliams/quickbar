@@ -272,4 +272,24 @@ public enum AutomationPendingConfirmLogic {
     ) -> PendingConfirmationView? {
         run.pendingConfirmations.first { $0.capabilityId == capabilityId }
     }
+
+    /// Apply a targeted refresh for one automation: update only that id's
+    /// latest-run row and, if open, that id's detail list. Other automations stay.
+    public static func applyTargetedRunRefresh(
+        automationId: String,
+        fetchedRuns: [AutomationRunView],
+        latestRuns: [String: AutomationLatestRunSummary],
+        detailAutomationId: String?,
+        detailRuns: [AutomationRunView]
+    ) -> (
+        latestRuns: [String: AutomationLatestRunSummary],
+        detailRuns: [AutomationRunView]
+    ) {
+        var nextLatest = latestRuns
+        if let latest = AutomationLatestRuns.indexLatest(from: fetchedRuns)[automationId] {
+            nextLatest[automationId] = latest
+        }
+        let nextDetail = detailAutomationId == automationId ? fetchedRuns : detailRuns
+        return (nextLatest, nextDetail)
+    }
 }
