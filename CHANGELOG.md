@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.0
+
+2026-12-20
+
+- **面板打开更快**：一次打开只画一帧、搜索框样式不重复写、先显示再抢键盘/输入法焦点；实测打开耗时 **p50 52→26ms、p95 63→32ms**（首字符输入不丢，show 内同步成为 key window）；维护页新增「面板打开延迟 p50/p95」（`perf_samples`，schema 5）。
+- **聊天**：代码块渲染（语言标签 / 一键复制 / 超 12 行折叠 / 流式未闭合也正常）、`http(s)` 链接可点击、「重新生成」旧回复会被 `superseded_by_ordinal` 取代（重载不再出现两条）、`↑ / ↓` 翻已发送的 prompt（有列表选中时仍是列表导航）、自动化与聊天空态带可点击示例。
+- **自动化**：跑飞了能停 —— 新增「停止」（`automation_cancel_run`，`cancelled` 终态、待确认会作废 token）；单次运行硬超时（设置里可改，默认 600s，超时不重试）；瞬时失败（模型不可用/超时/网络）自动重试一次，**有可用 fallback agent 时优先 fallback**；daemon 重启后残留 `running` 收敛为失败；运行历史支持状态/时间/工具筛选；「复制一份」生成暂停副本。
+- **通知**：改用 `UNUserNotificationCenter` 发本地通知（正文=真实输出、失败=原因），点击定位到该次运行；Rust 不再用 `osascript`（消除双弹）；通知权限被拒时维护页给出提示与「打开系统设置」。
+- **执行拦截**：AI 发起的执行走一次性 `confirmationToken`（5 分钟、绑定能力+参数+上下文），裸 `confirmed=true` 不再算批准；能力桥拒绝 shell 类能力；危险动作确认文案统一（允许写入/执行/发送/访问/读取）。
+- **历史与检索**：历史 Tab 分段「操作历史 / 聊天记录」，聊天全文搜索（FTS5，中文回退 LIKE）；状态/时间/前 5 个工具 chips 叠加过滤；聊天采用事件日志（`message / tool_call / tool_result / error / meta`）。
+- **存储**：`automations / runs / chat_sessions / chat_messages / audit_log / confirmation_tokens / perf_samples` 全部进 `<data>/state.db`（schema 5，加法迁移幂等），旧 JSON 导入后改名归档；每个 automation 保留 500 条 run、每个 perf kind 保留 500 条样本。
+- **设置**：搜索能直接定位到具体设置项（中英文/前缀/多词 AND，侧边栏显示命中数量并自动跳转滚动高亮）；修复设置窗口**滚轮无法翻页**（overlay 宿主吞事件）；新增「单次运行超时」；维护页接入 `health_summary`（daemon/数据库/自动化/引擎/problems）；工具管理显示「上次使用 · 次数」。
+- **创建工具**：创建后自动试跑（`creator_test` 预览，不写历史/用量/缓存），失败可带错误让 AI 重生成**一次**；有参数或危险能力不自动试跑；生成中可取消，超 60s 有提示。
+- **稳定性与质量**：事件流断线自动重连（0.5s→15s 封顶退避，面板轻提示，恢复后刷新状态且不打断聊天流）；快捷键冲突检测（重复/系统保留/修饰键归一化）；单实例整机唯一；Rust 测试与环境无关（不再依赖本机 `pi`/模型/端口/`osascript`，测试内一旦真调 `pi` 直接失败）。
+- **IPC 契约**：新增 `docs/IPC_CONTRACT.md`，作为跨端字段与层级的唯一来源（聊天事件、确认 token、自动化 pending/取消、health、perf）。
+
 ## 0.11.0
 
 2026-12-19
